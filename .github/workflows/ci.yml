@@ -86,4 +86,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck setup.sh runner/scripts/*.sh
+      - run: shellcheck setup.sh runner/scripts/*.sh runner/scripts/vmm-qemu-capture

@@ -753,7 +753,8 @@ app.post('/api/vms/:id/:action(start|stop|kill|reset)', wrap(async (req, res) =>
   if (vm.template && a === 'start') throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (a === 'start') {
     if (vm.iso && !fs.existsSync(path.join(ISO_DIR, vm.iso))) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
-    await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+    const started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+    res.locals.startInfo = { usbCapture: !!started?.usbCapture, warning: started?.warning || null };
   } else if (a === 'stop' || a === 'kill') {
     await runner('POST', `/api/vms/${vm.id}/stop?engine=${vm.engine}`, { force: a === 'kill' });
   } else {
@@ -761,7 +762,7 @@ app.post('/api/vms/:id/:action(start|stop|kill|reset)', wrap(async (req, res) =>
   }
   vm.lastAction = { action: a, at: new Date().toISOString() };
   saveDb();
-  res.json(await withStatus(vm));
+  res.json({ ...(await withStatus(vm)), ...(res.locals.startInfo ? { start: res.locals.startInfo } : {}) });
 }));
 
 app.get('/api/vms/:id/log', wrap(async (req, res) => {

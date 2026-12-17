@@ -7,8 +7,12 @@
 // macOS: a device that a macOS driver is using (keyboards, mice, mounted drives…) can't be
 // claimed by an unprivileged process; eject drives first. Devices with no macOS driver
 // (Arduino-style boards, SDRs, smart-card readers, dongles, many phones) work as-is.
+// With USB capture enabled (scripts/enable-usb-capture-macos.sh), VMs that have saved
+// devices start through a root wrapper, so QEMU can take those devices from macOS too
+// (wired Xbox controllers, for example). See scripts/vmm-qemu-capture.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { run } from './util.js';
 import { QmpSession } from './qmp.js';
 
@@ -99,6 +103,42 @@ export function devicesFromSysfs(root = '/sys/bus/usb/devices') {
   return out;
 }
 
+// ---------- game controllers ----------
+
+// Microsoft product IDs: Xbox 360, Xbox One, Elite, Series X|S controllers and wireless adapters.
+const XBOX_PIDS = new Set(['028e', '028f', '02a1', '0291', '0719', '02d1', '02dd', '02e3', '02ea', '02e0', '02fd',
+  '0b00', '0b05', '0b12', '0b13', '0b20', '0b22', '02e6', '02fe', '0b11']);
+const XBOX_ADAPTERS = new Set(['02e6', '02fe', '0b11', '0719', '0291']);
+const PAD_VENDORS = new Set(['054c', '057e', '2dc8', '0e6f', '24c6', '0f0d', '1532', '28de']); // Sony, Nintendo, 8BitDo, PDP, PowerA, Hori, Razer, Valve
+const PAD_NAME = /gamepad|game ?controller|joystick|xbox|dualsense|dualshock|wireless controller|pro controller|joy-?con/i;
+
+/** 'xbox-adapter', 'gamepad' or null. */
+export function gamepadKind(d) {
+  if (d.vendorId === '045e' && XBOX_ADAPTERS.has(d.productId)) return 'xbox-adapter';
+  if (d.vendorId === '045e' && XBOX_PIDS.has(d.productId)) return 'gamepad';
+  if (PAD_NAME.test(`${d.name || ''} ${d.vendor || ''}`) && (PAD_VENDORS.has(d.vendorId) || d.vendorId === '045e' || /controller|gamepad|joystick/i.test(d.name || ''))) return 'gamepad';
+  return null;
+}
+
+// ---------- USB capture (macOS) ----------
+
+export const CAPTURE_HELPER = process.env.VMM_USB_CAPTURE_HELPER || '/opt/vmmanager/bin/vmm-qemu-capture';
+let captureCache = null;
+
+/** Whether VMs with saved USB devices can start through the root capture wrapper. */
+export function usbCaptureInfo() {
+  if (captureCache && Date.now() - captureCache.at < 30000) return captureCache.v;
+  const supported = process.platform === 'darwin' || !!process.env.VMM_USB_CAPTURE_HELPER;
+  let enabled = false;
+  if (supported && process.getuid?.() !== 0 && fs.existsSync(CAPTURE_HELPER)) {
+    // -n: never prompt. Succeeds only if a sudoers rule allows the wrapper without a password.
+    const r = spawnSync('sudo', ['-n', '-l', CAPTURE_HELPER], { timeout: 5000, stdio: 'ignore' });
+    enabled = r.status === 0;
+  }
+  captureCache = { at: Date.now(), v: { supported, enabled } };
+  return captureCache.v;
+}
+
 /** USB devices plugged into the host that make sense to pass through (no hubs, no root hubs). */
 export async function listHostUsb() {
   let devices = [];
@@ -111,11 +151,13 @@ export async function listHostUsb() {
     return { available: false, devices: [], hint: 'USB passthrough works on macOS and Linux hosts' };
   }
   devices = devices.filter((d) => d.deviceClass !== 9 && d.vendorId !== '1d6b');
-  devices.sort((a, b) => (a.bus ?? 0) - (b.bus ?? 0) || (a.addr ?? 0) - (b.addr ?? 0));
+  for (const d of devices) d.kind = gamepadKind(d);
+  // controllers first, then by bus and address
+  devices.sort((a, b) => !!b.kind - !!a.kind || (a.bus ?? 0) - (b.bus ?? 0) || (a.addr ?? 0) - (b.addr ?? 0));
   const hint = process.platform === 'linux' && !devices.length && !fs.existsSync('/dev/bus/usb')
     ? 'No USB devices visible. In Docker, the runner needs /dev/bus/usb (see docker-compose.linux.yml).'
     : null;
-  return { available: true, devices, hint };
+  return { available: true, devices, hint, capture: usbCaptureInfo() };
 }
 
 // ---------- attaching to a VM (QMP) ----------
@@ -187,9 +229,7 @@ export function attachUsb(qmpSock, dev) {
       await new Promise((r) => setTimeout(r, 200));
     }
     await s.cmd('device_del', { id }).catch(() => {});
-    throw err(409, process.platform === 'darwin'
-      ? "QEMU couldn't open the device. macOS is probably using it: eject it first if it's a drive. Keyboards, mice and some built-in devices can't be passed through on macOS."
-      : "QEMU couldn't open the device. Check it's still plugged in and that the runner may access /dev/bus/usb (udev rules, or the Docker device mapping).");
+    throw err(409, attachFailHint(dev));
   });
 }
 
@@ -199,4 +239,16 @@ export function detachUsb(qmpSock, id) {
     await s.cmd('device_del', { id });
     return { ok: true };
   });
+}
+
+/** Why a live attach probably failed, and what to do about it. */
+export function attachFailHint(dev, platform = process.platform, capture = usbCaptureInfo()) {
+  if (platform !== 'darwin') {
+    return "QEMU couldn't open the device. Check it's still plugged in and that the runner may access /dev/bus/usb (udev rules, or the Docker device mapping).";
+  }
+  const pad = gamepadKind(dev) === 'gamepad';
+  const what = pad ? 'macOS is using this controller (macOS 15 and later drive wired Xbox controllers themselves).' : "macOS is probably using it: eject it first if it's a drive.";
+  return capture.enabled
+    ? `QEMU couldn't open the device. ${what} Running VMs can't take devices from macOS: tick "At every start", keep it plugged in and restart the VM.`
+    : `QEMU couldn't open the device. ${what} To let VMs take devices from macOS, run ./runner/scripts/enable-usb-capture-macos.sh, tick "At every start" and restart the VM.${pad ? ' An Xbox Wireless Adapter avoids this, since macOS has no driver for it.' : ''}`;
 }

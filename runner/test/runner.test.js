@@ -222,3 +222,18 @@ test('USB: macOS ioreg plist and Linux sysfs are read the same way', async () =>
     ['-device', 'usb-host,bus=xhci.0,vendorid=0x2341,productid=0x0043,id=usbp-2341-0043-0']);
   assert.equal(usbDeviceId({ vendorId: '2341', productId: '0043', bus: 2, addr: 3 }), 'usbh-2341-0043-b2-a3');
 });
+
+test('game controllers are recognized, with useful attach hints', async () => {
+  const { gamepadKind, attachFailHint } = await import('../src/usb.js');
+  assert.equal(gamepadKind({ vendorId: '045e', productId: '0b12', name: 'Xbox Wireless Controller' }), 'gamepad');
+  assert.equal(gamepadKind({ vendorId: '045e', productId: '028e', name: 'Controller' }), 'gamepad');
+  assert.equal(gamepadKind({ vendorId: '045e', productId: '02fe', name: 'XBOX ACC' }), 'xbox-adapter');
+  assert.equal(gamepadKind({ vendorId: '054c', productId: '0ce6', name: 'DualSense Wireless Controller' }), 'gamepad');
+  assert.equal(gamepadKind({ vendorId: '045e', productId: '07a5', name: 'Microsoft Wireless Mouse' }), null);
+  assert.equal(gamepadKind({ vendorId: '2341', productId: '0043', name: 'Arduino Uno' }), null);
+  const pad = { vendorId: '045e', productId: '0b12' };
+  assert.match(attachFailHint(pad, 'darwin', { supported: true, enabled: false }), /enable-usb-capture-macos\.sh.*Xbox Wireless Adapter/);
+  assert.match(attachFailHint(pad, 'darwin', { supported: true, enabled: true }), /At every start.*restart/);
+  assert.match(attachFailHint({ vendorId: '0781', productId: '5581' }, 'darwin', { supported: true, enabled: false }), /eject it first/);
+  assert.match(attachFailHint(pad, 'linux', { supported: false, enabled: false }), /\/dev\/bus\/usb/);
+});

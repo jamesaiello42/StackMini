@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { DATA_DIR, which, hostArch, run, dataPath, vmDir, pidAlive, readPid, tailFile, sleep } from './util.js';
 import { qmp } from './qmp.js';
 import { buildSeed } from './cloudinit.js';
-import { persistentUsbArgs } from './usb.js';
+import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
 import { macFor, qemuNetwork, bridgedIp, forgetIp } from './network.js';
 
 const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
@@ -299,7 +299,18 @@ export async function start(spec) {
   const netw = qemuNetwork(spec, forwardsString(spec));
   for (const sh of spec.shares || []) checkSharePath(sh.path);
   const args = buildArgs(spec, { p, accel, fwCode, tpm, net: netw, vdagent: vdagentSupported(bin) });
-  const cmd = netw.wrap ? [...netw.wrap, bin, ...args] : [bin, ...args];
+  let cmd = netw.wrap ? [...netw.wrap, bin, ...args] : [bin, ...args];
+  // Saved USB devices + USB capture enabled: start through the root wrapper so QEMU can take
+  // the devices from macOS, then run as this user (see scripts/vmm-qemu-capture).
+  let usbCapture = false;
+  let warning = null;
+  if ((spec.usb || []).length && usbCaptureInfo().enabled) {
+    if (netw.wrap) warning = "USB capture doesn't work together with bridged networking yet, so devices macOS is using stay with the Mac.";
+    else {
+      cmd = ['sudo', '-n', CAPTURE_HELPER, path.resolve(p.dir), path.resolve(bin), ...args];
+      usbCapture = true;
+    }
+  }
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: spec.network?.mode === 'bridged' ? 'bridged' : 'nat', iface: spec.network?.iface || null }));
   forgetIp(spec.id);
@@ -308,7 +319,7 @@ export async function start(spec) {
   } catch (e) {
     throw new Error(e.message.replace(/\s+/g, ' ').slice(0, 800));
   }
-  return { ok: true, accel, tpm };
+  return { ok: true, accel, tpm, usbCapture, ...(warning ? { warning } : {}) };
 }
 
 export function status(id) {

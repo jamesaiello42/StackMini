@@ -1,0 +1,66 @@
+#!/bin/bash
+# vmm-qemu-capture: start QEMU as root just long enough to take USB devices from macOS,
+# then drop back to the calling user.
+#
+# Why: since macOS 15, macOS drives wired Xbox controllers itself (and it always has for
+# keyboards, mice and mounted drives). libusb can take a device away from a macOS driver
+# ("capture") only as root. QEMU claims the VM's saved USB devices while it starts, then
+# switches to your user with -run-with user= (or -runas on older QEMU) before the VM runs.
+#
+# Installed root-owned by enable-usb-capture-macos.sh and run through a sudoers rule:
+#   sudo -n /opt/vmmanager/bin/vmm-qemu-capture <vm-dir> <qemu-system-binary> <qemu args…>
+set -euo pipefail
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+umask 077
+
+die() { echo "vmm-qemu-capture: $*" >&2; exit 2; }
+
+[ "$(id -u)" = 0 ] || die "run this through sudo"
+USER_NAME="${SUDO_USER:-}"
+if [ -z "$USER_NAME" ] || [ "$USER_NAME" = root ]; then die "run this through sudo as your own user"; fi
+USER_ID="$(id -u "$USER_NAME")"
+GROUP_ID="$(id -g "$USER_NAME")"
+
+[ $# -ge 2 ] || die "usage: vmm-qemu-capture <vm-dir> <qemu-system-binary> <args…>"
+VM_DIR="$1"
+BIN="$2"
+shift 2
+
+# The VM folder must be a real folder owned by the calling user.
+case "$VM_DIR" in /*) ;; *) die "the VM folder must be an absolute path" ;; esac
+if [ ! -d "$VM_DIR" ] || [ -L "$VM_DIR" ]; then die "no such VM folder: $VM_DIR"; fi
+[ "$(stat -c %u "$VM_DIR" 2>/dev/null || stat -f %u "$VM_DIR")" = "$USER_ID" ] || die "the VM folder isn't owned by $USER_NAME"
+
+# Only QEMU system emulators, by absolute path.
+case "$BIN" in /*) ;; *) die "QEMU must be given as an absolute path" ;; esac
+case "$(basename "$BIN")" in qemu-system-aarch64 | qemu-system-x86_64) ;; *) die "not a QEMU system emulator: $BIN" ;; esac
+case "$(dirname "$BIN")" in
+  /opt/homebrew/bin | /usr/local/bin | /opt/local/bin | /usr/bin) ;;
+  *) die "QEMU must come from Homebrew, MacPorts or the system (not $BIN)" ;;
+esac
+[ -x "$BIN" ] || die "not executable: $BIN"
+
+# QEMU must daemonize (so we know when start-up is over), and nothing may undo the privilege drop.
+DAEMON=0
+for a in "$@"; do
+  case "$a" in
+    -daemonize) DAEMON=1 ;;
+    -runas | -run-with | --runas | --run-with | -chroot | --chroot) die "option not allowed: $a" ;;
+  esac
+done
+[ "$DAEMON" = 1 ] || die "QEMU must be started with -daemonize"
+
+if "$BIN" -run-with help 2>&1 | grep -q 'user='; then
+  DROP=(-run-with "user=$USER_NAME")
+else
+  DROP=(-runas "$USER_NAME")
+fi
+
+cd "$VM_DIR"
+RC=0
+"$BIN" "$@" "${DROP[@]}" || RC=$?
+
+# Files and sockets QEMU created while it was root (QMP, VNC, guest agent, pid file, logs)
+# go back to the user so VM Manager can use them.
+find "$VM_DIR" -maxdepth 1 -user 0 -exec chown -h "$USER_ID:$GROUP_ID" {} +
+exit "$RC"

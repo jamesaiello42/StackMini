@@ -95,7 +95,7 @@ export function initConsoleTools({ id, getRfb, info }) {
     drawer.innerHTML = `
       <div class="drawer-head"><b>🔌 USB devices</b><button class="btn small ghost" data-close>✕</button></div>
       <p class="hint">Plug a device from the host into the VM. While attached, the host can't use it.
-        Eject drives on the host first. On a Mac, devices macOS itself is using (keyboards, mice, the built-in ones) can't be passed through.</p>
+        Eject drives on the host first. On a Mac, devices macOS itself is using (keyboards, mice, wired Xbox controllers) need USB capture: see the USB card on the VM's page.</p>
       <div class="row" style="gap:6px"><button class="btn small" id="usb-refresh">Refresh</button></div>
       <div id="usb-list" class="files-list"><p class="hint" style="padding:8px">Looking for devices…</p></div>
       <p class="hint">To attach a device every time the VM starts, use the USB card on the VM's page.</p>`;
@@ -110,7 +110,7 @@ export function initConsoleTools({ id, getRfb, info }) {
         const on = isOn(d);
         return `<div class="file-row" style="grid-template-columns:22px 1fr auto;cursor:default">
           <span>${on ? '🟢' : '⚪'}</span>
-          <span class="file-name" title="${esc(d.vendor || '')} ${esc(d.name)}">${esc(d.name)}<div class="hint">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}</div></span>
+          <span class="file-name" title="${esc(d.vendor || '')} ${esc(d.name)}">${d.kind ? '🎮 ' : ''}${esc(d.name)}<div class="hint">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}</div></span>
           <button class="btn small ${on ? '' : 'primary'}" data-usb="${i}">${on ? 'Detach' : 'Attach'}</button></div>`;
       }).join('') : `<p class="hint" style="padding:8px">${esc(host.hint || 'No USB devices found on the host.')}</p>`;
       list.querySelectorAll('[data-usb]').forEach((b) => (b.onclick = async () => {

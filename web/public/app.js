@@ -237,6 +237,7 @@ function bindVmActions(root, vm, after) {
     if (a === 'reset' && !confirm(`Hard-reset "${vm.name}"?`)) return;
     const msg = { start: 'Starting…', stop: 'Shutdown signal sent', kill: 'Powered off', reset: 'Reset' }[a];
     const r = await act(b, () => api('POST', `/api/vms/${vm.id}/${a}`), msg);
+    if (r?.start?.warning) toast(r.start.warning, 'err');
     if (r && a === 'start') setTimeout(() => openConsole(vm.id), 600);
     after();
   }));
@@ -798,10 +799,27 @@ function usbCard(vm) {
   return `<div class="card stack" id="usb-card">
     <h2 style="margin:0;font-size:15px">USB devices</h2>
     <div class="hint">Hand a USB device plugged into the host to this VM. While the VM has it, the host can't use it.
-      Eject drives on the host first. On a Mac, devices macOS itself is using (keyboards, mice, built-in ones) can't be passed through.</div>
+      Eject drives on the host first. On a Mac, devices macOS itself is using (keyboards, mice, built-in ones, wired Xbox controllers) need USB capture, explained below.</div>
     <div id="usb-rows"><div class="hint">Looking for devices…</div></div>
     <div><button class="btn small" id="usb-refresh">Refresh</button></div>
   </div>`;
+}
+
+/** macOS: explain USB capture when it matters (controllers, or it's already on). */
+function captureHint(host, devices) {
+  const cap = host.capture || {};
+  if (!cap.supported) return '';
+  if (cap.enabled) {
+    return `<div class="hint" style="margin-top:8px">🔓 <b>USB capture is on:</b> devices ticked "At every start" are taken from macOS when the VM starts,
+      even ones macOS is using, such as wired Xbox controllers. Plug them in before starting the VM.</div>`;
+  }
+  if (!devices.some((d) => d.kind === 'gamepad')) {
+    return `<div class="hint" style="margin-top:8px">USB capture is off. To pass through devices macOS is using, run
+      <code>./runner/scripts/enable-usb-capture-macos.sh</code> on the Mac (see the README for the trade-off).</div>`;
+  }
+  return `<div class="hint" style="margin-top:8px">🎮 <b>Wired Xbox controller?</b> macOS 15 and later use it themselves, so attaching it fails.
+    Either plug in an <b>Xbox Wireless Adapter</b> instead (macOS has no driver for it, so it attaches normally), or turn on USB capture:
+    run <code>./runner/scripts/enable-usb-capture-macos.sh</code> on the Mac, tick "At every start" and restart the VM.</div>`;
 }
 
 async function bindUsb(v, vm, id) {
@@ -826,15 +844,17 @@ async function bindUsb(v, vm, id) {
   rows.innerHTML = all.length ? `<table><tbody>${all.map((d, i) => {
     const on = !d.missing && running && liveOf(d);
     const state = d.missing ? '<span class="tag">not plugged in</span>' : on ? '<span class="tag accent">in this VM</span>' : '';
+    const icon = d.kind ? '🎮 ' : '';
     const btn = d.missing || !running ? ''
       : `<button class="btn small ${on ? '' : 'primary'}" data-usb-live="${i}">${on ? 'Detach' : 'Attach now'}</button>`;
-    return `<tr><td><b>${esc(d.name || 'USB device')}</b> ${state}
+    return `<tr><td><b>${icon}${esc(d.name || 'USB device')}</b> ${state}
         <div class="hint mono">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}</div></td>
       <td style="text-align:right;white-space:nowrap">${btn}
         <label class="check" style="display:inline-flex;margin-left:8px" title="Attach this device each time the VM starts, if it's plugged in">
           <input type="checkbox" data-usb-save="${i}" ${isSaved(d) ? 'checked' : ''}> At every start</label></td></tr>`;
   }).join('')}</tbody></table>`
     : `<div class="hint">${esc(host.hint || 'No USB devices found on the host.')}</div>`;
+  rows.insertAdjacentHTML('beforeend', captureHint(host, all));
 
   $$('[data-usb-live]', rows).forEach((b) => (b.onclick = async () => {
     const d = all[+b.dataset.usbLive];

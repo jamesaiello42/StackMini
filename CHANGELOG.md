@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.4.0
+
+- **Game controllers**: recognized in USB lists (Xbox, PlayStation, Nintendo and others), shown with 🎮 and listed first, with specific advice when one can't be attached.
+- **USB capture (macOS, optional)**: `runner/scripts/enable-usb-capture-macos.sh` installs a root-owned wrapper (`vmm-qemu-capture`) and a sudoers rule. VMs with saved USB devices then start with QEMU as root just long enough to take those devices from macOS (for example wired Xbox controllers, which macOS 15+ drives itself), then run as your user. The USB card shows whether capture is on; `uninstall-macos.sh` removes it.
+
 ## 3.3.0
 
 - **USB passthrough** for QEMU VMs: lists the host's USB devices (macOS `ioreg`, Linux sysfs), attaches and detaches them live through QMP (`usb-host` on the xHCI controller), and attaches saved devices at every start. Available from the VM page's **USB devices** card, the console's 🔌 **USB** panel and the API.

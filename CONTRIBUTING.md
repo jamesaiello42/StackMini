@@ -38,7 +38,8 @@ CI also boots a real (emulated) VM through the API, builds both Docker images an
 | `runner/src/backup.js` | Live/offline backups, retention, restore |
 | `runner/src/guestagent.js` | QEMU guest agent client: file copy, folder listing, mounting shared folders |
 | `web/public/console-tools.js` | Console clipboard panel, Files panel, drag and drop, paste |
-| `runner/src/usb.js` | Host USB device listing (ioreg / sysfs) and live attach/detach over QMP |
+| `runner/src/usb.js` | Host USB device listing (ioreg / sysfs), controller recognition, live attach/detach over QMP, USB capture detection |
+| `runner/scripts/vmm-qemu-capture` | Root wrapper (installed by `enable-usb-capture-macos.sh`) that starts QEMU as root, then drops to the user |
 | `runner/src/audio.js` | Audio-only VNC client that streams VM sound to the console |
 | `web/src/server.js` | REST API, auth, ISO library, provisioning, console proxy |
 | `web/src/catalog.js` | Installer ISOs, cloud images and per-OS defaults |

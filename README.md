@@ -27,6 +27,7 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 - **📁 Drag and drop files:** drop files onto the console, or copy them in Finder and paste, and they land in the VM. A Files panel lets you browse the VM and download files.
 - **🗂️ Shared folders:** give a VM direct access to a folder on your Mac, optionally read-only. Quick Create VMs mount them automatically.
 - **🔌 USB passthrough:** hand a USB device plugged into the Mac (a flash drive, Arduino, serial adapter, security key, game controller…) to a VM, live from the console or VM page, or automatically at every start.
+- **🎮 Game controllers:** controllers are recognized and listed first. Optional USB capture lets a VM take devices macOS is using, such as wired Xbox controllers.
 - **🔊 Sound in the browser:** hear the VM through the console with a volume control. VM Manager streams the audio itself, with no plugins and no sound devices needed on the host.
 - **📸 Snapshots and 🧬 clones:** roll back with one click. Each clone gets its own SSH port, hostname and SSH host keys.
 - **📊 Live dashboard:** screen thumbnails for each VM, CPU/RAM sparklines and host stats.
@@ -105,6 +106,18 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 - **On a Mac:** devices macOS is using can't be handed over: keyboards, mice, built-in devices, and drives that are mounted. **Eject a drive in Finder first.** Devices without a macOS driver (Arduinos, many serial adapters, dongles, controllers) work best.
 - **On Linux:** the runner needs access to `/dev/bus/usb`: run it as a user with udev permission for the device, or use the Docker runner, which maps `/dev/bus/usb` in `docker-compose.linux.yml`. Devices are matched by vendor and product ID, so with two identical devices plugged in, use **Attach now**, which picks the exact one.
 - QEMU VMs only; macOS guests (Tart) don't support USB passthrough.
+
+**Game controllers and USB capture (Mac)**
+- **Xbox Wireless Adapter** (the USB dongle sold for Windows PCs): macOS has no driver for it, so it attaches like any other device and Windows has the driver built in. This is the simplest option and needs no extra setup. Pair the controller with the adapter inside Windows.
+- **Wired Xbox controller:** macOS 15 and later drive it themselves, so a normal attach fails. Turn on USB capture once:
+  ```bash
+  ./runner/scripts/enable-usb-capture-macos.sh
+  ```
+  Then tick **At every start** for the controller on the VM's USB card, plug it in, and start (or restart) the VM.
+- **How capture works:** VMs with saved USB devices start through a small root-owned wrapper (`runner/scripts/vmm-qemu-capture`). QEMU starts as root, takes the saved devices from macOS, then switches to your user (`-run-with user=`) before the VM runs, and the wrapper hands the VM's files back to you. VMs without saved USB devices start exactly as before.
+- **Limits:** capture happens only at start, so a device that's unplugged and plugged back in while the VM runs, or attached live, can't be taken from macOS; restart the VM. Capture doesn't work together with bridged networking yet (you'll see a warning). If the Mac doesn't see the controller after the VM stops, unplug it and plug it back in.
+- **Trade-off:** this adds a sudoers rule so your user can run the wrapper without a password. QEMU lives in Homebrew's folder, which your user can change, so with capture on, any program running as your user could become root. Turn it off with `./runner/scripts/enable-usb-capture-macos.sh --remove`.
+- Bluetooth controllers can't be passed through: Bluetooth devices aren't USB devices.
 
 **Sound**
 - New Windows VMs have sound on. For any other VM, set **Advanced hardware → Sound → On (auto)** while it's stopped. Auto picks Intel HD Audio, except for Windows on ARM, which gets USB audio, because Windows has built-in drivers for both.
@@ -215,7 +228,7 @@ git pull && docker compose up -d --build        # update
 - **Bridged option is greyed out:** on a Mac, run `./runner/scripts/enable-bridged-macos.sh`. On Linux, create a bridge (`br0`). The hint under the Network field says what's missing.
 - **Bridged VM gets no IP:** check that the VM requests one with DHCP, and that the Mac is on Ethernet rather than Wi-Fi. Your router's client list shows the VM's MAC, which is listed on its card.
 - **Backup failed:** the VM's Backups card shows the error. Usually the drive isn't mounted or is full. Use **Test** under Settings to check the folder.
-- **USB device won't attach:** on a Mac, eject it in Finder and try again; devices macOS has a driver for (keyboards, mice, built-in ones) can't be passed through. On Linux, check the runner's access to `/dev/bus/usb` (udev rules, or the Docker runner's device mapping). The VM's **Logs** show QEMU's own message.
+- **USB device won't attach:** on a Mac, eject it in Finder and try again. Devices macOS is using (keyboards, mice, wired Xbox controllers) need USB capture, then **At every start** and a VM restart. On Linux, check the runner's access to `/dev/bus/usb` (udev rules, or the Docker runner's device mapping). The VM's **Logs** show QEMU's own message.
 - **Quick create can't SSH in yet:** wait about 30 seconds for cloud-init. Check **Logs → Serial console** for `Cloud-init … finished`.
 
 ## 🆚 VM Manager vs. Proxmox
