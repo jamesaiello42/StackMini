@@ -180,12 +180,17 @@ export function buildArgs(spec, ctx) {
   const mem = Math.max(256, Math.min(262144, parseInt(spec.memoryMB, 10) || 2048));
   const a = [];
   a.push('-name', `${spec.name || spec.id},process=vmm-${spec.id}`);
-  a.push('-machine', isArm ? 'virt' : 'q35');
+  const audio = audioDevice(spec);
+  // with sound on, x86 VMs also get the PC speaker (old games and BIOS beeps)
+  a.push('-machine', isArm ? 'virt' : audio ? 'q35,pcspk-audiodev=snd0' : 'q35');
   a.push('-accel', accel === 'tcg' ? 'tcg,thread=multi' : accel);
   a.push('-cpu', accel === 'tcg' ? 'max' : 'host');
   a.push('-smp', String(cpus), '-m', String(mem));
   a.push('-pidfile', p.pid, '-qmp', `unix:${p.qmp},server=on,wait=off`);
-  a.push('-display', 'none', '-vnc', `unix:${p.vnc}`, '-monitor', 'none', '-serial', `file:${p.serial}`);
+  // Sound goes to the "none" backend (no speakers on the host) and is captured by the VNC
+  // server, which streams it to the browser console (see audio.js).
+  if (audio) a.push('-audiodev', 'none,id=snd0');
+  a.push('-display', 'none', '-vnc', `unix:${p.vnc}${audio ? ',audiodev=snd0' : ''}`, '-monitor', 'none', '-serial', `file:${p.serial}`);
   a.push('-daemonize');
 
   if (isArm || spec.firmware === 'uefi') {
@@ -202,6 +207,10 @@ export function buildArgs(spec, ctx) {
   if (display === 'ramfb') a.push('-device', 'ramfb');
   else if (display === 'std') a.push('-device', isArm ? 'bochs-display' : 'VGA');
   else a.push('-device', isArm ? 'virtio-gpu-pci' : 'virtio-vga');
+
+  // sound card
+  if (audio === 'hda') a.push('-device', 'intel-hda,id=snd', '-device', 'hda-output,bus=snd.0,audiodev=snd0');
+  else if (audio === 'usb') a.push('-device', 'usb-audio,bus=xhci.0,audiodev=snd0');
 
   // disk
   const cdFirst = !!spec.bootFromCd && !!spec.iso && !spec.sourceImage;
@@ -444,4 +453,14 @@ export async function setTemplate(id, on) {
   const p = paths(id);
   fs.chmodSync(p.disk, on ? 0o444 : 0o644);
   return { ok: true };
+}
+
+/** Which sound card a VM gets: null (off), 'hda' (Intel HD Audio) or 'usb' (USB audio). */
+export function audioDevice(spec) {
+  const mode = spec.audio || 'off';
+  if (mode === 'off') return null;
+  if (mode === 'hda' || mode === 'usb') return mode;
+  // auto: HD Audio has inbox drivers on x86 Windows and Linux; Windows on ARM ships the
+  // USB Audio class driver, so ARM Windows gets USB audio
+  return spec.arch === 'aarch64' && spec.os === 'windows' ? 'usb' : 'hda';
 }

@@ -65,7 +65,7 @@ export async function resolveEntry(entry) {
 // Sensible hardware defaults per guest OS. The UI pre-fills these; everything is editable.
 export const PROFILES = {
   linux:   { engine: 'qemu', cpus: 2, memoryMB: 4096, diskGB: 32, firmware: 'uefi', tpm: false },
-  windows: { engine: 'qemu', cpus: 4, memoryMB: 8192, diskGB: 80, firmware: 'uefi', tpm: true },
+  windows: { engine: 'qemu', cpus: 4, memoryMB: 8192, diskGB: 80, firmware: 'uefi', tpm: true, audio: 'auto' },
   macos:   { engine: 'tart', cpus: 4, memoryMB: 8192, diskGB: 80 },
   other:   { engine: 'qemu', cpus: 2, memoryMB: 2048, diskGB: 20, firmware: 'uefi', tpm: false },
 };

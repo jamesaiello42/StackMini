@@ -411,6 +411,7 @@ function hardwareFields(vm, { isNew }) {
           <label>CD-ROM bus<select name="cdBus">${opt(['', 'Auto'], ['scsi', 'VirtIO SCSI'], ['usb', 'USB'], ['ide', 'IDE/SATA (x86)'], vm.cdBus || '')}</select></label>
           <label>Network card<select name="nic">${opt(['', 'Auto'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], ['usb-net', 'USB network'], vm.nic || '')}</select></label>
           <label>Display<select name="display">${opt(['', 'Auto'], ['virtio', 'VirtIO GPU'], ['ramfb', 'ramfb (Windows ARM)'], ['std', 'Standard VGA'], vm.display || '')}</select></label>
+          <label title="Sound plays in the browser console (🔊 button)">Sound<select name="audio">${opt(['off', 'Off'], ['auto', 'On (auto)'], ['hda', 'Intel HD Audio'], ['usb', 'USB audio'], vm.audio || 'off')}</select></label>
           <label class="check" style="margin-top:22px"><input type="checkbox" name="tpm" ${vm.tpm ? 'checked' : ''}> TPM 2.0</label>
         </div>
         <div id="pf-section">
@@ -452,6 +453,7 @@ function readHardware(root) {
     if (el && !el.disabled) out[k] = el.value || null;
   }
   for (const k of ['bootFromCd', 'tpm']) if (val(k)) out[k] = val(k).checked;
+  if (val('audio')) out.audio = val('audio').value;
   if (val('netMode')) out.network = { mode: val('netMode').value, iface: val('netMode').value === 'bridged' ? val('netIface')?.value || null : null };
   out.cpus = parseInt(val('cpus').value, 10);
   out.memoryMB = Math.round(parseFloat(val('memoryGB').value) * 1024);

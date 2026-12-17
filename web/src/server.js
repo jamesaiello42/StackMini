@@ -84,9 +84,9 @@ async function runner(method, p, body, timeoutMs) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network } = vm;
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio } = vm;
   return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, nic, display, diskBus, cdBus,
-    portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' },
+    portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off',
     sourceImage: sourceImage ? `isos/${sourceImage}` : null,
     iso: iso ? `isos/${iso}` : null, extraIso: extraIso ? `isos/${extraIso}` : null };
 }
@@ -271,6 +271,7 @@ function validateVm(input, existing = {}) {
   oneOf('display', ['virtio', 'ramfb', 'std']);
   oneOf('diskBus', ['virtio', 'nvme']);
   oneOf('cdBus', ['scsi', 'usb', 'ide']);
+  oneOf('audio', ['off', 'auto', 'hda', 'usb']);
   if (input.tpm !== undefined) vm.tpm = !!input.tpm;
   if (input.autostart !== undefined) vm.autostart = !!input.autostart;
   if (input.network !== undefined) {
@@ -692,7 +693,7 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   if (vm.pending) throw bad('This VM is still being set up', 409);
   const { engine, arch, os, sourceImage, cloudInit, ...changes } = req.body || {};
   const next = validateVm(changes, vm);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards', 'network']
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards', 'network', 'audio']
     .some((k) => changes[k] !== undefined && JSON.stringify(changes[k]) !== JSON.stringify(vm[k]));
   const st = await withStatus(vm);
   if (hwChanged && st.status.running) throw bad('Stop the VM before changing its hardware', 409);
@@ -755,7 +756,7 @@ app.get('/api/vms/:id/console', wrap(async (req, res) => {
       password = c.includes(':') ? c.slice(c.indexOf(':') + 1) : c;
     }
   }
-  res.json({ ready: !!st.consoleReady, password, name: vm.name });
+  res.json({ ready: !!st.consoleReady, password, name: vm.name, audio: vm.engine === 'qemu' && (vm.audio || 'off') !== 'off' });
 }));
 
 // ---------- ISO library ----------
@@ -867,8 +868,8 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
-  const m = req.url.match(/^\/ws\/console\/([a-z0-9]+)/);
-  const vm = m && findVm(m[1]);
+  const m = req.url.match(/^\/ws\/(console|audio)\/([a-z0-9]+)/);
+  const vm = m && findVm(m[2]);
   const origin = req.headers.origin;
   const originOk = !origin || new URL(origin).host === req.headers.host;
   if (!vm || !validSession(req) || !originOk) {
@@ -876,13 +877,13 @@ server.on('upgrade', (req, socket, head) => {
     return socket.destroy();
   }
   wss.handleUpgrade(req, socket, head, (client) => {
-    const upstreamUrl = RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/vnc?engine=${vm.engine}&token=${encodeURIComponent(RUNNER_TOKEN)}`;
+    const upstreamUrl = RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${m[1] === 'audio' ? 'audio' : 'vnc'}?engine=${vm.engine}&token=${encodeURIComponent(RUNNER_TOKEN)}`;
     const upstream = new WebSocket(upstreamUrl);
     const pending = [];
     upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
-    upstream.on('message', (d) => client.readyState === 1 && client.send(d));
+    upstream.on('message', (d, isBinary) => client.readyState === 1 && client.send(d, { binary: isBinary }));
     upstream.on('close', () => client.close());
-    upstream.on('error', () => client.close(1011, 'console unavailable'));
+    upstream.on('error', () => client.close(1011, `${m[1]} unavailable`));
     client.on('message', (d) => (upstream.readyState === 1 ? upstream.send(d) : pending.push(d)));
     client.on('close', () => upstream.close());
   });

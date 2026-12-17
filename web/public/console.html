@@ -11,6 +11,7 @@
     .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
     .bar .title { font-weight: 650; margin-right: 8px; }
     #screen { flex: 1; min-height: 0; background: #000; }
+    #quality { width: auto; padding: 4px 8px; font-size: 13px; }
     #overlay { position: absolute; inset: 52px 0 0 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; text-align: center; padding: 20px; }
   </style>
 </head>
@@ -19,6 +20,15 @@
     <span class="title" id="title">Console</span>
     <span class="pill" id="conn">Connecting…</span>
     <span style="flex:1"></span>
+    <span id="sound-box" class="hidden" style="display:inline-flex;align-items:center;gap:6px">
+      <button class="btn small" id="sound" title="Play the VM's sound in this browser">🔇 Sound off</button>
+      <input type="range" id="volume" min="0" max="1" step="0.05" value="0.8" title="Volume" style="width:80px">
+    </span>
+    <select id="quality" class="small" title="Picture quality vs. speed">
+      <option value="lan">Sharp (home network)</option>
+      <option value="balanced">Balanced</option>
+      <option value="low">Low bandwidth</option>
+    </select>
     <button class="btn small" id="cad" title="Send Ctrl+Alt+Delete">Ctrl+Alt+Del</button>
     <button class="btn small" id="paste" title="Type the clipboard text into the VM">Type clipboard</button>
     <label class="check" style="font-size:13px"><input type="checkbox" id="scale" checked> Fit to window</label>
@@ -65,6 +75,8 @@
       rfb = new RFB($('#screen'), `${proto}://${location.host}/ws/console/${id}`,
         c.password ? { credentials: { password: c.password } } : {});
       rfb.scaleViewport = $('#scale').checked;
+      applyQuality();
+      $('#sound-box').classList.toggle('hidden', !c.audio);
       rfb.resizeSession = false;
       rfb.focusOnClick = true;
       rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); rfb.focus(); });
@@ -78,6 +90,85 @@
         if (pw != null) rfb.sendCredentials({ password: pw });
       });
     }
+
+    // Picture quality: on a home network, sharper JPEG and less compression = less lag
+    const QUALITY = { lan: [9, 0], balanced: [6, 2], low: [2, 9] };
+    $('#quality').value = localStorage.getItem('vmm-quality') || 'lan';
+    function applyQuality() {
+      if (!rfb) return;
+      const [q, c] = QUALITY[$('#quality').value] || QUALITY.lan;
+      rfb.qualityLevel = q;
+      rfb.compressionLevel = c;
+    }
+    $('#quality').onchange = () => { localStorage.setItem('vmm-quality', $('#quality').value); applyQuality(); };
+
+    // Sound: PCM streamed from the runner (QEMU VNC audio) and played with Web Audio
+    const sound = { on: false, ctx: null, gain: null, ws: null, fmt: { rate: 44100, channels: 2 }, next: 0, chunks: 0 };
+    window.vmmSound = sound; // for debugging: chunks played
+    function setSoundButton(text) { $('#sound').textContent = text; }
+    function openAudio() {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(`${proto}://${location.host}/ws/audio/${id}`);
+      ws.binaryType = 'arraybuffer';
+      sound.ws = ws;
+      ws.onopen = () => setSoundButton('🔊 Sound on');
+      ws.onmessage = (e) => {
+        if (typeof e.data === 'string') {
+          const m = JSON.parse(e.data);
+          if (m.type === 'format') sound.fmt = m;
+          if (m.type === 'error') setSoundButton('⚠️ Sound error');
+          return;
+        }
+        playChunk(e.data);
+      };
+      ws.onclose = () => {
+        if (sound.ws !== ws) return;
+        sound.ws = null;
+        if (sound.on) { setSoundButton('🔊 Reconnecting…'); setTimeout(() => sound.on && !sound.ws && openAudio(), 3000); }
+      };
+    }
+    function playChunk(ab) {
+      const { ctx } = sound;
+      const ch = sound.fmt.channels || 2;
+      const pcm = new Int16Array(ab, 0, (ab.byteLength >> 1) - ((ab.byteLength >> 1) % ch));
+      const frames = pcm.length / ch;
+      if (!frames) return;
+      const buf = ctx.createBuffer(ch, frames, sound.fmt.rate || 44100);
+      for (let c = 0; c < ch; c++) {
+        const out = buf.getChannelData(c);
+        for (let i = 0; i < frames; i++) out[i] = pcm[i * ch + c] / 32768;
+      }
+      const now = ctx.currentTime;
+      if (sound.next < now + 0.02) sound.next = now + 0.08; // underrun: build a small cushion
+      if (sound.next > now + 0.5) return; // fell too far behind: drop to keep latency low
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(sound.gain);
+      src.start(sound.next);
+      sound.next += buf.duration;
+      sound.chunks++;
+    }
+    $('#sound').onclick = async () => {
+      sound.on = !sound.on;
+      if (sound.on) {
+        // browsers only allow audio after a click, so the context is created here
+        sound.ctx ||= new AudioContext();
+        if (!sound.gain) {
+          sound.gain = sound.ctx.createGain();
+          sound.gain.connect(sound.ctx.destination);
+        }
+        sound.gain.gain.value = parseFloat($('#volume').value);
+        await sound.ctx.resume();
+        setSoundButton('🔊 Connecting…');
+        openAudio();
+      } else {
+        const ws = sound.ws;
+        sound.ws = null;
+        ws?.close();
+        setSoundButton('🔇 Sound off');
+      }
+    };
+    $('#volume').oninput = (e) => { if (sound.gain) sound.gain.gain.value = parseFloat(e.target.value); };
 
     $('#cad').onclick = () => rfb?.sendCtrlAltDel();
     $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked; };

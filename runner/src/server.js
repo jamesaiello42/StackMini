@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
+import { streamVncAudio, AUDIO_FORMAT } from './audio.js';
 import * as qemu from './qemu.js';
 import * as tart from './tart.js';
 import { DATA_DIR, hostArch } from './util.js';
@@ -178,7 +179,7 @@ const server = http.createServer(async (req, res) => {
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://runner');
-  const m = url.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/vnc$/);
+  const m = url.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/(vnc|audio)$/);
   if (!m || !authorized(req, url)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     return socket.destroy();
@@ -189,6 +190,24 @@ server.on('upgrade', (req, socket, head) => {
   } catch (e) {
     socket.write('HTTP/1.1 409 Conflict\r\n\r\n');
     return socket.destroy();
+  }
+  if (m[2] === 'audio') {
+    if (!target.path) {
+      socket.write('HTTP/1.1 409 Conflict\r\n\r\n');
+      return socket.destroy();
+    }
+    return wss.handleUpgrade(req, socket, head, (ws) => {
+      // text frames: {type: format|begin|end|error}; binary frames: s16le PCM
+      ws.send(JSON.stringify({ type: 'format', ...AUDIO_FORMAT }));
+      const stream = streamVncAudio(target.path, {
+        onData: (d) => ws.readyState === 1 && ws.bufferedAmount < 1 << 20 && ws.send(d),
+        onEvent: (e) => {
+          if (ws.readyState === 1 && e.type !== 'close') ws.send(JSON.stringify(e));
+          if (e.type === 'close' || e.type === 'error') ws.close();
+        },
+      });
+      ws.on('close', () => stream.close());
+    });
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
     const tcp = target.path ? net.connect(target.path) : net.connect(target.port, target.host);

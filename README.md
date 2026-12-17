@@ -22,7 +22,8 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 - **🔑 Import your SSH keys from GitHub:** type your GitHub username and your public keys are added (`github.com/<you>.keys`).
 - **💿 Install anything from an ISO:** a one-click catalog for popular distros, any URL, or your own upload. Windows 11 comes ready with UEFI and a TPM 2.0 chip.
 - **🍎 macOS guests** on Apple Silicon through [Tart](https://tart.run) and Apple's Virtualization framework.
-- **🖥️ Console in the browser** (noVNC): Ctrl+Alt+Del, type your clipboard into the VM, full screen.
+- **🖥️ Console in the browser** (noVNC): Ctrl+Alt+Del, type your clipboard into the VM, full screen, and a quality setting (sharp on your home network, or low bandwidth).
+- **🔊 Sound in the browser:** hear the VM through the console with a volume control. VM Manager streams the audio itself, with no plugins and no sound devices needed on the host.
 - **📸 Snapshots and 🧬 clones:** roll back with one click. Each clone gets its own SSH port, hostname and SSH host keys.
 - **📊 Live dashboard:** screen thumbnails for each VM, CPU/RAM sparklines and host stats.
 - **📦 Bring your own disks:** import `qcow2`, `vmdk`, `vdi`, `vhdx` or `raw` disks from UTM, VirtualBox or Parallels.
@@ -81,6 +82,13 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 **macOS guests:** choose a fresh install from Apple's restore image (about 15 GB, 20 to 40 minutes) or a prebuilt Cirrus Labs image (`admin`/`admin`). Apple's license allows at most two macOS VMs running at once. Tart is free for personal use; check its license for other uses.
 
 **Snapshots** are offline: shut the VM down, then take or restore one. They're stored inside the qcow2 disk, with the UEFI variables saved next to it.
+
+**Sound**
+- New Windows VMs have sound on. For any other VM, set **Advanced hardware → Sound → On (auto)** while it's stopped. Auto picks Intel HD Audio, except for Windows on ARM, which gets USB audio, because Windows has built-in drivers for both.
+- In the console, click **🔇 Sound off** to turn it on (browsers only allow audio after a click). Expect about 0.1 s of delay.
+- How it works: QEMU's VNC server captures the VM's audio, the runner pulls it over a separate audio-only VNC connection (`runner/src/audio.js`), and the console plays it with the Web Audio API. macOS guests (Tart) have no sound in the console.
+
+**Gaming:** VMs have no 3D acceleration. macOS can't pass a GPU through to a VM, and QEMU has no 3D driver for Windows guests. Sound and the sharp console make 2D, turn-based and older games playable. For 3D games, use CrossOver, Parallels or VMware Fusion on the Mac directly.
 
 **Bridged networking (own IP on your LAN)**
 - On a Mac, run this once. It installs [socket_vmnet](https://github.com/lima-vm/socket_vmnet), the small root helper Lima and Colima use, so QEMU itself never runs as root:

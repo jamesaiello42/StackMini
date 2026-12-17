@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.0
+
+- **Sound in the browser console**: per-VM sound card (Intel HD Audio, USB audio, and the PC speaker on x86). Audio is captured through QEMU's VNC audio extension by a runner-side, audio-only VNC client and played with Web Audio, with a volume control. It's on by default for new Windows VMs and off for everything else, so existing VMs are unchanged.
+- **Console quality setting**: sharp (home network), balanced or low bandwidth, remembered per browser.
+
 ## 3.0.0
 
 - **Bridged networking**: VMs can get their own IP from your router. On macOS this uses socket_vmnet (`runner/scripts/enable-bridged-macos.sh`, so QEMU stays unprivileged), on Linux a host bridge, and Tart's `--net-bridged` for macOS guests. The VM's IP is detected with the guest agent or the ARP table and shown on its card.

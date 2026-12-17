@@ -206,6 +206,21 @@ test('backups: settings, back up now, list, restore as new VM', async () => {
   }
 });
 
+test('sound: validated, off unless chosen, needs the VM stopped to change', async () => {
+  assert.equal((await api('POST', '/api/vms', { name: 's1', os: 'linux', audio: 'loud' })).status, 400);
+  let r = await api('POST', '/api/vms', { name: 's2', os: 'linux' });
+  const lin = await r.json();
+  assert.ok(!lin.audio || lin.audio === 'off', 'Linux VMs have no sound card unless chosen');
+  r = await api('POST', '/api/vms', { name: 's3', os: 'windows' });
+  assert.equal((await r.json()).audio, 'auto', 'new Windows VMs get sound');
+  await api('POST', `/api/vms/${lin.id}/start`);
+  assert.equal((await api('PATCH', `/api/vms/${lin.id}`, { audio: 'auto' })).status, 409);
+  await api('POST', `/api/vms/${lin.id}/stop`);
+  assert.equal((await (await api('PATCH', `/api/vms/${lin.id}`, { audio: 'auto' })).json()).audio, 'auto');
+  const c = await (await api('GET', `/api/vms/${lin.id}/console`)).json();
+  assert.equal(c.audio, true);
+});
+
 test('backup schedule: daily, weekly, missed runs', async () => {
   const { backupDue } = await import('../src/schedule.js');
   const at = (s) => new Date(s);

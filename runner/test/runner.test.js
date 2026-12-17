@@ -120,3 +120,25 @@ test('backup paths cannot escape the backup folder', async () => {
   assert.ok(fs.existsSync(path.join(root, 'victim', 'vm.json')));
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('sound: off by default, so existing VMs get exactly the same hardware', () => {
+  for (const spec of [{ os: 'linux', arch: 'aarch64' }, { os: 'windows', arch: 'x86_64' }]) {
+    const off = args(spec);
+    assert.equal(off, args({ ...spec, audio: 'off' }));
+    assert.doesNotMatch(off, /audiodev|intel-hda|usb-audio|pcspk/);
+    assert.match(off, /-vnc unix:[^ ,]*vnc /);
+  }
+});
+
+test('sound: auto picks a card with inbox drivers and streams through VNC', () => {
+  const x86 = args({ os: 'windows', arch: 'x86_64', audio: 'auto' });
+  assert.match(x86, /-audiodev none,id=snd0/);
+  assert.match(x86, /-vnc unix:\S*vnc,audiodev=snd0/);
+  assert.match(x86, /intel-hda,id=snd .*hda-output,bus=snd\.0,audiodev=snd0/);
+  assert.match(x86, /-machine q35,pcspk-audiodev=snd0/);
+  const armWin = args({ os: 'windows', arch: 'aarch64', audio: 'auto' });
+  assert.match(armWin, /usb-audio,bus=xhci\.0,audiodev=snd0/);
+  assert.doesNotMatch(armWin, /pcspk|intel-hda/);
+  assert.match(args({ os: 'linux', arch: 'aarch64', audio: 'auto' }), /intel-hda/);
+  assert.match(args({ os: 'linux', arch: 'x86_64', audio: 'usb' }), /usb-audio/);
+});
