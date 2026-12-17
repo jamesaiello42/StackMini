@@ -26,6 +26,7 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 - **📋 Shared clipboard:** copy in the VM and paste on your computer, and the other way round. Press ⌘V or Ctrl+V on the console to paste your clipboard into the VM.
 - **📁 Drag and drop files:** drop files onto the console, or copy them in Finder and paste, and they land in the VM. A Files panel lets you browse the VM and download files.
 - **🗂️ Shared folders:** give a VM direct access to a folder on your Mac, optionally read-only. Quick Create VMs mount them automatically.
+- **🔌 USB passthrough:** hand a USB device plugged into the Mac (a flash drive, Arduino, serial adapter, security key, game controller…) to a VM, live from the console or VM page, or automatically at every start.
 - **🔊 Sound in the browser:** hear the VM through the console with a volume control. VM Manager streams the audio itself, with no plugins and no sound devices needed on the host.
 - **📸 Snapshots and 🧬 clones:** roll back with one click. Each clone gets its own SSH port, hostname and SSH host keys.
 - **📊 Live dashboard:** screen thumbnails for each VM, CPU/RAM sparklines and host stats.
@@ -98,6 +99,13 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 - **Files:** dropped files go to the VM user's Downloads folder (or home on servers), or to the folder open in the 📁 panel. Existing files are never overwritten: a copy becomes `name (1).ext`. Copies go through the guest agent in 1 MB pieces, which is much slower than a shared folder, so use a shared folder for large files. Fedora and AlmaLinux block the agent's file commands by default, so use a shared folder there.
 - **Shared folders:** add them on the VM's page while it's shut down. VM Manager refuses `/` and any folder that contains its own data folder, because a VM could otherwise reach other VMs' disks. Files a Linux VM creates appear on the Mac owned by your user. With the Linux Docker runner, the folder must also be mounted into the runner container.
 
+**USB passthrough**
+- On the VM's page, the **USB devices** card lists what's plugged into the host. **Attach now** hands a device to the running VM; **At every start** attaches it each time the VM boots, whenever it's plugged in. The console's 🔌 **USB** button does the same live. Saved devices can be changed while the VM runs.
+- While a VM has a device, the host can't use it. Detach it (or shut the VM down) to get it back.
+- **On a Mac:** devices macOS is using can't be handed over: keyboards, mice, built-in devices, and drives that are mounted. **Eject a drive in Finder first.** Devices without a macOS driver (Arduinos, many serial adapters, dongles, controllers) work best.
+- **On Linux:** the runner needs access to `/dev/bus/usb`: run it as a user with udev permission for the device, or use the Docker runner, which maps `/dev/bus/usb` in `docker-compose.linux.yml`. Devices are matched by vendor and product ID, so with two identical devices plugged in, use **Attach now**, which picks the exact one.
+- QEMU VMs only; macOS guests (Tart) don't support USB passthrough.
+
 **Sound**
 - New Windows VMs have sound on. For any other VM, set **Advanced hardware → Sound → On (auto)** while it's stopped. Auto picks Intel HD Audio, except for Windows on ARM, which gets USB audio, because Windows has built-in drivers for both.
 - In the console, click **🔇 Sound off** to turn it on (browsers only allow audio after a click). Expect about 0.1 s of delay.
@@ -163,6 +171,10 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 | PUT | `/api/vms/:id/files?dir=&name=` | Copy a file into the VM (raw body) |
 | GET | `/api/vms/:id/files/download?path=` | Download a file from the VM |
 | POST | `/api/vms/:id/shares/:name/mount` | Mount a shared folder in a Linux VM (now and at boot) |
+| GET | `/api/usb/devices` | USB devices plugged into the host |
+| GET | `/api/vms/:id/usb` | USB devices in a running VM (`attached` tells whether each is connected) |
+| POST | `/api/vms/:id/usb/attach`, `/api/vms/:id/usb/detach` | Live attach (`vendorId`, `productId`, optional `bus`/`addr`) or detach (`id`) |
+| PATCH | `/api/vms/:id` with `usb: [{vendorId, productId, name}]` | Devices to attach at every start |
 | POST | `/api/vms/:id/template` | Turn a VM into a template, or back (`on`) |
 | POST | `/api/vms/:id/deploy` | New VM from a template (`name`, `linked`, `cpus`, `memoryMB`, `diskGB`, `network`, `cloudInit`, `start`) |
 | POST | `/api/vms/:id/backup` | Back up now (live if running) |
@@ -203,11 +215,12 @@ git pull && docker compose up -d --build        # update
 - **Bridged option is greyed out:** on a Mac, run `./runner/scripts/enable-bridged-macos.sh`. On Linux, create a bridge (`br0`). The hint under the Network field says what's missing.
 - **Bridged VM gets no IP:** check that the VM requests one with DHCP, and that the Mac is on Ethernet rather than Wi-Fi. Your router's client list shows the VM's MAC, which is listed on its card.
 - **Backup failed:** the VM's Backups card shows the error. Usually the drive isn't mounted or is full. Use **Test** under Settings to check the folder.
+- **USB device won't attach:** on a Mac, eject it in Finder and try again; devices macOS has a driver for (keyboards, mice, built-in ones) can't be passed through. On Linux, check the runner's access to `/dev/bus/usb` (udev rules, or the Docker runner's device mapping). The VM's **Logs** show QEMU's own message.
 - **Quick create can't SSH in yet:** wait about 30 seconds for cloud-init. Check **Logs → Serial console** for `Cloud-init … finished`.
 
 ## 🆚 VM Manager vs. Proxmox
 
-VM Manager is a lightweight manager for **one** Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots and an API. Proxmox still does much more: clusters with live migration and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/USB passthrough. Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps VM Manager fills.
+VM Manager is a lightweight manager for **one** Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots and an API. Proxmox still does much more: clusters with live migration and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough. Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps VM Manager fills.
 
 ## 🔒 Security
 

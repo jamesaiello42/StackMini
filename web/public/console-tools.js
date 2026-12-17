@@ -34,6 +34,7 @@ export function initConsoleTools({ id, getRfb, info }) {
   };
   const clipBtn = mkBtn('clip-btn', '📋 Clipboard', 'Shared clipboard between this computer and the VM');
   const filesBtn = mkBtn('files-btn', '📁 Files', 'Copy files into and out of the VM (or drag & drop onto the screen)');
+  const usbBtn = mkBtn('usb-btn', '🔌 USB', 'Plug a USB device from the host into the VM');
 
   const drawer = document.createElement('aside');
   drawer.id = 'drawer';
@@ -68,6 +69,7 @@ export function initConsoleTools({ id, getRfb, info }) {
   function setEnabled(c) {
     clipBtn.classList.toggle('hidden', !c.clipboard);
     filesBtn.classList.toggle('hidden', !c.files);
+    usbBtn.classList.toggle('hidden', !c.usb);
   }
   setEnabled(info);
 
@@ -76,6 +78,7 @@ export function initConsoleTools({ id, getRfb, info }) {
     state.panel = name;
     drawer.classList.remove('hidden');
     if (name === 'clipboard') renderClipboard();
+    else if (name === 'usb') renderUsb();
     else renderFiles();
   }
   function closePanel() {
@@ -85,6 +88,56 @@ export function initConsoleTools({ id, getRfb, info }) {
   }
   clipBtn.onclick = () => openPanel('clipboard');
   filesBtn.onclick = () => openPanel('files');
+  usbBtn.onclick = () => openPanel('usb');
+
+  // ---------- USB passthrough ----------
+  async function renderUsb() {
+    drawer.innerHTML = `
+      <div class="drawer-head"><b>🔌 USB devices</b><button class="btn small ghost" data-close>✕</button></div>
+      <p class="hint">Plug a device from the host into the VM. While attached, the host can't use it.
+        Eject drives on the host first. On a Mac, devices macOS itself is using (keyboards, mice, the built-in ones) can't be passed through.</p>
+      <div class="row" style="gap:6px"><button class="btn small" id="usb-refresh">Refresh</button></div>
+      <div id="usb-list" class="files-list"><p class="hint" style="padding:8px">Looking for devices…</p></div>
+      <p class="hint">To attach a device every time the VM starts, use the USB card on the VM's page.</p>`;
+    $('[data-close]', drawer).onclick = closePanel;
+    $('#usb-refresh', drawer).onclick = renderUsb;
+    const list = $('#usb-list', drawer);
+    try {
+      const [host, attached] = await Promise.all([api('GET', '/api/usb/devices'), api('GET', `/api/vms/${id}/usb`)]);
+      if (state.panel !== 'usb') return;
+      const isOn = (d) => attached.find((a) => a.attached && a.vendorId === d.vendorId && a.productId === d.productId);
+      list.innerHTML = host.devices.length ? host.devices.map((d, i) => {
+        const on = isOn(d);
+        return `<div class="file-row" style="grid-template-columns:22px 1fr auto;cursor:default">
+          <span>${on ? '🟢' : '⚪'}</span>
+          <span class="file-name" title="${esc(d.vendor || '')} ${esc(d.name)}">${esc(d.name)}<div class="hint">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}</div></span>
+          <button class="btn small ${on ? '' : 'primary'}" data-usb="${i}">${on ? 'Detach' : 'Attach'}</button></div>`;
+      }).join('') : `<p class="hint" style="padding:8px">${esc(host.hint || 'No USB devices found on the host.')}</p>`;
+      list.querySelectorAll('[data-usb]').forEach((b) => (b.onclick = async () => {
+        const d = host.devices[+b.dataset.usb];
+        const on = isOn(d);
+        b.disabled = true;
+        b.textContent = on ? 'Detaching…' : 'Attaching…';
+        try {
+          if (on) await post(`/api/vms/${id}/usb/detach`, { id: on.id });
+          else await post(`/api/vms/${id}/usb/attach`, { vendorId: d.vendorId, productId: d.productId, bus: d.bus, addr: d.addr });
+          toast(on ? `🔌 ${esc(d.name)} detached` : `🔌 ${esc(d.name)} is now in the VM`, 'ok', 3000);
+        } catch (e) {
+          toast(`❌ ${esc(d.name)}: ${esc(e.message)}`, 'err', 10000);
+        }
+        setTimeout(renderUsb, on ? 700 : 0);
+      }));
+    } catch (e) {
+      list.innerHTML = `<p class="hint err" style="padding:8px">${esc(e.message)}</p>`;
+    }
+  }
+
+  async function post(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: { 'x-vmm': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    return d;
+  }
 
   async function api(method, url) {
     const r = await fetch(url, { method, headers: { 'x-vmm': '1' } });

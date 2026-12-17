@@ -14,6 +14,7 @@ import { processStats, hostStats } from './stats.js';
 import { bridgedInfo } from './network.js';
 import * as backup from './backup.js';
 import * as ga from './guestagent.js';
+import * as usb from './usb.js';
 
 const PORT = parseInt(process.env.RUNNER_PORT || '7070', 10);
 const BIND = process.env.RUNNER_BIND || '127.0.0.1';
@@ -156,6 +157,11 @@ const routes = [
     const body = await readJson(req);
     return agentDo(m[1], (a, info) => ga.mountShare(a, info, body));
   }],
+  // ---- USB passthrough (QEMU) ----
+  ['GET', /^\/api\/usb\/devices$/, () => usb.listHostUsb()],
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/usb$/, async (m) => (qemu.status(m[1]).running ? usb.vmUsb(qemu.paths(m[1]).qmp) : [])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/usb\/attach$/, async (m, req) => usb.attachUsb(qemu.paths(m[1]).qmp, await readJson(req))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/usb\/detach$/, async (m, req) => usb.detachUsb(qemu.paths(m[1]).qmp, (await readJson(req)).id)],
   ['POST', /^\/api\/shares\/check$/, async (m, req) => ({ ok: true, path: qemu.checkSharePath((await readJson(req)).path) })],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)$/, (m, req, url) => engineOf(url.searchParams.get('engine')).remove(m[1])],
 ];

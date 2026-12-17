@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { DATA_DIR, which, hostArch, run, dataPath, vmDir, pidAlive, readPid, tailFile, sleep } from './util.js';
 import { qmp } from './qmp.js';
 import { buildSeed } from './cloudinit.js';
+import { persistentUsbArgs } from './usb.js';
 import { macFor, qemuNetwork, bridgedIp, forgetIp } from './network.js';
 
 const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
@@ -202,7 +203,10 @@ export function buildArgs(spec, ctx) {
   if (isWin) a.push('-rtc', 'base=localtime');
 
   // input: USB tablet gives an absolute pointer, which is what a web console needs
-  a.push('-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0', '-device', 'usb-tablet,bus=xhci.0');
+  // 15 USB2 + 15 USB3 ports (default is 4 each), so passed-through devices have room
+  a.push('-device', 'qemu-xhci,id=xhci,p2=15,p3=15', '-device', 'usb-kbd,bus=xhci.0', '-device', 'usb-tablet,bus=xhci.0');
+  // USB devices that attach whenever the VM starts (QEMU waits for them if unplugged)
+  a.push(...persistentUsbArgs(spec.usb));
 
   // display
   const display = spec.display || (isWin ? (isArm ? 'ramfb' : 'std') : 'virtio');

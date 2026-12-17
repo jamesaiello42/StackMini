@@ -13,12 +13,16 @@ services:
       - /dev/net/tun          # bridged networking
     cap_add:
       - NET_ADMIN             # bridged networking (attach VM taps to e.g. br0)
+    # USB passthrough: see host USB devices, including ones plugged in later (189 = USB devices)
+    device_cgroup_rules:
+      - 'c 189:* rmw'
     environment:
       RUNNER_TOKEN: ${RUNNER_TOKEN:?RUNNER_TOKEN missing - run ./setup.sh}
       RUNNER_BIND: 127.0.0.1
       VMM_DATA_DIR: /data
     volumes:
       - ${VMM_DATA_DIR:?VMM_DATA_DIR missing - run ./setup.sh}:/data
+      - /dev/bus/usb:/dev/bus/usb   # USB passthrough
   web:
     build: ./web
     image: vm-manager-web:latest

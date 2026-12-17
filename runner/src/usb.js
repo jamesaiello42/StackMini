@@ -1,0 +1,202 @@
+// USB passthrough: hand a USB device plugged into the host to a running QEMU VM.
+//
+// QEMU's usb-host device opens the device through libusb. Devices are matched by
+// vendor:product (plus bus/address for a live attach, so two identical devices can be
+// told apart). If the device is missing, QEMU waits and attaches it when it's plugged in.
+//
+// macOS: a device that a macOS driver is using (keyboards, mice, mounted drives…) can't be
+// claimed by an unprivileged process; eject drives first. Devices with no macOS driver
+// (Arduino-style boards, SDRs, smart-card readers, dongles, many phones) work as-is.
+import fs from 'node:fs';
+import path from 'node:path';
+import { run } from './util.js';
+import { QmpSession } from './qmp.js';
+
+const hex4 = (n) => Number(n).toString(16).padStart(4, '0');
+const err = (status, message) => Object.assign(new Error(message), { status });
+
+// ---------- listing host devices ----------
+
+/** Minimal XML plist parser (what `ioreg -a` prints). */
+export function parsePlist(xml) {
+  const re = /<(\/?)(dict|array|key|string|integer|real|true|false|data|date)(\/?)>([^<]*)/g;
+  const dec = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  const stack = [];
+  let root;
+  let key = null;
+  const add = (v) => {
+    const top = stack[stack.length - 1];
+    if (!top) root = v;
+    else if (Array.isArray(top)) top.push(v);
+    else { top[key] = v; key = null; }
+  };
+  let m;
+  while ((m = re.exec(xml))) {
+    const [, close, tag, selfClose, text] = m;
+    if (tag === 'dict' || tag === 'array') {
+      if (close) { const v = stack.pop(); if (!stack.length) root = v; continue; }
+      const v = tag === 'dict' ? {} : [];
+      add(v);
+      if (!selfClose) stack.push(v);
+      continue;
+    }
+    if (close) continue;
+    if (tag === 'key') key = dec(text);
+    else if (tag === 'string') add(dec(text));
+    else if (tag === 'integer' || tag === 'real') add(Number(text));
+    else if (tag === 'true' || tag === 'false') add(tag === 'true');
+    else add(text.trim());
+  }
+  return root;
+}
+
+/** Devices from `ioreg -p IOUSB -l -a` (macOS). libusb numbers buses by locationID >> 24. */
+export function devicesFromIoreg(tree) {
+  const out = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.idVendor !== undefined && node.idProduct !== undefined) {
+      const loc = Number(node.locationID || 0);
+      out.push({
+        vendorId: hex4(node.idVendor),
+        productId: hex4(node.idProduct),
+        name: node['USB Product Name'] || node.kUSBProductString || node['IORegistryEntryName'] || 'USB device',
+        vendor: node['USB Vendor Name'] || node.kUSBVendorString || null,
+        serial: node['USB Serial Number'] || node.kUSBSerialNumberString || null,
+        bus: loc ? loc >>> 24 : null,
+        addr: node['USB Address'] ?? null,
+        deviceClass: node.bDeviceClass ?? null,
+      });
+    }
+    for (const c of node.IORegistryEntryChildren || []) walk(c);
+  };
+  for (const n of Array.isArray(tree) ? tree : [tree]) walk(n);
+  return out;
+}
+
+/** Devices from sysfs (Linux). */
+export function devicesFromSysfs(root = '/sys/bus/usb/devices') {
+  let names = [];
+  try { names = fs.readdirSync(root); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    if (n.includes(':')) continue; // interfaces, not devices
+    const dir = path.join(root, n);
+    const rd = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8').trim(); } catch { return null; } };
+    const vendorId = rd('idVendor');
+    const productId = rd('idProduct');
+    if (!vendorId || !productId) continue;
+    out.push({
+      vendorId, productId,
+      name: rd('product') || 'USB device',
+      vendor: rd('manufacturer'),
+      serial: rd('serial'),
+      bus: Number(rd('busnum')) || null,
+      addr: Number(rd('devnum')) || null,
+      deviceClass: parseInt(rd('bDeviceClass') || '0', 16),
+    });
+  }
+  return out;
+}
+
+/** USB devices plugged into the host that make sense to pass through (no hubs, no root hubs). */
+export async function listHostUsb() {
+  let devices = [];
+  if (process.platform === 'darwin') {
+    const { stdout } = await run('/usr/sbin/ioreg', ['-p', 'IOUSB', '-l', '-a']);
+    devices = devicesFromIoreg(parsePlist(stdout));
+  } else if (process.platform === 'linux') {
+    devices = devicesFromSysfs();
+  } else {
+    return { available: false, devices: [], hint: 'USB passthrough works on macOS and Linux hosts' };
+  }
+  devices = devices.filter((d) => d.deviceClass !== 9 && d.vendorId !== '1d6b');
+  devices.sort((a, b) => (a.bus ?? 0) - (b.bus ?? 0) || (a.addr ?? 0) - (b.addr ?? 0));
+  const hint = process.platform === 'linux' && !devices.length && !fs.existsSync('/dev/bus/usb')
+    ? 'No USB devices visible. In Docker, the runner needs /dev/bus/usb (see docker-compose.linux.yml).'
+    : null;
+  return { available: true, devices, hint };
+}
+
+// ---------- attaching to a VM (QMP) ----------
+
+const ID_RE = /^usb[hp]-([0-9a-f]{4})-([0-9a-f]{4})-[\w-]+$/;
+
+/** QEMU device id that encodes what's attached, so it survives a runner restart. */
+export function usbDeviceId({ vendorId, productId, bus, addr }, persistent = false, index = 0) {
+  return persistent ? `usbp-${vendorId}-${productId}-${index}` : `usbh-${vendorId}-${productId}-b${bus ?? 0}-a${addr ?? 0}`;
+}
+
+/** -device arguments for devices that attach whenever the VM starts (matched by vendor:product). */
+export function persistentUsbArgs(list = []) {
+  const a = [];
+  list.forEach((d, i) => {
+    a.push('-device', `usb-host,bus=xhci.0,vendorid=0x${d.vendorId},productid=0x${d.productId},id=${usbDeviceId(d, true, i)}`);
+  });
+  return a;
+}
+
+async function withQmp(qmpSock, fn) {
+  if (!fs.existsSync(qmpSock)) throw err(409, 'The VM is not running');
+  const s = await QmpSession.open(qmpSock);
+  try {
+    return await fn(s);
+  } finally {
+    s.close();
+  }
+}
+
+async function isAttached(s, id) {
+  try {
+    return !!(await s.cmd('qom-get', { path: `/machine/peripheral/${id}`, property: 'attached' }));
+  } catch {
+    return false;
+  }
+}
+
+/** USB passthrough devices on a running VM: [{ id, vendorId, productId, attached, persistent }] */
+export function vmUsb(qmpSock) {
+  return withQmp(qmpSock, async (s) => {
+    const kids = await s.cmd('qom-list', { path: '/machine/peripheral' });
+    const out = [];
+    for (const k of kids) {
+      const m = k.name.match(ID_RE);
+      if (!m) continue;
+      out.push({ id: k.name, vendorId: m[1], productId: m[2], persistent: k.name.startsWith('usbp-'), attached: await isAttached(s, k.name) });
+    }
+    return out;
+  });
+}
+
+/** Plug a host device into the running VM. Fails (and cleans up) if QEMU can't open it. */
+export function attachUsb(qmpSock, dev) {
+  if (!/^[0-9a-f]{4}$/.test(dev.vendorId || '') || !/^[0-9a-f]{4}$/.test(dev.productId || '')) throw err(400, 'invalid device');
+  const id = usbDeviceId(dev);
+  return withQmp(qmpSock, async (s) => {
+    const args = { driver: 'usb-host', id, bus: 'xhci.0', vendorid: parseInt(dev.vendorId, 16), productid: parseInt(dev.productId, 16) };
+    if (Number.isInteger(dev.bus) && Number.isInteger(dev.addr)) Object.assign(args, { hostbus: dev.bus, hostaddr: dev.addr });
+    try {
+      await s.cmd('device_add', args);
+    } catch (e) {
+      if (/duplicate|already/i.test(e.message)) throw err(409, 'That device is already attached to this VM');
+      throw err(400, `QEMU couldn't add the device: ${e.message}`);
+    }
+    // QEMU opens the device in the background; give it a moment, then check
+    for (let i = 0; i < 15; i++) {
+      if (await isAttached(s, id)) return { ok: true, id };
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await s.cmd('device_del', { id }).catch(() => {});
+    throw err(409, process.platform === 'darwin'
+      ? "QEMU couldn't open the device. macOS is probably using it: eject it first if it's a drive. Keyboards, mice and some built-in devices can't be passed through on macOS."
+      : "QEMU couldn't open the device. Check it's still plugged in and that the runner may access /dev/bus/usb (udev rules, or the Docker device mapping).");
+  });
+}
+
+export function detachUsb(qmpSock, id) {
+  if (!ID_RE.test(id || '')) throw err(400, 'invalid device id');
+  return withQmp(qmpSock, async (s) => {
+    await s.cmd('device_del', { id });
+    return { ok: true };
+  });
+}

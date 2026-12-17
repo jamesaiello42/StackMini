@@ -790,6 +790,78 @@ function bindShares(v, vm, id) {
   }));
 }
 
+// ---------------- USB passthrough ----------------
+const usbKey = (d) => `${d.vendorId}:${d.productId}`;
+
+function usbCard(vm) {
+  if (vm.engine !== 'qemu' || vm.template) return '';
+  return `<div class="card stack" id="usb-card">
+    <h2 style="margin:0;font-size:15px">USB devices</h2>
+    <div class="hint">Hand a USB device plugged into the host to this VM. While the VM has it, the host can't use it.
+      Eject drives on the host first. On a Mac, devices macOS itself is using (keyboards, mice, built-in ones) can't be passed through.</div>
+    <div id="usb-rows"><div class="hint">Looking for devices…</div></div>
+    <div><button class="btn small" id="usb-refresh">Refresh</button></div>
+  </div>`;
+}
+
+async function bindUsb(v, vm, id) {
+  const card = $('#usb-card', v);
+  if (!card) return;
+  const rows = $('#usb-rows', card);
+  const running = !!vm.status?.running;
+  $('#usb-refresh', card).onclick = () => bindUsb(v, vm, id);
+  let host, live;
+  try {
+    [host, live] = await Promise.all([api('GET', '/api/usb/devices'), running ? api('GET', `/api/vms/${id}/usb`) : []]);
+  } catch (e) {
+    rows.innerHTML = `<div class="error">${esc(e.message)}</div>`;
+    return;
+  }
+  const saved = vm.usb || [];
+  const isSaved = (d) => saved.some((x) => usbKey(x) === usbKey(d));
+  const liveOf = (d) => live.find((x) => x.attached && usbKey(x) === usbKey(d));
+  // Host devices first, then saved devices that aren't plugged in right now.
+  const missing = saved.filter((x) => !host.devices.some((d) => usbKey(d) === usbKey(x))).map((x) => ({ ...x, missing: true }));
+  const all = [...host.devices, ...missing];
+  rows.innerHTML = all.length ? `<table><tbody>${all.map((d, i) => {
+    const on = !d.missing && running && liveOf(d);
+    const state = d.missing ? '<span class="tag">not plugged in</span>' : on ? '<span class="tag accent">in this VM</span>' : '';
+    const btn = d.missing || !running ? ''
+      : `<button class="btn small ${on ? '' : 'primary'}" data-usb-live="${i}">${on ? 'Detach' : 'Attach now'}</button>`;
+    return `<tr><td><b>${esc(d.name || 'USB device')}</b> ${state}
+        <div class="hint mono">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}</div></td>
+      <td style="text-align:right;white-space:nowrap">${btn}
+        <label class="check" style="display:inline-flex;margin-left:8px" title="Attach this device each time the VM starts, if it's plugged in">
+          <input type="checkbox" data-usb-save="${i}" ${isSaved(d) ? 'checked' : ''}> At every start</label></td></tr>`;
+  }).join('')}</tbody></table>`
+    : `<div class="hint">${esc(host.hint || 'No USB devices found on the host.')}</div>`;
+
+  $$('[data-usb-live]', rows).forEach((b) => (b.onclick = async () => {
+    const d = all[+b.dataset.usbLive];
+    const on = liveOf(d);
+    const r = on
+      ? await act(b, () => api('POST', `/api/vms/${id}/usb/detach`, { id: on.id }), `${d.name} detached`)
+      : await act(b, () => api('POST', `/api/vms/${id}/usb/attach`, { vendorId: d.vendorId, productId: d.productId, bus: d.bus, addr: d.addr }), `${d.name} is now in the VM`);
+    if (r) setTimeout(() => bindUsb(v, vm, id), on ? 700 : 0);
+  }));
+  $$('[data-usb-save]', rows).forEach((c) => (c.onchange = async () => {
+    const d = all[+c.dataset.usbSave];
+    const next = c.checked
+      ? [...saved, { vendorId: d.vendorId, productId: d.productId, name: d.name || '' }]
+      : saved.filter((x) => usbKey(x) !== usbKey(d));
+    c.disabled = true;
+    try {
+      const r = await api('PATCH', `/api/vms/${id}`, { usb: next });
+      vm.usb = r.usb || next;
+      toast(c.checked ? `${d.name} will be attached at every start` : `${d.name} won't be attached at start`, 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+      c.checked = !c.checked;
+    }
+    bindUsb(v, vm, id);
+  }));
+}
+
 function bindBackupRows(root, reload) {
   $$('[data-brestore]', root).forEach((b) => (b.onclick = async () => {
     const name = prompt('Name for the restored VM (your existing VM is not touched)', `${b.dataset.bname} (restored)`);
@@ -889,6 +961,7 @@ async function viewVm(id) {
           <div id="backup-list"></div>
         </div>
         ${vm.template ? '' : sharesCard(vm)}
+        ${usbCard(vm)}
         <div class="card stack">
           <h2 style="margin:0;font-size:15px">Danger zone</h2>
           <div class="hint">Deleting removes the VM and its disk permanently. ISOs in the library are kept.</div>
@@ -914,6 +987,7 @@ async function viewVm(id) {
   };
 
   bindShares(v, vm, id);
+  bindUsb(v, vm, id);
 
   // backups
   const policyUi = () => {

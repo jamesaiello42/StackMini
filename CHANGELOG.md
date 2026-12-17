@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.0
+
+- **USB passthrough** for QEMU VMs: lists the host's USB devices (macOS `ioreg`, Linux sysfs), attaches and detaches them live through QMP (`usb-host` on the xHCI controller), and attaches saved devices at every start. Available from the VM page's **USB devices** card, the console's 🔌 **USB** panel and the API.
+- The Linux Docker runner maps `/dev/bus/usb` for USB passthrough.
+
 ## 3.2.0
 
 - **Shared clipboard** (text, both ways) using QEMU's built-in SPICE agent endpoint (`qemu-vdagent`), relayed through the VNC console. Press ⌘V or Ctrl+V on the console to paste, or use the 📋 panel. Paste-by-typing is the fallback for guests without tools.

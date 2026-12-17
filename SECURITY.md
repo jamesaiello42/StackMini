@@ -10,6 +10,7 @@ VM Manager is designed for a trusted home or lab network. It starts processes on
 
 - File transfer and shared folders are available only to logged-in users or API tokens, like everything else. Uploads need the CSRF header.
 - The runner runs commands in a VM through its guest agent (as root or SYSTEM) only to list folders, set file ownership and mount shared folders. Values are passed as arguments or base64, never spliced into shell or PowerShell code.
+- USB passthrough gives a VM full control of the device, the same as plugging it into that machine. Only attach devices you'd trust the VM with. Device IDs are validated before they reach QEMU.
 - Shared folders: `/` and any folder that contains, or sits inside, the VM Manager data folder are refused, so a VM can't reach other VMs' disks.
 
 ## Reporting a vulnerability

@@ -16,6 +16,7 @@ let runner, web, dataDir, cookie;
 const calls = [];
 const running = new Set();
 const uploads = [];
+const bodies = {};
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-test-'));
@@ -28,11 +29,13 @@ before(async () => {
     req.on('end', () => {
       if (req.headers.authorization !== `Bearer ${TOKEN}`) { res.writeHead(401); return res.end('{}'); }
       calls.push(`${req.method} ${req.url.split('?')[0]}`);
+      bodies[`${req.method} ${req.url.split('?')[0]}`] = body;
       if (req.url.includes('/files/download')) { res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="a.txt"' }); return res.end('file-bytes'); }
       if (req.method === 'PUT' && /\/files\?/.test(req.url)) uploads.push(body);
       const m = req.url.match(/\/api\/vms\/(\w+)\/(\w+)/);
       let out = { ok: true };
       if (req.url.startsWith('/api/info')) out = { hostArch: 'aarch64', platform: 'darwin', engines: {}, accel: {}, dataDir };
+      else if (req.url.startsWith('/api/usb/devices')) out = { available: true, devices: [{ vendorId: '2341', productId: '0043', name: 'Arduino Uno', vendor: 'Arduino', bus: 2, addr: 3 }] };
       else if (req.url.startsWith('/api/jobs/')) out = { id: 'j1', state: 'done', result: { path: 'ci-vm-x/2026-01-01T00-00-00', sizeBytes: 1234, live: false } };
       else if (req.url.startsWith('/api/backups/manifest')) out = { vm: { name: 'ci-vm', os: 'linux', engine: 'qemu', arch: 'aarch64', cpus: 1, memoryMB: 1024, diskGB: 8 } };
       else if (req.url.startsWith('/api/backups')) out = req.method === 'GET' ? [{ path: 'ci-vm-x/2026-01-01T00-00-00', vmId: 'x', vmName: 'ci-vm' }] : { ok: true };
@@ -41,6 +44,7 @@ before(async () => {
       else if (m && m[2] === 'start') running.add(m[1]);
       else if (m && m[2] === 'stop') running.delete(m[1]);
       else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null };
+      else if (m && m[2] === 'usb') out = req.method === 'GET' ? [] : { ok: true, id: 'usbh-2341-0043-b2-a3' };
       else if (m && m[2] === 'snapshots') out = req.method === 'GET' ? [] : { ok: true };
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(out));
@@ -275,4 +279,35 @@ test('backup schedule: daily, weekly, missed runs', async () => {
   assert.equal(backupDue(weekly, at('2026-03-09T02:00:00')), false, 'Monday');
   assert.equal(backupDue({ ...daily, template: true }, at('2026-03-10T04:00:00')), false, 'templates are skipped');
   assert.equal(backupDue({ backup: { schedule: 'off' } }, at('2026-03-10T04:00:00')), false);
+});
+
+test('USB: validated, editable while running, attach/detach proxied', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'usb1', os: 'linux' })).json();
+  for (const usb of [
+    [{ vendorId: 'zzzz', productId: '0043' }],
+    [{ vendorId: '2341', productId: '43' }],
+    'nope',
+    Array.from({ length: 9 }, (_, i) => ({ vendorId: '2341', productId: `000${i}` })),
+  ]) assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { usb })).status, 400, JSON.stringify(usb));
+  await api('POST', `/api/vms/${vm.id}/start`);
+  // saved devices can change while running (they apply at the next start)
+  let r = await api('PATCH', `/api/vms/${vm.id}`, { usb: [{ vendorId: '2341', productId: '0043', name: 'Arduino' }, { vendorId: '2341', productId: '0043' }] });
+  assert.equal(r.status, 200);
+  assert.deepEqual((await r.json()).usb, [{ vendorId: '2341', productId: '0043', name: 'Arduino' }], 'duplicates dropped');
+  const host = await (await api('GET', '/api/usb/devices')).json();
+  assert.equal(host.devices[0].name, 'Arduino Uno');
+  assert.equal((await api('GET', `/api/vms/${vm.id}/usb`)).status, 200);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/usb/attach`, { vendorId: '2341', productId: '0043', bus: 2, addr: 3 }, { 'x-vmm': '' })).status, 403, 'CSRF header required');
+  r = await api('POST', `/api/vms/${vm.id}/usb/attach`, { vendorId: '2341', productId: '0043', bus: 2, addr: 3, evil: 1 });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/usb/attach`]), { vendorId: '2341', productId: '0043', bus: 2, addr: 3 });
+  assert.equal((await api('POST', `/api/vms/${vm.id}/usb/detach`, { id: 'usbh-2341-0043-b2-a3' })).status, 200);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/usb/zap`, {})).status, 404);
+  const c = await (await api('GET', `/api/vms/${vm.id}/console`)).json();
+  assert.equal(c.usb, true);
+  await api('POST', `/api/vms/${vm.id}/stop`);
+  // the saved device goes to the runner when the VM starts
+  await api('POST', `/api/vms/${vm.id}/start`);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/start`]).usb, [{ vendorId: '2341', productId: '0043', name: 'Arduino' }]);
+  await api('POST', `/api/vms/${vm.id}/stop`);
 });

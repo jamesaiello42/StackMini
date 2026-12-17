@@ -84,9 +84,9 @@ async function runner(method, p, body, timeoutMs) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard } = vm;
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb } = vm;
   return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, nic, display, diskBus, cdBus,
-    portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false,
+    portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
     sourceImage: sourceImage ? `isos/${sourceImage}` : null,
     iso: iso ? `isos/${iso}` : null, extraIso: extraIso ? `isos/${extraIso}` : null };
 }
@@ -273,6 +273,16 @@ function validateVm(input, existing = {}) {
   oneOf('cdBus', ['scsi', 'usb', 'ide']);
   oneOf('audio', ['off', 'auto', 'hda', 'usb']);
   if (input.clipboard !== undefined) vm.clipboard = !!input.clipboard;
+  if (input.usb !== undefined) {
+    // USB devices that attach whenever the VM starts (matched by vendor:product)
+    if (!Array.isArray(input.usb) || input.usb.length > 8) throw bad('up to 8 USB devices');
+    vm.usb = input.usb.map((d) => {
+      const vendorId = String(d?.vendorId || '').toLowerCase();
+      const productId = String(d?.productId || '').toLowerCase();
+      if (!/^[0-9a-f]{4}$/.test(vendorId) || !/^[0-9a-f]{4}$/.test(productId)) throw bad('USB devices need a 4-digit hex vendor and product ID');
+      return { vendorId, productId, name: String(d.name || 'USB device').slice(0, 80) };
+    }).filter((d, i, all) => all.findIndex((x) => x.vendorId === d.vendorId && x.productId === d.productId) === i);
+  }
   if (input.shares !== undefined) {
     if (!Array.isArray(input.shares) || input.shares.length > 8) throw bad('up to 8 shared folders');
     const tags = new Set();
@@ -779,6 +789,7 @@ app.get('/api/vms/:id/console', wrap(async (req, res) => {
     audio: vm.engine === 'qemu' && (vm.audio || 'off') !== 'off',
     clipboard: vm.engine === 'qemu' && vm.clipboard !== false,
     files: vm.engine === 'qemu',
+    usb: vm.engine === 'qemu',
   });
 }));
 
@@ -913,6 +924,21 @@ app.post('/api/vms/:id/shares/:tag/mount', wrap(async (req, res) => {
   if (!sh) throw bad('no such shared folder', 404);
   const mountpoint = String(req.body?.mountpoint || `/mnt/${sh.tag}`);
   res.json(await runner('POST', `/api/vms/${vm.id}/shares/mount`, { tag: sh.tag, mountpoint, readonly: sh.readonly }, 60000));
+}));
+// USB passthrough
+app.get('/api/usb/devices', wrap(async (req, res) => res.json(await runner('GET', '/api/usb/devices', null, 15000))));
+app.get('/api/vms/:id/usb', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  res.json(await runner('GET', `/api/vms/${vm.id}/usb`));
+}));
+app.post('/api/vms/:id/usb/:action(attach|detach)', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  const b = req.body || {};
+  const body = req.params.action === 'attach'
+    ? { vendorId: String(b.vendorId || '').toLowerCase(), productId: String(b.productId || '').toLowerCase(),
+        bus: Number.isInteger(b.bus) ? b.bus : undefined, addr: Number.isInteger(b.addr) ? b.addr : undefined }
+    : { id: String(b.id || '') };
+  res.json(await runner('POST', `/api/vms/${vm.id}/usb/${req.params.action}`, body, 30000));
 }));
 app.post('/api/shares/check', wrap(async (req, res) => {
   res.json(await runner('POST', '/api/shares/check', { path: String(req.body?.path || '') }));

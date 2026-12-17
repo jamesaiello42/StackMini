@@ -185,3 +185,40 @@ test('cloud-init mounts shared folders at /mnt/<name>', () => {
   assert.match(ud, /mounts:\n  - \["code", "\/mnt\/code", "9p", "trans=virtio,version=9p2000\.L,msize=524288,nofail", "0", "0"\]/);
   assert.match(ud, /"docs", "\/mnt\/docs", "9p", "[^"]*nofail,ro"/);
 });
+
+test('USB: macOS ioreg plist and Linux sysfs are read the same way', async () => {
+  const { parsePlist, devicesFromIoreg, devicesFromSysfs, persistentUsbArgs, usbDeviceId } = await import('../src/usb.js');
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+    <key>IORegistryEntryName</key><string>Root</string>
+    <key>IORegistryEntryChildren</key><array>
+      <dict><key>IORegistryEntryName</key><string>USB3.1 Hub</string><key>idVendor</key><integer>8457</integer><key>idProduct</key><integer>10263</integer>
+        <key>bDeviceClass</key><integer>9</integer><key>locationID</key><integer>33554432</integer><key>USB Address</key><integer>1</integer>
+        <key>IORegistryEntryChildren</key><array>
+          <dict><key>USB Product Name</key><string>Arduino Uno &amp; Co</string><key>USB Vendor Name</key><string>Arduino</string>
+            <key>idVendor</key><integer>9025</integer><key>idProduct</key><integer>67</integer><key>bDeviceClass</key><integer>2</integer>
+            <key>locationID</key><integer>34603008</integer><key>USB Address</key><integer>3</integer><key>USB Serial Number</key><string>A1B2</string>
+            <key>IORegistryEntryChildren</key><array/></dict>
+        </array></dict>
+    </array></dict></plist>`;
+  const devs = devicesFromIoreg(parsePlist(xml));
+  assert.equal(devs.length, 2);
+  const uno = devs.find((d) => d.vendorId === '2341');
+  assert.deepEqual(uno, { vendorId: '2341', productId: '0043', name: 'Arduino Uno & Co', vendor: 'Arduino', serial: 'A1B2', bus: 2, addr: 3, deviceClass: 2 });
+
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sysfs-'));
+  const dev = (name, files) => { fs.mkdirSync(path.join(root, name)); for (const [k, v] of Object.entries(files)) fs.writeFileSync(path.join(root, name, k), `${v}\n`); };
+  dev('1-1', { idVendor: '0781', idProduct: '5583', product: 'Ultra Fit', manufacturer: 'SanDisk', busnum: 1, devnum: 4, bDeviceClass: '00' });
+  dev('1-1:1.0', { bInterfaceClass: '08' });
+  dev('usb1', { idVendor: '1d6b', idProduct: '0002', busnum: 1, devnum: 1, bDeviceClass: '09' });
+  const linux = devicesFromSysfs(root);
+  assert.deepEqual(linux.find((d) => d.vendorId === '0781'), { vendorId: '0781', productId: '5583', name: 'Ultra Fit', vendor: 'SanDisk', serial: null, bus: 1, addr: 4, deviceClass: 0 });
+  assert.equal(linux.length, 2, 'interfaces are skipped');
+  fs.rmSync(root, { recursive: true });
+
+  assert.deepEqual(persistentUsbArgs([{ vendorId: '2341', productId: '0043' }]),
+    ['-device', 'usb-host,bus=xhci.0,vendorid=0x2341,productid=0x0043,id=usbp-2341-0043-0']);
+  assert.equal(usbDeviceId({ vendorId: '2341', productId: '0043', bus: 2, addr: 3 }), 'usbh-2341-0043-b2-a3');
+});
