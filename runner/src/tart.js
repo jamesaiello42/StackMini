@@ -167,3 +167,27 @@ export function log(id) {
   const p = paths(id);
   return { install: tailFile(p.createLog, 16 * 1024), run: tailFile(p.runLog, 16 * 1024) };
 }
+
+export async function clone(id, spec) {
+  if (status(id).running) throw Object.assign(new Error('Shut the VM down before you clone it'), { status: 409 });
+  const p = paths(spec.id);
+  fs.mkdirSync(p.dir, { recursive: true });
+  writeState(p, { state: 'creating' });
+  try {
+    await spawnLogged(which('tart'), ['clone', vmName(id), vmName(spec.id)], p.createLog);
+    await applySettings(spec);
+    writeState(p, { state: 'ready' });
+  } catch (e) {
+    writeState(p, { state: 'error', error: e.message });
+    throw e;
+  }
+  return { ok: true };
+}
+
+const unsupported = async () => { throw Object.assign(new Error('Snapshots are not supported for macOS VMs yet; use Clone instead'), { status: 400 }); };
+export const listSnapshots = async () => [];
+export const createSnapshot = unsupported;
+export const restoreSnapshot = unsupported;
+export const deleteSnapshot = unsupported;
+export const screenshot = async () => null;
+export function diskUsage() { return 0; }

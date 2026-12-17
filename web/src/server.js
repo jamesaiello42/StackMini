@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
-import { CATALOG, PROFILES, resolveEntry } from './catalog.js';
+import { CATALOG, PROFILES, CLOUD_IMAGES, resolveEntry, resolveCloudImage } from './catalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '8080', 10);
@@ -17,6 +17,8 @@ const RUNNER_TOKEN = process.env.RUNNER_TOKEN || '';
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const ISO_DIR = path.join(DATA_DIR, 'isos');
 const DB_FILE = path.join(DATA_DIR, 'vms.json');
+const TOKENS_FILE = path.join(DATA_DIR, 'api-tokens.json');
+const LONG = 12 * 3600 * 1000; // disk conversions can take a while
 
 fs.mkdirSync(ISO_DIR, { recursive: true });
 fs.mkdirSync(path.join(DATA_DIR, 'vms'), { recursive: true });
@@ -54,14 +56,14 @@ function saveDb() {
 const findVm = (id) => db.vms.find((v) => v.id === id);
 
 // ---------- runner client ----------
-async function runner(method, p, body) {
+async function runner(method, p, body, timeoutMs) {
   let res;
   try {
     res = await fetch(RUNNER_URL + p, {
       method,
       headers: { authorization: `Bearer ${RUNNER_TOKEN}`, 'content-type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(method === 'GET' ? 5000 : 120000),
+      signal: AbortSignal.timeout(timeoutMs || (method === 'GET' ? 8000 : 120000)),
     });
   } catch (e) {
     const err = new Error(`Cannot reach the VM runner at ${RUNNER_URL}. Is it running on the host?`);
@@ -80,9 +82,10 @@ async function runner(method, p, body) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart } = vm;
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage } = vm;
   return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, nic, display, diskBus, cdBus,
-    portForwards, bootFromCd, tart,
+    portForwards, bootFromCd, tart, cloudInit,
+    sourceImage: sourceImage ? `isos/${sourceImage}` : null,
     iso: iso ? `isos/${iso}` : null, extraIso: extraIso ? `isos/${extraIso}` : null };
 }
 
@@ -107,6 +110,23 @@ function validSession(req) {
   if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return false;
   return Number(v.split('.').pop()) > Date.now();
 }
+// ---------- API tokens (for scripts, CI, Home Assistant, …) ----------
+let tokens = (() => { try { return JSON.parse(fs.readFileSync(TOKENS_FILE, 'utf8')); } catch { return []; } })();
+const saveTokens = () => fs.writeFileSync(TOKENS_FILE, JSON.stringify(tokens, null, 2), { mode: 0o600 });
+const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
+function tokenAuth(req) {
+  const m = (req.headers.authorization || '').match(/^Bearer\s+(vmm_[\w-]+)$/);
+  if (!m) return null;
+  const h = hashToken(m[1]);
+  const t = tokens.find((x) => x.hash.length === h.length && crypto.timingSafeEqual(Buffer.from(x.hash), Buffer.from(h)));
+  if (t) {
+    t.lastUsedAt = new Date().toISOString();
+    clearTimeout(tokenAuth.saveTimer);
+    tokenAuth.saveTimer = setTimeout(saveTokens, 5000);
+  }
+  return t || null;
+}
+
 function safeEqual(a, b) {
   const ha = crypto.createHash('sha256').update(String(a)).digest();
   const hb = crypto.createHash('sha256').update(String(b)).digest();
@@ -149,6 +169,12 @@ app.post('/api/logout', (req, res) => {
 
 // everything below requires a session; state-changing calls also need a custom header (CSRF guard)
 app.use('/api', (req, res, next) => {
+  if (req.headers.authorization) {
+    // bearer tokens are not sent automatically by browsers, so no CSRF header is needed
+    if (!tokenAuth(req)) return res.status(401).json({ error: 'invalid API token' });
+    req.viaToken = true;
+    return next();
+  }
   if (!validSession(req)) return res.status(401).json({ error: 'login required' });
   if (req.method !== 'GET' && req.headers['x-vmm'] !== '1') return res.status(403).json({ error: 'missing x-vmm header' });
   next();
@@ -165,12 +191,49 @@ app.get('/api/host', wrap(async (req, res) => {
 }));
 
 app.get('/api/catalog', (req, res) => {
-  res.json({ profiles: PROFILES, catalog: CATALOG.map(({ resolve, ...rest }) => ({ ...rest, auto: !!(resolve || rest.url) })) });
+  res.json({
+    profiles: PROFILES,
+    catalog: CATALOG.map(({ resolve, ...rest }) => ({ ...rest, auto: !!(resolve || rest.url) })),
+    cloudImages: CLOUD_IMAGES.map(({ id, name, family, urls }) => ({ id, name, family, arches: urls ? Object.keys(urls) : ['aarch64', 'x86_64'] })),
+  });
 });
+
+app.get('/api/tokens', (req, res) => {
+  res.json(tokens.map(({ hash, ...t }) => t));
+});
+app.post('/api/tokens', wrap(async (req, res) => {
+  if (req.viaToken) throw bad('Create tokens from the web UI', 403);
+  const name = String(req.body?.name || '').trim().slice(0, 60) || 'token';
+  const secret = `vmm_${crypto.randomBytes(24).toString('base64url')}`;
+  const t = { id: crypto.randomBytes(4).toString('hex'), name, prefix: secret.slice(0, 10), createdAt: new Date().toISOString(), lastUsedAt: null, hash: hashToken(secret) };
+  tokens.push(t);
+  saveTokens();
+  const { hash, ...pub } = t;
+  res.json({ ...pub, token: secret });
+}));
+app.delete('/api/tokens/:id', wrap(async (req, res) => {
+  tokens = tokens.filter((t) => t.id !== req.params.id);
+  saveTokens();
+  res.json({ ok: true });
+}));
+
+// import public SSH keys from a GitHub profile (https://github.com/<user>.keys)
+app.get('/api/github-keys/:user', wrap(async (req, res) => {
+  const user = req.params.user;
+  if (!/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/.test(user)) throw bad('Not a valid GitHub username');
+  const r = await fetch(`https://github.com/${user}.keys`, { signal: AbortSignal.timeout(10000) }).catch(() => null);
+  if (!r) throw bad('Could not reach github.com', 502);
+  if (r.status === 404) throw bad(`GitHub user "${user}" not found`, 404);
+  if (!r.ok) throw bad(`GitHub returned ${r.status}`, 502);
+  const keys = (await r.text()).split('\n').map((k) => k.trim()).filter((k) => /^(ssh-|ecdsa-|sk-)/.test(k)).map((k) => `${k} github:${user}`);
+  if (!keys.length) throw bad(`${user} has no public SSH keys on GitHub`, 404);
+  res.json({ keys });
+}));
 
 // ---------- VMs ----------
 const NAME_RE = /^[\w .\-()]{1,64}$/;
-const ISO_RE = /^[\w.\-]+\.(iso|img)$/i;
+const ISO_RE = /^[\w.\-]+\.(iso|img|qcow2|vmdk|vdi|vhdx|raw)$/i;
+const DISK_RE = /\.(img|qcow2|vmdk|vdi|vhdx|raw)$/i;
 
 function validateVm(input, existing = {}) {
   const vm = { ...existing };
@@ -207,6 +270,10 @@ function validateVm(input, existing = {}) {
   oneOf('diskBus', ['virtio', 'nvme']);
   oneOf('cdBus', ['scsi', 'usb', 'ide']);
   if (input.tpm !== undefined) vm.tpm = !!input.tpm;
+  if (input.autostart !== undefined) vm.autostart = !!input.autostart;
+  str('sourceImage', ISO_RE);
+  if (vm.sourceImage && !DISK_RE.test(vm.sourceImage)) throw bad('Disk images must be .qcow2, .img, .vmdk, .vdi, .vhdx or .raw');
+  if (input.cloudInit !== undefined) vm.cloudInit = input.cloudInit ? validateCloudInit(input.cloudInit) : null;
   if (input.bootFromCd !== undefined) vm.bootFromCd = !!input.bootFromCd;
   if (input.notes !== undefined) vm.notes = String(input.notes).slice(0, 2000);
   if (input.portForwards !== undefined) {
@@ -227,13 +294,70 @@ function validateVm(input, existing = {}) {
   if (!vm.name) throw bad('name is required');
   if (vm.os === 'macos') vm.engine = 'tart';
   if (vm.engine === 'tart') { vm.arch = 'aarch64'; vm.os = 'macos'; }
-  for (const k of ['iso', 'extraIso']) {
+  for (const k of ['iso', 'extraIso', ...(vm.pending ? [] : ['sourceImage'])]) {
     if (vm[k] && !fs.existsSync(path.join(ISO_DIR, vm[k]))) throw bad(`ISO not found: ${vm[k]}`);
   }
   return vm;
 }
 
+function validateCloudInit(ci) {
+  const username = String(ci.username || 'dev').trim();
+  if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(username) || ['root', 'daemon', 'bin', 'sys'].includes(username)) throw bad('Username: lowercase letters, digits, _ or -');
+  const sshKeys = (Array.isArray(ci.sshKeys) ? ci.sshKeys : String(ci.sshKeys || '').split('\n'))
+    .map((k) => String(k).trim()).filter(Boolean);
+  for (const k of sshKeys) if (!/^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-\S+|sk-\S+) [A-Za-z0-9+/=]+( .*)?$/.test(k)) throw bad(`That doesn't look like an SSH public key: ${k.slice(0, 40)}…`);
+  const password = ci.password ? String(ci.password) : '';
+  if (!sshKeys.length && !password) throw bad('Add an SSH key or a password so you can log in');
+  const packages = (Array.isArray(ci.packages) ? ci.packages : String(ci.packages || '').split(/[\s,]+/)).filter((x) => /^[\w.+\-]{1,64}$/.test(x));
+  const customUserData = ci.customUserData ? String(ci.customUserData).slice(0, 64000) : '';
+  if (customUserData && !customUserData.startsWith('#cloud-config')) throw bad('Custom user-data must start with #cloud-config');
+  return { username, sshKeys, password, packages, customUserData };
+}
+
+function usedHostPorts(exceptId) {
+  return new Set(db.vms.filter((v) => v.id !== exceptId).flatMap((v) => (v.portForwards || []).map((f) => `${f.proto}:${f.host}`)));
+}
+function freePort(start, used, proto = 'tcp') {
+  let p = start;
+  while (used.has(`${proto}:${p}`)) p++;
+  used.add(`${proto}:${p}`);
+  return p;
+}
+
+function hostAddress(req) {
+  return (req.headers.host || 'localhost').replace(/:\d+$/, '');
+}
+
+// ---------- background provisioning (image download -> disk conversion -> optional start) ----------
+async function waitForDownload(name, vm) {
+  for (;;) {
+    if (fs.existsSync(path.join(ISO_DIR, name))) return;
+    const d = [...downloads.values()].find((x) => x.name === name);
+    if (!d) throw new Error(`Download of ${name} is not running`);
+    if (d.state === 'error' || d.state === 'cancelled') throw new Error(`Download failed: ${d.error || d.state}`);
+    vm.pending = { ...vm.pending, stage: 'downloading', received: d.received, total: d.total };
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+async function provision(vm, { start = false, cloneFrom = null } = {}) {
+  try {
+    if (vm.pending?.downloadName) await waitForDownload(vm.pending.downloadName, vm);
+    vm.pending = { stage: cloneFrom ? 'cloning' : 'preparing' };
+    if (cloneFrom) await runner('POST', `/api/vms/${cloneFrom}/clone`, specFor(vm), LONG);
+    else await runner('POST', `/api/vms/${vm.id}/prepare`, specFor(vm), LONG);
+    delete vm.pending;
+    saveDb();
+    if (start) await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+  } catch (e) {
+    console.error(`provisioning ${vm.name}:`, e.message);
+    vm.pending = { stage: 'error', error: e.message };
+    saveDb();
+  }
+}
+
 async function withStatus(vm) {
+  if (vm.pending) return { ...vm, status: { running: false, pending: vm.pending } };
   try {
     const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
     return { ...vm, status: st };
@@ -259,16 +383,125 @@ app.post('/api/vms', wrap(async (req, res) => {
   vm.arch = vm.arch || 'aarch64';
   vm.id = crypto.randomBytes(4).toString('hex');
   vm.createdAt = new Date().toISOString();
+  if (vm.sourceImage) {
+    // converting an imported disk can take minutes: do it in the background
+    vm.bootFromCd = false;
+    vm.pending = { stage: 'preparing' };
+    db.vms.push(vm);
+    saveDb();
+    provision(vm, { start: !!req.body.start });
+    return res.json(await withStatus(vm));
+  }
   await runner('POST', `/api/vms/${vm.id}/prepare`, specFor(vm));
   db.vms.push(vm);
   saveDb();
+  if (req.body.start) await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm)).catch(() => {});
   res.json(await withStatus(vm));
+}));
+
+// Quick Create: cloud image + cloud-init => a ready-to-SSH Linux VM
+app.post('/api/vms/quick', wrap(async (req, res) => {
+  const b = req.body || {};
+  const entry = CLOUD_IMAGES.find((c) => c.id === b.image);
+  if (!entry) throw bad('Pick a cloud image');
+  const host = await runner('GET', '/api/info');
+  const arch = b.arch || host.hostArch;
+  if (!['aarch64', 'x86_64'].includes(arch)) throw bad('invalid arch');
+  const used = usedHostPorts();
+  const sshPort = b.sshPort ? parseInt(b.sshPort, 10) : freePort(2222, used);
+  if (!(sshPort > 1023 && sshPort < 65536)) throw bad('SSH port must be 1024-65535');
+  if (b.sshPort && used.has(`tcp:${sshPort}`)) throw bad(`Port ${sshPort} is already forwarded by another VM`);
+  const base = { ...PROFILES.linux, os: 'linux', arch, cpus: 2, memoryMB: 2048, diskGB: 20, bootFromCd: false };
+  const vm = validateVm({
+    name: b.name || entry.name, cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart,
+    cloudInit: b.cloudInit || {}, portForwards: [{ proto: 'tcp', host: sshPort, guest: 22 }, ...(b.portForwards || [])],
+  }, base);
+  const target = await resolveCloudImage(entry, arch);
+  const name = cleanName(target.filename);
+  vm.id = crypto.randomBytes(4).toString('hex');
+  vm.createdAt = new Date().toISOString();
+  vm.sourceImage = name;
+  vm.cloudImage = entry.id;
+  vm.pending = { stage: 'downloading' };
+  if (!fs.existsSync(path.join(ISO_DIR, name))) {
+    const existing = [...downloads.values()].find((d) => d.name === name && d.state === 'downloading');
+    if (!existing) startDownload(target.url, name);
+    vm.pending.downloadName = name;
+  }
+  db.vms.push(vm);
+  saveDb();
+  provision(vm, { start: b.start !== false });
+  res.json({ ...(await withStatus(vm)), ssh: `ssh -p ${sshPort} ${vm.cloudInit.username}@${hostAddress(req)}` });
+}));
+
+app.post('/api/vms/:id/clone', wrap(async (req, res) => {
+  const src = findVm(req.params.id);
+  if (!src) throw bad('not found', 404);
+  if (src.pending) throw bad('That VM is still being set up', 409);
+  const st = await runner('GET', `/api/vms/${src.id}/status?engine=${src.engine}`);
+  if (st.running) throw bad('Shut the VM down before you clone it', 409);
+  const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
+  if (!NAME_RE.test(name)) throw bad('invalid name');
+  const used = usedHostPorts();
+  const { id, createdAt, lastAction, status, pending, ...rest } = src;
+  const vm = {
+    ...rest, name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
+    autostart: false, sourceImage: null, pending: { stage: 'cloning' },
+    // forwarded host ports must be unique, so the copy gets the next free ones
+    portForwards: (src.portForwards || []).map((f) => ({ ...f, host: freePort(f.host + 1, used, f.proto) })),
+  };
+  db.vms.push(vm);
+  saveDb();
+  provision(vm, { cloneFrom: src.id });
+  res.json(await withStatus(vm));
+}));
+
+// ---------- snapshots ----------
+app.get('/api/vms/:id/snapshots', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.pending) return res.json([]);
+  res.json(await runner('GET', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`));
+}));
+app.post('/api/vms/:id/snapshots', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  const name = String(req.body?.name || '').trim() || new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+  res.json(await runner('POST', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`, { name }, LONG));
+}));
+app.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  res.json(await runner('POST', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}/restore?engine=${vm.engine}`, {}, LONG));
+}));
+app.delete('/api/vms/:id/snapshots/:name', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  res.json(await runner('DELETE', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}?engine=${vm.engine}`, undefined, LONG));
+}));
+
+// ---------- live screen thumbnail & stats ----------
+app.get('/api/vms/:id/screenshot', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  const r = await fetch(`${RUNNER_URL}/api/vms/${vm.id}/screenshot?engine=${vm.engine}`, {
+    headers: { authorization: `Bearer ${RUNNER_TOKEN}` }, signal: AbortSignal.timeout(8000),
+  }).catch(() => null);
+  if (!r || !r.ok) return res.status(204).end();
+  res.set({ 'content-type': 'image/png', 'cache-control': 'no-store' });
+  res.end(Buffer.from(await r.arrayBuffer()));
+}));
+
+app.get('/api/stats', wrap(async (req, res) => {
+  const ids = db.vms.filter((v) => !v.pending).map((v) => `${v.engine}:${v.id}`).join(',');
+  res.json(await runner('GET', `/api/stats?ids=${ids}`));
 }));
 
 app.patch('/api/vms/:id', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
-  const { engine, arch, os, ...changes } = req.body || {};
+  if (vm.pending) throw bad('This VM is still being set up', 409);
+  const { engine, arch, os, sourceImage, cloudInit, ...changes } = req.body || {};
   const next = validateVm(changes, vm);
   const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards']
     .some((k) => changes[k] !== undefined && JSON.stringify(changes[k]) !== JSON.stringify(vm[k]));
@@ -284,6 +517,7 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
 app.delete('/api/vms/:id', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
+  if (vm.pending && !['error'].includes(vm.pending.stage)) throw bad('Wait for setup to finish before deleting', 409);
   await runner('DELETE', `/api/vms/${vm.id}?engine=${vm.engine}`);
   db.vms = db.vms.filter((v) => v.id !== vm.id);
   saveDb();
@@ -294,6 +528,7 @@ app.post('/api/vms/:id/:action(start|stop|kill|reset)', wrap(async (req, res) =>
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
   const a = req.params.action;
+  if (vm.pending) throw bad('This VM is still being set up', 409);
   if (a === 'start') {
     if (vm.iso && !fs.existsSync(path.join(ISO_DIR, vm.iso))) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
     await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
@@ -336,7 +571,7 @@ const downloads = new Map();
 function listIsos() {
   return fs.readdirSync(ISO_DIR).filter((f) => ISO_RE.test(f)).map((f) => {
     const st = fs.statSync(path.join(ISO_DIR, f));
-    return { name: f, size: st.size, modified: st.mtime, usedBy: db.vms.filter((v) => v.iso === f || v.extraIso === f).map((v) => v.name) };
+    return { name: f, size: st.size, modified: st.mtime, usedBy: db.vms.filter((v) => v.iso === f || v.extraIso === f).map((v) => v.name), kind: DISK_RE.test(f) && !/\.iso$/i.test(f) ? 'disk' : 'iso' };
   }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -349,7 +584,7 @@ app.get('/api/isos', (req, res) => {
 
 function cleanName(name) {
   const n = String(name || '').replace(/[^\w.\-]+/g, '_').replace(/^\.+/, '');
-  if (!ISO_RE.test(n)) throw bad('File name must end in .iso or .img');
+  if (!ISO_RE.test(n)) throw bad('File name must end in .iso, .img, .qcow2, .vmdk, .vdi, .vhdx or .raw');
   return n;
 }
 
@@ -419,7 +654,7 @@ app.put('/api/isos/upload', wrap(async (req, res) => {
 
 app.delete('/api/isos/:name', wrap(async (req, res) => {
   const name = cleanName(req.params.name);
-  const users = db.vms.filter((v) => v.iso === name || v.extraIso === name);
+  const users = db.vms.filter((v) => v.iso === name || v.extraIso === name || (v.pending && v.sourceImage === name));
   if (users.length) throw bad(`In use by: ${users.map((v) => v.name).join(', ')}`, 409);
   fs.rmSync(path.join(ISO_DIR, name), { force: true });
   res.json({ ok: true });
@@ -460,7 +695,37 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
+// On boot: finish interrupted provisioning and start VMs marked "autostart"
+async function onBoot() {
+  for (const vm of db.vms.filter((v) => v.pending && v.pending.stage !== 'error')) {
+    vm.pending = { stage: 'error', error: 'Interrupted by a restart; delete this VM and try again' };
+  }
+  saveDb();
+  const auto = db.vms.filter((v) => v.autostart && !v.pending);
+  if (!auto.length) return;
+  for (let i = 0; i < 60; i++) {
+    try {
+      await runner('GET', '/api/info');
+      break;
+    } catch {
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+  for (const vm of auto) {
+    try {
+      const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+      if (!st.running) {
+        await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+        console.log(`autostart: started ${vm.name}`);
+      }
+    } catch (e) {
+      console.error(`autostart: ${vm.name}: ${e.message}`);
+    }
+  }
+}
+
 server.listen(PORT, () => {
+  onBoot();
   console.log(`VM Manager web UI on http://0.0.0.0:${PORT}  (runner: ${RUNNER_URL})`);
   if (!RUNNER_TOKEN) console.warn('WARNING: RUNNER_TOKEN is not set; the runner will reject requests.');
 });

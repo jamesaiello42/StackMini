@@ -1,153 +1,157 @@
-# VM Manager
+<div align="center">
 
-A self-hosted web app for creating and running virtual machines on a Mac mini.
-Install **Linux**, **Windows** or **macOS** from your browser, then use the VM
-through a live console in the browser.
+# 🖥️ VM Manager
 
-```
- Browser ──► Web app (Docker) ──► Runner (native on the Mac) ──► QEMU  (Linux / Windows / other)
-             UI + API + ISO lib    small Node service            Tart  (macOS guests)
-```
+**A self-hosted web dashboard for running Linux, Windows and macOS virtual machines on your Mac mini, or on any Linux box with KVM.**
 
-## Why two parts?
+Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · REST API
 
-Docker on macOS runs inside a Linux VM, so a container **can't** use Apple's
-hypervisor. A VM started from inside Docker would be fully emulated and very slow.
-So the app is split in two:
+[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+![Node 20+](https://img.shields.io/badge/node-20%2B-339933?logo=node.js&logoColor=white)
+![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-native-black?logo=apple)
+![Docker](https://img.shields.io/badge/docker-ready-2496ED?logo=docker&logoColor=white)
 
-- **Web app (Docker):** the dashboard, the API, the ISO library (downloads and uploads),
-  and the console proxy.
-- **Runner (native):** a small service that starts VMs with hardware acceleration
-  (`hvf`). It installs as a macOS LaunchAgent, which keeps it running in the background.
+![Dashboard](docs/screenshots/dashboard.png)
 
-Both parts share one data folder (default `~/VMManager`), which holds `isos/` and `vms/`.
+</div>
 
-## Install on the Mac mini
+## ✨ Features
 
-Requirements: macOS 13 or later, [Homebrew](https://brew.sh), and
-[Docker Desktop](https://www.docker.com/products/docker-desktop/) (or OrbStack) running.
+- **⚡ Quick create:** pick Ubuntu, Debian, Fedora or AlmaLinux and get a VM you can SSH into in about a minute. Cloud-init sets up your user and keys, so there's no installer to click through.
+- **🔑 Import your SSH keys from GitHub:** type your GitHub username and your public keys are added (`github.com/<you>.keys`).
+- **💿 Install anything from an ISO:** a one-click catalog for popular distros, any URL, or your own upload. Windows 11 comes ready with UEFI and a TPM 2.0 chip.
+- **🍎 macOS guests** on Apple Silicon through [Tart](https://tart.run) and Apple's Virtualization framework.
+- **🖥️ Console in the browser** (noVNC): Ctrl+Alt+Del, type your clipboard into the VM, full screen.
+- **📸 Snapshots and 🧬 clones:** roll back with one click. Each clone gets its own SSH port, hostname and SSH host keys.
+- **📊 Live dashboard:** screen thumbnails for each VM, CPU/RAM sparklines and host stats.
+- **📦 Bring your own disks:** import `qcow2`, `vmdk`, `vdi`, `vhdx` or `raw` disks from UTM, VirtualBox or Parallels.
+- **🤖 REST API with tokens:** script it from CI, cron or Home Assistant.
+- **🔁 Autostart:** chosen VMs come back up after the host reboots.
+- **🪶 Tiny footprint:** no frameworks and no build step, three runtime dependencies in total.
+
+| Quick create | VM details | Console |
+|---|---|---|
+| ![](docs/screenshots/quick-create.png) | ![](docs/screenshots/vm-details.png) | ![](docs/screenshots/console.png) |
+
+## 🚀 Install (Mac mini)
+
+Requirements: macOS 13 or later, [Homebrew](https://brew.sh), and [Docker Desktop](https://www.docker.com/products/docker-desktop/) or [OrbStack](https://orbstack.dev).
 
 ```bash
+git clone https://github.com/<you>/vm-manager.git
 cd vm-manager
 ./setup.sh
 ```
 
-`setup.sh` does the following:
-1. Creates `.env` with a random runner token and admin password.
-2. Installs `qemu`, `node` and `swtpm` with Homebrew. On Apple Silicon it also
-   installs `tart`.
-3. Installs the runner as a LaunchAgent and starts it.
-4. Runs `docker compose up -d --build` for the web app.
+`setup.sh` creates `.env` with random secrets, installs `qemu`, `swtpm` and `tart` with Homebrew, installs the runner as a LaunchAgent, and starts the web app with Docker Compose. At the end it prints the URL and your login.
 
-At the end it prints the URL and the login. Open `http://<mac-mini-ip>:8080` from
-any device on your network.
+> **Headless Mac mini?** Turn on automatic login (System Settings → Users & Groups) and Docker's "Start when you sign in", so everything comes back after a reboot.
 
-> **Headless Mac mini:** the runner is a LaunchAgent, so it starts when your user logs in.
-> Turn on automatic login (System Settings → Users & Groups) so it comes back
-> after a reboot. Docker Desktop also needs "Start when you sign in" turned on.
+### Linux host with KVM
 
-## Using it
+```bash
+./setup.sh   # on Linux it uses docker-compose.linux.yml: both parts in Docker, with /dev/kvm passed through
+```
 
-1. **ISO library → Popular images:** one click downloads the latest Ubuntu, Debian,
-   Fedora or Alpine. You can also paste any ISO URL, or upload a file.
-2. **Machines → New machine:** pick the OS, pick the ISO, set CPU, RAM and disk,
-   then click Create. The console opens in a new tab.
-3. When the install is finished, open the machine's **Details** page, turn off
-   **Boot from the installer ISO**, and restart the VM.
+## 🧠 How it works
 
-### Pick the right ISO architecture
+```
+ Browser ──► Web app (Docker) ──────────► Runner (native, on the host) ──► QEMU + HVF/KVM   Linux · Windows · BSD
+             UI, REST API, image library    starts VMs, snapshots, stats    Tart              macOS
+             console WebSocket proxy        VNC over unix socket
+```
 
-On an **Apple Silicon** Mac mini (M1 to M4), use **ARM64 (aarch64)** ISOs. They run
-at near-native speed. x86-64 ISOs also work, but they are fully emulated and run
-roughly 5 to 20 times slower, which is fine for light tasks only.
-On an Intel Mac mini it's the other way around.
+Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervisor, and VMs started inside Docker would be fully emulated. The web app therefore runs in Docker, and a small native **runner** (Node.js, one dependency) starts VMs with hardware acceleration. The two share a data folder (`~/VMManager` by default) and talk over HTTP using a shared token.
 
-### Windows 11
+## 📖 Usage tips
 
-- Download the ISO from Microsoft and upload it in the ISO library. Microsoft
-  doesn't allow direct downloads.
-  - Apple Silicon: [Windows 11 ARM64](https://www.microsoft.com/software-download/windows11arm64)
-  - Intel: [Windows 11 x64](https://www.microsoft.com/software-download/windows11)
-- From **Popular images**, also download **VirtIO drivers** and choose it as the
-  *Drivers ISO*. Windows needs it for networking on ARM.
-- The VM gets a TPM 2.0 (swtpm) and UEFI by default. If setup still says the PC
-  doesn't meet the requirements, press **Shift+F10** and run:
-  `reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1`
-  (repeat with `BypassSecureBootCheck` and `BypassRAMCheck`), then go back one step.
+**Pick ARM64 images on Apple Silicon.** They run at near-native speed. x86-64 images work too, but they're emulated and roughly 5 to 20× slower.
+
+**Quick create** downloads the cloud image once and caches it in the image library. The VM's SSH command appears on its card, for example `ssh -p 2222 dev@mac-mini.local`. Allow about 30 seconds after the first boot for cloud-init to finish.
+
+**Windows 11**
+- Download the ISO from Microsoft ([ARM64](https://www.microsoft.com/software-download/windows11arm64) / [x64](https://www.microsoft.com/software-download/windows11)) and upload it. Also download the **VirtIO drivers** ISO from the catalog and attach it as the *Drivers ISO*.
+- If setup says the PC doesn't meet the requirements, press **Shift+F10** and run `reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1` (repeat with `BypassSecureBootCheck` and `BypassRAMCheck`).
 - To skip the Microsoft account, press Shift+F10 at the network screen and run `OOBE\BYPASSNRO`.
 
-### macOS guests (Apple Silicon only)
+**macOS guests:** choose a fresh install from Apple's restore image (about 15 GB, 20 to 40 minutes) or a prebuilt Cirrus Labs image (`admin`/`admin`). Apple's license allows at most two macOS VMs running at once. Tart is free for personal use; check its license for other uses.
 
-These use [Tart](https://tart.run), which runs on Apple's Virtualization framework.
-QEMU can't boot macOS on Apple Silicon. There are two choices:
-- **Fresh install:** downloads the latest macOS restore image (about 15 GB) and
-  installs it. This takes 20 to 40 minutes, and progress shows in the machine's log.
-- **Prebuilt image:** clones a Cirrus Labs image (login `admin` / `admin`). This is faster.
+**Snapshots** are offline: shut the VM down, then take or restore one. They're stored inside the qcow2 disk, with the UEFI variables saved next to it.
 
-Apple's license allows at most 2 macOS VMs running at the same time. Tart is free
-for personal use; see its license for other uses.
+## 🤖 REST API
 
-### Networking and SSH
-
-VMs use NAT networking and can reach the internet. To reach a service inside a VM,
-add a **port forward** in the VM's settings. For example, forward host 2222 to
-guest 22, then run `ssh -p 2222 user@<mac-mini-ip>`.
-
-## Day-to-day commands
+Create a token under **Settings & API**, then:
 
 ```bash
-docker compose logs -f                                   # web app logs
-tail -f ~/Library/Logs/vm-manager-runner.log             # runner logs
-docker compose up -d --build                             # update/restart web app after changes
-./runner/scripts/install-macos.sh                        # reinstall/restart runner
-./runner/scripts/uninstall-macos.sh                      # remove runner (keeps VMs)
+export VMM=http://mac-mini.local:8080 TOKEN=vmm_xxx
+
+# ready-to-SSH Ubuntu with your GitHub keys
+KEYS=$(curl -s https://github.com/YOUR_GITHUB_USER.keys | jq -R . | jq -s .)
+curl -s -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d "{\"image\":\"ubuntu-24.04\",\"name\":\"ci-runner\",\"cloudInit\":{\"username\":\"dev\",\"sshKeys\":$KEYS}}" \
+  $VMM/api/vms/quick
+
+curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/vms                       # list + live status
+curl -s -X POST -H "Authorization: Bearer $TOKEN" $VMM/api/vms/<id>/start    # stop | kill | reset
+curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # host + per-VM CPU/RAM
 ```
 
-## Linux host (optional)
+<details><summary>All endpoints</summary>
 
-On a Linux server with KVM, both parts run in Docker:
+| Method | Path | |
+|---|---|---|
+| GET / POST | `/api/vms` | List and create (ISO install or `sourceImage` import) |
+| POST | `/api/vms/quick` | Cloud image + cloud-init (`image`, `cloudInit{username, sshKeys, password, packages, customUserData}`) |
+| GET / PATCH / DELETE | `/api/vms/:id` | Read, change settings, delete |
+| POST | `/api/vms/:id/{start,stop,kill,reset}` | Power |
+| POST | `/api/vms/:id/clone` | Clone (`name`) |
+| GET / POST | `/api/vms/:id/snapshots` | List and take (`name`) |
+| POST | `/api/vms/:id/snapshots/:name/restore` | Roll back |
+| DELETE | `/api/vms/:id/snapshots/:name` | Delete snapshot |
+| GET | `/api/vms/:id/screenshot` | PNG of the screen |
+| GET | `/api/vms/:id/log` | QEMU command line and serial console |
+| GET / POST / PUT / DELETE | `/api/isos`, `/api/isos/download`, `/api/isos/upload?name=`, `/api/isos/:name` | Image library |
+| GET | `/api/host`, `/api/stats`, `/api/catalog` | Host info, metrics, catalogs |
 
-```bash
-./setup.sh      # uses docker-compose.linux.yml automatically on Linux
-```
+</details>
 
-## Configuration (`.env`)
+## ⚙️ Configuration (`.env`)
 
 | Variable | Meaning |
 |---|---|
-| `RUNNER_TOKEN` | Shared secret between the web app and the runner. Must match on both sides. |
-| `ADMIN_USER` / `ADMIN_PASSWORD` | Web login. |
-| `VMM_DATA_DIR` | Absolute path to the data folder for ISOs and VM disks. |
-| `WEB_PORT` | Web UI port (default 8080). |
-| `RUNNER_BIND` | Runner listen address (default `127.0.0.1`). See troubleshooting. |
+| `RUNNER_TOKEN` | Shared secret between the web app and the runner |
+| `ADMIN_USER` / `ADMIN_PASSWORD` | Web login |
+| `VMM_DATA_DIR` | Absolute path for ISOs and VM disks (shared by both parts) |
+| `WEB_PORT` | Web UI port (default 8080) |
+| `RUNNER_BIND` | Runner listen address (default `127.0.0.1`) |
 
 After you change `.env`, run `docker compose up -d` and `./runner/scripts/install-macos.sh`.
 
-## Troubleshooting
+## 🛠️ Day-to-day
 
-- **"Runner offline" in the sidebar.** Check the runner log. If the runner is running
-  but the container still can't reach it (some Docker setups, such as Colima, can't
-  reach services bound to the Mac's `127.0.0.1`), add `RUNNER_BIND=0.0.0.0` to `.env`
-  and re-run the runner installer. The token still protects the runner, but your
-  firewall should block port 7070 from the internet.
-- **A VM won't start.** The error appears as a notification. The exact QEMU command
-  is under **Details → Logs → QEMU command**.
-- **The console is black.** Many Linux installers show text on the serial console
-  first. Check **Logs → Serial console**, or wait a few seconds.
-
-## Security notes
-
-- Everything except login needs a signed session cookie. Requests that change
-  anything also need a custom header (CSRF protection).
-- The runner accepts only requests that carry `RUNNER_TOKEN`, and by default it
-  listens on localhost only.
-- This is meant for your home network. Don't expose port 8080 to the internet
-  directly. If you need remote access, use a VPN (for example Tailscale).
-
-## Project layout
-
+```bash
+docker compose logs -f                          # web app logs
+tail -f ~/Library/Logs/vm-manager-runner.log    # runner logs
+git pull && docker compose up -d --build        # update
+./runner/scripts/uninstall-macos.sh             # remove the runner (keeps your VMs)
 ```
-web/       Docker app: Express API (src/), static frontend (public/), noVNC console
-runner/    Native runner: QEMU + Tart engines, LaunchAgent installer (scripts/)
-setup.sh   One-command install
-```
+
+## 🩺 Troubleshooting
+
+- **"Runner offline":** check the runner log. Some Docker setups, such as Colima, can't reach services bound to the Mac's `127.0.0.1`. Set `RUNNER_BIND=0.0.0.0` in `.env` and re-run the runner installer. The token still protects the runner, but your firewall should block port 7070 from outside.
+- **A VM won't start:** the error appears as a notification. The exact QEMU command is under **Details → Logs**.
+- **Black console:** many Linux installers and cloud images write to the serial console first. Check **Logs → Serial console**.
+- **Quick create can't SSH in yet:** wait about 30 seconds for cloud-init. Check **Logs → Serial console** for `Cloud-init … finished`.
+
+## 🔒 Security
+
+Login uses a signed, httpOnly session cookie. Requests that change anything also need a custom header (CSRF protection). API tokens are stored hashed. The runner only accepts requests that carry the shared token and listens on localhost by default. VM Manager is meant for a trusted network; for remote access use a VPN such as Tailscale rather than exposing the port. See [SECURITY.md](SECURITY.md).
+
+## 🤝 Contributing
+
+PRs welcome! See [CONTRIBUTING.md](CONTRIBUTING.md). There's no build step: edit, refresh, `npm test`.
+
+## License
+
+[MIT](LICENSE)

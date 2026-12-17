@@ -1,0 +1,152 @@
+// cloud-init "NoCloud" seed: a tiny ISO9660 image labelled "cidata" holding
+// user-data and meta-data. Written in pure JS so no mkisofs/hdiutil is needed.
+
+const SECTOR = 2048;
+
+function bothEndian32(buf, off, v) {
+  buf.writeUInt32LE(v, off);
+  buf.writeUInt32BE(v, off + 4);
+}
+function bothEndian16(buf, off, v) {
+  buf.writeUInt16LE(v, off);
+  buf.writeUInt16BE(v, off + 2);
+}
+function strField(buf, off, len, s) {
+  buf.write(s.padEnd(len, ' ').slice(0, len), off, 'ascii');
+}
+function dirDate(buf, off, d) {
+  buf[off] = d.getUTCFullYear() - 1900;
+  buf[off + 1] = d.getUTCMonth() + 1;
+  buf[off + 2] = d.getUTCDate();
+  buf[off + 3] = d.getUTCHours();
+  buf[off + 4] = d.getUTCMinutes();
+  buf[off + 5] = d.getUTCSeconds();
+  buf[off + 6] = 0;
+}
+function volDate(d) {
+  const p = (n, l = 2) => String(n).padStart(l, '0');
+  return `${p(d.getUTCFullYear(), 4)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}00`;
+}
+
+function dirRecord(name, lba, size, isDir, date) {
+  const nameBuf = Buffer.isBuffer(name) ? name : Buffer.from(name, 'ascii');
+  const len = 33 + nameBuf.length + (nameBuf.length % 2 === 0 ? 1 : 0);
+  const r = Buffer.alloc(len);
+  r[0] = len;
+  bothEndian32(r, 2, lba);
+  bothEndian32(r, 10, size);
+  dirDate(r, 18, date);
+  r[25] = isDir ? 2 : 0;
+  bothEndian16(r, 28, 1);
+  r[32] = nameBuf.length;
+  nameBuf.copy(r, 33);
+  return r;
+}
+
+/** Build an ISO9660 image. files: { 'user-data': string|Buffer, ... } */
+export function makeIso(files, label = 'cidata', date = new Date()) {
+  const entries = Object.entries(files)
+    .map(([name, data]) => ({ isoName: `${name.toUpperCase()};1`, data: Buffer.from(data) }))
+    .sort((a, b) => a.isoName.localeCompare(b.isoName));
+
+  const PVD = 16, TERM = 17, LPATH = 18, MPATH = 19, ROOT = 20;
+  let next = ROOT + 1;
+  for (const e of entries) {
+    e.lba = next;
+    next += Math.max(1, Math.ceil(e.data.length / SECTOR));
+  }
+  const total = next;
+  const img = Buffer.alloc(total * SECTOR);
+
+  // root directory extent
+  const recs = [dirRecord(Buffer.from([0]), ROOT, SECTOR, true, date), dirRecord(Buffer.from([1]), ROOT, SECTOR, true, date),
+    ...entries.map((e) => dirRecord(e.isoName, e.lba, e.data.length, false, date))];
+  let off = ROOT * SECTOR;
+  for (const r of recs) {
+    r.copy(img, off);
+    off += r.length;
+  }
+  if (off > (ROOT + 1) * SECTOR) throw new Error('too many files for seed ISO');
+
+  // path tables (just the root)
+  const pt = Buffer.alloc(10);
+  pt[0] = 1;
+  pt.writeUInt32LE(ROOT, 2);
+  pt.writeUInt16LE(1, 6);
+  pt.copy(img, LPATH * SECTOR);
+  const ptm = Buffer.alloc(10);
+  ptm[0] = 1;
+  ptm.writeUInt32BE(ROOT, 2);
+  ptm.writeUInt16BE(1, 6);
+  ptm.copy(img, MPATH * SECTOR);
+
+  // primary volume descriptor
+  const v = Buffer.alloc(SECTOR);
+  v[0] = 1;
+  v.write('CD001', 1, 'ascii');
+  v[6] = 1;
+  strField(v, 8, 32, '');
+  strField(v, 40, 32, label);
+  bothEndian32(v, 80, total);
+  bothEndian16(v, 120, 1);
+  bothEndian16(v, 124, 1);
+  bothEndian16(v, 128, SECTOR);
+  bothEndian32(v, 132, 10);
+  v.writeUInt32LE(LPATH, 140);
+  v.writeUInt32BE(MPATH, 148);
+  recs[0].copy(v, 156);
+  strField(v, 190, 128, '');
+  strField(v, 318, 128, '');
+  strField(v, 446, 128, '');
+  strField(v, 574, 128, 'VM MANAGER');
+  strField(v, 702, 37, '');
+  strField(v, 739, 37, '');
+  strField(v, 776, 37, '');
+  v.write(volDate(date), 813, 'ascii');
+  v.write(volDate(date), 830, 'ascii');
+  v.write('0000000000000000', 847, 'ascii');
+  v.write('0000000000000000', 864, 'ascii');
+  v[881] = 1;
+  v.copy(img, PVD * SECTOR);
+
+  // terminator
+  img[TERM * SECTOR] = 255;
+  img.write('CD001', TERM * SECTOR + 1, 'ascii');
+  img[TERM * SECTOR + 6] = 1;
+
+  for (const e of entries) e.data.copy(img, e.lba * SECTOR);
+  return img;
+}
+
+const q = (s) => JSON.stringify(String(s)); // JSON strings are valid YAML scalars
+
+/** Generate cloud-config for a simple "user + ssh keys" VM. */
+export function buildUserData(ci, hostname) {
+  if (ci.customUserData && ci.customUserData.trim()) return ci.customUserData;
+  const keys = (ci.sshKeys || []).filter(Boolean);
+  const lines = ['#cloud-config', `hostname: ${q(hostname)}`, 'preserve_hostname: false', 'users:',
+    `  - name: ${q(ci.username || 'dev')}`,
+    '    sudo: "ALL=(ALL) NOPASSWD:ALL"',
+    '    shell: /bin/bash',
+    `    lock_passwd: ${ci.password ? 'false' : 'true'}`];
+  if (ci.password) lines.push(`    plain_text_passwd: ${q(ci.password)}`);
+  if (keys.length) {
+    lines.push('    ssh_authorized_keys:');
+    for (const k of keys) lines.push(`      - ${q(k)}`);
+  }
+  lines.push(`ssh_pwauth: ${ci.password ? 'true' : 'false'}`);
+  if (ci.packages?.length) {
+    lines.push('package_update: true', 'packages:');
+    for (const p of ci.packages) lines.push(`  - ${q(p)}`);
+  }
+  lines.push('growpart:', '  mode: auto', '  devices: ["/"]');
+  return lines.join('\n') + '\n';
+}
+
+export function buildSeed(ci, { id, hostname }) {
+  const host = String(hostname || id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || `vm-${id}`;
+  return makeIso({
+    'user-data': buildUserData(ci, host),
+    'meta-data': `instance-id: vmm-${id}-${Date.now()}\nlocal-hostname: ${host}\n`,
+  });
+}

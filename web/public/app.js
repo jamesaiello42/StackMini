@@ -12,7 +12,36 @@ const OS_LABEL = { linux: 'Linux', windows: 'Windows', macos: 'macOS', other: 'O
 const OS_ICON = { linux: 'L', windows: 'W', macos: '⌘', other: '?' };
 const ARCH_LABEL = { aarch64: 'ARM64', x86_64: 'x86-64' };
 
-const state = { host: null, catalog: null, isos: [], timer: null };
+const state = { host: null, catalog: null, isos: [], timer: null, history: {} };
+
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = Object.assign(document.createElement('textarea'), { value: text });
+    document.body.append(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  if (btn) { const o = btn.textContent; btn.textContent = 'Copied!'; setTimeout(() => (btn.textContent = o), 1200); }
+}
+
+function sparkline(values, max = 100, w = 120, h = 28) {
+  const pts = values.filter((v) => v != null);
+  if (pts.length < 2) return `<svg class="spark" width="${w}" height="${h}"></svg>`;
+  const step = w / (pts.length - 1);
+  const y = (v) => h - 2 - (Math.min(v, max) / max) * (h - 4);
+  const d = pts.map((v, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><path d="${d} L${w},${h} L0,${h} Z" class="spark-fill"/><path d="${d}" class="spark-line"/></svg>`;
+}
+
+function sshCommand(vm) {
+  const f = (vm.portForwards || []).find((x) => x.guest === 22 && x.proto === 'tcp');
+  if (!f) return null;
+  const user = vm.cloudInit?.username || 'user';
+  return `ssh -p ${f.host} ${user}@${location.hostname}`;
+}
 
 async function api(method, url, body) {
   const res = await fetch(url, {
@@ -107,6 +136,7 @@ function route() {
   const [, page, arg] = h.split('/');
   $$('nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === (page === 'vm' ? 'machines' : page || 'machines')));
   if (!page) return viewMachines();
+  if (page === 'settings') return viewSettings();
   if (page === 'vm' && arg) return viewVm(arg);
   if (page === 'isos') return viewIsos();
   if (page === 'host') return viewHost();
@@ -120,6 +150,13 @@ function poll(fn, ms = 3000) {
 // ---------------- machines ----------------
 function statusOf(vm) {
   const s = vm.status || {};
+  if (s.pending) {
+    const p = s.pending;
+    if (p.stage === 'error') return { cls: 'error', label: 'Setup failed' };
+    if (p.stage === 'downloading') return { cls: 'installing', label: p.total ? `Downloading ${Math.floor((p.received / p.total) * 100)}%` : 'Downloading image' };
+    if (p.stage === 'cloning') return { cls: 'installing', label: 'Cloning' };
+    return { cls: 'installing', label: 'Preparing disk' };
+  }
   if (s.error) return { cls: 'error', label: 'Runner offline' };
   if (s.install === 'creating') return { cls: 'installing', label: 'Installing macOS' };
   if (s.install === 'error') return { cls: 'error', label: 'Install failed' };
@@ -129,7 +166,7 @@ function statusOf(vm) {
 
 function vmActions(vm) {
   const s = vm.status || {};
-  const busy = s.install === 'creating' || s.install === 'error' || s.error;
+  const busy = s.install === 'creating' || s.install === 'error' || s.error || s.pending;
   if (s.running) {
     return `<button class="btn small primary" data-act="console">Console</button>
       <button class="btn small" data-act="stop" title="Send ACPI shutdown">Shut down</button>
@@ -162,10 +199,13 @@ async function viewMachines() {
   v.innerHTML = `
     <div class="page-head">
       <div><h1>Machines</h1><div class="sub">Create, start and connect to your virtual machines.</div></div>
-      <button class="btn primary" id="new-vm">+ New machine</button>
+      <div class="btn-row"><button class="btn" id="quick-vm" title="Ready-to-SSH Linux in about a minute">⚡ Quick create</button>
+      <button class="btn primary" id="new-vm">+ New machine</button></div>
     </div>
+    <div id="host-strip" class="host-strip"></div>
     <div id="vm-list"><div class="hint">Loading…</div></div>`;
   $('#new-vm').onclick = () => newVmModal();
+  $('#quick-vm').onclick = () => quickCreateModal();
   const render = async () => {
     let vms;
     try { vms = await api('GET', '/api/vms'); } catch (e) { $('#vm-list').innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
@@ -173,29 +213,84 @@ async function viewMachines() {
     if (!list) return;
     if (!vms.length) {
       list.innerHTML = `<div class="card empty"><h2>No machines yet</h2>
-        <p>Get an installer ISO from the ISO library, then create your first VM.</p>
-        <div class="btn-row" style="justify-content:center"><a class="btn" href="#/isos">Open ISO library</a>
-        <button class="btn primary" id="empty-new">+ New machine</button></div></div>`;
+        <p>Spin up a ready-to-SSH Linux server in about a minute, or install any OS from an ISO.</p>
+        <div class="btn-row" style="justify-content:center"><button class="btn primary" id="empty-quick">⚡ Quick create Linux</button>
+        <button class="btn" id="empty-new">Install from ISO</button></div></div>`;
       $('#empty-new').onclick = () => newVmModal();
+      $('#empty-quick').onclick = () => quickCreateModal();
       return;
     }
     list.innerHTML = `<div class="vm-grid">${vms.map((vm) => {
       const st = statusOf(vm);
+      const live = vm.status?.running && vm.engine === 'qemu';
+      const ssh = vm.status?.running && sshCommand(vm);
       return `<div class="card vm-card" data-id="${vm.id}">
+        ${live ? `<a class="thumb" href="#" data-act="console" title="Open console"><img alt="" data-shot="${vm.id}" ${state.shots?.[vm.id] ? `src="${state.shots[vm.id]}" class="loaded"` : ''}></a>` : ''}
         <div class="vm-top">
           <div class="os-badge os-${vm.os}">${OS_ICON[vm.os] || '?'}</div>
           <div style="min-width:0"><div class="vm-name"><a href="#/vm/${vm.id}" style="color:inherit">${esc(vm.name)}</a></div>
           <div class="vm-meta">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch] || vm.arch}${vm.iso && vm.bootFromCd ? ' · boots from ISO' : ''}</div></div>
           <span class="status ${st.cls}"><span class="dot"></span>${st.label}</span>
         </div>
-        <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span></div>
+        <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span>${vm.autostart ? '<span class="tag">autostart</span>' : ''}</div>
+        ${vm.status?.pending?.stage === 'error' ? `<div class="error">${esc(vm.status.pending.error)}</div>` : ''}
+        ${vm.status?.pending?.stage === 'downloading' && vm.status.pending.total ? `<div class="progress"><div style="width:${(vm.status.pending.received / vm.status.pending.total) * 100}%"></div></div>` : ''}
+        ${vm.status?.running ? `<div class="live-stats" data-stats="${vm.id}"></div>` : ''}
+        ${ssh ? `<div class="ssh-line"><code>${esc(ssh)}</code><button class="btn small ghost" data-copy="${esc(ssh)}">Copy</button></div>` : ''}
         <div class="btn-row">${vmActions(vm)}<a class="btn small ghost" href="#/vm/${vm.id}" style="margin-left:auto">Details</a></div>
       </div>`;
     }).join('')}</div>`;
     vms.forEach((vm) => bindVmActions($(`[data-id="${vm.id}"]`, list), vm, render));
+    $$('[data-copy]', list).forEach((b) => (b.onclick = () => copyText(b.dataset.copy, b)));
+    refreshShots();
+    drawStats(vms);
+  };
+  const refreshShots = () => $$('img[data-shot]').forEach((img) => {
+    const next = new Image();
+    next.onload = () => { img.src = next.src; img.classList.add('loaded'); (state.shots ||= {})[img.dataset.shot] = next.src; };
+    next.src = `/api/vms/${img.dataset.shot}/screenshot?t=${Date.now()}`;
+  });
+  let lastVms = [];
+  const drawStats = (vms) => {
+    if (vms) lastVms = vms;
+    const s = state.lastStats;
+    if (!s) return;
+    const strip = $('#host-strip');
+    if (strip && s.host) {
+      const h = s.host;
+      const memUsed = h.memoryMB - h.freeMemoryMB;
+      const running = lastVms.filter((v) => v.status?.running).length;
+      strip.innerHTML = `<div class="stat"><span>Host CPU</span><b>${h.cpuPct ?? '–'}%</b>${sparkline(state.history.host || [])}</div>
+        <div class="stat"><span>Memory used</span><b>${(memUsed / 1024).toFixed(1)} / ${(h.memoryMB / 1024).toFixed(0)} GB</b></div>
+        <div class="stat"><span>Load</span><b>${h.load.join(' · ')}</b></div>
+        <div class="stat"><span>Running VMs</span><b>${running} / ${lastVms.length}</b></div>`;
+    }
+    for (const vm of lastVms) {
+      const el = $(`[data-stats="${vm.id}"]`);
+      const v = s.vms?.[vm.id];
+      if (!el || !v) continue;
+      const pct = v.cpuPct == null ? null : Math.round(v.cpuPct / vm.cpus);
+      el.innerHTML = vm.engine === 'qemu'
+        ? `<span>CPU <b>${pct ?? '–'}%</b></span>${sparkline(state.history[vm.id] || [])}<span>RAM <b>${v.rssMB ? (v.rssMB / 1024).toFixed(1) : '–'} GB</b></span><span>Disk <b>${fmtBytes(v.diskBytes)}</b></span>`
+        : '';
+    }
+  };
+  const pollStats = async () => {
+    const s = await api('GET', '/api/stats').catch(() => null);
+    if (!s) return;
+    state.lastStats = s;
+    const push = (k, v) => { (state.history[k] ||= []).push(v); if (state.history[k].length > 40) state.history[k].shift(); };
+    if (s.host.cpuPct != null) push('host', s.host.cpuPct);
+    for (const [id, v] of Object.entries(s.vms || {})) {
+      const vm = lastVms.find((x) => x.id === id);
+      if (v.cpuPct != null && vm) push(id, Math.min(100, v.cpuPct / vm.cpus));
+    }
+    drawStats();
   };
   await render();
-  poll(render);
+  pollStats();
+  let tick = 0;
+  poll(() => { pollStats(); refreshShots(); if (++tick % 2 === 0) render(); }, 2500);
 }
 
 // ---------------- new VM wizard ----------------
@@ -211,8 +306,9 @@ function modal(title, bodyHtml, footHtml) {
   return { root: $('.modal', root), close };
 }
 
-function isoOptions(selected, { none = 'None' } = {}) {
-  return `<option value="">${esc(none)}</option>` + state.isos.map((i) =>
+function isoOptions(selected, { none = 'None', kind = 'iso' } = {}) {
+  const list = state.isos.filter((i) => (kind === 'disk' ? i.kind === 'disk' : i.kind !== 'disk' || /\.img$/i.test(i.name)));
+  return `<option value="">${esc(none)}</option>` + list.map((i) =>
     `<option value="${esc(i.name)}" ${i.name === selected ? 'selected' : ''}>${esc(i.name)} (${fmtBytes(i.size)})</option>`).join('');
 }
 
@@ -322,6 +418,7 @@ async function newVmModal(presetOs = 'linux') {
   const tartOk = host.engines?.tart?.available;
   const qemuOk = host.engines?.qemu?.available;
   let os = presetOs;
+  let src = 'iso';
   const m = modal('New machine', '<div id="wizard"></div>',
     `<label class="check" style="margin-right:auto"><input type="checkbox" id="start-now" checked> Start after creating</label>
      <button class="btn" data-close>Cancel</button><button class="btn primary" id="create">Create machine</button>`);
@@ -342,6 +439,9 @@ async function newVmModal(presetOs = 'linux') {
       ${!host.connected ? `<div class="warn">The runner on your Mac isn't reachable, so machines can't be created yet. See the Host page.</div>` : ''}
       ${os === 'macos' && !tartOk ? `<div class="warn">macOS guests need an Apple Silicon Mac with Tart installed on the host (<code>brew install cirruslabs/cli/tart</code>), then restart the runner.</div>` : ''}
       <label>Name<input name="name" placeholder="${os === 'windows' ? 'Windows 11' : os === 'macos' ? 'macOS Sandbox' : 'ubuntu-server'}" maxlength="64"></label>
+      ${os !== 'macos' ? `<div class="seg" id="src-seg"><button type="button" class="${src === 'iso' ? 'on' : ''}" data-src="iso">Install from ISO</button><button type="button" class="${src === 'disk' ? 'on' : ''}" data-src="disk">Import existing disk</button></div>
+      ${src === 'disk' ? `<label>Disk image (qcow2, img, vmdk, vdi, vhdx, raw; upload it in the library first)<select name="sourceImage">${isoOptions(null, { none: 'Choose a disk image…', kind: 'disk' })}</select></label>
+        <div class="hint">The image is copied and converted to this VM's own disk, so the original stays untouched. Great for bringing over VMs from UTM, VirtualBox or Parallels (pick the matching CPU architecture).</div>` : ''}` : ''}
       ${os === 'macos' ? `
         <div class="stack">
           <label class="check"><input type="radio" name="tsrc" value="ipsw" checked> Fresh install of the latest macOS (downloads ~15 GB from Apple, takes a while)</label>
@@ -358,6 +458,10 @@ async function newVmModal(presetOs = 'linux') {
     $$('.os-option', m.root).forEach((el) => {
       el.onclick = () => { if (!el.classList.contains('disabled')) { os = el.dataset.os; draw(); } };
     });
+    $$('[data-src]', m.root).forEach((b) => (b.onclick = () => { src = b.dataset.src; draw(); }));
+    if (src === 'disk') {
+      $$('[name=iso], [name=bootFromCd]', m.root).forEach((el) => el.closest('label').classList.add('hidden'));
+    }
     $$('[data-close-link]', m.root).forEach((a) => a.addEventListener('click', () => ($('#modal-root').innerHTML = '')));
     setupPortForwards(m.root, vm.portForwards);
     archHint(m.root);
@@ -375,6 +479,13 @@ async function newVmModal(presetOs = 'linux') {
   $('#create', m.root).onclick = async (e) => {
     const name = $('[name=name]', m.root).value.trim() || $('[name=name]', m.root).placeholder;
     const body = { name, os, ...readHardware(m.root) };
+    if (src === 'disk' && os !== 'macos') {
+      body.sourceImage = $('[name=sourceImage]', m.root).value;
+      if (!body.sourceImage) { $('#create-error').textContent = 'Choose a disk image'; return; }
+      body.iso = null;
+      body.bootFromCd = false;
+      body.start = $('#start-now', m.root).checked;
+    }
     if (os === 'macos') {
       body.engine = 'tart';
       body.tart = { source: $('[name=tsrc]:checked', m.root).value, image: $('[name=timage]', m.root).value.trim() };
@@ -388,7 +499,9 @@ async function newVmModal(presetOs = 'linux') {
       const startNow = $('#start-now', m.root).checked;
       $('#modal-root').innerHTML = '';
       toast(`Created ${vm.name}`, 'ok');
-      if (startNow && os !== 'macos') {
+      if (body.sourceImage) {
+        toast('Converting the disk image in the background…');
+      } else if (startNow && os !== 'macos') {
         await api('POST', `/api/vms/${vm.id}/start`).then(() => openConsole(vm.id)).catch((err) => toast(err.message, 'err'));
       } else if (os === 'macos') {
         toast('macOS is installing in the background. This can take 20–40 minutes.');
@@ -399,6 +512,91 @@ async function newVmModal(presetOs = 'linux') {
       $('#create-error').textContent = err.message;
       btn.disabled = false;
       btn.textContent = 'Create machine';
+    }
+  };
+}
+
+
+// ---------------- Quick create (cloud image + cloud-init) ----------------
+async function quickCreateModal() {
+  const host = state.host || {};
+  const arch = host.hostArch || 'aarch64';
+  const images = state.catalog.cloudImages.filter((c) => c.arches.includes(arch));
+  const savedKeys = localStorage.getItem('vmm.sshKeys') || '';
+  const savedUser = localStorage.getItem('vmm.username') || 'dev';
+  let image = images[0]?.id;
+  const m = modal('⚡ Quick create', `<div class="stack">
+      <div class="hint">Boots a cloud image that is configured on first boot with cloud-init: your user, your SSH keys, and SSH forwarded to the host. No installer, ready in about a minute (plus the one-time image download).</div>
+      ${!host.connected ? '<div class="warn">The runner is offline, see the Host page.</div>' : ''}
+      <div class="image-picker">${images.map((c) => `<div class="os-option ${c.id === image ? 'selected' : ''}" data-img="${c.id}" tabindex="0">
+        <div class="os-badge os-linux">${esc(c.name[0])}</div>${esc(c.name)}</div>`).join('')}</div>
+      <div class="grid2">
+        <label>Name<input name="name" placeholder="dev-box" maxlength="64"></label>
+        <label>Username<input name="username" value="${esc(savedUser)}" autocomplete="off"></label>
+      </div>
+      <label>SSH public keys (one per line)
+        <textarea name="sshKeys" rows="3" placeholder="ssh-ed25519 AAAA… you@laptop">${esc(savedKeys)}</textarea></label>
+      <div class="gh-import"><input name="ghUser" placeholder="GitHub username" autocomplete="off"><button type="button" class="btn small" id="gh-import">Import keys from GitHub</button><span class="hint" id="gh-msg"></span></div>
+      <label>Password (optional; enables password login for console and SSH)<input name="password" type="password" autocomplete="new-password"></label>
+      <div class="grid3">
+        <label>vCPUs<input type="number" name="cpus" min="1" max="${host.cpus || 64}" value="2"></label>
+        <label>Memory (GB)<input type="number" name="memoryGB" min="0.5" step="0.5" value="2"></label>
+        <label>Disk (GB)<input type="number" name="diskGB" min="4" value="20"></label>
+      </div>
+      <details><summary>Advanced</summary><div class="stack">
+        <div class="grid2">
+          <label>SSH port on host<input type="number" name="sshPort" placeholder="auto (2222+)"></label>
+          <label>Extra packages<input name="packages" placeholder="git docker.io htop"></label>
+        </div>
+        <label class="check"><input type="checkbox" name="autostart"> Start automatically when the Mac boots</label>
+        <label>Custom cloud-config (replaces everything above except name/hardware)
+          <textarea name="customUserData" rows="5" class="mono" placeholder="#cloud-config&#10;runcmd:&#10;  - echo hello > /tmp/hi"></textarea></label>
+      </div></details>
+      <div class="error" id="qc-error"></div>
+    </div>`,
+    `<button class="btn" data-close>Cancel</button><button class="btn primary" id="qc-create">Create & start</button>`);
+  $$('[data-img]', m.root).forEach((el) => (el.onclick = () => {
+    image = el.dataset.img;
+    $$('[data-img]', m.root).forEach((x) => x.classList.toggle('selected', x === el));
+  }));
+  $('#gh-import', m.root).onclick = async () => {
+    const user = $('[name=ghUser]', m.root).value.trim();
+    if (!user) return;
+    $('#gh-msg').textContent = 'Fetching…';
+    try {
+      const { keys } = await api('GET', `/api/github-keys/${encodeURIComponent(user)}`);
+      const ta = $('[name=sshKeys]', m.root);
+      const existing = new Set(ta.value.split('\n').map((x) => x.trim()).filter(Boolean));
+      keys.forEach((k) => existing.add(k));
+      ta.value = [...existing].join('\n');
+      $('#gh-msg').textContent = `Added ${keys.length} key${keys.length === 1 ? '' : 's'} from @${user}`;
+    } catch (e) {
+      $('#gh-msg').textContent = e.message;
+    }
+  };
+  $('#qc-create', m.root).onclick = async (e) => {
+    const v = (n) => $(`[name=${n}]`, m.root).value.trim();
+    const btn = e.target;
+    $('#qc-error').textContent = '';
+    btn.disabled = true;
+    btn.textContent = 'Creating…';
+    try {
+      const sshKeys = v('sshKeys').split('\n').map((x) => x.trim()).filter(Boolean);
+      const vm = await api('POST', '/api/vms/quick', {
+        image, arch, name: v('name') || undefined,
+        cpus: parseInt(v('cpus'), 10), memoryMB: Math.round(parseFloat(v('memoryGB')) * 1024), diskGB: parseInt(v('diskGB'), 10),
+        sshPort: v('sshPort') || undefined, autostart: $('[name=autostart]', m.root).checked,
+        cloudInit: { username: v('username'), sshKeys, password: $('[name=password]', m.root).value, packages: v('packages'), customUserData: v('customUserData') },
+      });
+      localStorage.setItem('vmm.sshKeys', sshKeys.join('\n'));
+      localStorage.setItem('vmm.username', v('username'));
+      m.close();
+      toast(`Creating ${vm.name}. Connect with: ${vm.ssh}`, 'ok');
+      location.hash = `#/vm/${vm.id}`;
+    } catch (err) {
+      $('#qc-error').textContent = err.message;
+      btn.disabled = false;
+      btn.textContent = 'Create & start';
     }
   };
 }
@@ -424,20 +622,29 @@ async function viewVm(id) {
     bindVmActions($('#vm-head'), vm, refresh);
   };
   const refresh = async () => {
+    const wasPending = !!vm.status?.pending;
+    const wasRunning = !!vm.status?.running;
     try { vm = await api('GET', `/api/vms/${id}`); } catch { return; }
+    if (wasPending && !vm.status?.pending) return viewVm(id);
     if ($('#vm-head')) drawHead();
+    if (wasRunning !== !!vm.status?.running) loadSnaps();
   };
 
   v.innerHTML = `
     <div class="page-head" id="vm-head"></div>
     ${vm.os === 'macos' && vm.status?.install === 'creating' ? `<div class="info" style="margin-bottom:16px">macOS is being installed. Progress is shown in the log below.</div>` : ''}
     ${vm.os === 'macos' && vm.status?.install === 'error' ? `<div class="warn" style="margin-bottom:16px">Install failed: ${esc(vm.status.installError)}. Delete this VM and try again.</div>` : ''}
+    ${vm.status?.pending && vm.status.pending.stage !== 'error' ? `<div class="info" style="margin-bottom:16px">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
+    ${vm.status?.pending?.stage === 'error' ? `<div class="warn" style="margin-bottom:16px">Setup failed: ${esc(vm.status.pending.error)}</div>` : ''}
+    ${sshCommand(vm) ? `<div class="card ssh-card"><div><b>Connect over SSH</b><div class="hint">Forwarded from the host${vm.cloudInit ? `; logs in as <code>${esc(vm.cloudInit.username)}</code>` : ''}. Give cloud-init ~30s after first boot.</div></div>
+      <div class="ssh-line"><code>${esc(sshCommand(vm))}</code><button class="btn small" id="copy-ssh">Copy</button></div></div>` : ''}
     <div class="grid2" style="align-items:start">
       <form class="card stack" id="settings">
         <h2 style="margin:0;font-size:15px">Settings</h2>
         <label>Name<input name="name" value="${esc(vm.name)}" maxlength="64"></label>
         ${hardwareFields(vm, { isNew: false })}
-        <label>Notes<textarea name="notes" rows="3" placeholder="Passwords hints, IPs, what this VM is for…">${esc(vm.notes || '')}</textarea></label>
+        <label class="check"><input type="checkbox" name="autostart" ${vm.autostart ? 'checked' : ''}> Start automatically when the Mac boots</label>
+        <label>Notes<textarea name="notes" rows="3" placeholder="Password hints, IPs, what this VM is for…">${esc(vm.notes || '')}</textarea></label>
         <div class="hint">Hardware changes apply the next time the VM starts and require it to be stopped. Disks can grow but not shrink (grow the partition inside the guest afterwards).</div>
         <div class="btn-row"><button class="btn primary" type="submit">Save changes</button></div>
       </form>
@@ -446,6 +653,14 @@ async function viewVm(id) {
           <h2 style="margin:0;font-size:15px">Logs</h2>
           <div class="btn-row" id="log-tabs"></div>
           <pre class="log" id="log">Loading…</pre>
+        </div>
+        <div class="card stack">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <h2 style="margin:0;font-size:15px">Snapshots</h2>
+            <div class="btn-row"><button class="btn small" id="clone">Clone…</button><button class="btn small primary" id="snap-take">Take snapshot</button></div>
+          </div>
+          <div class="hint" id="snap-hint">Snapshots save the disk (and UEFI settings) so you can roll back. Shut the VM down to take, restore or delete them.</div>
+          <div id="snap-list"></div>
         </div>
         <div class="card stack">
           <h2 style="margin:0;font-size:15px">Danger zone</h2>
@@ -457,9 +672,47 @@ async function viewVm(id) {
   drawHead();
   setupPortForwards(v, vm.portForwards);
 
+  if ($('#copy-ssh')) $('#copy-ssh').onclick = (e) => copyText(sshCommand(vm), e.target);
+
+  const loadSnaps = async () => {
+    const box = $('#snap-list');
+    if (!box) return;
+    const snaps = await api('GET', `/api/vms/${id}/snapshots`).catch((e) => ({ error: e.message }));
+    if (snaps.error) { box.innerHTML = `<div class="error">${esc(snaps.error)}</div>`; return; }
+    const running = !!vm.status?.running;
+    box.innerHTML = snaps.length ? `<table><tbody>${snaps.map((sn) => `<tr><td class="mono">${esc(sn.name)}</td><td class="hint">${new Date(sn.created).toLocaleString()}</td>
+      <td style="text-align:right;white-space:nowrap"><button class="btn small" data-restore="${esc(sn.name)}" ${running ? 'disabled' : ''}>Restore</button>
+      <button class="btn small danger" data-dsnap="${esc(sn.name)}" ${running ? 'disabled' : ''}>Delete</button></td></tr>`).join('')}</tbody></table>`
+      : '<div class="hint">No snapshots yet.</div>';
+    $$('[data-restore]', box).forEach((b) => (b.onclick = async () => {
+      if (!confirm(`Roll "${vm.name}" back to snapshot "${b.dataset.restore}"? Changes since then will be lost.`)) return;
+      await act(b, () => api('POST', `/api/vms/${id}/snapshots/${encodeURIComponent(b.dataset.restore)}/restore`), 'Snapshot restored');
+    }));
+    $$('[data-dsnap]', box).forEach((b) => (b.onclick = async () => {
+      if (!confirm(`Delete snapshot "${b.dataset.dsnap}"?`)) return;
+      await act(b, () => api('DELETE', `/api/vms/${id}/snapshots/${encodeURIComponent(b.dataset.dsnap)}`), 'Snapshot deleted');
+      loadSnaps();
+    }));
+    $('#snap-take').disabled = running || !!vm.status?.pending;
+    $('#clone').disabled = running || !!vm.status?.pending;
+  };
+  $('#snap-take').onclick = async (e) => {
+    const name = prompt('Snapshot name (letters, numbers, . _ -)', `before-${new Date().toISOString().slice(0, 10)}`);
+    if (!name) return;
+    await act(e.target, () => api('POST', `/api/vms/${id}/snapshots`, { name: name.trim() }), 'Snapshot saved');
+    loadSnaps();
+  };
+  $('#clone').onclick = async (e) => {
+    const name = prompt('Name for the copy', `${vm.name} copy`);
+    if (!name) return;
+    const r = await act(e.target, () => api('POST', `/api/vms/${id}/clone`, { name: name.trim() }), 'Cloning…');
+    if (r) location.hash = `#/vm/${r.id}`;
+  };
+  loadSnaps();
+
   $('#settings').onsubmit = async (e) => {
     e.preventDefault();
-    const body = { name: $('[name=name]', e.target).value.trim(), notes: $('[name=notes]', e.target).value, ...readHardware(e.target) };
+    const body = { name: $('[name=name]', e.target).value.trim(), notes: $('[name=notes]', e.target).value, autostart: $('[name=autostart]', e.target).checked, ...readHardware(e.target) };
     delete body.arch;
     const r = await act($('button[type=submit]', e.target), () => api('PATCH', `/api/vms/${id}`, body), 'Saved');
     if (r) { vm = r; drawHead(); }
@@ -494,9 +747,9 @@ async function viewIsos() {
   const arch = state.host?.hostArch;
   v.innerHTML = `
     <div class="page-head">
-      <div><h1>ISO library</h1><div class="sub">Installer images shared by all machines. Stored in <code>isos/</code> in your data folder.</div></div>
+      <div><h1>Image library</h1><div class="sub">Installer ISOs, cloud images and disk images shared by all machines. Stored in <code>isos/</code> in your data folder.</div></div>
       <div class="btn-row">
-        <label class="btn" style="flex-direction:row;color:var(--text)">Upload ISO<input type="file" id="upload" accept=".iso,.img" hidden></label>
+        <label class="btn" style="flex-direction:row;color:var(--text)">Upload ISO<input type="file" id="upload" accept=".iso,.img,.qcow2,.vmdk,.vdi,.vhdx,.raw" hidden></label>
       </div>
     </div>
     <div class="card" id="upload-box" class="hidden" style="display:none;margin-bottom:16px"></div>
@@ -548,6 +801,7 @@ async function viewIsos() {
     xhr.onload = () => {
       box.style.display = 'none';
       if (xhr.status === 200) toast(`Uploaded ${file.name}`, 'ok');
+      else if (xhr.status === 401) showLogin();
       else toast(JSON.parse(xhr.responseText || '{}').error || 'Upload failed', 'err');
       render();
     };
@@ -566,7 +820,7 @@ async function viewIsos() {
         ? `<span class="error">Failed: ${esc(d.error)}</span>`
         : `<div class="progress"><div style="width:${pct}%"></div></div><div class="hint" style="margin-top:4px">${fmtBytes(d.received)}${d.total ? ` of ${fmtBytes(d.total)}` : ''}</div>`}</td>
         <td style="text-align:right">${d.state === 'downloading' ? `<button class="btn small" data-cancel="${d.id}">Cancel</button>` : ''}</td></tr>`;
-    }).concat(data.isos.map((i) => `<tr><td class="mono">${esc(i.name)}</td><td>${fmtBytes(i.size)}</td>
+    }).concat(data.isos.map((i) => `<tr><td class="mono">${esc(i.name)} ${i.kind === 'disk' ? '<span class="tag">disk image</span>' : ''}</td><td>${fmtBytes(i.size)}</td>
       <td>${i.usedBy.length ? esc(i.usedBy.join(', ')) : '<span class="hint">—</span>'}</td>
       <td style="text-align:right"><button class="btn small danger" data-del="${esc(i.name)}" ${i.usedBy.length ? 'disabled title="Detach it from its machines first"' : ''}>Delete</button></td></tr>`));
     $('#iso-rows').innerHTML = rows.join('') || '<tr><td colspan="4" class="hint">No ISOs yet. Download one below or upload your own.</td></tr>';
@@ -577,6 +831,75 @@ async function viewIsos() {
   };
   await render();
   poll(render, 1500);
+}
+
+
+// ---------------- settings: API tokens ----------------
+async function viewSettings() {
+  const v = $('#view');
+  const origin = location.origin;
+  const examples = [
+    `export VMM=${origin} TOKEN=vmm_…`,
+    '',
+    '# list machines (with live status)',
+    'curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/vms',
+    '',
+    '# ready-to-SSH Ubuntu with your GitHub keys',
+    'KEYS=$(curl -s https://github.com/YOUR_GITHUB_USER.keys | jq -R . | jq -s .)',
+    `curl -s -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \\`,
+    `  -d "{\\"image\\":\\"ubuntu-24.04\\",\\"name\\":\\"ci-runner\\",\\"cloudInit\\":{\\"username\\":\\"dev\\",\\"sshKeys\\":$KEYS}}" \\`,
+    '  $VMM/api/vms/quick',
+    '',
+    '# power: start | stop | kill | reset',
+    'curl -s -X POST -H "Authorization: Bearer $TOKEN" $VMM/api/vms/<id>/start',
+    '',
+    '# snapshots & clones',
+    `curl -s -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"name":"clean"}' $VMM/api/vms/<id>/snapshots`,
+    'curl -s -X POST -H "Authorization: Bearer $TOKEN" $VMM/api/vms/<id>/snapshots/clean/restore',
+    `curl -s -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"name":"copy"}' $VMM/api/vms/<id>/clone`,
+    '',
+    '# host + per-VM CPU/RAM',
+    'curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats',
+  ].join('\n');
+  v.innerHTML = `<div class="page-head"><div><h1>Settings &amp; API</h1><div class="sub">Automate VM Manager from scripts, CI jobs, Home Assistant, or anything that speaks HTTP.</div></div></div>
+    <div class="card stack">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <h2 style="margin:0;font-size:15px">API tokens</h2>
+        <form id="tok-form" class="btn-row"><input name="name" placeholder="Token name, e.g. laptop-cli" style="width:240px"><button class="btn primary">Create token</button></form>
+      </div>
+      <div id="new-token"></div>
+      <table><thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody id="tok-rows"></tbody></table>
+    </div>
+    <div class="section"><h2>REST API quick reference</h2>
+      <div class="card stack">
+        <div class="hint">Send <code>Authorization: Bearer &lt;token&gt;</code>. Request bodies are JSON.</div>
+        <pre class="log">${esc(examples)}</pre>
+        <div class="hint">All endpoints: <code>GET/POST /api/vms</code>, <code>POST /api/vms/quick</code>, <code>GET/PATCH/DELETE /api/vms/:id</code>, <code>POST /api/vms/:id/{start,stop,kill,reset,clone}</code>, <code>GET/POST /api/vms/:id/snapshots</code>, <code>POST /api/vms/:id/snapshots/:name/restore</code>, <code>DELETE /api/vms/:id/snapshots/:name</code>, <code>GET /api/vms/:id/{log,screenshot}</code>, <code>GET /api/isos</code>, <code>POST /api/isos/download</code>, <code>PUT /api/isos/upload?name=</code>, <code>GET /api/host</code>, <code>GET /api/stats</code>, <code>GET /api/catalog</code>.</div>
+      </div>
+    </div>`;
+  const render = async () => {
+    const list = await api('GET', '/api/tokens');
+    $('#tok-rows').innerHTML = list.map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${esc(t.prefix)}…</td>
+      <td class="hint">${new Date(t.createdAt).toLocaleDateString()}</td><td class="hint">${t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleString() : 'never'}</td>
+      <td style="text-align:right"><button class="btn small danger" data-revoke="${t.id}">Revoke</button></td></tr>`).join('')
+      || '<tr><td colspan="5" class="hint">No tokens yet.</td></tr>';
+    $$('[data-revoke]').forEach((b) => (b.onclick = async () => {
+      if (!confirm('Revoke this token? Scripts using it will stop working.')) return;
+      await act(b, () => api('DELETE', `/api/tokens/${b.dataset.revoke}`), 'Token revoked');
+      render();
+    }));
+  };
+  $('#tok-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const t = await act($('button', e.target), () => api('POST', '/api/tokens', { name: e.target.name.value }));
+    if (!t) return;
+    e.target.reset();
+    $('#new-token').innerHTML = `<div class="info stack" style="gap:8px"><div><b>Copy your new token now.</b> It won't be shown again.</div>
+      <div class="ssh-line"><code>${esc(t.token)}</code><button class="btn small" id="copy-tok">Copy</button></div></div>`;
+    $('#copy-tok').onclick = (ev) => copyText(t.token, ev.target);
+    render();
+  };
+  render();
 }
 
 // ---------------- host ----------------

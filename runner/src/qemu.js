@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { which, hostArch, run, dataPath, vmDir, pidAlive, readPid, tailFile, sleep } from './util.js';
 import { qmp } from './qmp.js';
+import { buildSeed } from './cloudinit.js';
 
 const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
 const SIXTY_FOUR_MB = 64 * 1024 * 1024;
@@ -84,20 +85,42 @@ function paths(id) {
     tpmDir: path.join(dir, 'tpm'),
     tpmSock: path.join(dir, 'tpm', 'swtpm.sock'),
     tpmPid: path.join(dir, 'tpm', 'swtpm.pid'),
+    seed: path.join(dir, 'cidata.iso'),
+    snapDir: path.join(dir, 'snapshots'),
+    screen: path.join(dir, 'screen.png'),
   };
 }
 
 /** Create the VM's directory and disk image (idempotent). */
-export async function prepare(spec) {
+export async function prepare(spec, { regenerateSeed = false } = {}) {
   const p = paths(spec.id);
   fs.mkdirSync(p.dir, { recursive: true });
+  const img = which('qemu-img');
+  if (!img) throw new Error('qemu-img not found. Install QEMU (brew install qemu).');
+  const size = Math.max(1, Math.min(4096, parseInt(spec.diskGB, 10) || 32));
   if (!fs.existsSync(p.disk)) {
-    const img = which('qemu-img');
-    if (!img) throw new Error('qemu-img not found. Install QEMU (brew install qemu).');
-    const size = Math.max(1, Math.min(4096, parseInt(spec.diskGB, 10) || 32));
-    await run(img, ['create', '-f', 'qcow2', p.disk, `${size}G`]);
+    if (spec.sourceImage) {
+      // import a cloud image / existing disk (qcow2, vmdk, vdi, vhdx, raw…) as this VM's own disk
+      const src = dataPath(spec.sourceImage);
+      if (!fs.existsSync(src)) throw new Error(`Image not found: ${path.basename(src)}`);
+      const tmp = p.disk + '.tmp';
+      await run(img, ['convert', '-p', '-O', 'qcow2', src, tmp]);
+      const virt = await virtualSize(tmp);
+      if (size * 1024 ** 3 > virt) await run(img, ['resize', tmp, `${size}G`]);
+      fs.renameSync(tmp, p.disk);
+    } else {
+      await run(img, ['create', '-f', 'qcow2', p.disk, `${size}G`]);
+    }
+  }
+  if (spec.cloudInit && (regenerateSeed || !fs.existsSync(p.seed))) {
+    fs.writeFileSync(p.seed, buildSeed(spec.cloudInit, { id: spec.id, hostname: spec.name }));
   }
   return { ok: true };
+}
+
+async function virtualSize(file, force = false) {
+  const { stdout } = await run(which('qemu-img'), ['info', ...(force ? ['-U'] : []), '--output=json', file]);
+  return JSON.parse(stdout)['virtual-size'];
 }
 
 export async function resizeDisk(id, diskGB) {
@@ -168,7 +191,7 @@ export function buildArgs(spec, ctx) {
   else a.push('-device', isArm ? 'virtio-gpu-pci' : 'virtio-vga');
 
   // disk
-  const cdFirst = !!spec.bootFromCd && !!spec.iso;
+  const cdFirst = !!spec.bootFromCd && !!spec.iso && !spec.sourceImage;
   const diskIdx = cdFirst ? 1 : 0;
   a.push('-drive', `if=none,id=hd0,file=${p.disk},format=qcow2,discard=unmap,cache=writeback`);
   if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') {
@@ -182,6 +205,7 @@ export function buildArgs(spec, ctx) {
   const cds = [];
   if (spec.iso) cds.push({ file: dataPath(spec.iso), boot: cdFirst ? 0 : 2 });
   if (spec.extraIso) cds.push({ file: dataPath(spec.extraIso), boot: null });
+  if (fs.existsSync(p.seed)) cds.push({ file: p.seed, boot: null });
   if (cdBus === 'scsi' && cds.length) a.push('-device', 'virtio-scsi-pci,id=scsi0');
   cds.forEach((cd, i) => {
     if (!fs.existsSync(cd.file)) throw new Error(`ISO not found: ${path.basename(cd.file)}`);
@@ -286,4 +310,98 @@ export function log(id) {
     command: tailFile(path.join(p.dir, 'last-command.txt'), 8192),
     serial: tailFile(p.serial, 32 * 1024),
   };
+}
+
+// ---------- snapshots (offline, stored inside the qcow2; UEFI vars saved alongside) ----------
+const SNAP_RE = /^[\w.\-]{1,40}$/;
+
+export async function listSnapshots(id) {
+  const p = paths(id);
+  if (!fs.existsSync(p.disk)) return [];
+  const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', p.disk]);
+  return (JSON.parse(stdout).snapshots || []).map((s) => ({
+    name: s.name,
+    created: new Date(s['date-sec'] * 1000).toISOString(),
+  }));
+}
+
+function requireStopped(id, what) {
+  if (status(id).running) {
+    const e = new Error(`Shut the VM down before you ${what}`);
+    e.status = 409;
+    throw e;
+  }
+}
+
+export async function createSnapshot(id, name) {
+  if (!SNAP_RE.test(name || '')) throw new Error('Snapshot names: letters, numbers, . _ - (max 40)');
+  requireStopped(id, 'take a snapshot');
+  const p = paths(id);
+  if ((await listSnapshots(id)).some((s) => s.name === name)) throw new Error('A snapshot with that name exists');
+  await run(which('qemu-img'), ['snapshot', '-c', name, p.disk]);
+  fs.mkdirSync(p.snapDir, { recursive: true });
+  if (fs.existsSync(p.vars)) fs.copyFileSync(p.vars, path.join(p.snapDir, `${name}.vars.fd`));
+  return { ok: true };
+}
+
+export async function restoreSnapshot(id, name) {
+  if (!SNAP_RE.test(name || '')) throw new Error('bad snapshot name');
+  requireStopped(id, 'restore a snapshot');
+  const p = paths(id);
+  await run(which('qemu-img'), ['snapshot', '-a', name, p.disk]);
+  const vars = path.join(p.snapDir, `${name}.vars.fd`);
+  if (fs.existsSync(vars)) fs.copyFileSync(vars, p.vars);
+  return { ok: true };
+}
+
+export async function deleteSnapshot(id, name) {
+  if (!SNAP_RE.test(name || '')) throw new Error('bad snapshot name');
+  requireStopped(id, 'delete a snapshot');
+  const p = paths(id);
+  await run(which('qemu-img'), ['snapshot', '-d', name, p.disk]);
+  fs.rmSync(path.join(p.snapDir, `${name}.vars.fd`), { force: true });
+  return { ok: true };
+}
+
+// ---------- clone ----------
+export async function clone(id, spec) {
+  requireStopped(id, 'clone it');
+  const src = paths(id);
+  const dst = paths(spec.id);
+  if (fs.existsSync(dst.dir)) throw new Error('target exists');
+  fs.mkdirSync(dst.dir, { recursive: true });
+  try {
+    // convert (not cp) gives an independent, compacted disk without the source's snapshots
+    await run(which('qemu-img'), ['convert', '-O', 'qcow2', src.disk, dst.disk]);
+    if (fs.existsSync(src.vars)) fs.copyFileSync(src.vars, dst.vars);
+    const padded = path.join(src.dir, 'efi-code.fd');
+    if (fs.existsSync(padded)) fs.copyFileSync(padded, path.join(dst.dir, 'efi-code.fd'));
+    // new cloud-init instance-id => the clone regenerates SSH host keys, machine-id, hostname
+    await prepare(spec, { regenerateSeed: true });
+  } catch (e) {
+    fs.rmSync(dst.dir, { recursive: true, force: true });
+    throw e;
+  }
+  return { ok: true };
+}
+
+// ---------- screenshot ----------
+export async function screenshot(id) {
+  const p = paths(id);
+  if (!status(id).running) return null;
+  try {
+    const st = fs.statSync(p.screen);
+    if (Date.now() - st.mtimeMs < 1500) return fs.readFileSync(p.screen);
+  } catch {}
+  await qmp(p.qmp, 'screendump', { filename: p.screen, format: 'png' });
+  return fs.readFileSync(p.screen);
+}
+
+export function diskUsage(id) {
+  try {
+    const st = fs.statSync(paths(id).disk);
+    return st.blocks ? st.blocks * 512 : st.size;
+  } catch {
+    return 0;
+  }
 }

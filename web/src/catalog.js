@@ -69,3 +69,41 @@ export const PROFILES = {
   macos:   { engine: 'tart', cpus: 4, memoryMB: 8192, diskGB: 80 },
   other:   { engine: 'qemu', cpus: 2, memoryMB: 2048, diskGB: 20, firmware: 'uefi', tpm: false },
 };
+
+// Cloud images for Quick Create: boot straight to a configured system via cloud-init.
+export const CLOUD_IMAGES = [
+  { id: 'ubuntu-24.04', name: 'Ubuntu 24.04 LTS', family: 'ubuntu',
+    urls: { aarch64: 'https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64.img',
+            x86_64: 'https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img' } },
+  { id: 'ubuntu-22.04', name: 'Ubuntu 22.04 LTS', family: 'ubuntu',
+    urls: { aarch64: 'https://cloud-images.ubuntu.com/releases/22.04/release/ubuntu-22.04-server-cloudimg-arm64.img',
+            x86_64: 'https://cloud-images.ubuntu.com/releases/22.04/release/ubuntu-22.04-server-cloudimg-amd64.img' } },
+  { id: 'debian-13', name: 'Debian 13 (trixie)', family: 'debian',
+    urls: { aarch64: 'https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64.qcow2',
+            x86_64: 'https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2' } },
+  { id: 'debian-12', name: 'Debian 12 (bookworm)', family: 'debian',
+    urls: { aarch64: 'https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-arm64.qcow2',
+            x86_64: 'https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2' } },
+  { id: 'fedora', name: 'Fedora Cloud (latest)', family: 'fedora', fedora: true },
+  { id: 'almalinux-9', name: 'AlmaLinux 9', family: 'rhel',
+    urls: { aarch64: 'https://repo.almalinux.org/almalinux/9/cloud/aarch64/images/AlmaLinux-9-GenericCloud-latest.aarch64.qcow2',
+            x86_64: 'https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2' } },
+];
+
+export async function resolveCloudImage(entry, arch) {
+  if (entry.urls) {
+    const url = entry.urls[arch];
+    if (!url) throw new Error(`${entry.name} has no ${arch} image`);
+    return { url, filename: url.split('/').pop() };
+  }
+  if (entry.fedora) {
+    const res = await fetch('https://fedoraproject.org/releases.json');
+    if (!res.ok) throw new Error(`Could not read Fedora release list (${res.status})`);
+    const list = (await res.json()).filter((x) => x.arch === arch && x.variant === 'Cloud'
+      && /\.qcow2$/.test(x.link) && /^\d+$/.test(String(x.version)));
+    if (!list.length) throw new Error('No Fedora cloud image found');
+    list.sort((a, b) => Number(b.version) - Number(a.version) || (/Generic/.test(b.link) - /Generic/.test(a.link)));
+    return { url: list[0].link, filename: list[0].link.split('/').pop() };
+  }
+  throw new Error('bad cloud image entry');
+}

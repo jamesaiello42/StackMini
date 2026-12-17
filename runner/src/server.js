@@ -9,6 +9,7 @@ import { WebSocketServer } from 'ws';
 import * as qemu from './qemu.js';
 import * as tart from './tart.js';
 import { DATA_DIR, hostArch } from './util.js';
+import { processStats, hostStats } from './stats.js';
 
 const PORT = parseInt(process.env.RUNNER_PORT || '7070', 10);
 const BIND = process.env.RUNNER_BIND || '127.0.0.1';
@@ -88,6 +89,32 @@ const routes = [
   }],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => engineOf(url.searchParams.get('engine')).status(m[1])],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/log$/, (m, req, url) => engineOf(url.searchParams.get('engine')).log(m[1])],
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, (m, req, url) => engineOf(url.searchParams.get('engine')).listSnapshots(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, async (m, req, url) => {
+    const body = await readJson(req);
+    return engineOf(url.searchParams.get('engine')).createSnapshot(m[1], body.name);
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)\/restore$/, (m, req, url) => engineOf(url.searchParams.get('engine')).restoreSnapshot(m[1], m[2])],
+  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)$/, (m, req, url) => engineOf(url.searchParams.get('engine')).deleteSnapshot(m[1], m[2])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/clone$/, async (m, req) => {
+    const spec = await readJson(req);
+    if (!/^[a-z0-9]{4,32}$/.test(spec.id || '') || spec.id === m[1]) throw httpError(400, 'bad clone id');
+    return engineOf(spec.engine).clone(m[1], spec);
+  }],
+  ['GET', /^\/api\/stats$/, async (m, req, url) => {
+    // ids=qemu:abc,tart:def
+    const items = (url.searchParams.get('ids') || '').split(',').filter(Boolean).map((x) => {
+      const [engine, id] = x.split(':');
+      return { engine, id };
+    }).filter((x) => engines[x.engine] && /^[a-z0-9]{4,32}$/.test(x.id));
+    const st = items.map((x) => ({ ...x, s: engines[x.engine].status(x.id) }));
+    const ps = await processStats(st.filter((x) => x.s.running && x.engine === 'qemu').map((x) => x.s.pid));
+    const vms = {};
+    for (const x of st) {
+      vms[x.id] = { running: x.s.running, diskBytes: engines[x.engine].diskUsage(x.id), ...(x.s.pid && ps[x.s.pid] ? ps[x.s.pid] : {}) };
+    }
+    return { host: hostStats(), vms };
+  }],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)$/, (m, req, url) => engineOf(url.searchParams.get('engine')).remove(m[1])],
 ];
 
@@ -99,6 +126,17 @@ const server = http.createServer(async (req, res) => {
   };
   if (url.pathname === '/healthz') return send(200, { ok: true });
   if (!authorized(req, url)) return send(401, { error: 'unauthorized' });
+  const shot = url.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/screenshot$/);
+  if (shot && req.method === 'GET') {
+    try {
+      const png = await engineOf(url.searchParams.get('engine')).screenshot(shot[1]);
+      if (!png) return send(404, { error: 'no screen' });
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
+      return res.end(png);
+    } catch (e) {
+      return send(500, { error: e.message });
+    }
+  }
   for (const [method, re, handler] of routes) {
     const m = url.pathname.match(re);
     if (m && req.method === method) {

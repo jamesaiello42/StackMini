@@ -1,0 +1,29 @@
+name: Bug report
+description: Something isn't working
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      placeholder: "Mac mini M2, macOS 15.2, Docker Desktop 4.37"
+    validations:
+      required: true
+  - type: input
+    id: guest
+    attributes:
+      label: Guest OS / ISO
+      placeholder: "Ubuntu 24.04 arm64 (Quick create)"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "Runner log (~/Library/Logs/vm-manager-runner.log), `docker compose logs`, and the VM's QEMU command from Details → Logs. Remove anything private."
+      render: text

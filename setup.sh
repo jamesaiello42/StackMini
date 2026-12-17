@@ -20,7 +20,10 @@ EOF
   chmod 600 .env
   bold "Created .env"
 fi
-set -a; . ./.env; set +a
+set -a
+# shellcheck disable=SC1091
+. ./.env
+set +a
 mkdir -p "$VMM_DATA_DIR/isos" "$VMM_DATA_DIR/vms"
 
 # 2. runner + web

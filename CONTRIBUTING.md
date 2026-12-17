@@ -1,0 +1,46 @@
+# Contributing
+
+Thanks for helping out! Bug reports, docs fixes and PRs are all welcome.
+
+## Dev setup
+
+No build step and no framework: Node 20+, plain ES modules, vanilla JS in the browser.
+
+```bash
+# terminal 1: runner (needs QEMU: `brew install qemu` or `apt install qemu-system qemu-utils ovmf`)
+cd runner && npm install
+RUNNER_TOKEN=dev-token-1234567890 VMM_DATA_DIR=/tmp/vmm node src/server.js
+
+# terminal 2: web app
+cd web && npm install
+DATA_DIR=/tmp/vmm RUNNER_URL=http://127.0.0.1:7070 RUNNER_TOKEN=dev-token-1234567890 ADMIN_PASSWORD=dev node src/server.js
+```
+
+Open http://localhost:8080 and sign in as `admin` / `dev`. Frontend changes only need a browser refresh.
+
+## Tests
+
+```bash
+cd runner && npm test   # QEMU argument building, cloud-init ISO writer, stats parsing
+cd web && npm test      # API integration tests against a fake runner
+```
+
+CI also boots a real (emulated) VM through the API, builds both Docker images and runs shellcheck.
+
+## Where things live
+
+| Path | What |
+|---|---|
+| `runner/src/qemu.js` | QEMU command line, disks, snapshots, clones, screenshots |
+| `runner/src/tart.js` | macOS guests via Tart |
+| `runner/src/cloudinit.js` | Pure-JS ISO9660 writer for cloud-init seeds |
+| `web/src/server.js` | REST API, auth, ISO library, provisioning, console proxy |
+| `web/src/catalog.js` | Installer ISOs, cloud images and per-OS defaults |
+| `web/public/` | The whole frontend (`app.js`, `console.html`, `styles.css`) |
+
+## Guidelines
+
+- Keep dependencies minimal: the web app has two (`express`, `ws`), the runner has one (`ws`).
+- Anything user-supplied that reaches a command line or the filesystem must be validated (see `validateVm`).
+- New VM features should work on both macOS (HVF) and Linux (KVM). If one can't, say so in the UI.
+- Add or update tests for behavior changes.

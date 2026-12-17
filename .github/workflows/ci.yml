@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Runner tests
+        working-directory: runner
+        run: npm ci && npm test
+      - name: Web API tests
+        working-directory: web
+        run: npm ci && npm test
+
+  smoke:
+    name: Boot a real VM (QEMU, emulated)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install QEMU
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf
+      - name: Start runner and create a VM through the API
+        run: |
+          (cd runner && npm ci)
+          (cd web && npm ci)
+          export RUNNER_TOKEN=ci-token-0123456789 VMM_DATA_DIR=$RUNNER_TEMP/vmm
+          node runner/src/server.js &
+          (cd web && DATA_DIR=$VMM_DATA_DIR RUNNER_URL=http://127.0.0.1:7070 ADMIN_PASSWORD=ci PORT=8080 node src/server.js &)
+          sleep 2
+          curl -fsS -c jar -H 'content-type: application/json' -d '{"username":"admin","password":"ci"}' localhost:8080/api/login
+          ID=$(curl -fsS -b jar -H 'x-vmm: 1' -H 'content-type: application/json' \
+            -d '{"name":"smoke","os":"linux","arch":"x86_64","cpus":1,"memoryMB":512,"diskGB":2}' localhost:8080/api/vms | jq -r .id)
+          curl -fsS -b jar -H 'x-vmm: 1' -X POST localhost:8080/api/vms/$ID/start | jq -e '.status.running == true'
+          sleep 3
+          curl -fsS -b jar -o shot.png localhost:8080/api/vms/$ID/screenshot && file shot.png | grep -q PNG
+          curl -fsS -b jar -H 'x-vmm: 1' -X POST localhost:8080/api/vms/$ID/kill
+          sleep 1
+          curl -fsS -b jar -H 'x-vmm: 1' -H 'content-type: application/json' -d '{"name":"base"}' localhost:8080/api/vms/$ID/snapshots
+          curl -fsS -b jar localhost:8080/api/vms/$ID/snapshots | jq -e 'length == 1'
+
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: web
+          push: false
+      - uses: docker/build-push-action@v6
+        with:
+          context: runner
+          push: false
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck setup.sh runner/scripts/*.sh

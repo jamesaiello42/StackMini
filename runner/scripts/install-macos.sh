@@ -10,7 +10,10 @@ LOG="$HOME/Library/Logs/vm-manager-runner.log"
 
 [ "$(uname -s)" = "Darwin" ] || { echo "This script is for macOS."; exit 1; }
 [ -f "$ROOT/.env" ] || { echo "Missing $ROOT/.env; run ./setup.sh first."; exit 1; }
-set -a; . "$ROOT/.env"; set +a
+set -a
+# shellcheck disable=SC1091
+. "$ROOT/.env"
+set +a
 : "${RUNNER_TOKEN:?RUNNER_TOKEN not set in .env}"
 : "${VMM_DATA_DIR:?VMM_DATA_DIR not set in .env}"
 
