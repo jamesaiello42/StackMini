@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { makeIso, buildUserData, buildSeed } from '../src/cloudinit.js';
 import { buildArgs } from '../src/qemu.js';
 import { parseCpuTime } from '../src/stats.js';
@@ -236,4 +237,53 @@ test('game controllers are recognized, with useful attach hints', async () => {
   assert.match(attachFailHint(pad, 'darwin', { supported: true, enabled: true }), /At every start.*restart/);
   assert.match(attachFailHint({ vendorId: '0781', productId: '5581' }, 'darwin', { supported: true, enabled: false }), /eject it first/);
   assert.match(attachFailHint(pad, 'linux', { supported: false, enabled: false }), /\/dev\/bus\/usb/);
+});
+
+test('3D: graphics device and display per mode', async () => {
+  const { gpu3dOf } = await import('../src/gpu3d.js');
+  const win = { arch: 'aarch64', os: 'windows', audio: 'auto' };
+  // browser display: off-screen GL, VNC kept, daemonized; replaces the usual display device
+  let a = args({ ...win, gpu3d: 'vulkan', gpu3dHostmemMB: 2048 }, { gpu3d: gpu3dOf({ gpu3d: 'vulkan', gpu3dHostmemMB: 2048 }), platform: 'darwin' });
+  assert.match(a, /-device virtio-gpu-gl-pci,venus=on,blob=on,hostmem=2048M/);
+  assert.match(a, /-display egl-headless,gl=es -vnc unix:/);
+  assert.match(a, /-daemonize/);
+  assert.doesNotMatch(a, /ramfb/);
+  assert.match(a, /-audiodev none,id=snd0/);
+  a = args({ ...win, gpu3d: 'neptune' }, { gpu3d: gpu3dOf({ gpu3d: 'neptune' }), platform: 'darwin' });
+  assert.match(a, /virtio-gpu-gl-pci,neptune=on,blob=on,hostmem=1024M/);
+  // window display: Cocoa GL window, no VNC, not daemonized, sound on the Mac
+  a = args({ ...win, gpu3d: 'opengl', gpu3dDisplay: 'window' }, { gpu3d: gpu3dOf({ gpu3d: 'opengl', gpu3dDisplay: 'window' }), platform: 'darwin' });
+  assert.match(a, /-display cocoa,gl=es/);
+  assert.doesNotMatch(a, /-vnc|-daemonize/);
+  assert.match(a, /-audiodev coreaudio,id=snd0/);
+  assert.match(a, /-device virtio-gpu-gl-pci /);
+  // Linux browser display uses desktop GL
+  a = args({ arch: 'x86_64', os: 'linux', gpu3d: 'opengl' }, { gpu3d: gpu3dOf({ gpu3d: 'opengl' }), platform: 'linux' });
+  assert.match(a, /-display egl-headless -vnc/);
+  assert.match(a, /-device virtio-vga-gl /, 'x86 uses the VGA-compatible 3D device');
+  // off: unchanged
+  assert.equal(gpu3dOf({ gpu3d: 'off' }), null);
+  assert.equal(gpu3dOf({ gpu3d: 'bogus' }), null);
+  assert.equal(gpu3dOf({ gpu3d: 'opengl', gpu3dHostmemMB: 99999 }).hostmemMB, 8192);
+});
+
+test('3D: Windows driver package is checked, install script is safe, status parsed', async () => {
+  const { driverPackage, installScript, parseDriverStatus } = await import('../src/gpu3d.js');
+  const zip = Buffer.from('pretend zip');
+  const sum = (await import('node:crypto')).createHash('sha256').update(zip).digest('hex');
+  const fetchFn = async (url) => (url.endsWith('.sha256') ? Buffer.from(`${sum}  viogpu3d-arm64-win11.zip\n`) : zip);
+  const pkg = await driverPackage('vulkan', { fetchFn });
+  assert.equal(pkg.sha256, sum);
+  assert.equal(fs.readFileSync(pkg.file, 'utf8'), 'pretend zip');
+  await assert.rejects(driverPackage('neptune', { fetchFn: async (url) => (url.endsWith('.sha256') ? Buffer.from(`${'0'.repeat(64)}  x\n`) : zip) }), /Checksum mismatch/);
+  await assert.rejects(driverPackage('opengl', { fetchFn }), /vulkan.*neptune/);
+  const evil = "C:\\Windows\\Temp\\a'; Remove-Item C:\\ -Recurse; '.zip";
+  const script = installScript(evil);
+  assert.ok(!script.includes('Remove-Item C:\\'), 'the path is base64-encoded, not spliced in');
+  assert.match(script, /bcdedit\.exe \/set testsigning on/);
+  assert.match(script, /pnputil\.exe \/add-driver \$inf \/install/);
+  assert.deepEqual(parseDriverStatus('{"testSigning":true,"adapter":"VirtIO GPU 3D","service":true,"running":true}'),
+    { testSigning: true, adapter: 'VirtIO GPU 3D', installed: true, active: true, rebootNeeded: false });
+  assert.equal(parseDriverStatus('{"testSigning":true,"adapter":"Microsoft Basic Display Adapter","service":true,"running":false}').rebootNeeded, true);
+  assert.equal(parseDriverStatus('garbage').installed, false);
 });

@@ -44,6 +44,7 @@ before(async () => {
       else if (m && m[2] === 'start') running.add(m[1]);
       else if (m && m[2] === 'stop') running.delete(m[1]);
       else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null };
+      else if (m && m[2] === 'gpu') out = req.method === 'GET' ? { active: false, installed: false, testSigning: false } : { ok: true, rebooting: true };
       else if (m && m[2] === 'usb') out = req.method === 'GET' ? [] : { ok: true, id: 'usbh-2341-0043-b2-a3' };
       else if (m && m[2] === 'snapshots') out = req.method === 'GET' ? [] : { ok: true };
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -310,4 +311,35 @@ test('USB: validated, editable while running, attach/detach proxied', async () =
   await api('POST', `/api/vms/${vm.id}/start`);
   assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/start`]).usb, [{ vendorId: '2341', productId: '0043', name: 'Arduino' }]);
   await api('POST', `/api/vms/${vm.id}/stop`);
+});
+
+test('3D: validated per OS, needs the VM stopped, sent to the runner, driver routes', async () => {
+  for (const body of [
+    { name: 'g1', os: 'linux', gpu3d: 'directx' },
+    { name: 'g2', os: 'windows', arch: 'aarch64', gpu3d: 'opengl' },
+    { name: 'g3', os: 'linux', arch: 'aarch64', gpu3d: 'neptune' },
+    { name: 'g4', os: 'windows', arch: 'x86_64', gpu3d: 'vulkan' },
+    { name: 'g5', os: 'linux', gpu3d: 'opengl', gpu3dHostmemMB: 99999 },
+    { name: 'g6', os: 'linux', gpu3d: 'opengl', gpu3dDisplay: 'tv' },
+  ]) assert.equal((await api('POST', '/api/vms', body)).status, 400, JSON.stringify(body));
+  const lin = await (await api('POST', '/api/vms', { name: 'g-lin', os: 'linux', arch: 'aarch64', gpu3d: 'opengl', gpu3dDisplay: 'window' })).json();
+  assert.equal(lin.gpu3d, 'opengl');
+  await api('POST', `/api/vms/${lin.id}/start`);
+  const spec = JSON.parse(bodies[`POST /api/vms/${lin.id}/start`]);
+  assert.deepEqual([spec.gpu3d, spec.gpu3dDisplay, spec.gpu3dHostmemMB], ['opengl', 'window', 1024]);
+  assert.equal((await api('PATCH', `/api/vms/${lin.id}`, { gpu3d: 'off' })).status, 409, 'hardware change needs the VM stopped');
+  const c = await (await api('GET', `/api/vms/${lin.id}/console`)).json();
+  assert.equal(c.window, true);
+  assert.equal(c.audio, false, 'sound plays on the Mac in window mode');
+  assert.equal((await api('POST', `/api/vms/${lin.id}/gpu-driver`, {})).status, 400, 'the driver is for Windows VMs');
+  await api('POST', `/api/vms/${lin.id}/stop`);
+  // existing VMs without the setting start with 3D off
+  const plain = await (await api('POST', '/api/vms', { name: 'g-plain', os: 'linux' })).json();
+  await api('POST', `/api/vms/${plain.id}/start`);
+  assert.equal(JSON.parse(bodies[`POST /api/vms/${plain.id}/start`]).gpu3d, 'off');
+  await api('POST', `/api/vms/${plain.id}/stop`);
+  const win = await (await api('POST', '/api/vms', { name: 'g-win', os: 'windows', arch: 'aarch64', gpu3d: 'neptune' })).json();
+  assert.equal((await api('GET', `/api/vms/${win.id}/gpu-driver`)).status, 200);
+  assert.equal((await api('POST', `/api/vms/${win.id}/gpu-driver`, { reboot: true, mode: 'evil' })).status, 200);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${win.id}/gpu-driver`]), { mode: 'neptune', reboot: true }, 'the mode comes from the VM, not the request');
 });

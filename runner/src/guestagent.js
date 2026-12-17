@@ -152,7 +152,7 @@ const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
  * PowerShell with the given script. Values are passed base64-encoded inside the script
  * (never spliced in as text), so paths with quotes or spaces can't break out.
  */
-function powershell(a, script, opts) {
+export function powershell(a, script, opts) {
   const full = `$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ${script}`;
   const encoded = Buffer.from(full, 'utf16le').toString('base64');
   return exec(a, 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], opts);

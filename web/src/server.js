@@ -84,9 +84,10 @@ async function runner(method, p, body, timeoutMs) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb } = vm;
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB } = vm;
   return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, nic, display, diskBus, cdBus,
     portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
+    gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
     sourceImage: sourceImage ? `isos/${sourceImage}` : null,
     iso: iso ? `isos/${iso}` : null, extraIso: extraIso ? `isos/${extraIso}` : null };
 }
@@ -272,6 +273,10 @@ function validateVm(input, existing = {}) {
   oneOf('diskBus', ['virtio', 'nvme']);
   oneOf('cdBus', ['scsi', 'usb', 'ide']);
   oneOf('audio', ['off', 'auto', 'hda', 'usb']);
+  // experimental 3D (see runner/src/gpu3d.js)
+  oneOf('gpu3d', ['off', 'opengl', 'vulkan', 'neptune']);
+  oneOf('gpu3dDisplay', ['browser', 'window']);
+  int('gpu3dHostmemMB', 256, 8192);
   if (input.clipboard !== undefined) vm.clipboard = !!input.clipboard;
   if (input.usb !== undefined) {
     // USB devices that attach whenever the VM starts (matched by vendor:product)
@@ -337,6 +342,12 @@ function validateVm(input, existing = {}) {
   if (!vm.name) throw bad('name is required');
   if (vm.os === 'macos') vm.engine = 'tart';
   if (vm.engine === 'tart') { vm.arch = 'aarch64'; vm.os = 'macos'; }
+  if (vm.gpu3d && vm.gpu3d !== 'off') {
+    if (vm.engine !== 'qemu') throw bad('3D acceleration is for QEMU VMs');
+    if (vm.os === 'windows' && vm.gpu3d === 'opengl') throw bad('Windows VMs use the "vulkan" or "neptune" 3D mode (they come with the viogpu3d driver)');
+    if (vm.gpu3d === 'neptune' && (vm.os !== 'windows' || vm.arch !== 'aarch64')) throw bad('Neptune (Direct3D 11) is for Windows on ARM VMs');
+    if (vm.os === 'windows' && vm.arch !== 'aarch64') throw bad('3D for Windows needs a Windows on ARM (ARM64) VM');
+  }
   for (const k of ['iso', 'extraIso', ...(vm.pending ? [] : ['sourceImage'])]) {
     if (vm[k] && !fs.existsSync(path.join(ISO_DIR, vm[k]))) throw bad(`ISO not found: ${vm[k]}`);
   }
@@ -717,7 +728,7 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   if (vm.pending) throw bad('This VM is still being set up', 409);
   const { engine, arch, os, sourceImage, cloudInit, ...changes } = req.body || {};
   const next = validateVm(changes, vm);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards', 'network', 'audio', 'shares', 'clipboard']
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB']
     .some((k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]));
   // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
   for (const sh of next.shares || []) {
@@ -785,9 +796,11 @@ app.get('/api/vms/:id/console', wrap(async (req, res) => {
       password = c.includes(':') ? c.slice(c.indexOf(':') + 1) : c;
     }
   }
+  const inWindow = vm.engine === 'qemu' && (vm.gpu3d || 'off') !== 'off' && vm.gpu3dDisplay === 'window';
   res.json({
     ready: !!st.consoleReady, password, name: vm.name, engine: vm.engine, os: vm.os,
-    audio: vm.engine === 'qemu' && (vm.audio || 'off') !== 'off',
+    window: inWindow, running: !!st.running,
+    audio: vm.engine === 'qemu' && (vm.audio || 'off') !== 'off' && !inWindow,
     clipboard: vm.engine === 'qemu' && vm.clipboard !== false,
     files: vm.engine === 'qemu',
     usb: vm.engine === 'qemu',
@@ -926,6 +939,17 @@ app.post('/api/vms/:id/shares/:tag/mount', wrap(async (req, res) => {
   const mountpoint = String(req.body?.mountpoint || `/mnt/${sh.tag}`);
   res.json(await runner('POST', `/api/vms/${vm.id}/shares/mount`, { tag: sh.tag, mountpoint, readonly: sh.readonly }, 60000));
 }));
+// Windows 3D driver (viogpu3d), installed through the guest agent
+app.get('/api/vms/:id/gpu-driver', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  res.json(await runner('GET', `/api/vms/${vm.id}/gpu-driver`, null, 60000));
+}));
+app.post('/api/vms/:id/gpu-driver', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  if (vm.os !== 'windows' || !['vulkan', 'neptune'].includes(vm.gpu3d)) throw bad('Turn on 3D (Vulkan or Neptune) for this Windows VM first');
+  res.json(await runner('POST', `/api/vms/${vm.id}/gpu-driver`, { mode: vm.gpu3d, reboot: !!req.body?.reboot }, 600000));
+}));
+
 // USB passthrough
 app.get('/api/usb/devices', wrap(async (req, res) => res.json(await runner('GET', '/api/usb/devices', null, 15000))));
 app.get('/api/vms/:id/usb', wrap(async (req, res) => {

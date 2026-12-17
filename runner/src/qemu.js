@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { DATA_DIR, which, hostArch, run, dataPath, vmDir, pidAlive, readPid, tailFile, sleep } from './util.js';
 import { qmp } from './qmp.js';
 import { buildSeed } from './cloudinit.js';
 import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
+import { gpu3dInfo, gpu3dOf, gpuDevice, gpuDisplay, gpuEnv } from './gpu3d.js';
 import { macFor, qemuNetwork, bridgedIp, forgetIp } from './network.js';
 
 const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
@@ -23,6 +24,7 @@ export function qemuInfo() {
     swtpm: which('swtpm'),
     kvm: process.platform === 'linux' && fs.existsSync('/dev/kvm'),
     clipboard: Object.values(binaries).some((b) => vdagentSupported(b)),
+    gpu3d: { aarch64: gpu3dInfo('aarch64'), x86_64: gpu3dInfo('x86_64') },
   };
 }
 
@@ -184,6 +186,8 @@ export function buildArgs(spec, ctx) {
   const a = [];
   a.push('-name', `${spec.name || spec.id},process=vmm-${spec.id}`);
   const audio = audioDevice(spec);
+  const g3d = ctx.gpu3d || null; // experimental 3D: { mode, display, hostmemMB }
+  const inWindow = g3d?.display === 'window';
   // with sound on, x86 VMs also get the PC speaker (old games and BIOS beeps)
   a.push('-machine', isArm ? 'virt' : audio ? 'q35,pcspk-audiodev=snd0' : 'q35');
   a.push('-accel', accel === 'tcg' ? 'tcg,thread=multi' : accel);
@@ -192,9 +196,16 @@ export function buildArgs(spec, ctx) {
   a.push('-pidfile', p.pid, '-qmp', `unix:${p.qmp},server=on,wait=off`);
   // Sound goes to the "none" backend (no speakers on the host) and is captured by the VNC
   // server, which streams it to the browser console (see audio.js).
-  if (audio) a.push('-audiodev', 'none,id=snd0');
-  a.push('-display', 'none', '-vnc', `unix:${p.vnc}${audio ? ',audiodev=snd0' : ''}`, '-monitor', 'none', '-serial', `file:${p.serial}`);
-  a.push('-daemonize');
+  // In a window on the Mac's screen there's no browser console, so sound plays on the Mac.
+  if (audio) a.push('-audiodev', inWindow ? `${ctx.platform === 'darwin' ? 'coreaudio' : 'none'},id=snd0` : 'none,id=snd0');
+  if (inWindow) {
+    // A GL window gives VNC no picture at all, so there's no VNC server; QEMU runs in the
+    // foreground of a detached process (Cocoa can't survive -daemonize's fork).
+    a.push('-display', gpuDisplay(g3d, ctx.platform), '-monitor', 'none', '-serial', `file:${p.serial}`);
+  } else {
+    a.push('-display', g3d ? gpuDisplay(g3d, ctx.platform) : 'none', '-vnc', `unix:${p.vnc}${audio ? ',audiodev=snd0' : ''}`, '-monitor', 'none', '-serial', `file:${p.serial}`);
+    a.push('-daemonize');
+  }
 
   if (isArm || spec.firmware === 'uefi') {
     a.push('-drive', `if=pflash,format=raw,unit=0,readonly=on,file=${fwCode}`);
@@ -209,8 +220,9 @@ export function buildArgs(spec, ctx) {
   a.push(...persistentUsbArgs(spec.usb));
 
   // display
-  const display = spec.display || (isWin ? (isArm ? 'ramfb' : 'std') : 'virtio');
-  if (display === 'ramfb') a.push('-device', 'ramfb');
+  const display = g3d ? 'gl' : spec.display || (isWin ? (isArm ? 'ramfb' : 'std') : 'virtio');
+  if (display === 'gl') a.push('-device', gpuDevice(g3d, arch));
+  else if (display === 'ramfb') a.push('-device', 'ramfb');
   else if (display === 'std') a.push('-device', isArm ? 'bochs-display' : 'VGA');
   else a.push('-device', isArm ? 'virtio-gpu-pci' : 'virtio-vga');
 
@@ -279,7 +291,15 @@ export function buildArgs(spec, ctx) {
 export async function start(spec) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
-  const bin = which(BIN[spec.arch]);
+  const g3d = gpu3dOf(spec);
+  let bin = which(BIN[spec.arch]);
+  if (g3d) {
+    const info = gpu3dInfo(spec.arch);
+    if (!info.available) throw Object.assign(new Error(`3D acceleration isn't available: ${info.reason}`), { status: 409 });
+    if (!info.modes.includes(g3d.mode)) throw Object.assign(new Error(`This QEMU doesn't support the "${g3d.mode}" 3D mode (it has: ${info.modes.join(', ')}). Update it with ./runner/scripts/enable-3d-macos.sh.`), { status: 409 });
+    if (!info.displays.includes(g3d.display)) throw Object.assign(new Error(g3d.display === 'window' ? 'Showing a VM in a window needs a Mac (Cocoa display).' : "This host can't render 3D off-screen for the browser console; choose the window display."), { status: 409 });
+    bin = info.bin;
+  }
   if (!bin) throw new Error(`${BIN[spec.arch]} not found. Install QEMU (brew install qemu).`);
   await prepare(spec);
 
@@ -298,7 +318,9 @@ export async function start(spec) {
   const accel = accelFor(spec.arch);
   const netw = qemuNetwork(spec, forwardsString(spec));
   for (const sh of spec.shares || []) checkSharePath(sh.path);
-  const args = buildArgs(spec, { p, accel, fwCode, tpm, net: netw, vdagent: vdagentSupported(bin) });
+  const args = buildArgs(spec, { p, accel, fwCode, tpm, net: netw, vdagent: vdagentSupported(bin), gpu3d: g3d, platform: process.platform });
+  const env = g3d ? { ...process.env, ...gpuEnv(g3d) } : process.env;
+  const inWindow = g3d?.display === 'window';
   let cmd = netw.wrap ? [...netw.wrap, bin, ...args] : [bin, ...args];
   // Saved USB devices + USB capture enabled: start through the root wrapper so QEMU can take
   // the devices from macOS, then run as this user (see scripts/vmm-qemu-capture).
@@ -306,8 +328,11 @@ export async function start(spec) {
   let warning = null;
   if ((spec.usb || []).length && usbCaptureInfo().enabled) {
     if (netw.wrap) warning = "USB capture doesn't work together with bridged networking yet, so devices macOS is using stay with the Mac.";
+    else if (inWindow) warning = "USB capture doesn't work with the window display yet (use the browser display), so devices macOS is using stay with the Mac.";
     else {
-      cmd = ['sudo', '-n', CAPTURE_HELPER, path.resolve(p.dir), path.resolve(bin), ...args];
+      // sudo drops the environment, so the Vulkan driver path goes to the wrapper explicitly
+      const icd = env.VK_DRIVER_FILES ? ['--vk-icd', env.VK_DRIVER_FILES] : [];
+      cmd = ['sudo', '-n', CAPTURE_HELPER, ...icd, path.resolve(p.dir), path.resolve(bin), ...args];
       usbCapture = true;
     }
   }
@@ -315,11 +340,36 @@ export async function start(spec) {
   fs.writeFileSync(p.net, JSON.stringify({ mode: spec.network?.mode === 'bridged' ? 'bridged' : 'nat', iface: spec.network?.iface || null }));
   forgetIp(spec.id);
   try {
-    await run(cmd[0], cmd.slice(1), { cwd: p.dir });
+    if (inWindow) await startDetached(cmd, { cwd: p.dir, env, p });
+    else await run(cmd[0], cmd.slice(1), { cwd: p.dir, env });
   } catch (e) {
     throw new Error(e.message.replace(/\s+/g, ' ').slice(0, 800));
   }
-  return { ok: true, accel, tpm, usbCapture, ...(warning ? { warning } : {}) };
+  return { ok: true, accel, tpm, usbCapture, ...(g3d ? { gpu3d: g3d } : {}), ...(warning ? { warning } : {}) };
+}
+
+/**
+ * Start QEMU without -daemonize (window display): a detached process with its output in
+ * qemu-window.log. Ready once QMP is listening; if QEMU exits first, its error is reported.
+ */
+async function startDetached(cmd, { cwd, env, p }) {
+  const logFile = path.join(p.dir, 'qemu-window.log');
+  const fd = fs.openSync(logFile, 'w');
+  const child = spawn(cmd[0], cmd.slice(1), { cwd, env, detached: true, stdio: ['ignore', fd, fd] });
+  fs.closeSync(fd);
+  let exited = null;
+  child.on('exit', (code, signal) => (exited = { code, signal }));
+  child.on('error', (e) => (exited = { code: -1, error: e.message }));
+  child.unref();
+  for (let i = 0; i < 150; i++) {
+    if (exited) {
+      const out = (() => { try { return fs.readFileSync(logFile, 'utf8').trim(); } catch { return ''; } })();
+      throw new Error(`${path.basename(cmd[0])} failed: ${exited.error || out || `exit code ${exited.code}`}`);
+    }
+    if (fs.existsSync(p.qmp) && pidAlive(readPid(p.pid))) return;
+    await sleep(100);
+  }
+  throw new Error('QEMU did not start within 15 seconds (see qemu-window.log in the VM folder)');
 }
 
 export function status(id) {
@@ -343,7 +393,10 @@ export async function stop(id, { force = false } = {}) {
   const st = status(id);
   if (!st.running) return { ok: true, already: true };
   if (force) {
-    try { await qmp(p.qmp, 'quit'); } catch { try { process.kill(st.pid, 'SIGKILL'); } catch {} }
+    try { await qmp(p.qmp, 'quit'); } catch {}
+    // QEMU can take a moment to tear down (a GL window, for example); don't leave it hanging
+    for (let i = 0; i < 30 && pidAlive(st.pid); i++) await sleep(100);
+    if (pidAlive(st.pid)) try { process.kill(st.pid, 'SIGKILL'); } catch {}
   } else {
     await qmp(p.qmp, 'system_powerdown');
   }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.5.0
+
+- **3D acceleration (experimental)** for QEMU VMs: OpenGL (VirGL) and Vulkan (Venus) for Linux guests, and Vulkan/OpenGL/Direct3D 10–11 or Direct3D 11 (Neptune) for Windows on ARM. Uses the community `milesbuckton/qemu-virgl` Homebrew tap (QEMU + virglrenderer + ANGLE/Metal), installed by `runner/scripts/enable-3d-macos.sh` next to the normal QEMU. On Linux hosts with a GPU render node, stock QEMU provides OpenGL.
+- 3D picture in the browser console (`egl-headless`, keeps VNC, thumbnails and console sound) or in a window on the Mac's screen (Cocoa GL, lowest latency, sound on the Mac).
+- **Install 3D driver** for Windows on ARM VMs: downloads the test-signed `viogpu3d` driver, verifies its SHA-256 and installs it through the guest agent (test certificate, test signing, no hibernation/Fast Startup, removes `viogpudo`), then restarts Windows. A status check shows whether the driver is running.
+- **Force off** now waits for QEMU to exit and kills it if it doesn't within 3 seconds.
+- The USB capture wrapper accepts the 3D QEMU and passes the Vulkan driver path through sudo.
+
 ## 3.4.0
 
 - **Game controllers**: recognized in USB lists (Xbox, PlayStation, Nintendo and others), shown with 🎮 and listed first, with specific advice when one can't be attached.

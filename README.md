@@ -27,6 +27,7 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 - **📁 Drag and drop files:** drop files onto the console, or copy them in Finder and paste, and they land in the VM. A Files panel lets you browse the VM and download files.
 - **🗂️ Shared folders:** give a VM direct access to a folder on your Mac, optionally read-only. Quick Create VMs mount them automatically.
 - **🔌 USB passthrough:** hand a USB device plugged into the Mac (a flash drive, Arduino, serial adapter, security key, game controller…) to a VM, live from the console or VM page, or automatically at every start.
+- **🧊 3D acceleration (experimental):** OpenGL and Vulkan for Linux VMs, and Direct3D 11 for Windows on ARM, using a community-built QEMU with virglrenderer and ANGLE on the Mac's GPU. Shown in the browser console or in a low-latency window on the Mac.
 - **🎮 Game controllers:** controllers are recognized and listed first. Optional USB capture lets a VM take devices macOS is using, such as wired Xbox controllers.
 - **🔊 Sound in the browser:** hear the VM through the console with a volume control. VM Manager streams the audio itself, with no plugins and no sound devices needed on the host.
 - **📸 Snapshots and 🧬 clones:** roll back with one click. Each clone gets its own SSH port, hostname and SSH host keys.
@@ -124,7 +125,36 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 - In the console, click **🔇 Sound off** to turn it on (browsers only allow audio after a click). Expect about 0.1 s of delay.
 - How it works: QEMU's VNC server captures the VM's audio, the runner pulls it over a separate audio-only VNC connection (`runner/src/audio.js`), and the console plays it with the Web Audio API. macOS guests (Tart) have no sound in the console.
 
-**Gaming:** VMs have no 3D acceleration. macOS can't pass a GPU through to a VM, and QEMU has no 3D driver for Windows guests. Sound and the sharp console make 2D, turn-based and older games playable. For 3D games, use CrossOver, Parallels or VMware Fusion on the Mac directly.
+**3D acceleration (experimental)**
+
+Stock QEMU on macOS has no 3D. VM Manager can use a community build that adds it: the [milesbuckton/qemu-virgl](https://github.com/milesbuckton/homebrew-qemu-virgl) Homebrew tap (QEMU with virglrenderer, and ANGLE translating OpenGL to Metal). It installs next to the normal QEMU and is used only for VMs with 3D turned on.
+
+1. On the Mac (Apple Silicon), install it:
+   ```bash
+   ./runner/scripts/enable-3d-macos.sh
+   ```
+   The tap has ready-made builds for macOS 27; on older macOS, Homebrew compiles it, which needs the full Xcode app and can take an hour or more.
+2. Shut the VM down, open **Advanced hardware → 3D (experimental)** and pick a mode:
+
+   | Mode | Guests | What it gives |
+   |---|---|---|
+   | OpenGL (VirGL) | Linux | OpenGL through Mesa's virgl driver; works with any current desktop distribution |
+   | Vulkan + OpenGL (Venus) | Linux, Windows on ARM | Vulkan through MoltenVK. Linux guests need Mesa 26.2.4+ and Linux 7.2+. Windows gets OpenGL, Direct3D 10/11 and Vulkan from the viogpu3d driver |
+   | Direct3D 11 (Neptune) | Windows on ARM | Direct3D 11 rendered on the Mac by DXMT; the newest and least tested mode |
+
+3. Choose **3D picture in**: the **Browser console** (rendered off-screen; console, thumbnails and console sound keep working) or a **Window on the Mac's screen** (least lag, best for games; sound plays on the Mac; no browser console).
+4. **Windows on ARM:** install Windows and the virtio-win guest tools, then click **Install 3D driver** on the VM's page. VM Manager downloads the test-signed `viogpu3d` driver from [kvm-guest-drivers-windows](https://github.com/milesbuckton/kvm-guest-drivers-windows/releases/latest), checks its SHA-256, and installs it through the guest agent. That trusts the driver's test certificate, turns on Windows **test signing** (a "Test Mode" watermark appears), turns off hibernation and Fast Startup, removes the 2D `viogpudo` driver (Windows would otherwise prefer it), and restarts Windows.
+
+Check it worked: on Linux, `glxinfo -B` shows a renderer starting with `virgl`; on Windows, the card says the 3D driver is running, or `dxdiag` lists `viogpu3d.sys`.
+
+Limits:
+- **Experimental, all of it.** The tap, its QEMU and virglrenderer forks, and the Windows driver are maintained by one person and change often. Guests can hang or crash; keep backups.
+- **Windows games:** x64 games run through Windows' built-in emulation (the driver covers 64-bit apps, not 32-bit ones). Games with kernel anti-cheat won't run.
+- Apple Silicon and ARM64 guests only on the Mac. On a Linux host, stock QEMU gives OpenGL to Linux VMs when the host has a GPU render node (`/dev/dri`).
+- The 3D QEMU has no clipboard channel, so the shared clipboard is off for 3D VMs (files and shared folders still work). USB capture works with the browser display, not with the window display or bridged networking.
+- Remove it with `./runner/scripts/enable-3d-macos.sh --remove`.
+
+**Gaming without 3D:** sound and the sharp console make 2D, turn-based and older games playable in any VM. For demanding 3D games, CrossOver, Parallels or VMware Fusion on the Mac are still the more polished options.
 
 **Bridged networking (own IP on your LAN)**
 - On a Mac, run this once. It installs [socket_vmnet](https://github.com/lima-vm/socket_vmnet), the small root helper Lima and Colima use, so QEMU itself never runs as root:
@@ -228,12 +258,14 @@ git pull && docker compose up -d --build        # update
 - **Bridged option is greyed out:** on a Mac, run `./runner/scripts/enable-bridged-macos.sh`. On Linux, create a bridge (`br0`). The hint under the Network field says what's missing.
 - **Bridged VM gets no IP:** check that the VM requests one with DHCP, and that the Mac is on Ethernet rather than Wi-Fi. Your router's client list shows the VM's MAC, which is listed on its card.
 - **Backup failed:** the VM's Backups card shows the error. Usually the drive isn't mounted or is full. Use **Test** under Settings to check the folder.
+- **3D VM won't start:** the error names what's missing. "3D acceleration isn't available" means the 3D QEMU isn't installed (run `./runner/scripts/enable-3d-macos.sh`). A missing mode means the installed tap is older; run the script again to update. Window-mode errors are in `qemu-window.log` in the VM's folder.
+- **Windows still shows "Microsoft Basic Display Adapter":** restart Windows from the Start menu (not Shut down), then click **Check again** on the 3D driver card. If it still isn't running, click **Install 3D driver** again.
 - **USB device won't attach:** on a Mac, eject it in Finder and try again. Devices macOS is using (keyboards, mice, wired Xbox controllers) need USB capture, then **At every start** and a VM restart. On Linux, check the runner's access to `/dev/bus/usb` (udev rules, or the Docker runner's device mapping). The VM's **Logs** show QEMU's own message.
 - **Quick create can't SSH in yet:** wait about 30 seconds for cloud-init. Check **Logs → Serial console** for `Cloud-init … finished`.
 
 ## 🆚 VM Manager vs. Proxmox
 
-VM Manager is a lightweight manager for **one** Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots and an API. Proxmox still does much more: clusters with live migration and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough. Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps VM Manager fills.
+VM Manager is a lightweight manager for **one** Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots and an API. Proxmox still does much more: clusters with live migration and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough (VM Manager's 3D is virtualized, not passthrough). Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps VM Manager fills.
 
 ## 🔒 Security
 

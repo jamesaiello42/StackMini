@@ -413,6 +413,7 @@ function hardwareFields(vm, { isNew }) {
           <label>Network card<select name="nic">${opt(['', 'Auto'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], ['usb-net', 'USB network'], vm.nic || '')}</select></label>
           <label>Display<select name="display">${opt(['', 'Auto'], ['virtio', 'VirtIO GPU'], ['ramfb', 'ramfb (Windows ARM)'], ['std', 'Standard VGA'], vm.display || '')}</select></label>
           <label title="Sound plays in the browser console (🔊 button)">Sound<select name="audio">${opt(['off', 'Off'], ['auto', 'On (auto)'], ['hda', 'Intel HD Audio'], ['usb', 'USB audio'], vm.audio || 'off')}</select></label>
+          ${gpu3dField(vm)}
           <label class="check" style="margin-top:22px"><input type="checkbox" name="tpm" ${vm.tpm ? 'checked' : ''}> TPM 2.0</label>
           <label class="check" style="margin-top:22px" title="Copy and paste between your computer and the VM (needs the SPICE agent in the guest)"><input type="checkbox" name="clipboard" ${vm.clipboard !== false ? 'checked' : ''}> Shared clipboard</label>
         </div>
@@ -447,6 +448,70 @@ function setupPortForwards(root, list) {
   $('#pf-add', root).onclick = () => add();
 }
 
+// ---------------- 3D acceleration (experimental) ----------------
+const GPU3D_LABEL = {
+  off: 'Off',
+  opengl: 'OpenGL (VirGL)',
+  vulkan: 'Vulkan + OpenGL (Venus)',
+  neptune: 'Direct3D 11 (Neptune)',
+};
+
+function gpu3dField(vm) {
+  const host = state.host?.engines?.qemu?.gpu3d?.[vm.arch || 'aarch64'] || {};
+  const cur = vm.gpu3d || 'off';
+  const opts = [['off', GPU3D_LABEL.off], ['opengl', GPU3D_LABEL.opengl], ['vulkan', GPU3D_LABEL.vulkan], ['neptune', GPU3D_LABEL.neptune]];
+  const title = host.available
+    ? `Available here: ${host.modes.map((m) => GPU3D_LABEL[m]).join(', ')}`
+    : (host.reason || '3D acceleration is not available on this host');
+  return `<label title="${esc(title)}">3D (experimental)<select name="gpu3d">${opt(...opts, cur)}</select></label>
+    <label class="gpu3d-more" title="Browser: the usual console. Window: a window on the Mac's own screen, with the least lag (best for games); sound plays on the Mac.">3D picture in<select name="gpu3dDisplay">${opt(['browser', 'Browser console'], ['window', "Window on the Mac's screen"], vm.gpu3dDisplay || 'browser')}</select></label>
+    <label class="gpu3d-more" title="Graphics memory the VM can map (Vulkan and Direct3D modes)">3D memory (MB)<input type="number" name="gpu3dHostmemMB" min="256" max="8192" step="256" value="${vm.gpu3dHostmemMB || 1024}"></label>
+    <div class="hint gpu3d-hint" style="grid-column:1/-1"></div>`;
+}
+
+function bindGpu3d(root) {
+  const sel = $('[name=gpu3d]', root);
+  if (!sel) return;
+  const update = () => {
+    const os = $('[name=os]', root)?.value || root.dataset.os || 'linux';
+    const arch = $('[name=arch]', root)?.value || root.dataset.arch || 'aarch64';
+    const host = state.host?.engines?.qemu?.gpu3d?.[arch] || {};
+    const allowed = os === 'windows' ? ['off', 'vulkan', 'neptune'] : os === 'linux' || os === 'other' ? ['off', 'opengl', 'vulkan'] : ['off'];
+    const missing = (m) => m !== 'off' && host.available && !host.modes.includes(m);
+    for (const o of sel.options) {
+      // modes this host's QEMU lacks stay selectable (the VM's setting is kept), but are marked
+      o.disabled = !allowed.includes(o.value);
+      o.textContent = GPU3D_LABEL[o.value] + (missing(o.value) ? ' (not on this host)' : '');
+    }
+    if (sel.selectedOptions[0]?.disabled) sel.value = 'off';
+    const on = sel.value !== 'off';
+    $$('.gpu3d-more', root).forEach((el) => el.classList.toggle('hidden', !on));
+    const disp = $('[name=display]', root);
+    if (disp) { disp.disabled = on; disp.title = on ? 'With 3D on, the VM uses the 3D graphics device' : ''; }
+    const hint = $('.gpu3d-hint', root);
+    if (!on) { hint.innerHTML = ''; return; }
+    const notes = [];
+    if (!host.available) notes.push(`⚠️ ${esc(host.reason || 'Not available on this host yet.')}`);
+    else if (missing(sel.value)) notes.push(`⚠️ This host's 3D QEMU doesn't support ${esc(GPU3D_LABEL[sel.value])}; the VM won't start with it. Update it with <code>./runner/scripts/enable-3d-macos.sh</code>.`);
+    if (os === 'windows') {
+      notes.push(arch === 'aarch64'
+        ? 'Windows needs the test-signed <b>viogpu3d</b> driver: after installing Windows and the virtio-win guest tools, use <b>Install 3D driver</b> on the VM page.'
+        : '⚠️ 3D for Windows needs an ARM64 (Windows on ARM) VM.');
+      if (sel.value === 'neptune') notes.push('Neptune runs Direct3D 11 on the Mac\'s GPU through DXMT; it is the newest and least tested mode.');
+    } else if (sel.value === 'vulkan') {
+      notes.push('Vulkan needs a recent guest (Mesa 26.2.4+ and Linux 7.2+). OpenGL works with any current desktop distribution.');
+    } else {
+      notes.push('Works with any current Linux desktop (Mesa\'s virgl driver). Check with <code>glxinfo -B</code>: the renderer should start with <code>virgl</code>.');
+    }
+    notes.push('Experimental: guests can hang or crash. Keep backups of VMs you care about.');
+    hint.innerHTML = notes.join('<br>');
+  };
+  sel.addEventListener('change', update);
+  $('[name=os]', root)?.addEventListener('change', update);
+  $('[name=arch]', root)?.addEventListener('change', update);
+  update();
+}
+
 function readHardware(root) {
   const val = (n) => $(`[name="${n}"]`, root);
   const out = {};
@@ -456,6 +521,11 @@ function readHardware(root) {
   }
   for (const k of ['bootFromCd', 'tpm', 'clipboard']) if (val(k)) out[k] = val(k).checked;
   if (val('audio')) out.audio = val('audio').value;
+  if (val('gpu3d')) {
+    out.gpu3d = val('gpu3d').value;
+    out.gpu3dDisplay = val('gpu3dDisplay').value;
+    out.gpu3dHostmemMB = parseInt(val('gpu3dHostmemMB').value, 10) || 1024;
+  }
   if (val('netMode')) out.network = { mode: val('netMode').value, iface: val('netMode').value === 'bridged' ? val('netIface')?.value || null : null };
   out.cpus = parseInt(val('cpus').value, 10);
   out.memoryMB = Math.round(parseFloat(val('memoryGB').value) * 1024);
@@ -537,6 +607,7 @@ async function newVmModal(presetOs = 'linux') {
     setupPortForwards(m.root, vm.portForwards);
     setupNetworkToggle(m.root);
     archHint(m.root);
+    bindGpu3d(m.root);
     // pick a matching ISO automatically
     const isoSel = $('[name=iso]', m.root);
     if (isoSel && !isoSel.value) {
@@ -882,6 +953,54 @@ async function bindUsb(v, vm, id) {
   }));
 }
 
+// ---------------- Windows 3D driver ----------------
+function gpuDriverCard(vm) {
+  if (vm.engine !== 'qemu' || vm.os !== 'windows' || !['vulkan', 'neptune'].includes(vm.gpu3d) || vm.template) return '';
+  return `<div class="card stack" id="gpu-card">
+    <h2 style="margin:0;font-size:15px">3D driver (experimental)</h2>
+    <div class="hint">Windows needs the test-signed <b>viogpu3d</b> driver for 3D (${esc(GPU3D_LABEL[vm.gpu3d])}).
+      VM Manager downloads it from <a href="https://github.com/milesbuckton/kvm-guest-drivers-windows/releases/latest" target="_blank" rel="noopener">kvm-guest-drivers-windows</a>,
+      checks its SHA-256, and installs it through the guest agent: it trusts the driver's test certificate, turns on Windows <b>test signing</b>
+      (a "Test Mode" watermark appears) and turns off hibernation and Fast Startup, which the driver doesn't survive.
+      Needs the virtio-win guest tools in Windows. Alpha software: it can hang or crash Windows.</div>
+    <div id="gpu-status" class="hint">${vm.status?.running ? 'Checking…' : 'Start the VM to check or install the driver.'}</div>
+    <div class="btn-row"><button class="btn small primary" id="gpu-install" ${vm.status?.running ? '' : 'disabled'}>Install 3D driver and restart Windows</button>
+      <button class="btn small" id="gpu-check" ${vm.status?.running ? '' : 'disabled'}>Check again</button></div>
+  </div>`;
+}
+
+async function bindGpuDriver(v, vm, id) {
+  const card = $('#gpu-card', v);
+  if (!card || !vm.status?.running) return;
+  const status = $('#gpu-status', card);
+  const check = async () => {
+    status.textContent = 'Checking…';
+    try {
+      const s = await api('GET', `/api/vms/${id}/gpu-driver`);
+      status.innerHTML = s.active
+        ? `✅ The 3D driver is running${s.adapter ? ` (${esc(s.adapter)})` : ''}.`
+        : s.rebootNeeded
+          ? '🔄 Installed, but Windows needs a restart before the 3D driver loads. Restart Windows from the Start menu (not Shut down: Fast Startup must stay off).'
+          : `Not installed yet${s.adapter ? `; Windows is using "${esc(s.adapter)}"` : ''}.`;
+    } catch (e) {
+      status.innerHTML = `⚠️ ${esc(e.message)}`;
+    }
+  };
+  $('#gpu-check', card).onclick = check;
+  $('#gpu-install', card).onclick = async (e) => {
+    if (!confirm('Install the experimental 3D driver?\n\nThis turns on Windows test signing (so Windows loads test-signed drivers) and restarts Windows when it\'s done. Save your work in the VM first.')) return;
+    status.textContent = 'Downloading the driver and installing it in Windows. This can take a few minutes…';
+    const r = await act(e.target, () => api('POST', `/api/vms/${id}/gpu-driver`, { reboot: true }), null);
+    if (r) {
+      status.innerHTML = '✅ Installed. Windows is restarting; once it\'s back, click <b>Check again</b>.';
+      toast('3D driver installed; Windows is restarting', 'ok');
+    } else {
+      check();
+    }
+  };
+  check();
+}
+
 function bindBackupRows(root, reload) {
   $$('[data-brestore]', root).forEach((b) => (b.onclick = async () => {
     const name = prompt('Name for the restored VM (your existing VM is not touched)', `${b.dataset.bname} (restored)`);
@@ -982,6 +1101,7 @@ async function viewVm(id) {
         </div>
         ${vm.template ? '' : sharesCard(vm)}
         ${usbCard(vm)}
+        ${gpuDriverCard(vm)}
         <div class="card stack">
           <h2 style="margin:0;font-size:15px">Danger zone</h2>
           <div class="hint">Deleting removes the VM and its disk permanently. ISOs in the library are kept.</div>
@@ -992,6 +1112,10 @@ async function viewVm(id) {
   drawHead();
   setupPortForwards(v, vm.portForwards);
   setupNetworkToggle(v);
+  const hwRoot = $('[name=gpu3d]', v)?.closest('form, .card, details') || v;
+  hwRoot.dataset.os = vm.os;
+  hwRoot.dataset.arch = vm.arch;
+  bindGpu3d(hwRoot);
 
   if ($('#copy-ssh')) $('#copy-ssh').onclick = (e) => copyText(sshCommand(vm), e.target);
   if (vm.baseTemplate) api('GET', `/api/vms/${vm.baseTemplate}`).then((t) => { state.tplName = t.name; const a = $(`a[href="#/vm/${vm.baseTemplate}"]`); if (a) a.textContent = t.name; }).catch(() => {});
@@ -1008,6 +1132,7 @@ async function viewVm(id) {
 
   bindShares(v, vm, id);
   bindUsb(v, vm, id);
+  bindGpuDriver(v, vm, id);
 
   // backups
   const policyUi = () => {
