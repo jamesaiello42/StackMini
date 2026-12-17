@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VM Manager</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='3' y='5' width='26' height='18' rx='3' fill='%235b8cff'/><rect x='11' y='25' width='10' height='3' rx='1' fill='%235b8cff'/></svg>">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="login" class="login hidden">
+    <form id="login-form" class="login-card">
+      <div class="brand big"><span class="logo"></span>VM Manager</div>
+      <label>Username<input name="username" autocomplete="username" value="admin" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required autofocus></label>
+      <div class="error" id="login-error"></div>
+      <button class="btn primary wide" type="submit">Sign in</button>
+    </form>
+  </div>
+
+  <div id="app" class="hidden">
+    <aside class="sidebar">
+      <div class="brand"><span class="logo"></span>VM Manager</div>
+      <nav>
+        <a href="#/" data-route="machines">Machines</a>
+        <a href="#/isos" data-route="isos">ISO library</a>
+        <a href="#/host" data-route="host">Host</a>
+      </nav>
+      <div class="sidebar-foot">
+        <div id="runner-pill" class="pill">Checking runner…</div>
+        <button class="btn ghost small" id="logout">Sign out</button>
+      </div>
+    </aside>
+    <main id="view"></main>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toasts"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

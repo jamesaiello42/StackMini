@@ -1,0 +1,21 @@
+# macOS (Mac mini) setup: the web app runs in Docker; VMs are started by the
+# native runner on the Mac (Docker on macOS cannot use Apple's hypervisor).
+# Run ./setup.sh first: it creates .env and installs the runner.
+services:
+  web:
+    build: ./web
+    image: vm-manager-web:latest
+    container_name: vm-manager
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    environment:
+      RUNNER_URL: ${RUNNER_URL:-http://host.docker.internal:7070}
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?RUNNER_TOKEN missing - run ./setup.sh}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    volumes:
+      # Must be the SAME folder the runner uses (VMM_DATA_DIR in .env)
+      - ${VMM_DATA_DIR:?VMM_DATA_DIR missing - run ./setup.sh}:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

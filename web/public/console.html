@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Console</title>
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    html, body { height: 100%; overflow: hidden; }
+    body { display: flex; flex-direction: column; }
+    .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+    .bar .title { font-weight: 650; margin-right: 8px; }
+    #screen { flex: 1; min-height: 0; background: #000; }
+    #overlay { position: absolute; inset: 52px 0 0 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; text-align: center; padding: 20px; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <span class="title" id="title">Console</span>
+    <span class="pill" id="conn">Connecting…</span>
+    <span style="flex:1"></span>
+    <button class="btn small" id="cad" title="Send Ctrl+Alt+Delete">Ctrl+Alt+Del</button>
+    <button class="btn small" id="paste" title="Type the clipboard text into the VM">Type clipboard</button>
+    <label class="check" style="font-size:13px"><input type="checkbox" id="scale" checked> Fit to window</label>
+    <button class="btn small" id="fs">Fullscreen</button>
+    <button class="btn small" id="reconnect">Reconnect</button>
+  </div>
+  <div id="screen"></div>
+  <div id="overlay"></div>
+  <script type="module">
+    import RFB from '/vendor/novnc/core/rfb.js';
+
+    const id = new URLSearchParams(location.search).get('id');
+    const $ = (s) => document.querySelector(s);
+    let rfb = null;
+    let retries = 0;
+
+    function setConn(text, cls = '') {
+      $('#conn').textContent = text;
+      $('#conn').className = `pill ${cls}`;
+    }
+    function overlay(text) { $('#overlay').textContent = text || ''; }
+
+    async function info() {
+      const r = await fetch(`/api/vms/${id}/console`);
+      if (r.status === 401) { location.href = '/'; return null; }
+      return r.json();
+    }
+
+    async function connect() {
+      if (rfb) { rfb.disconnect(); rfb = null; }
+      $('#screen').innerHTML = '';
+      setConn('Connecting…');
+      const c = await info();
+      if (!c) return;
+      if (c.name) { document.title = `${c.name} · Console`; $('#title').textContent = c.name; }
+      if (!c.ready) {
+        setConn('Waiting for VM…');
+        overlay('The VM is not running yet (or its display is still starting). Retrying…');
+        if (retries++ < 60) setTimeout(connect, 2000);
+        return;
+      }
+      overlay('');
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      rfb = new RFB($('#screen'), `${proto}://${location.host}/ws/console/${id}`,
+        c.password ? { credentials: { password: c.password } } : {});
+      rfb.scaleViewport = $('#scale').checked;
+      rfb.resizeSession = false;
+      rfb.focusOnClick = true;
+      rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); rfb.focus(); });
+      rfb.addEventListener('disconnect', (e) => {
+        setConn(e.detail.clean ? 'Disconnected' : 'Connection lost', 'bad');
+        overlay('Disconnected. If the VM was shut down, start it again from the dashboard.');
+        if (retries++ < 30) setTimeout(connect, 3000);
+      });
+      rfb.addEventListener('credentialsrequired', () => {
+        const pw = prompt('VNC password');
+        if (pw != null) rfb.sendCredentials({ password: pw });
+      });
+    }
+
+    $('#cad').onclick = () => rfb?.sendCtrlAltDel();
+    $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked; };
+    $('#fs').onclick = () => document.documentElement.requestFullscreen?.();
+    $('#reconnect').onclick = () => { retries = 0; connect(); };
+    $('#paste').onclick = async () => {
+      let text;
+      try { text = await navigator.clipboard.readText(); } catch { text = prompt('Text to type into the VM:'); }
+      if (!text || !rfb) return;
+      for (const ch of text) {
+        const code = ch === '\n' ? 0xff0d : ch.codePointAt(0) < 256 ? ch.codePointAt(0) : 0x01000000 + ch.codePointAt(0);
+        rfb.sendKey(code);
+        await new Promise((r) => setTimeout(r, 8));
+      }
+    };
+    connect();
+  </script>
+</body>
+</html>

@@ -1,0 +1,169 @@
+// macOS guests via Tart (https://tart.run), which wraps Apple's Virtualization.framework.
+// QEMU cannot boot macOS on Apple Silicon, so this is the only practical engine for it.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { which, run, vmDir, pidAlive, readPid, tailFile, sleep, hostArch } from './util.js';
+
+const jobs = new Map(); // id -> { state, error }
+
+export function tartInfo() {
+  const bin = which('tart');
+  return { available: !!bin && process.platform === 'darwin' && hostArch() === 'aarch64', path: bin };
+}
+
+const vmName = (id) => `vmm-${id}`;
+
+function paths(id) {
+  const dir = vmDir(id);
+  return {
+    dir,
+    pid: path.join(dir, 'tart.pid'),
+    runLog: path.join(dir, 'tart-run.log'),
+    createLog: path.join(dir, 'tart-create.log'),
+    state: path.join(dir, 'tart-state.json'),
+  };
+}
+
+function writeState(p, state) {
+  fs.writeFileSync(p.state, JSON.stringify(state));
+}
+
+function readState(p) {
+  try {
+    return JSON.parse(fs.readFileSync(p.state, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function spawnLogged(bin, args, logFile) {
+  return new Promise((resolve, reject) => {
+    const out = fs.openSync(logFile, 'a');
+    const child = spawn(bin, args, { stdio: ['ignore', out, out] });
+    child.on('error', reject);
+    child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`tart ${args[0]} exited with ${code}; see log`))));
+  });
+}
+
+/** Create the macOS VM in the background: download IPSW + install, or clone a prebuilt image. */
+export async function prepare(spec) {
+  const bin = which('tart');
+  if (!bin) throw new Error('tart not found. Install it with: brew install cirruslabs/cli/tart');
+  const p = paths(spec.id);
+  fs.mkdirSync(p.dir, { recursive: true });
+  const existing = readState(p);
+  if (existing && (existing.state === 'ready' || existing.state === 'creating')) return { ok: true, state: existing.state };
+
+  writeState(p, { state: 'creating' });
+  const name = vmName(spec.id);
+  const diskGB = String(Math.max(30, parseInt(spec.diskGB, 10) || 80));
+  const job = (async () => {
+    try {
+      if (spec.tart?.source === 'image') {
+        const image = spec.tart.image || 'ghcr.io/cirruslabs/macos-sequoia-base:latest';
+        if (!/^[\w.\-/:@]+$/.test(image)) throw new Error('bad image name');
+        await spawnLogged(bin, ['clone', image, name], p.createLog);
+        await spawnLogged(bin, ['set', name, '--disk-size', diskGB], p.createLog).catch(() => {});
+      } else {
+        const ipsw = spec.tart?.ipsw || 'latest';
+        await spawnLogged(bin, ['create', name, '--from-ipsw', ipsw, '--disk-size', diskGB], p.createLog);
+      }
+      await applySettings(spec);
+      writeState(p, { state: 'ready' });
+    } catch (e) {
+      writeState(p, { state: 'error', error: e.message });
+    }
+  })();
+  jobs.set(spec.id, job);
+  return { ok: true, state: 'creating' };
+}
+
+async function applySettings(spec) {
+  const bin = which('tart');
+  const cpus = String(Math.max(2, parseInt(spec.cpus, 10) || 4));
+  const mem = String(Math.max(4096, parseInt(spec.memoryMB, 10) || 8192));
+  await run(bin, ['set', vmName(spec.id), '--cpu', cpus, '--memory', mem]);
+}
+
+export async function start(spec) {
+  const p = paths(spec.id);
+  const st = readState(p);
+  if (!st || st.state !== 'ready') throw new Error(st?.state === 'creating' ? 'macOS is still being installed' : 'VM is not ready');
+  if (status(spec.id).running) return { ok: true, already: true };
+  await applySettings(spec).catch(() => {});
+  fs.writeFileSync(p.runLog, '');
+  const out = fs.openSync(p.runLog, 'a');
+  const child = spawn(which('tart'), ['run', vmName(spec.id), '--no-graphics', '--vnc-experimental'], {
+    stdio: ['ignore', out, out],
+    detached: true,
+  });
+  child.unref();
+  fs.writeFileSync(p.pid, String(child.pid));
+  // wait for the VNC endpoint to appear in the log
+  for (let i = 0; i < 100; i++) {
+    if (vncInfo(spec.id)) break;
+    if (!pidAlive(child.pid)) throw new Error('tart run exited: ' + tailFile(p.runLog, 2000));
+    await sleep(200);
+  }
+  return { ok: true, accel: 'Virtualization.framework' };
+}
+
+/** Parse "vnc://:password@127.0.0.1:5900" from tart's output. */
+export function vncInfo(id) {
+  const text = tailFile(paths(id).runLog, 16 * 1024);
+  const m = text.match(/vnc:\/\/([^@\s]*)@([\w.\-]+):(\d+)/);
+  if (!m) return null;
+  const creds = decodeURIComponent(m[1]);
+  const password = creds.includes(':') ? creds.slice(creds.indexOf(':') + 1) : creds;
+  return { host: m[2] === 'localhost' ? '127.0.0.1' : m[2], port: parseInt(m[3], 10), password };
+}
+
+export function status(id) {
+  const p = paths(id);
+  const pid = readPid(p.pid);
+  const running = pidAlive(pid);
+  const st = readState(p) || { state: 'missing' };
+  return {
+    running,
+    pid: running ? pid : null,
+    consoleReady: running && !!vncInfo(id),
+    install: st.state,
+    installError: st.error,
+  };
+}
+
+export async function stop(id, { force = false } = {}) {
+  const st = status(id);
+  if (!st.running) return { ok: true, already: true };
+  if (force) {
+    try { process.kill(st.pid, 'SIGKILL'); } catch {}
+  } else {
+    await run(which('tart'), ['stop', vmName(id), '--timeout', '60']).catch(() => process.kill(st.pid, 'SIGTERM'));
+  }
+  return { ok: true };
+}
+
+export async function reset(id) {
+  throw new Error('Reset is not supported for macOS VMs; stop and start instead');
+}
+
+export async function remove(id) {
+  await stop(id, { force: true }).catch(() => {});
+  await sleep(500);
+  const bin = which('tart');
+  if (bin) await run(bin, ['delete', vmName(id)]).catch(() => {});
+  fs.rmSync(paths(id).dir, { recursive: true, force: true });
+  return { ok: true };
+}
+
+export function consoleTarget(id) {
+  const v = vncInfo(id);
+  if (!v) throw new Error('console not ready');
+  return v;
+}
+
+export function log(id) {
+  const p = paths(id);
+  return { install: tailFile(p.createLog, 16 * 1024), run: tailFile(p.runLog, 16 * 1024) };
+}

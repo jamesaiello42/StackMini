@@ -1,0 +1,20 @@
+{
+  "name": "vm-manager-web",
+  "version": "1.0.0",
+  "description": "VM Manager web UI and API",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@novnc/novnc": "^1.7.0",
+    "express": "^4.22.3",
+    "ws": "^8.23.3"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  }
+}

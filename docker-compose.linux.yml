@@ -1,0 +1,33 @@
+# Linux host with KVM: everything in Docker, including the runner.
+#   docker compose -f docker-compose.linux.yml up -d --build
+# Host networking is used so VM port forwards (e.g. SSH on 2222) are reachable.
+services:
+  runner:
+    build: ./runner
+    image: vm-manager-runner:latest
+    container_name: vm-manager-runner
+    restart: unless-stopped
+    network_mode: host
+    devices:
+      - /dev/kvm
+    environment:
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?RUNNER_TOKEN missing - run ./setup.sh}
+      RUNNER_BIND: 127.0.0.1
+      VMM_DATA_DIR: /data
+    volumes:
+      - ${VMM_DATA_DIR:?VMM_DATA_DIR missing - run ./setup.sh}:/data
+  web:
+    build: ./web
+    image: vm-manager-web:latest
+    container_name: vm-manager
+    restart: unless-stopped
+    network_mode: host
+    depends_on: [runner]
+    environment:
+      PORT: ${WEB_PORT:-8080}
+      RUNNER_URL: http://127.0.0.1:7070
+      RUNNER_TOKEN: ${RUNNER_TOKEN}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    volumes:
+      - ${VMM_DATA_DIR}:/data

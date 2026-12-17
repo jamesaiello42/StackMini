@@ -1,0 +1,148 @@
+// VM Manager runner: a small native service that actually starts VMs.
+// The web app (usually in Docker) calls it over HTTP with a shared token.
+import http from 'node:http';
+import net from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import { WebSocketServer } from 'ws';
+import * as qemu from './qemu.js';
+import * as tart from './tart.js';
+import { DATA_DIR, hostArch } from './util.js';
+
+const PORT = parseInt(process.env.RUNNER_PORT || '7070', 10);
+const BIND = process.env.RUNNER_BIND || '127.0.0.1';
+const TOKEN = process.env.RUNNER_TOKEN || '';
+if (!TOKEN || TOKEN.length < 16) {
+  console.error('RUNNER_TOKEN must be set (16+ characters). It must match the web app.');
+  process.exit(1);
+}
+
+fs.mkdirSync(`${DATA_DIR}/vms`, { recursive: true });
+fs.mkdirSync(`${DATA_DIR}/isos`, { recursive: true });
+
+const engines = { qemu, tart };
+const engineOf = (name) => {
+  const e = engines[name || 'qemu'];
+  if (!e) throw httpError(400, 'unknown engine');
+  return e;
+};
+
+function httpError(status, message) {
+  const e = new Error(message);
+  e.status = status;
+  return e;
+}
+
+function authorized(req, url) {
+  const given = (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('token') || '';
+  const a = Buffer.from(given);
+  const b = Buffer.from(TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+async function readJson(req) {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > 1e6) throw httpError(413, 'body too large');
+  }
+  return body ? JSON.parse(body) : {};
+}
+
+function info() {
+  return {
+    hostname: os.hostname(),
+    platform: process.platform,
+    hostArch: hostArch(),
+    cpus: os.cpus().length,
+    memoryMB: Math.round(os.totalmem() / 1048576),
+    freeMemoryMB: Math.round(os.freemem() / 1048576),
+    dataDir: DATA_DIR,
+    accel: { aarch64: qemu.accelFor('aarch64'), x86_64: qemu.accelFor('x86_64') },
+    engines: { qemu: qemu.qemuInfo(), tart: tart.tartInfo() },
+  };
+}
+
+const routes = [
+  ['GET', /^\/api\/info$/, () => info()],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/prepare$/, async (m, req) => {
+    const spec = await readJson(req);
+    spec.id = m[1];
+    return engineOf(spec.engine).prepare(spec);
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/start$/, async (m, req) => {
+    const spec = await readJson(req);
+    spec.id = m[1];
+    return engineOf(spec.engine).start(spec);
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/stop$/, async (m, req, url) => {
+    const body = await readJson(req);
+    return engineOf(url.searchParams.get('engine')).stop(m[1], { force: !!body.force });
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/reset$/, (m, req, url) => engineOf(url.searchParams.get('engine')).reset(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/resize$/, async (m, req) => {
+    const body = await readJson(req);
+    await qemu.resizeDisk(m[1], body.diskGB);
+    return { ok: true };
+  }],
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => engineOf(url.searchParams.get('engine')).status(m[1])],
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/log$/, (m, req, url) => engineOf(url.searchParams.get('engine')).log(m[1])],
+  ['DELETE', /^\/api\/vms\/([a-z0-9]+)$/, (m, req, url) => engineOf(url.searchParams.get('engine')).remove(m[1])],
+];
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://runner');
+  const send = (status, obj) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(obj));
+  };
+  if (url.pathname === '/healthz') return send(200, { ok: true });
+  if (!authorized(req, url)) return send(401, { error: 'unauthorized' });
+  for (const [method, re, handler] of routes) {
+    const m = url.pathname.match(re);
+    if (m && req.method === method) {
+      try {
+        return send(200, (await handler(m, req, url)) ?? { ok: true });
+      } catch (e) {
+        console.error(`${req.method} ${url.pathname}:`, e.message);
+        return send(e.status || 500, { error: e.message });
+      }
+    }
+  }
+  send(404, { error: 'not found' });
+});
+
+// VNC console: WebSocket <-> the VM's VNC server (unix socket for QEMU, TCP for Tart)
+const wss = new WebSocketServer({ noServer: true });
+server.on('upgrade', (req, socket, head) => {
+  const url = new URL(req.url, 'http://runner');
+  const m = url.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/vnc$/);
+  if (!m || !authorized(req, url)) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    return socket.destroy();
+  }
+  let target;
+  try {
+    target = engineOf(url.searchParams.get('engine')).consoleTarget(m[1]);
+  } catch (e) {
+    socket.write('HTTP/1.1 409 Conflict\r\n\r\n');
+    return socket.destroy();
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    const tcp = target.path ? net.connect(target.path) : net.connect(target.port, target.host);
+    tcp.on('data', (d) => ws.readyState === 1 && ws.send(d));
+    tcp.on('close', () => ws.close());
+    tcp.on('error', () => ws.close());
+    ws.on('message', (d) => tcp.write(d));
+    ws.on('close', () => tcp.destroy());
+  });
+});
+
+server.listen(PORT, BIND, () => {
+  const i = info();
+  console.log(`VM Manager runner listening on http://${BIND}:${PORT}`);
+  console.log(`  data dir: ${DATA_DIR}`);
+  console.log(`  host: ${i.platform}/${i.hostArch}, accel: aarch64=${i.accel.aarch64} x86_64=${i.accel.x86_64}`);
+  console.log(`  qemu: ${i.engines.qemu.available ? Object.keys(i.engines.qemu.binaries).join(', ') : 'NOT FOUND'}; tart: ${i.engines.tart.available ? 'yes' : 'no'}; swtpm: ${i.engines.qemu.swtpm ? 'yes' : 'no'}`);
+});

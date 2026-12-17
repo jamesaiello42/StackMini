@@ -1,0 +1,71 @@
+// ISO catalog. Entries with a resolver find the newest file at download time,
+// so links don't go stale when distros ship point releases.
+
+export const CATALOG = [
+  { id: 'ubuntu-2404-server-arm64', name: 'Ubuntu Server 24.04 LTS', os: 'linux', arch: 'aarch64',
+    resolve: { listing: 'https://cdimage.ubuntu.com/releases/24.04/release/', pattern: /ubuntu-24\.04(\.\d+)?-live-server-arm64\.iso/ } },
+  { id: 'ubuntu-2404-server-amd64', name: 'Ubuntu Server 24.04 LTS', os: 'linux', arch: 'x86_64',
+    resolve: { listing: 'https://releases.ubuntu.com/24.04/', pattern: /ubuntu-24\.04(\.\d+)?-live-server-amd64\.iso/ } },
+  { id: 'ubuntu-2404-desktop-amd64', name: 'Ubuntu Desktop 24.04 LTS', os: 'linux', arch: 'x86_64',
+    resolve: { listing: 'https://releases.ubuntu.com/24.04/', pattern: /ubuntu-24\.04(\.\d+)?-desktop-amd64\.iso/ } },
+  { id: 'debian-netinst-arm64', name: 'Debian (stable) netinst', os: 'linux', arch: 'aarch64',
+    resolve: { listing: 'https://cdimage.debian.org/debian-cd/current/arm64/iso-cd/', pattern: /debian-[\d.]+-arm64-netinst\.iso/ } },
+  { id: 'debian-netinst-amd64', name: 'Debian (stable) netinst', os: 'linux', arch: 'x86_64',
+    resolve: { listing: 'https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/', pattern: /debian-[\d.]+-amd64-netinst\.iso/ } },
+  { id: 'fedora-server-arm64', name: 'Fedora Server (latest)', os: 'linux', arch: 'aarch64',
+    resolve: { fedora: { variant: 'Server', arch: 'aarch64' } } },
+  { id: 'fedora-workstation-amd64', name: 'Fedora Workstation (latest)', os: 'linux', arch: 'x86_64',
+    resolve: { fedora: { variant: 'Workstation', arch: 'x86_64' } } },
+  { id: 'alpine-virt-arm64', name: 'Alpine Linux (virt, tiny)', os: 'linux', arch: 'aarch64',
+    resolve: { listing: 'https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/', pattern: /alpine-virt-[\d.]+-aarch64\.iso/ } },
+  { id: 'alpine-virt-amd64', name: 'Alpine Linux (virt, tiny)', os: 'linux', arch: 'x86_64',
+    resolve: { listing: 'https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/', pattern: /alpine-virt-[\d.]+-x86_64\.iso/ } },
+  { id: 'virtio-win', name: 'VirtIO drivers for Windows', os: 'windows', arch: 'any',
+    url: 'https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso',
+    note: 'Attach as the "drivers ISO" to get network/disk drivers inside Windows.' },
+  { id: 'win11-arm64', name: 'Windows 11 (ARM64)', os: 'windows', arch: 'aarch64', manual: true,
+    page: 'https://www.microsoft.com/software-download/windows11arm64',
+    note: 'Microsoft requires a manual download. Download the ISO, then upload it here.' },
+  { id: 'win11-x64', name: 'Windows 11 (x64)', os: 'windows', arch: 'x86_64', manual: true,
+    page: 'https://www.microsoft.com/software-download/windows11',
+    note: 'Microsoft requires a manual download. Download the ISO, then upload it here.' },
+];
+
+function versionKey(name) {
+  return (name.match(/\d+/g) || []).map((n) => n.padStart(6, '0')).join('.');
+}
+
+/** Turn a catalog entry into a concrete { url, filename }. */
+export async function resolveEntry(entry) {
+  if (entry.url) return { url: entry.url, filename: entry.url.split('/').pop() };
+  const r = entry.resolve;
+  if (!r) throw new Error('This image must be downloaded manually');
+  if (r.listing) {
+    const res = await fetch(r.listing);
+    if (!res.ok) throw new Error(`Could not read ${r.listing} (${res.status})`);
+    const html = await res.text();
+    const g = new RegExp(r.pattern.source, 'g');
+    const names = [...new Set(html.match(g) || [])].sort((a, b) => versionKey(a).localeCompare(versionKey(b)));
+    if (!names.length) throw new Error('No matching image found on the mirror');
+    const filename = names[names.length - 1];
+    return { url: new URL(filename, r.listing).href, filename };
+  }
+  if (r.fedora) {
+    const res = await fetch('https://fedoraproject.org/releases.json');
+    if (!res.ok) throw new Error(`Could not read Fedora release list (${res.status})`);
+    const list = (await res.json()).filter((x) => x.arch === r.fedora.arch && x.variant === r.fedora.variant
+      && /\.iso$/.test(x.link) && /^\d+$/.test(String(x.version)));
+    if (!list.length) throw new Error('No Fedora ISO found');
+    list.sort((a, b) => Number(b.version) - Number(a.version) || (a.link.includes('dvd') ? -1 : 1));
+    return { url: list[0].link, filename: list[0].link.split('/').pop() };
+  }
+  throw new Error('bad catalog entry');
+}
+
+// Sensible hardware defaults per guest OS. The UI pre-fills these; everything is editable.
+export const PROFILES = {
+  linux:   { engine: 'qemu', cpus: 2, memoryMB: 4096, diskGB: 32, firmware: 'uefi', tpm: false },
+  windows: { engine: 'qemu', cpus: 4, memoryMB: 8192, diskGB: 80, firmware: 'uefi', tpm: true },
+  macos:   { engine: 'tart', cpus: 4, memoryMB: 8192, diskGB: 80 },
+  other:   { engine: 'qemu', cpus: 2, memoryMB: 2048, diskGB: 20, firmware: 'uefi', tpm: false },
+};
