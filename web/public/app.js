@@ -413,6 +413,7 @@ function hardwareFields(vm, { isNew }) {
           <label>Display<select name="display">${opt(['', 'Auto'], ['virtio', 'VirtIO GPU'], ['ramfb', 'ramfb (Windows ARM)'], ['std', 'Standard VGA'], vm.display || '')}</select></label>
           <label title="Sound plays in the browser console (🔊 button)">Sound<select name="audio">${opt(['off', 'Off'], ['auto', 'On (auto)'], ['hda', 'Intel HD Audio'], ['usb', 'USB audio'], vm.audio || 'off')}</select></label>
           <label class="check" style="margin-top:22px"><input type="checkbox" name="tpm" ${vm.tpm ? 'checked' : ''}> TPM 2.0</label>
+          <label class="check" style="margin-top:22px" title="Copy and paste between your computer and the VM (needs the SPICE agent in the guest)"><input type="checkbox" name="clipboard" ${vm.clipboard !== false ? 'checked' : ''}> Shared clipboard</label>
         </div>
         <div id="pf-section">
           <div class="hint" style="margin-bottom:8px">Port forwarding (host → guest), e.g. 2222 → 22 for SSH. Reach it at the Mac's IP.</div>
@@ -452,7 +453,7 @@ function readHardware(root) {
     const el = val(k);
     if (el && !el.disabled) out[k] = el.value || null;
   }
-  for (const k of ['bootFromCd', 'tpm']) if (val(k)) out[k] = val(k).checked;
+  for (const k of ['bootFromCd', 'tpm', 'clipboard']) if (val(k)) out[k] = val(k).checked;
   if (val('audio')) out.audio = val('audio').value;
   if (val('netMode')) out.network = { mode: val('netMode').value, iface: val('netMode').value === 'bridged' ? val('netIface')?.value || null : null };
   out.cpus = parseInt(val('cpus').value, 10);
@@ -733,6 +734,62 @@ function backupRows(list, { showVm = false } = {}) {
     <button class="btn small danger" data-bdel="${esc(b.path)}">Delete</button></td></tr>`).join('')}</tbody></table>`;
 }
 
+// ---------- shared folders ----------
+function sharesCard(vm) {
+  const shares = vm.shares || [];
+  const running = !!vm.status?.running;
+  const win = vm.os === 'windows';
+  const mac = vm.engine === 'tart';
+  const smbHost = vm.network?.mode === 'bridged' ? `${esc(state.host?.hostname || 'your-mac')}.local` : '10.0.2.2';
+  const howTo = mac
+    ? 'They appear in the VM under <code>/Volumes/My Shared Files/&lt;name&gt;</code>.'
+    : win
+      ? `Windows has no driver for this kind of shared folder. Instead, share the folder with the Mac's own File Sharing (System Settings → General → Sharing → File Sharing) and open
+         <code>\\\\${smbHost}\\FolderName</code> in Windows Explorer. For single files, drag them onto the console.`
+      : `Quick Create VMs mount them at <code>/mnt/&lt;name&gt;</code> on first boot. Otherwise click <b>Mount in VM</b> (needs the guest agent), or run
+         <code>sudo mount -t 9p -o trans=virtio,version=9p2000.L &lt;name&gt; /mnt/&lt;name&gt;</code>.`;
+  const stoppedOnly = running ? 'disabled title="Shut the VM down to change shared folders"' : '';
+  return `<div class="card stack" id="shares-card">
+    <h2 style="margin:0;font-size:15px">Shared folders</h2>
+    <div class="hint">Folders on the host that this VM can open directly. ${howTo}</div>
+    ${shares.length ? `<table><tbody>${shares.map((sh) => `<tr>
+      <td><b class="mono">${esc(sh.tag)}</b>${sh.readonly ? ' <span class="tag">read-only</span>' : ''}<div class="hint mono" style="word-break:break-all">${esc(sh.path)}</div></td>
+      <td style="text-align:right;white-space:nowrap">
+        ${!win && !mac ? `<button class="btn small" data-mount="${esc(sh.tag)}" ${running ? '' : 'disabled title="Start the VM first"'}>Mount in VM</button>` : ''}
+        <button class="btn small danger" data-unshare="${esc(sh.tag)}" ${stoppedOnly}>Remove</button></td></tr>`).join('')}</tbody></table>`
+      : '<div class="hint">No shared folders yet.</div>'}
+    <div class="share-add">
+      <input name="share-tag" placeholder="Name, e.g. projects" maxlength="31" ${running ? 'disabled' : ''}>
+      <input name="share-path" placeholder="Folder on the host, e.g. /Users/you/Projects" ${running ? 'disabled' : ''}>
+      <label class="check"><input type="checkbox" name="share-ro" ${running ? 'disabled' : ''}> Read-only</label>
+      <button class="btn small primary" id="share-add" ${stoppedOnly}>Add folder</button>
+    </div>
+  </div>`;
+}
+
+function bindShares(v, vm, id) {
+  const card = $('#shares-card', v);
+  if (!card) return;
+  const save = async (btn, shares, msg) => {
+    const r = await act(btn, () => api('PATCH', `/api/vms/${id}`, { shares }), msg);
+    if (r) viewVm(id);
+  };
+  $('#share-add', card).onclick = (e) => {
+    const tag = $('[name=share-tag]', card).value.trim();
+    const p = $('[name=share-path]', card).value.trim();
+    if (!tag || !p) return toast('Enter a name and a folder path', 'err');
+    save(e.target, [...(vm.shares || []), { tag, path: p, readonly: $('[name=share-ro]', card).checked }], 'Shared folder added. Start the VM to use it');
+  };
+  $$('[data-unshare]', card).forEach((b) => (b.onclick = () => {
+    if (!confirm(`Stop sharing "${b.dataset.unshare}" with this VM? The folder itself is not touched.`)) return;
+    save(b, (vm.shares || []).filter((x) => x.tag !== b.dataset.unshare), 'Shared folder removed');
+  }));
+  $$('[data-mount]', card).forEach((b) => (b.onclick = async () => {
+    const r = await act(b, () => api('POST', `/api/vms/${id}/shares/${encodeURIComponent(b.dataset.mount)}/mount`, {}), null);
+    if (r) toast(r.already ? `Already mounted at ${r.mountpoint}` : `Mounted at ${r.mountpoint} (and at every boot)`, 'ok');
+  }));
+}
+
 function bindBackupRows(root, reload) {
   $$('[data-brestore]', root).forEach((b) => (b.onclick = async () => {
     const name = prompt('Name for the restored VM (your existing VM is not touched)', `${b.dataset.bname} (restored)`);
@@ -831,6 +888,7 @@ async function viewVm(id) {
           <div class="btn-row"><button class="btn small" id="backup-save">Save schedule</button><span class="hint" id="backup-last"></span></div>`}
           <div id="backup-list"></div>
         </div>
+        ${vm.template ? '' : sharesCard(vm)}
         <div class="card stack">
           <h2 style="margin:0;font-size:15px">Danger zone</h2>
           <div class="hint">Deleting removes the VM and its disk permanently. ISOs in the library are kept.</div>
@@ -854,6 +912,8 @@ async function viewVm(id) {
     const r = await act(e.target, () => api('POST', `/api/vms/${id}/template`, { on: true }), 'Now a template');
     if (r) viewVm(id);
   };
+
+  bindShares(v, vm, id);
 
   // backups
   const policyUi = () => {

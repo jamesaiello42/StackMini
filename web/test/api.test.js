@@ -15,6 +15,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 let runner, web, dataDir, cookie;
 const calls = [];
 const running = new Set();
+const uploads = [];
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-test-'));
@@ -27,6 +28,8 @@ before(async () => {
     req.on('end', () => {
       if (req.headers.authorization !== `Bearer ${TOKEN}`) { res.writeHead(401); return res.end('{}'); }
       calls.push(`${req.method} ${req.url.split('?')[0]}`);
+      if (req.url.includes('/files/download')) { res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="a.txt"' }); return res.end('file-bytes'); }
+      if (req.method === 'PUT' && /\/files\?/.test(req.url)) uploads.push(body);
       const m = req.url.match(/\/api\/vms\/(\w+)\/(\w+)/);
       let out = { ok: true };
       if (req.url.startsWith('/api/info')) out = { hostArch: 'aarch64', platform: 'darwin', engines: {}, accel: {}, dataDir };
@@ -34,6 +37,7 @@ before(async () => {
       else if (req.url.startsWith('/api/backups/manifest')) out = { vm: { name: 'ci-vm', os: 'linux', engine: 'qemu', arch: 'aarch64', cpus: 1, memoryMB: 1024, diskGB: 8 } };
       else if (req.url.startsWith('/api/backups')) out = req.method === 'GET' ? [{ path: 'ci-vm-x/2026-01-01T00-00-00', vmId: 'x', vmName: 'ci-vm' }] : { ok: true };
       else if (m && m[2] === 'backup') out = { id: 'j1', state: 'running' };
+      else if (m && m[2] === 'files') out = req.method === 'PUT' ? { path: '/tmp/a.txt', bytes: body.length } : { dir: '/home', sep: '/', entries: [] };
       else if (m && m[2] === 'start') running.add(m[1]);
       else if (m && m[2] === 'stop') running.delete(m[1]);
       else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null };
@@ -219,6 +223,42 @@ test('sound: validated, off unless chosen, needs the VM stopped to change', asyn
   assert.equal((await (await api('PATCH', `/api/vms/${lin.id}`, { audio: 'auto' })).json()).audio, 'auto');
   const c = await (await api('GET', `/api/vms/${lin.id}/console`)).json();
   assert.equal(c.audio, true);
+});
+
+test('shared folders: validated, checked on the host, need the VM stopped', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'sh1', os: 'linux' })).json();
+  for (const shares of [
+    [{ tag: 'bad tag', path: '/x' }],
+    [{ tag: 'a', path: 'relative' }],
+    [{ tag: 'a', path: '/x/../etc' }],
+    [{ tag: 'a', path: '/x' }, { tag: 'a', path: '/y' }],
+    Array.from({ length: 9 }, (_, i) => ({ tag: `t${i}`, path: '/x' })),
+  ]) assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { shares })).status, 400, JSON.stringify(shares));
+  const r = await api('PATCH', `/api/vms/${vm.id}`, { shares: [{ tag: 'code', path: '/Users/me/code', readonly: true }] });
+  assert.deepEqual((await r.json()).shares, [{ tag: 'code', path: '/Users/me/code', readonly: true }]);
+  assert.ok(calls.includes('POST /api/shares/check'), 'the runner checks the folder exists');
+  await api('POST', `/api/vms/${vm.id}/start`);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { shares: [] })).status, 409);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/shares/code/mount`, {})).status, 200);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/shares/nope/mount`, {})).status, 404);
+  const c = await (await api('GET', `/api/vms/${vm.id}/console`)).json();
+  assert.equal(c.clipboard, true);
+  assert.equal(c.files, true);
+  await api('POST', `/api/vms/${vm.id}/stop`);
+});
+
+test('file transfer: proxied to the runner, QEMU VMs only, CSRF protected', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'ft1', os: 'linux' })).json();
+  let r = await api('GET', `/api/vms/${vm.id}/files?path=/home`);
+  assert.equal(r.status, 200);
+  r = await fetch(`${BASE}/api/vms/${vm.id}/files?dir=/tmp&name=a.txt`, { method: 'PUT', headers: { cookie, 'content-type': 'application/octet-stream' }, body: 'hello' });
+  assert.equal(r.status, 403, 'uploads need the CSRF header');
+  r = await fetch(`${BASE}/api/vms/${vm.id}/files?dir=/tmp&name=a.txt`, { method: 'PUT', headers: { cookie, 'x-vmm': '1', 'content-type': 'application/octet-stream' }, body: 'hello' });
+  assert.equal(r.status, 200);
+  assert.equal(uploads.at(-1), 'hello', 'the body reaches the runner unchanged');
+  r = await fetch(`${BASE}/api/vms/${vm.id}/files/download?path=/tmp/a.txt`, { headers: { cookie } });
+  assert.equal(await r.text(), 'file-bytes');
+  assert.match(r.headers.get('content-disposition'), /attachment/);
 });
 
 test('backup schedule: daily, weekly, missed runs', async () => {

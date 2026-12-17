@@ -13,6 +13,7 @@ import { DATA_DIR, hostArch } from './util.js';
 import { processStats, hostStats } from './stats.js';
 import { bridgedInfo } from './network.js';
 import * as backup from './backup.js';
+import * as ga from './guestagent.js';
 
 const PORT = parseInt(process.env.RUNNER_PORT || '7070', 10);
 const BIND = process.env.RUNNER_BIND || '127.0.0.1';
@@ -139,8 +140,38 @@ const routes = [
     }
     return { host: hostStats(), vms };
   }],
+  // ---- guest integration (QEMU VMs with the guest agent installed) ----
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/guest$/, async (m) => {
+    try {
+      return await agentDo(m[1], (a, info) => info, { fresh: true });
+    } catch (e) {
+      return { agent: false, reason: e.message };
+    }
+  }],
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/files$/, (m, req, url) =>
+    agentDo(m[1], (a, info) => ga.list(a, info, url.searchParams.get('path') || info.downloads))],
+  ['PUT', /^\/api\/vms\/([a-z0-9]+)\/files$/, (m, req, url) =>
+    agentDo(m[1], (a, info) => ga.writeFile(a, info, url.searchParams.get('dir') || info.downloads, url.searchParams.get('name'), req))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/mount$/, async (m, req) => {
+    const body = await readJson(req);
+    return agentDo(m[1], (a, info) => ga.mountShare(a, info, body));
+  }],
+  ['POST', /^\/api\/shares\/check$/, async (m, req) => ({ ok: true, path: qemu.checkSharePath((await readJson(req)).path) })],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)$/, (m, req, url) => engineOf(url.searchParams.get('engine')).remove(m[1])],
 ];
+
+// Guest info is cached briefly: it costs a command in the guest
+const guestCache = new Map(); // id -> { info, at }
+async function agentDo(id, fn, { fresh = false } = {}) {
+  return ga.withAgent(qemu.paths(id).qga, async (a) => {
+    let c = guestCache.get(id);
+    if (fresh || !c || Date.now() - c.at > 60_000) {
+      c = { info: await ga.guestInfo(a), at: Date.now() };
+      guestCache.set(id, c);
+    }
+    return fn(a, c.info);
+  });
+}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://runner');
@@ -160,6 +191,30 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       return send(500, { error: e.message });
     }
+  }
+  // file download from the guest: streamed, so it can't go through the JSON routes
+  const dl = url.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/files\/download$/);
+  if (dl && req.method === 'GET') {
+    try {
+      await agentDo(dl[1], async (a, info) => {
+        const file = url.searchParams.get('path') || '';
+        const chunks = ga.readFile(a, info, file);
+        const first = await chunks.next(); // opens the file, so "not found" becomes a clean error
+        const name = file.split(/[\\/]/).pop() || 'download';
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+          'cache-control': 'no-store',
+        });
+        if (!first.done) res.write(first.value);
+        for await (const c of chunks) if (!res.write(c)) await new Promise((r) => res.once('drain', r));
+        res.end();
+      });
+    } catch (e) {
+      if (res.headersSent) return res.destroy();
+      return send(e.status || 500, { error: e.message });
+    }
+    return;
   }
   for (const [method, re, handler] of routes) {
     const m = url.pathname.match(re);

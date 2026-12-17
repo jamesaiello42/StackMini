@@ -190,3 +190,6 @@ textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-siz
 
 /* NAT selected: the network dropdown takes the full row */
 .grid2:has(> .net-iface.hidden) > label:first-child { grid-column: 1 / -1; }
+
+.share-add { display: grid; grid-template-columns: 1fr 2fr auto auto; gap: 8px; align-items: center; }
+@media (max-width: 700px) { .share-add { grid-template-columns: 1fr; } }

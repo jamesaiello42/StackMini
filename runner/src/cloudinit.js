@@ -121,7 +121,7 @@ export function makeIso(files, label = 'cidata', date = new Date()) {
 const q = (s) => JSON.stringify(String(s)); // JSON strings are valid YAML scalars
 
 /** Generate cloud-config for a simple "user + ssh keys" VM. */
-export function buildUserData(ci, hostname) {
+export function buildUserData(ci, hostname, shares = []) {
   if (ci.customUserData && ci.customUserData.trim()) return ci.customUserData;
   const keys = (ci.sshKeys || []).filter(Boolean);
   const lines = ['#cloud-config', `hostname: ${q(hostname)}`, 'preserve_hostname: false', 'users:',
@@ -140,17 +140,22 @@ export function buildUserData(ci, hostname) {
     for (const p of ci.packages) lines.push(`  - ${q(p)}`);
   }
   lines.push('growpart:', '  mode: auto', '  devices: ["/"]');
+  if (shares?.length) {
+    // shared folders from the host (virtio 9p), mounted at /mnt/<name>
+    lines.push('mounts:');
+    for (const sh of shares) lines.push(`  - [${q(sh.tag)}, ${q(`/mnt/${sh.tag}`)}, "9p", ${q(`trans=virtio,version=9p2000.L,msize=524288,nofail${sh.readonly ? ',ro' : ''}`)}, "0", "0"]`);
+  }
   if (ci.packages?.includes('qemu-guest-agent')) {
-    // the agent lets VM Manager read the VM's IP address
+    // the agent lets VM Manager copy files, mount shared folders and read the VM's IP address
     lines.push('runcmd:', '  - [systemctl, enable, --now, qemu-guest-agent]');
   }
   return lines.join('\n') + '\n';
 }
 
-export function buildSeed(ci, { id, hostname }) {
+export function buildSeed(ci, { id, hostname, shares }) {
   const host = String(hostname || id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || `vm-${id}`;
   return makeIso({
-    'user-data': buildUserData(ci, host),
+    'user-data': buildUserData(ci, host, shares),
     'meta-data': `instance-id: vmm-${id}-${Date.now()}\nlocal-hostname: ${host}\n`,
   });
 }

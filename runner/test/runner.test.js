@@ -142,3 +142,46 @@ test('sound: auto picks a card with inbox drivers and streams through VNC', () =
   assert.match(args({ os: 'linux', arch: 'aarch64', audio: 'auto' }), /intel-hda/);
   assert.match(args({ os: 'linux', arch: 'x86_64', audio: 'usb' }), /usb-audio/);
 });
+
+test('clipboard channel only when QEMU supports it; shared folders as 9p', () => {
+  assert.doesNotMatch(args({ os: 'linux', arch: 'x86_64' }), /vdagent/);
+  const on = args({ os: 'windows', arch: 'x86_64' }, { vdagent: true });
+  assert.match(on, /-chardev qemu-vdagent,id=vdagent0,clipboard=on,mouse=off/);
+  assert.match(on, /virtserialport,bus=vser0\.0,chardev=vdagent0,name=com\.redhat\.spice\.0/);
+  assert.doesNotMatch(args({ os: 'linux', arch: 'x86_64', clipboard: false }, { vdagent: true }), /vdagent/);
+  const sh = args({ os: 'linux', arch: 'aarch64', shares: [{ tag: 'code', path: '/Users/me/my,code' }, { tag: 'ro', path: '/x', readonly: true }] });
+  assert.match(sh, /-fsdev local,id=fs0,path=\/Users\/me\/my,,code,security_model=mapped-xattr -device virtio-9p-pci,fsdev=fs0,mount_tag=code/);
+  assert.match(sh, /id=fs1,path=\/x,security_model=mapped-xattr,readonly=on/);
+});
+
+test('shared folder paths: must exist, never the data folder', async () => {
+  const { checkSharePath } = await import('../src/qemu.js');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { DATA_DIR } = await import('../src/util.js');
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  assert.throws(() => checkSharePath('relative/dir'), /absolute/);
+  assert.throws(() => checkSharePath('/no/such/folder/here'), /doesn't exist/);
+  assert.throws(() => checkSharePath('/'), /whole disk/);
+  assert.throws(() => checkSharePath(DATA_DIR), /data folder/);
+  assert.throws(() => checkSharePath(path.dirname(DATA_DIR)), /data folder/);
+  const ok = fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'vmm-share-'));
+  assert.equal(checkSharePath(ok), fs.realpathSync(ok));
+  fs.rmSync(ok, { recursive: true });
+});
+
+test('dropped file names are safe on Windows and Linux', async () => {
+  const { safeName } = await import('../src/guestagent.js');
+  assert.equal(safeName('../../etc/passwd'), '.._.._etc_passwd');
+  assert.equal(safeName('a:b*c?.txt'), 'a_b_c_.txt');
+  assert.equal(safeName('CON.txt'), '_CON.txt');
+  assert.equal(safeName('trailing. '), 'trailing');
+  assert.equal(safeName('..'), 'file');
+  assert.equal(safeName('photo été.jpg'), 'photo été.jpg');
+});
+
+test('cloud-init mounts shared folders at /mnt/<name>', () => {
+  const ud = buildUserData({ username: 'dev' }, 'h', [{ tag: 'code', path: '/x' }, { tag: 'docs', path: '/y', readonly: true }]);
+  assert.match(ud, /mounts:\n  - \["code", "\/mnt\/code", "9p", "trans=virtio,version=9p2000\.L,msize=524288,nofail", "0", "0"\]/);
+  assert.match(ud, /"docs", "\/mnt\/docs", "9p", "[^"]*nofail,ro"/);
+});

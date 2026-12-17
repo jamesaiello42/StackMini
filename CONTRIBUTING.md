@@ -36,6 +36,8 @@ CI also boots a real (emulated) VM through the API, builds both Docker images an
 | `runner/src/cloudinit.js` | Pure-JS ISO9660 writer for cloud-init seeds |
 | `runner/src/network.js` | NAT/bridged networking, MAC addresses, IP discovery (guest agent, ARP) |
 | `runner/src/backup.js` | Live/offline backups, retention, restore |
+| `runner/src/guestagent.js` | QEMU guest agent client: file copy, folder listing, mounting shared folders |
+| `web/public/console-tools.js` | Console clipboard panel, Files panel, drag and drop, paste |
 | `runner/src/audio.js` | Audio-only VNC client that streams VM sound to the console |
 | `web/src/server.js` | REST API, auth, ISO library, provisioning, console proxy |
 | `web/src/catalog.js` | Installer ISOs, cloud images and per-OS defaults |

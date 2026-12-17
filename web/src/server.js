@@ -84,9 +84,9 @@ async function runner(method, p, body, timeoutMs) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio } = vm;
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard } = vm;
   return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, nic, display, diskBus, cdBus,
-    portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off',
+    portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false,
     sourceImage: sourceImage ? `isos/${sourceImage}` : null,
     iso: iso ? `isos/${iso}` : null, extraIso: extraIso ? `isos/${extraIso}` : null };
 }
@@ -272,6 +272,20 @@ function validateVm(input, existing = {}) {
   oneOf('diskBus', ['virtio', 'nvme']);
   oneOf('cdBus', ['scsi', 'usb', 'ide']);
   oneOf('audio', ['off', 'auto', 'hda', 'usb']);
+  if (input.clipboard !== undefined) vm.clipboard = !!input.clipboard;
+  if (input.shares !== undefined) {
+    if (!Array.isArray(input.shares) || input.shares.length > 8) throw bad('up to 8 shared folders');
+    const tags = new Set();
+    vm.shares = input.shares.map((sh) => {
+      const tag = String(sh?.tag || '');
+      const p = String(sh?.path || '').trim();
+      if (!/^[A-Za-z0-9_-]{1,31}$/.test(tag)) throw bad('Share names use letters, digits, - and _ (up to 31)');
+      if (tags.has(tag)) throw bad(`Two shared folders are named ${tag}`);
+      tags.add(tag);
+      if (!p.startsWith('/') || p.length > 1024 || p.split('/').includes('..') || /[\u0000-\u001f]/.test(p)) throw bad(`Shared folder path must be absolute: ${p || '(empty)'}`);
+      return { tag, path: p, readonly: !!sh.readonly };
+    });
+  }
   if (input.tpm !== undefined) vm.tpm = !!input.tpm;
   if (input.autostart !== undefined) vm.autostart = !!input.autostart;
   if (input.network !== undefined) {
@@ -433,15 +447,15 @@ app.post('/api/vms/quick', wrap(async (req, res) => {
   if (!bridged && !(sshPort > 1023 && sshPort < 65536)) throw bad('SSH port must be 1024-65535');
   if (!bridged && b.sshPort && used.has(`tcp:${sshPort}`)) throw bad(`Port ${sshPort} is already forwarded by another VM`);
   const ci = { ...(b.cloudInit || {}) };
-  if (bridged) {
-    // the guest agent reports the VM's LAN address back to VM Manager
+  {
+    // the guest agent lets VM Manager copy files in and out, mount shared folders and read a bridged VM's IP
     const pk = Array.isArray(ci.packages) ? ci.packages : String(ci.packages || '').split(/[\s,]+/).filter(Boolean);
     ci.packages = [...new Set([...pk, 'qemu-guest-agent'])];
   }
   const base = { ...PROFILES.linux, os: 'linux', arch, cpus: 2, memoryMB: 2048, diskGB: 20, bootFromCd: false };
   const vm = validateVm({
     name: b.name || entry.name, cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart,
-    cloudInit: ci, network: b.network || { mode: 'nat' },
+    cloudInit: ci, network: b.network || { mode: 'nat' }, shares: b.shares,
     portForwards: bridged ? [] : [{ proto: 'tcp', host: sshPort, guest: 22 }, ...(b.portForwards || [])],
   }, base);
   const target = await resolveCloudImage(entry, arch);
@@ -693,8 +707,12 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   if (vm.pending) throw bad('This VM is still being set up', 409);
   const { engine, arch, os, sourceImage, cloudInit, ...changes } = req.body || {};
   const next = validateVm(changes, vm);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards', 'network', 'audio']
-    .some((k) => changes[k] !== undefined && JSON.stringify(changes[k]) !== JSON.stringify(vm[k]));
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards', 'network', 'audio', 'shares', 'clipboard']
+    .some((k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]));
+  // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
+  for (const sh of next.shares || []) {
+    if (!(vm.shares || []).some((o) => o.path === sh.path)) await runner('POST', '/api/shares/check', { path: sh.path });
+  }
   const st = await withStatus(vm);
   if (hwChanged && st.status.running) throw bad('Stop the VM before changing its hardware', 409);
   if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
@@ -756,7 +774,12 @@ app.get('/api/vms/:id/console', wrap(async (req, res) => {
       password = c.includes(':') ? c.slice(c.indexOf(':') + 1) : c;
     }
   }
-  res.json({ ready: !!st.consoleReady, password, name: vm.name, audio: vm.engine === 'qemu' && (vm.audio || 'off') !== 'off' });
+  res.json({
+    ready: !!st.consoleReady, password, name: vm.name, engine: vm.engine, os: vm.os,
+    audio: vm.engine === 'qemu' && (vm.audio || 'off') !== 'off',
+    clipboard: vm.engine === 'qemu' && vm.clipboard !== false,
+    files: vm.engine === 'qemu',
+  });
 }));
 
 // ---------- ISO library ----------
@@ -831,6 +854,70 @@ app.delete('/api/isos/downloads/:id', (req, res) => {
 });
 
 // raw streaming upload: PUT /api/isos/upload?name=foo.iso  (body = file bytes)
+// ---------- guest integration: files in and out of a running VM, shared folders ----------
+function qemuVm(req) {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.engine !== 'qemu') throw bad('File transfer works with QEMU VMs (Linux, Windows). For macOS VMs use a shared folder.');
+  return vm;
+}
+
+/** Stream a request body to the runner and/or a runner response back (uploads, downloads). */
+function runnerStream(method, p, req, res) {
+  return new Promise((resolve) => {
+    const up = http.request(new URL(RUNNER_URL + p), {
+      method,
+      headers: {
+        authorization: `Bearer ${RUNNER_TOKEN}`,
+        ...(req ? { 'content-type': 'application/octet-stream' } : {}),
+        ...(req?.headers['content-length'] ? { 'content-length': req.headers['content-length'] } : {}),
+      },
+    }, (r) => {
+      res.status(r.statusCode === 401 ? 502 : r.statusCode);
+      for (const h of ['content-type', 'content-disposition', 'cache-control']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
+      r.pipe(res);
+      r.on('end', resolve);
+      r.on('error', resolve);
+    });
+    up.on('error', () => {
+      if (!res.headersSent) res.status(502).json({ error: `Cannot reach the VM runner at ${RUNNER_URL}` });
+      else res.destroy();
+      resolve();
+    });
+    res.on('close', () => up.destroy());
+    if (req) req.pipe(up);
+    else up.end();
+  });
+}
+
+app.get('/api/vms/:id/guest', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  res.json(await runner('GET', `/api/vms/${vm.id}/guest`, null, 30000));
+}));
+app.get('/api/vms/:id/files', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  res.json(await runner('GET', `/api/vms/${vm.id}/files?path=${encodeURIComponent(req.query.path || '')}`, null, 60000));
+}));
+app.put('/api/vms/:id/files', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  const q = new URLSearchParams({ dir: String(req.query.dir || ''), name: String(req.query.name || 'file') });
+  await runnerStream('PUT', `/api/vms/${vm.id}/files?${q}`, req, res);
+}));
+app.get('/api/vms/:id/files/download', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  await runnerStream('GET', `/api/vms/${vm.id}/files/download?path=${encodeURIComponent(req.query.path || '')}`, null, res);
+}));
+app.post('/api/vms/:id/shares/:tag/mount', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  const sh = (vm.shares || []).find((x) => x.tag === req.params.tag);
+  if (!sh) throw bad('no such shared folder', 404);
+  const mountpoint = String(req.body?.mountpoint || `/mnt/${sh.tag}`);
+  res.json(await runner('POST', `/api/vms/${vm.id}/shares/mount`, { tag: sh.tag, mountpoint, readonly: sh.readonly }, 60000));
+}));
+app.post('/api/shares/check', wrap(async (req, res) => {
+  res.json(await runner('POST', '/api/shares/check', { path: String(req.body?.path || '') }));
+}));
+
 app.put('/api/isos/upload', wrap(async (req, res) => {
   const name = cleanName(req.query.name);
   const dest = path.join(ISO_DIR, name);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.2.0
+
+- **Shared clipboard** (text, both ways) using QEMU's built-in SPICE agent endpoint (`qemu-vdagent`), relayed through the VNC console. Press ⌘V or Ctrl+V on the console to paste, or use the 📋 panel. Paste-by-typing is the fallback for guests without tools.
+- **File transfer** through the QEMU guest agent: drag and drop or paste files onto the console, and use the 📁 Files panel to browse the VM and download. Never overwrites, and names are made safe for Windows and Linux.
+- **Shared folders**: 9p for QEMU VMs (mounted automatically by Quick Create, or **Mount in VM**), and Tart `--dir` for macOS guests. Read-only option. Folders containing VM Manager's data are refused.
+- Quick Create always installs `qemu-guest-agent`.
+- The runner's tests use a temporary data folder.
+
 ## 3.1.0
 
 - **Sound in the browser console**: per-VM sound card (Intel HD Audio, USB audio, and the PC speaker on x86). Audio is captured through QEMU's VNC audio extension by a runner-side, audio-only VNC client and played with Web Audio, with a volume control. It's on by default for new Windows VMs and off for everything else, so existing VMs are unchanged.

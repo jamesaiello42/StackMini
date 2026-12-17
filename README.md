@@ -23,6 +23,9 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 - **💿 Install anything from an ISO:** a one-click catalog for popular distros, any URL, or your own upload. Windows 11 comes ready with UEFI and a TPM 2.0 chip.
 - **🍎 macOS guests** on Apple Silicon through [Tart](https://tart.run) and Apple's Virtualization framework.
 - **🖥️ Console in the browser** (noVNC): Ctrl+Alt+Del, type your clipboard into the VM, full screen, and a quality setting (sharp on your home network, or low bandwidth).
+- **📋 Shared clipboard:** copy in the VM and paste on your computer, and the other way round. Press ⌘V or Ctrl+V on the console to paste your clipboard into the VM.
+- **📁 Drag and drop files:** drop files onto the console, or copy them in Finder and paste, and they land in the VM. A Files panel lets you browse the VM and download files.
+- **🗂️ Shared folders:** give a VM direct access to a folder on your Mac, optionally read-only. Quick Create VMs mount them automatically.
 - **🔊 Sound in the browser:** hear the VM through the console with a volume control. VM Manager streams the audio itself, with no plugins and no sound devices needed on the host.
 - **📸 Snapshots and 🧬 clones:** roll back with one click. Each clone gets its own SSH port, hostname and SSH host keys.
 - **📊 Live dashboard:** screen thumbnails for each VM, CPU/RAM sparklines and host stats.
@@ -82,6 +85,18 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 **macOS guests:** choose a fresh install from Apple's restore image (about 15 GB, 20 to 40 minutes) or a prebuilt Cirrus Labs image (`admin`/`admin`). Apple's license allows at most two macOS VMs running at once. Tart is free for personal use; check its license for other uses.
 
 **Snapshots** are offline: shut the VM down, then take or restore one. They're stored inside the qcow2 disk, with the UEFI variables saved next to it.
+
+**Clipboard, files and shared folders**
+
+| | Linux VM | Windows VM | macOS VM (Tart) |
+|---|---|---|---|
+| Shared clipboard (text) | ✅ with `spice-vdagent` (desktop session) | ✅ with the [virtio-win guest tools](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/latest-virtio/virtio-win-guest-tools.exe) | ❌ |
+| Drag and drop or paste files in, browse and download | ✅ with `qemu-guest-agent` (Quick Create installs it) | ✅ with the virtio-win guest tools | ❌ (use a shared folder) |
+| Shared folders | ✅ 9p, mounted at `/mnt/<name>` | ⚠️ no driver; use the Mac's File Sharing (SMB) at `\\10.0.2.2\Folder` | ✅ `/Volumes/My Shared Files/<name>` |
+
+- **Clipboard:** the console's 📋 panel shows what was copied in the VM, and the console's ⌘V or Ctrl+V pastes your clipboard into the VM. The clipboard is text only. Without guest tools, switch the panel to **Paste by typing**. Over plain `http://` the browser won't let a page write to your clipboard on its own, so click **Copy to this computer**. On `localhost` or HTTPS it's automatic.
+- **Files:** dropped files go to the VM user's Downloads folder (or home on servers), or to the folder open in the 📁 panel. Existing files are never overwritten: a copy becomes `name (1).ext`. Copies go through the guest agent in 1 MB pieces, which is much slower than a shared folder, so use a shared folder for large files. Fedora and AlmaLinux block the agent's file commands by default, so use a shared folder there.
+- **Shared folders:** add them on the VM's page while it's shut down. VM Manager refuses `/` and any folder that contains its own data folder, because a VM could otherwise reach other VMs' disks. Files a Linux VM creates appear on the Mac owned by your user. With the Linux Docker runner, the folder must also be mounted into the runner container.
 
 **Sound**
 - New Windows VMs have sound on. For any other VM, set **Advanced hardware → Sound → On (auto)** while it's stopped. Auto picks Intel HD Audio, except for Windows on ARM, which gets USB audio, because Windows has built-in drivers for both.
@@ -143,6 +158,11 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 | GET | `/api/vms/:id/screenshot` | PNG of the screen |
 | GET | `/api/vms/:id/log` | QEMU command line and serial console |
 | GET / POST / PUT / DELETE | `/api/isos`, `/api/isos/download`, `/api/isos/upload?name=`, `/api/isos/:name` | Image library |
+| GET | `/api/vms/:id/guest` | Guest agent status: OS, user, default folder |
+| GET | `/api/vms/:id/files?path=` | List a folder in the VM |
+| PUT | `/api/vms/:id/files?dir=&name=` | Copy a file into the VM (raw body) |
+| GET | `/api/vms/:id/files/download?path=` | Download a file from the VM |
+| POST | `/api/vms/:id/shares/:name/mount` | Mount a shared folder in a Linux VM (now and at boot) |
 | POST | `/api/vms/:id/template` | Turn a VM into a template, or back (`on`) |
 | POST | `/api/vms/:id/deploy` | New VM from a template (`name`, `linked`, `cpus`, `memoryMB`, `diskGB`, `network`, `cloudInit`, `start`) |
 | POST | `/api/vms/:id/backup` | Back up now (live if running) |

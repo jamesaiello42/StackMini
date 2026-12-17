@@ -1,5 +1,6 @@
 // macOS guests via Tart (https://tart.run), which wraps Apple's Virtualization.framework.
 // QEMU cannot boot macOS on Apple Silicon, so this is the only practical engine for it.
+import { checkSharePath } from './qemu.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -111,6 +112,11 @@ export async function start(spec) {
   const runArgs = ['run', vmName(spec.id), '--no-graphics', '--vnc-experimental'];
   // Tart bridges natively through Virtualization.framework (no socket_vmnet needed)
   if (spec.network?.mode === 'bridged') runArgs.push(`--net-bridged=${spec.network.iface || 'en0'}`);
+  // shared folders: macOS guests see them under /Volumes/My Shared Files/<tag>
+  for (const sh of spec.shares || []) {
+    if (sh.path.includes(':')) throw Object.assign(new Error(`Tart can't share a folder whose path contains ":" (${sh.path})`), { status: 400 });
+    runArgs.push(`--dir=${sh.tag}:${checkSharePath(sh.path)}${sh.readonly ? ':ro' : ''}`);
+  }
   fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: spec.network?.mode === 'bridged' ? 'bridged' : 'nat' }));
   ipCache.delete(spec.id);
   const child = spawn(which('tart'), runArgs, {

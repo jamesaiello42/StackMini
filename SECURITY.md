@@ -6,6 +6,12 @@ VM Manager is designed for a trusted home or lab network. It starts processes on
 - Keep the runner bound to `127.0.0.1` unless you need otherwise, and keep `RUNNER_TOKEN` secret.
 - Treat API tokens like passwords; revoke unused ones in **Settings & API**.
 
+## Guest integration
+
+- File transfer and shared folders are available only to logged-in users or API tokens, like everything else. Uploads need the CSRF header.
+- The runner runs commands in a VM through its guest agent (as root or SYSTEM) only to list folders, set file ownership and mount shared folders. Values are passed as arguments or base64, never spliced into shell or PowerShell code.
+- Shared folders: `/` and any folder that contains, or sits inside, the VM Manager data folder are refused, so a VM can't reach other VMs' disks.
+
 ## Reporting a vulnerability
 
 Please report it privately with GitHub's **Report a vulnerability** button on the Security tab instead of opening a public issue.

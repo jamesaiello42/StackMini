@@ -1,0 +1,346 @@
+// QEMU guest agent (qemu-ga) client: copy files into and out of a running VM, list its
+// folders, and run small helper commands (mount a shared folder, find the user's home).
+//
+// The agent listens on a virtio-serial port that QEMU exposes as a unix socket (qga.sock).
+// That socket takes one client at a time, so every use goes through withAgent(), which
+// queues callers per VM.
+import net from 'node:net';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const CHUNK = 1 << 20; // 1 MiB per guest-file-read/write
+
+const err = (status, message) => Object.assign(new Error(message), { status });
+const NO_AGENT = 'The guest agent is not answering. Install it in the VM: Windows: virtio-win guest tools; Linux: the qemu-guest-agent package';
+
+const locks = new Map();
+
+/** Run fn(agent) with exclusive access to the VM's guest agent. */
+export async function withAgent(sock, fn, { syncTimeout = 3000 } = {}) {
+  const prev = locks.get(sock) || Promise.resolve();
+  let release;
+  const mine = new Promise((r) => (release = r));
+  const chain = prev.then(() => mine);
+  locks.set(sock, chain);
+  await prev;
+  try {
+    if (!fs.existsSync(sock)) throw err(409, 'The VM is not running');
+    const agent = await Agent.connect(sock, syncTimeout);
+    try {
+      return await fn(agent);
+    } finally {
+      agent.close();
+    }
+  } finally {
+    release();
+    if (locks.get(sock) === chain) locks.delete(sock);
+  }
+}
+
+class Agent {
+  static connect(sock, syncTimeout) {
+    return new Promise((resolve, reject) => {
+      const s = net.connect(sock);
+      s.once('error', (e) => reject(err(503, `guest agent: ${e.message}`)));
+      s.once('connect', async () => {
+        const a = new Agent(s);
+        try {
+          await a.sync(syncTimeout);
+          resolve(a);
+        } catch (e) {
+          a.close();
+          reject(e);
+        }
+      });
+    });
+  }
+
+  constructor(sock) {
+    this.sock = sock;
+    this.buf = '';
+    this.lines = [];
+    this.waiter = null;
+    this.closed = false;
+    sock.setEncoding('utf8');
+    sock.on('data', (d) => {
+      this.buf += d;
+      let i;
+      while ((i = this.buf.indexOf('\n')) >= 0) {
+        const line = this.buf.slice(0, i).replace(/^[\xff\s]+/, '').trim();
+        this.buf = this.buf.slice(i + 1);
+        if (line) this.lines.push(line);
+      }
+      this.wake();
+    });
+    sock.on('close', () => { this.closed = true; this.wake(); });
+    sock.on('error', () => {});
+  }
+
+  wake() {
+    const w = this.waiter;
+    this.waiter = null;
+    w?.();
+  }
+
+  async nextLine(timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (!this.lines.length) {
+      if (this.closed) throw err(503, 'guest agent disconnected');
+      const left = deadline - Date.now();
+      if (left <= 0) throw err(504, 'guest agent timed out');
+      await new Promise((r) => {
+        const t = setTimeout(r, left);
+        this.waiter = () => { clearTimeout(t); r(); };
+      });
+    }
+    return this.lines.shift();
+  }
+
+  /** Discard anything left over from an earlier client, then confirm the agent answers. */
+  async sync(timeoutMs) {
+    const id = Math.floor(Math.random() * 2 ** 31);
+    this.sock.write(JSON.stringify({ execute: 'guest-sync', arguments: { id } }) + '\n');
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      let line;
+      try {
+        line = await this.nextLine(Math.max(1, deadline - Date.now()));
+      } catch {
+        throw err(503, NO_AGENT);
+      }
+      try {
+        if (JSON.parse(line).return === id) return;
+      } catch {}
+    }
+  }
+
+  async cmd(execute, args, timeoutMs = 15000) {
+    this.sock.write(JSON.stringify(args ? { execute, arguments: args } : { execute }) + '\n');
+    const res = JSON.parse(await this.nextLine(timeoutMs));
+    if (res.error) {
+      const d = res.error.desc || res.error.class || 'error';
+      throw err(/disabled|not found|unsupported/i.test(d) ? 501 : 500, `guest agent: ${d}`);
+    }
+    return res.return;
+  }
+
+  close() {
+    this.sock.destroy();
+  }
+}
+
+// ---------- helpers built on the agent ----------
+
+/** Run a program in the guest and wait for it (as the agent's user: root / SYSTEM). */
+export async function exec(a, file, args = [], { timeoutMs = 20000 } = {}) {
+  const { pid } = await a.cmd('guest-exec', { path: file, arg: args, 'capture-output': true });
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const st = await a.cmd('guest-exec-status', { pid });
+    if (st.exited) {
+      const dec = (b) => (b ? Buffer.from(b, 'base64').toString('utf8') : '');
+      return { code: st.exitcode ?? (st.signal ? 128 + st.signal : -1), out: dec(st['out-data']), err: dec(st['err-data']) };
+    }
+    if (Date.now() > deadline) throw err(504, `${file} took too long in the guest`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
+
+/**
+ * PowerShell with the given script. Values are passed base64-encoded inside the script
+ * (never spliced in as text), so paths with quotes or spaces can't break out.
+ */
+function powershell(a, script, opts) {
+  const full = `$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ${script}`;
+  const encoded = Buffer.from(full, 'utf16le').toString('base64');
+  return exec(a, 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], opts);
+}
+const psString = (value) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(value)}')))`;
+
+/** Linux: sh -c script, with values as positional arguments ($1, $2, …) */
+const sh = (a, script, values = [], opts) => exec(a, '/bin/sh', ['-c', script, 'sh', ...values.map(String)], opts);
+
+export function isWindows(osinfo) {
+  return osinfo?.id === 'mswindows' || /windows/i.test(osinfo?.['kernel-name'] || '');
+}
+
+/** What the guest is, who uses it, and where dropped files should go. */
+export async function guestInfo(a) {
+  const osinfo = await a.cmd('guest-get-osinfo').catch(() => ({}));
+  const users = await a.cmd('guest-get-users').catch(() => []);
+  const win = isWindows(osinfo);
+  const info = {
+    agent: true,
+    os: win ? 'windows' : 'linux',
+    osName: osinfo['pretty-name'] || osinfo.name || null,
+    user: null,
+    downloads: null,
+    canExec: true,
+  };
+  if (win) {
+    const u = users.find((x) => x.user && !/^(system|administrator)$/i.test(x.user)) || users[0];
+    info.user = u?.user || null;
+    info.downloads = info.user ? `C:\\Users\\${info.user}\\Downloads` : 'C:\\Users\\Public\\Downloads';
+    return info;
+  }
+  const logged = users.find((x) => x.user && x.user !== 'root')?.user || '';
+  try {
+    // logged-in user, else the first regular account (e.g. the Quick Create user); then their Downloads or home
+    const r = await sh(a, `u="$1"
+[ -n "$u" ] || u=$(getent passwd | awk -F: '$3>=1000 && $3<65534 {print $1; exit}')
+h=$(getent passwd "$u" | cut -d: -f6)
+[ -n "$h" ] || h=/root
+[ -d "$h/Downloads" ] && h="$h/Downloads"
+printf '%s\\n%s\\n' "$u" "$h"`, [logged]);
+    const [u, h] = r.out.split('\n');
+    info.user = u || null;
+    info.downloads = h || '/tmp';
+  } catch (e) {
+    // guest-exec is blocked by some distributions' agent policy (e.g. Fedora/RHEL)
+    info.canExec = false;
+    info.user = logged || null;
+    info.downloads = logged ? `/home/${logged}` : '/tmp';
+  }
+  return info;
+}
+
+const joinGuest = (win, dir, name) => (win ? `${dir.replace(/[\\/]+$/, '')}\\${name}` : `${dir.replace(/\/+$/, '')}/${name}`);
+
+/** A file name that's valid on Windows and Linux. */
+export function safeName(name) {
+  let n = String(name || '').normalize('NFC')
+    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_')
+    .replace(/[. ]+$/, '')
+    .trim()
+    .slice(0, 200);
+  if (!n || /^\.+$/.test(n)) n = 'file';
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(n)) n = `_${n}`;
+  return n;
+}
+
+function checkGuestPath(p, win) {
+  if (typeof p !== 'string' || !p || p.length > 1024 || /[\u0000-\u001f]/.test(p)) throw err(400, 'invalid path');
+  if (win ? !/^[a-zA-Z]:[\\/]/.test(p) && !p.startsWith('\\\\') : !p.startsWith('/')) throw err(400, 'use an absolute path');
+}
+
+/** List a folder in the guest: [{ name, type: 'dir'|'file'|'link', size, mtime }] */
+export async function list(a, info, dir) {
+  const win = info.os === 'windows';
+  checkGuestPath(dir, win);
+  let r;
+  if (win) {
+    r = await powershell(a, `$d = ${psString(dir)}
+Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop | Select-Object -First 2000 | ForEach-Object {
+  $t = if ($_.PSIsContainer) { 'd' } else { 'f' }
+  $s = if ($_.PSIsContainer) { 0 } else { $_.Length }
+  "$t\`t$s\`t$([int64]([DateTimeOffset]$_.LastWriteTimeUtc).ToUnixTimeSeconds())\`t$($_.Name)"
+}`);
+  } else {
+    r = await sh(a, '[ -d "$1" ] || { echo "No such folder: $1" >&2; exit 1; }; find "$1" -mindepth 1 -maxdepth 1 -printf "%y\\t%s\\t%T@\\t%f\\n" | head -n 2000', [dir]);
+  }
+  if (r.code !== 0) throw err(404, (r.err || r.out).trim().split('\n').pop() || `Can't open ${dir}`);
+  const entries = r.out.split('\n').filter(Boolean).map((line) => {
+    const [t, size, mtime, ...rest] = line.replace(/\r$/, '').split('\t');
+    return { name: rest.join('\t'), type: t === 'd' ? 'dir' : t === 'l' ? 'link' : 'file', size: Number(size) || 0, mtime: Math.round(Number(mtime) || 0) };
+  });
+  entries.sort((x, y) => (y.type === 'dir') - (x.type === 'dir') || x.name.localeCompare(y.name));
+  return { dir, sep: win ? '\\' : '/', entries };
+}
+
+/** Copy a stream of bytes into a new file in the guest. Never overwrites: picks "name (1).ext" etc. */
+export async function writeFile(a, info, dir, name, stream) {
+  const win = info.os === 'windows';
+  checkGuestPath(dir, win);
+  const clean = safeName(name);
+  const ext = path.extname(clean);
+  const base = clean.slice(0, clean.length - ext.length) || clean;
+  let target = null;
+  for (let i = 0; i < 100 && !target; i++) {
+    const candidate = joinGuest(win, dir, i ? `${base} (${i})${ext}` : clean);
+    try {
+      const h = await a.cmd('guest-file-open', { path: candidate, mode: 'rb' });
+      await a.cmd('guest-file-close', { handle: h });
+    } catch {
+      target = candidate; // doesn't exist (or can't be read): use it
+    }
+  }
+  if (!target) throw err(409, 'too many files with that name');
+  let handle;
+  try {
+    handle = await a.cmd('guest-file-open', { path: target, mode: 'wb' });
+  } catch (e) {
+    throw err(e.status === 501 ? 501 : 400, `Can't create ${target}: ${e.message.replace(/^guest agent: /, '')}`);
+  }
+  let bytes = 0;
+  try {
+    let pending = [];
+    let size = 0;
+    const flush = async () => {
+      if (!size) return;
+      const buf = Buffer.concat(pending, size);
+      pending = [];
+      size = 0;
+      const r = await a.cmd('guest-file-write', { handle, 'buf-b64': buf.toString('base64') }, 60000);
+      if (r.count !== buf.length) throw err(500, 'short write in the guest (disk full?)');
+      bytes += buf.length;
+    };
+    for await (const chunk of stream) {
+      pending.push(chunk);
+      size += chunk.length;
+      if (size >= CHUNK) await flush();
+    }
+    await flush();
+  } finally {
+    await a.cmd('guest-file-close', { handle }).catch(() => {});
+  }
+  // Linux: the agent runs as root; hand the file to the user
+  if (!win && info.user && info.canExec) await sh(a, 'chown -- "$1": "$2"', [info.user, target]).catch(() => {});
+  return { path: target, bytes };
+}
+
+/** Read a guest file, yielding Buffers. */
+export async function* readFile(a, info, file) {
+  checkGuestPath(file, info.os === 'windows');
+  let handle;
+  try {
+    handle = await a.cmd('guest-file-open', { path: file, mode: 'rb' });
+  } catch (e) {
+    throw err(e.status === 501 ? 501 : 404, `Can't open ${file}: ${e.message.replace(/^guest agent: /, '')}`);
+  }
+  try {
+    for (;;) {
+      const r = await a.cmd('guest-file-read', { handle, count: CHUNK }, 60000);
+      if (r.count) yield Buffer.from(r['buf-b64'], 'base64');
+      if (r.eof || !r.count) break;
+    }
+  } finally {
+    await a.cmd('guest-file-close', { handle }).catch(() => {});
+  }
+}
+
+/** Linux guests: mount a 9p shared folder now and at every boot. */
+export async function mountShare(a, info, { tag, mountpoint, readonly }) {
+  if (info.os === 'windows') throw err(400, 'Windows has no driver for this kind of shared folder. See the shared folders help.');
+  if (!/^[\w-]{1,31}$/.test(tag || '')) throw err(400, 'invalid share tag');
+  if (!/^\/[\w.\-/ ]{1,200}$/.test(mountpoint || '') || mountpoint.split('/').includes('..')) throw err(400, 'invalid mount point');
+  const opts = `trans=virtio,version=9p2000.L,msize=524288${readonly ? ',ro' : ''}`;
+  const r = await sh(a, `set -e
+# already mounted (e.g. by cloud-init at boot)? then just report where
+target=$(awk -v t="$1" '$1==t && $3=="9p" {print $2; exit}' /proc/mounts | sed 's/\\\\040/ /g')
+if [ -z "$target" ]; then
+  target="$2"
+  mkdir -p "$target"
+  mount -t 9p -o "$3" "$1" "$target"
+  # remember it for every boot (nofail: boot normally even if the share is removed later)
+  grep -qs "^$1[[:space:]]" /etc/fstab || printf '%s %s 9p %s,nofail 0 0\\n' "$1" "$(printf '%s' "$target" | sed 's/ /\\\\040/g')" "$3" >> /etc/fstab
+fi
+# with mapped-xattr, ownership lives in the guest: let the user write to the share's top folder
+if [ -n "$4" ] && [ "$5" != ro ]; then chown "$4": "$target" 2>/dev/null || true; fi
+printf '%s' "$target"`,
+  [tag, mountpoint, opts, info.user || '', readonly ? 'ro' : 'rw']);
+  if (r.code !== 0) throw err(500, (r.err || r.out).trim() || 'mount failed');
+  const where = r.out.trim() || mountpoint;
+  return { ok: true, mountpoint: where, already: where !== mountpoint };
+}

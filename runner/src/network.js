@@ -4,6 +4,7 @@
 //  Linux: an existing bridge (e.g. br0) through qemu-bridge-helper.
 // It also discovers VM IP addresses (guest agent first, then the host's ARP table).
 import fs from 'node:fs';
+import { withAgent } from './guestagent.js';
 import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
@@ -147,29 +148,14 @@ function sweep(ifaceNames) {
 }
 
 /** Ask the QEMU guest agent (if installed in the guest) for its addresses. */
-function guestAgentIp(qgaSock, mac) {
-  return new Promise((resolve) => {
-    if (!fs.existsSync(qgaSock)) return resolve(null);
-    const s = net.connect(qgaSock);
-    let buf = '';
-    const done = (v) => { clearTimeout(t); s.destroy(); resolve(v); };
-    const t = setTimeout(() => done(null), 1500);
-    s.on('error', () => done(null));
-    s.on('connect', () => s.write(JSON.stringify({ execute: 'guest-network-get-interfaces' }) + '\n'));
-    s.on('data', (d) => {
-      buf += d;
-      const line = buf.split('\n').find((l) => l.includes('"return"'));
-      if (!line) return;
-      try {
-        const ifs = JSON.parse(line).return || [];
-        const nic = ifs.find((i) => i['hardware-address'] && normMac(i['hardware-address']) === mac) || ifs.find((i) => i.name !== 'lo');
-        const ip = nic?.['ip-addresses']?.find((a) => a['ip-address-type'] === 'ipv4')?.['ip-address'];
-        done(ip || null);
-      } catch {
-        done(null);
-      }
-    });
-  });
+async function guestAgentIp(qgaSock, mac) {
+  try {
+    const ifs = await withAgent(qgaSock, (a) => a.cmd('guest-network-get-interfaces', null, 3000), { syncTimeout: 1500 });
+    const nic = ifs.find((i) => i['hardware-address'] && normMac(i['hardware-address']) === mac) || ifs.find((i) => i.name !== 'lo');
+    return nic?.['ip-addresses']?.find((x) => x['ip-address-type'] === 'ipv4')?.['ip-address'] || null;
+  } catch {
+    return null;
+  }
 }
 
 const ipCache = new Map(); // id -> { ip, at, busy }

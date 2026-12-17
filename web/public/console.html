@@ -11,6 +11,29 @@
     .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
     .bar .title { font-weight: 650; margin-right: 8px; }
     #screen { flex: 1; min-height: 0; background: #000; }
+    #drawer { position: absolute; top: 53px; right: 0; bottom: 0; width: min(380px, 100vw); background: var(--panel); border-left: 1px solid var(--border);
+      padding: 14px; overflow: auto; z-index: 5; display: flex; flex-direction: column; gap: 8px; box-shadow: -8px 0 24px rgba(0,0,0,.3); }
+    #drawer.hidden, #drop-zone.hidden, .hidden { display: none !important; }
+    #drawer label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+    #drawer label.check { flex-direction: row; align-items: center; gap: 8px; }
+    #drawer code { background: rgba(127,127,127,.18); border-radius: 4px; padding: 1px 4px; font-size: 12px; }
+    #drawer p { margin: 0; }
+    #drawer .row { display: flex; align-items: center; }
+    #drawer textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; }
+    .drawer-head { display: flex; justify-content: space-between; align-items: center; }
+    .files-list { border: 1px solid var(--border); border-radius: 8px; max-height: calc(100vh - 290px); overflow: auto; }
+    .file-row { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; border-bottom: 1px solid var(--border); }
+    .file-row:hover { background: rgba(127,127,127,.12); }
+    .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #paste-catcher { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
+    #drop-zone { position: fixed; inset: 53px 0 0 0; background: rgba(20,30,50,.75); border: 3px dashed var(--accent, #5b8cff); z-index: 10;
+      display: grid; place-items: center; text-align: center; color: #fff; font-size: 18px; pointer-events: none; }
+    #transfers { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 11; max-width: 380px; }
+    .xfer { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.35); word-break: break-word; }
+    .xfer.ok { border-color: #2e7d4f; } .xfer.err { border-color: #a33; }
+    .bar-track { height: 6px; background: rgba(127,127,127,.25); border-radius: 3px; margin: 6px 0 4px; overflow: hidden; }
+    .bar-fill { height: 100%; width: 0; background: var(--accent, #5b8cff); transition: width .2s; }
+    kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; font-size: 12px; }
     #quality { width: auto; padding: 4px 8px; font-size: 13px; }
     #overlay { position: absolute; inset: 52px 0 0 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; text-align: center; padding: 20px; }
   </style>
@@ -39,10 +62,12 @@
   <div id="overlay"></div>
   <script type="module">
     import RFB from '/vendor/novnc/core/rfb.js';
+    import { initConsoleTools } from '/console-tools.js';
 
     const id = new URLSearchParams(location.search).get('id');
     const $ = (s) => document.querySelector(s);
     let rfb = null;
+    let tools = null;
     let retries = 0;
 
     function setConn(text, cls = '') {
@@ -63,6 +88,8 @@
       setConn('Connecting…');
       const c = await info();
       if (!c) return;
+      if (!tools) tools = initConsoleTools({ id, getRfb: () => rfb, info: { ...c } });
+      else tools.update(c);
       if (c.name) { document.title = `${c.name} · Console`; $('#title').textContent = c.name; }
       if (!c.ready) {
         setConn('Waiting for VM…');
@@ -75,6 +102,7 @@
       rfb = new RFB($('#screen'), `${proto}://${location.host}/ws/console/${id}`,
         c.password ? { credentials: { password: c.password } } : {});
       rfb.scaleViewport = $('#scale').checked;
+      tools.attach(rfb);
       applyQuality();
       $('#sound-box').classList.toggle('hidden', !c.audio);
       rfb.resizeSession = false;

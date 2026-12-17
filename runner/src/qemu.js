@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { which, hostArch, run, dataPath, vmDir, pidAlive, readPid, tailFile, sleep } from './util.js';
+import { spawnSync } from 'node:child_process';
+import { DATA_DIR, which, hostArch, run, dataPath, vmDir, pidAlive, readPid, tailFile, sleep } from './util.js';
 import { qmp } from './qmp.js';
 import { buildSeed } from './cloudinit.js';
 import { macFor, qemuNetwork, bridgedIp, forgetIp } from './network.js';
@@ -20,6 +21,7 @@ export function qemuInfo() {
     qemuImg: which('qemu-img'),
     swtpm: which('swtpm'),
     kvm: process.platform === 'linux' && fs.existsSync('/dev/kvm'),
+    clipboard: Object.values(binaries).some((b) => vdagentSupported(b)),
   };
 }
 
@@ -116,7 +118,7 @@ export async function prepare(spec, { regenerateSeed = false } = {}) {
     }
   }
   if (spec.cloudInit && (regenerateSeed || !fs.existsSync(p.seed))) {
-    fs.writeFileSync(p.seed, buildSeed(spec.cloudInit, { id: spec.id, hostname: spec.name }));
+    fs.writeFileSync(p.seed, buildSeed(spec.cloudInit, { id: spec.id, hostname: spec.name, shares: spec.shares }));
   }
   return { ok: true };
 }
@@ -248,6 +250,20 @@ export function buildArgs(spec, ctx) {
   a.push('-device', 'virtio-serial-pci,id=vser0', '-chardev', `socket,id=qga0,path=${p.qga},server=on,wait=off`,
     '-device', 'virtserialport,bus=vser0.0,chardev=qga0,name=org.qemu.guest_agent.0');
 
+  // Shared clipboard: QEMU's built-in SPICE agent endpoint. The guest's spice-vdagent (Windows:
+  // virtio-win guest tools) syncs its clipboard with QEMU, which relays it to the VNC console.
+  if (ctx.vdagent && spec.clipboard !== false) {
+    a.push('-chardev', 'qemu-vdagent,id=vdagent0,clipboard=on,mouse=off',
+      '-device', 'virtserialport,bus=vser0.0,chardev=vdagent0,name=com.redhat.spice.0');
+  }
+
+  // Shared folders (9p / virtio). Linux mounts them with: mount -t 9p -o trans=virtio <tag> <dir>
+  (spec.shares || []).forEach((sh, i) => {
+    const hostPath = String(sh.path).replace(/,/g, ',,'); // QEMU option syntax: a literal comma is ",,"
+    a.push('-fsdev', `local,id=fs${i},path=${hostPath},security_model=mapped-xattr${sh.readonly ? ',readonly=on' : ''}`,
+      '-device', `virtio-9p-pci,fsdev=fs${i},mount_tag=${sh.tag}`);
+  });
+
   if (tpm) {
     a.push('-chardev', `socket,id=chrtpm,path=${p.tpmSock}`, '-tpmdev', 'emulator,id=tpm0,chardev=chrtpm');
     a.push('-device', `${isArm ? 'tpm-tis-device' : 'tpm-tis'},tpmdev=tpm0`);
@@ -277,7 +293,8 @@ export async function start(spec) {
   for (const f of [p.vnc, p.qmp, p.pid, p.qga]) try { fs.unlinkSync(f); } catch {}
   const accel = accelFor(spec.arch);
   const netw = qemuNetwork(spec, forwardsString(spec));
-  const args = buildArgs(spec, { p, accel, fwCode, tpm, net: netw });
+  for (const sh of spec.shares || []) checkSharePath(sh.path);
+  const args = buildArgs(spec, { p, accel, fwCode, tpm, net: netw, vdagent: vdagentSupported(bin) });
   const cmd = netw.wrap ? [...netw.wrap, bin, ...args] : [bin, ...args];
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: spec.network?.mode === 'bridged' ? 'bridged' : 'nat', iface: spec.network?.iface || null }));
@@ -463,4 +480,32 @@ export function audioDevice(spec) {
   // auto: HD Audio has inbox drivers on x86 Windows and Linux; Windows on ARM ships the
   // USB Audio class driver, so ARM Windows gets USB audio
   return spec.arch === 'aarch64' && spec.os === 'windows' ? 'usb' : 'hda';
+}
+
+const vdagentCache = new Map();
+/** Does this QEMU build have the qemu-vdagent chardev (needs SPICE protocol headers at build time)? */
+export function vdagentSupported(bin) {
+  if (!vdagentCache.has(bin)) {
+    const r = spawnSync(bin, ['-chardev', 'help'], { encoding: 'utf8', timeout: 10000 });
+    vdagentCache.set(bin, /qemu-vdagent/.test(`${r.stdout}${r.stderr}`));
+  }
+  return vdagentCache.get(bin);
+}
+
+/** A host folder that may be shared with a VM. Throws with a readable message otherwise. */
+export function checkSharePath(p) {
+  const bad = (m) => Object.assign(new Error(m), { status: 400 });
+  if (typeof p !== 'string' || !path.isAbsolute(p) || p.split(/[\\/]/).includes('..')) throw bad('Shared folder must be an absolute path, e.g. /Users/you/Shared');
+  let real;
+  try {
+    real = fs.realpathSync(p);
+  } catch {
+    throw bad(`Shared folder ${p} doesn't exist on the host`);
+  }
+  if (!fs.statSync(real).isDirectory()) throw bad(`${p} is not a folder`);
+  if (real === '/') throw bad("Don't share the whole disk; pick a folder");
+  const data = fs.realpathSync(DATA_DIR);
+  const inside = (child, parent) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
+  if (inside(data, real) || inside(real, data)) throw bad(`Can't share ${p}: it contains (or is inside) VM Manager's data folder, which holds every VM's disk. Pick another folder.`);
+  return real;
 }
