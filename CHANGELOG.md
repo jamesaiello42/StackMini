@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.6.0
+
+- **Login limit:** 5 wrong passwords from one address in 15 minutes lock that address for a minute, doubling up to 15 minutes; a flood from many addresses pauses new logins for everyone. Locked attempts get `429` with `Retry-After`, and wrong attempts are logged.
+- **This Mac only:** `WEB_BIND=127.0.0.1` makes the web UI reachable only from the Mac (port binding on macOS, `LISTEN_HOST` on Linux).
+- **HTTPS:** `HTTPS=on` serves the UI over HTTPS with a self-signed certificate for `localhost` and `TLS_HOSTNAMES`, made once and remade when the names change or it's about to expire. Or bring your own with `TLS_CERT` and `TLS_KEY`. The certificate's SHA-256 fingerprint is logged at start.
+- `TRUST_PROXY` for running behind a reverse proxy.
+- `setup.sh` adds the new settings to existing `.env` files and prints the right address.
+- The web container's health check works with HTTPS.
+
 ## 3.5.0
 
 - **3D acceleration (experimental)** for QEMU VMs: OpenGL (VirGL) and Vulkan (Venus) for Linux guests, and Vulkan/OpenGL/Direct3D 10–11 or Direct3D 11 (Neptune) for Windows on ARM. Uses the community `milesbuckton/qemu-virgl` Homebrew tap (QEMU + virglrenderer + ANGLE/Metal), installed by `runner/scripts/enable-3d-macos.sh` next to the normal QEMU. On Linux hosts with a GPU render node, stock QEMU provides OpenGL.

@@ -33,6 +33,24 @@ if ! grep -q '^TZ=' .env; then
   [ -n "$tz" ] && echo "TZ=$tz" >> .env && export TZ="$tz"
 fi
 
+# who can reach the UI, and HTTPS (added to older .env files too)
+if ! grep -q '^WEB_BIND=' .env; then
+  printf '# Who can reach the web UI: 0.0.0.0 = any device on your network, 127.0.0.1 = this Mac only\nWEB_BIND=0.0.0.0\n' >> .env
+  export WEB_BIND=0.0.0.0
+fi
+if ! grep -q '^HTTPS=' .env; then
+  printf '# HTTPS: off, or on (self-signed certificate for localhost and TLS_HOSTNAMES)\nHTTPS=off\n' >> .env
+  export HTTPS=off
+fi
+if ! grep -q '^TLS_HOSTNAMES=' .env; then
+  names=""
+  if command -v scutil >/dev/null 2>&1; then names="$(scutil --get LocalHostName 2>/dev/null || true)"; [ -n "$names" ] && names="$names.local"; fi
+  lan=$( (ipconfig getifaddr en0 || ipconfig getifaddr en1 || hostname -I | awk '{print $1}') 2>/dev/null | head -1 || true)
+  [ -n "$lan" ] && names="${names:+$names,}$lan"
+  echo "TLS_HOSTNAMES=$names" >> .env
+  export TLS_HOSTNAMES="$names"
+fi
+
 # 2. runner + web
 case "$(uname -s)" in
   Darwin)
@@ -52,8 +70,18 @@ case "$(uname -s)" in
 esac
 
 ip=$( (ipconfig getifaddr en0 || ipconfig getifaddr en1 || hostname -I | awk '{print $1}') 2>/dev/null | head -1 || true)
+scheme=http
+case "${HTTPS:-off}" in on | true | 1 | yes | self-signed) scheme=https ;; esac
+[ -n "${TLS_CERT:-}" ] && scheme=https
 echo
 bold "VM Manager is up."
-echo "  Open:      http://localhost:${WEB_PORT}  ${ip:+(or http://$ip:${WEB_PORT} from other devices)}"
+if [ "${WEB_BIND:-0.0.0.0}" = "127.0.0.1" ]; then
+  echo "  Open:      $scheme://localhost:${WEB_PORT}   (this Mac only: WEB_BIND=127.0.0.1)"
+else
+  echo "  Open:      $scheme://localhost:${WEB_PORT}  ${ip:+(or $scheme://$ip:${WEB_PORT} from other devices)}"
+fi
+if [ "$scheme" = https ] && [ -z "${TLS_CERT:-}" ]; then
+  echo "  HTTPS:     self-signed certificate: your browser warns once. Its fingerprint is in: docker logs vm-manager"
+fi
 echo "  Username:  ${ADMIN_USER}"
 echo "  Password:  ${ADMIN_PASSWORD}   (change it in .env, then: docker compose up -d)"

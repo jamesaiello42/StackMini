@@ -1,5 +1,6 @@
 import express from 'express';
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -9,9 +10,12 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { CATALOG, PROFILES, CLOUD_IMAGES, resolveEntry, resolveCloudImage } from './catalog.js';
 import { backupDue } from './schedule.js';
+import { LoginLimiter, minutesText, tlsOptions } from './security.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '8080', 10);
+// Address to listen on. In Docker leave it at 0.0.0.0 and use WEB_BIND in .env instead.
+const LISTEN_HOST = process.env.LISTEN_HOST || '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || '/data');
 const RUNNER_URL = (process.env.RUNNER_URL || 'http://host.docker.internal:7070').replace(/\/$/, '');
 const RUNNER_TOKEN = process.env.RUNNER_TOKEN || '';
@@ -155,12 +159,28 @@ function bad(msg, status = 400) {
   return e;
 }
 
+// Behind a reverse proxy, set TRUST_PROXY (e.g. "loopback" or a hop count) so client
+// addresses come from X-Forwarded-For.
+if (process.env.TRUST_PROXY) {
+  app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);
+}
+const loginLimiter = new LoginLimiter();
 app.post('/api/login', wrap(async (req, res) => {
   const { username, password } = req.body || {};
+  const ip = req.ip || req.socket.remoteAddress || '?';
+  // checked before the password, so a locked-out guesser learns nothing
+  const wait = loginLimiter.retryAfter(ip);
+  if (wait) {
+    res.set('Retry-After', String(Math.ceil(wait / 1000)));
+    throw bad(`Too many wrong passwords. Try again in ${minutesText(wait)}.`, 429);
+  }
   if (!safeEqual(username, ADMIN_USER) || !safeEqual(password, ADMIN_PASSWORD)) {
+    const lock = loginLimiter.fail(ip);
+    console.warn(`login: wrong username or password from ${ip}${lock ? `; new logins refused for ${minutesText(lock)}` : ''}`);
     await new Promise((r) => setTimeout(r, 800));
     throw bad('Wrong username or password', 401);
   }
+  loginLimiter.succeed(ip);
   res.cookie('vmm_session', makeSession(), { httpOnly: true, sameSite: 'strict', maxAge: 7 * 24 * 3600 * 1000,
     secure: req.secure || req.headers['x-forwarded-proto'] === 'https' });
   res.json({ ok: true, user: ADMIN_USER });
@@ -1003,7 +1023,8 @@ app.use('/vendor/novnc', express.static(path.join(__dirname, '..', 'node_modules
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // ---------- console WebSocket proxy: browser <-> web app <-> runner <-> VM VNC ----------
-const server = http.createServer(app);
+const TLS = tlsOptions({ dataDir: DATA_DIR });
+const server = TLS ? https.createServer({ cert: TLS.cert, key: TLS.key }, app) : http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
   const m = req.url.match(/^\/ws\/(console|audio)\/([a-z0-9]+)/);
@@ -1056,8 +1077,9 @@ async function onBoot() {
   }
 }
 
-server.listen(PORT, () => {
+server.listen(PORT, LISTEN_HOST, () => {
   onBoot();
-  console.log(`VM Manager web UI on http://0.0.0.0:${PORT}  (runner: ${RUNNER_URL})`);
+  console.log(`VM Manager web UI on ${TLS ? 'https' : 'http'}://${LISTEN_HOST}:${PORT}  (runner: ${RUNNER_URL})`);
+  if (TLS) console.log(`HTTPS: ${TLS.source} certificate, SHA-256 fingerprint ${TLS.fingerprint}`);
   if (!RUNNER_TOKEN) console.warn('WARNING: RUNNER_TOKEN is not set; the runner will reject requests.');
 });

@@ -236,6 +236,11 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 | `ADMIN_USER` / `ADMIN_PASSWORD` | Web login |
 | `VMM_DATA_DIR` | Absolute path for ISOs and VM disks (shared by both parts) |
 | `WEB_PORT` | Web UI port (default 8080) |
+| `WEB_BIND` | Who can reach the web UI: `0.0.0.0` = any device on your network (default), `127.0.0.1` = this Mac only |
+| `HTTPS` | `off` (default) or `on`: serve HTTPS with a self-signed certificate made in `<data>/tls` |
+| `TLS_HOSTNAMES` | Extra names and addresses for that certificate, comma-separated, e.g. `my-mac.local,192.168.1.20` (`localhost` is always included; set by `setup.sh`) |
+| `TLS_CERT` / `TLS_KEY` | Your own certificate and key (PEM), as paths inside the container, e.g. `/data/tls/my.crt`. They replace the self-signed one |
+| `TRUST_PROXY` | Only behind a reverse proxy: Express's `trust proxy` setting (e.g. `loopback`), so the login limit sees real client addresses |
 | `RUNNER_BIND` | Runner listen address (default `127.0.0.1`) |
 | `TZ` | Time zone for backup schedules, e.g. `Europe/Berlin` (set by `setup.sh`) |
 
@@ -261,6 +266,8 @@ git pull && docker compose up -d --build        # update
 - **3D VM won't start:** the error names what's missing. "3D acceleration isn't available" means the 3D QEMU isn't installed (run `./runner/scripts/enable-3d-macos.sh`). A missing mode means the installed tap is older; run the script again to update. Window-mode errors are in `qemu-window.log` in the VM's folder.
 - **Windows still shows "Microsoft Basic Display Adapter":** restart Windows from the Start menu (not Shut down), then click **Check again** on the 3D driver card. If it still isn't running, click **Install 3D driver** again.
 - **USB device won't attach:** on a Mac, eject it in Finder and try again. Devices macOS is using (keyboards, mice, wired Xbox controllers) need USB capture, then **At every start** and a VM restart. On Linux, check the runner's access to `/dev/bus/usb` (udev rules, or the Docker runner's device mapping). The VM's **Logs** show QEMU's own message.
+- **"Too many wrong passwords":** wait the time shown, or run `docker compose restart web` to clear it. With Docker Desktop, every device on your network can reach the container from the same address, so one device's mistakes can lock out new logins from the others too. Browsers already signed in are not affected.
+- **Can't open the UI after `HTTPS=on`:** use `https://`, not `http://`. If the address bar shows a name or IP the certificate doesn't cover, add it to `TLS_HOSTNAMES` and run `docker compose up -d`.
 - **Quick create can't SSH in yet:** wait about 30 seconds for cloud-init. Check **Logs → Serial console** for `Cloud-init … finished`.
 
 ## 🆚 VM Manager vs. Proxmox
@@ -270,6 +277,11 @@ VM Manager is a lightweight manager for **one** Mac (or Linux box), not a datace
 ## 🔒 Security
 
 Login uses a signed, httpOnly session cookie. Requests that change anything also need a custom header (CSRF protection). API tokens are stored hashed. The runner only accepts requests that carry the shared token and listens on localhost by default. VM Manager is meant for a trusted network; for remote access use a VPN such as Tailscale rather than exposing the port. See [SECURITY.md](SECURITY.md).
+
+- **Login limit:** after 5 wrong passwords from one address within 15 minutes, that address can't try again for a minute, doubling with each further mistake up to 15 minutes. A correct password clears it. If 100 wrong passwords arrive from any addresses within 15 minutes, all new logins pause for 15 minutes. Browsers that are already signed in keep working. Wrong attempts are logged (`docker logs vm-manager`).
+- **This Mac only:** set `WEB_BIND=127.0.0.1` in `.env` and run `docker compose up -d`. Other devices can then no longer open the UI.
+- **HTTPS:** set `HTTPS=on` and run `docker compose up -d`. Open `https://…:8080`; the browser warns once because the certificate is self-signed. To be sure it's yours, compare the SHA-256 fingerprint in the browser's certificate details with the one in `docker logs vm-manager`. Re-run `./setup.sh` or edit `TLS_HOSTNAMES` if you open it by another name or address.
+- **Trusted HTTPS without warnings:** with [Tailscale](https://tailscale.com) on the Mac, `tailscale serve --bg 8080` gives the UI a real certificate at `https://<mac-name>.<tailnet>.ts.net`, reachable only from your own devices. It works with `WEB_BIND=127.0.0.1` too. Leave `HTTPS=off` in that case, because Tailscale handles it.
 
 ## 🤝 Contributing
 

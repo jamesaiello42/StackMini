@@ -5,6 +5,14 @@ VM Manager is designed for a trusted home or lab network. It starts processes on
 - Don't expose the web port (8080) directly to the internet; use a VPN such as Tailscale or WireGuard.
 - Keep the runner bound to `127.0.0.1` unless you need otherwise, and keep `RUNNER_TOKEN` secret.
 - Treat API tokens like passwords; revoke unused ones in **Settings & API**.
+- If you only use the UI on the Mac itself, set `WEB_BIND=127.0.0.1`.
+- On a network you share with others, turn on `HTTPS=on` (or use Tailscale Serve), so the password and session cookie aren't sent in plain text.
+
+## Web login
+
+- Wrong passwords are limited: 5 per address in 15 minutes, then a lock of 1 minute that doubles with each further mistake, up to 15 minutes. 100 wrong passwords from any addresses in 15 minutes pause all new logins for 15 minutes. While locked, even the right password is refused, so a guesser learns nothing. Each wrong attempt is logged with the client address.
+- Behind Docker Desktop's port forwarding, clients may all appear with the same address, so the per-address limit can act for everyone. Signed-in sessions and API tokens are unaffected.
+- With `HTTPS=on`, the session cookie is marked `Secure`. The self-signed key is stored in `<data>/tls/key.pem`, readable only by its owner.
 
 ## Guest integration
 

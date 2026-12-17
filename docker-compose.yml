@@ -8,13 +8,20 @@ services:
     container_name: vm-manager
     restart: unless-stopped
     ports:
-      - "${WEB_PORT:-8080}:8080"
+      # WEB_BIND=127.0.0.1 makes the UI reachable from this Mac only
+      - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-8080}:8080"
     environment:
       RUNNER_URL: ${RUNNER_URL:-http://host.docker.internal:7070}
       RUNNER_TOKEN: ${RUNNER_TOKEN:?RUNNER_TOKEN missing - run ./setup.sh}
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       TZ: ${TZ:-UTC}          # backup schedules run in this time zone
+      # HTTPS (see README → Security): HTTPS=on makes a self-signed certificate for these names
+      HTTPS: ${HTTPS:-off}
+      TLS_HOSTNAMES: ${TLS_HOSTNAMES:-}
+      TLS_CERT: ${TLS_CERT:-}          # or your own certificate (paths inside the container, e.g. /data/tls/my.crt)
+      TLS_KEY: ${TLS_KEY:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}    # set when a reverse proxy sits in front
     volumes:
       # Must be the SAME folder the runner uses (VMM_DATA_DIR in .env)
       - ${VMM_DATA_DIR:?VMM_DATA_DIR missing - run ./setup.sh}:/data
