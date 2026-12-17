@@ -1,4 +1,4 @@
-// Backups: <dest>/<vm-name>-<id>/<timestamp>/{disk.qcow2, efi-vars.fd, tpm/, cidata.iso, vm.json}
+// Backups: <dest>/<vm-name>-<id>/<timestamp>/{disk.qcow2, disk-d1.qcow2…, efi-vars.fd, tpm/, cidata.iso, vm.json}
 // Running QEMU VMs are backed up live and crash-consistently with QEMU's blockdev-backup job;
 // stopped VMs are copied directly. Disks are stored compressed.
 import fs from 'node:fs';
@@ -60,9 +60,9 @@ function runProgress(args, onPct) {
   });
 }
 
-async function liveCopy(id, target, onPct) {
+async function liveCopy(id, disk, target, onPct) {
   const p = qemu.paths(id);
-  const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', p.disk]);
+  const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', disk.file]);
   const size = JSON.parse(stdout)['virtual-size'];
   await run(which('qemu-img'), ['create', '-q', '-f', 'qcow2', target, String(size)]);
   const node = `vmmbk${crypto.randomBytes(3).toString('hex')}`;
@@ -70,7 +70,7 @@ async function liveCopy(id, target, onPct) {
   try {
     await s.cmd('blockdev-add', { driver: 'qcow2', 'node-name': node, discard: 'unmap', 'detect-zeroes': 'unmap',
       file: { driver: 'file', filename: target } });
-    await s.cmd('blockdev-backup', { 'job-id': node, device: 'hd0', target: node, sync: 'full' });
+    await s.cmd('blockdev-backup', { 'job-id': node, device: disk.drive, target: node, sync: 'full' });
     for (;;) {
       await sleep(1000);
       const ev = s.events.find((e) => ['BLOCK_JOB_COMPLETED', 'BLOCK_JOB_CANCELLED'].includes(e.event) && e.data?.device === node);
@@ -110,18 +110,29 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
     } else {
       const p = qemu.paths(id);
       live = qemu.status(id).running;
-      const tmp = path.join(partial, compress ? 'disk.raw-copy.qcow2' : 'disk.qcow2');
-      if (live) {
-        job.phase = 'copying (live)';
-        await liveCopy(id, tmp, (pct) => (job.progress = compress ? pct * 0.5 : pct));
-      } else {
-        job.phase = 'copying';
-        await runProgress(['convert', '-p', '-O', 'qcow2', p.disk, tmp], (pct) => (job.progress = compress ? pct * 0.5 : pct));
-      }
-      if (compress) {
-        job.phase = 'compressing';
-        await runProgress(['convert', '-p', '-c', '-O', 'qcow2', tmp, path.join(partial, 'disk.qcow2')], (pct) => (job.progress = 50 + pct * 0.5));
-        fs.rmSync(tmp);
+      const disks = qemu.allDisks(id);
+      // only disks the running VM has attached can be copied live (a disk added while it runs isn't)
+      disks.forEach((disk, n) => {
+        disk.share = 1 / disks.length;
+        disk.base = n / disks.length;
+      });
+      for (const disk of disks) {
+        const name = path.basename(disk.file);
+        const pct = (x, half) => (job.progress = (disk.base + disk.share * (compress ? (half ? 0.5 + x / 200 : x / 200) : x / 100)) * 100);
+        const tmp = path.join(partial, compress ? `${name}.raw-copy` : name);
+        const label = disks.length > 1 ? ` ${name}` : '';
+        if (live) {
+          job.phase = `copying (live)${label}`;
+          await liveCopy(id, disk, tmp, (x) => pct(x, false));
+        } else {
+          job.phase = `copying${label}`;
+          await runProgress(['convert', '-p', '-O', 'qcow2', disk.file, tmp], (x) => pct(x, false));
+        }
+        if (compress) {
+          job.phase = `compressing${label}`;
+          await runProgress(['convert', '-p', '-c', '-O', 'qcow2', tmp, path.join(partial, name)], (x) => pct(x, true));
+          fs.rmSync(tmp);
+        }
       }
       for (const f of ['efi-vars.fd', 'efi-code.fd', 'cidata.iso']) {
         if (fs.existsSync(path.join(src, f))) fs.copyFileSync(path.join(src, f), path.join(partial, f));
@@ -206,7 +217,10 @@ export async function restoreBackup(dest, rel, spec) {
       fs.writeFileSync(path.join(dir, 'tart-state.json'), JSON.stringify({ state: 'ready' }));
       return { ok: true };
     }
-    fs.copyFileSync(path.join(set, 'disk.qcow2'), path.join(dir, 'disk.qcow2'));
+    for (const f of fs.readdirSync(set)) {
+      if (f === 'disk.qcow2' || /^disk-d[1-8]\.qcow2$/.test(f)) fs.copyFileSync(path.join(set, f), path.join(dir, f));
+    }
+    if (!fs.existsSync(path.join(dir, 'disk.qcow2'))) throw new Error('This backup has no disk.qcow2');
     for (const f of ['efi-vars.fd', 'efi-code.fd', 'cidata.iso']) {
       if (fs.existsSync(path.join(set, f))) fs.copyFileSync(path.join(set, f), path.join(dir, f));
     }

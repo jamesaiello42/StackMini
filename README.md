@@ -30,6 +30,10 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 - **🧊 3D acceleration (experimental):** OpenGL and Vulkan for Linux VMs, and Direct3D 11 for Windows on ARM, using a community-built QEMU with virglrenderer and ANGLE on the Mac's GPU. Shown in the browser console or in a low-latency window on the Mac.
 - **🎮 Game controllers:** controllers are recognized and listed first. Optional USB capture lets a VM take devices macOS is using, such as wired Xbox controllers.
 - **🔊 Sound in the browser:** hear the VM through the console with a volume control. VM Manager streams the audio itself, with no plugins and no sound devices needed on the host.
+- **⏸️ Pause, resume and suspend:** freeze a VM in memory, or suspend it to disk and pick up exactly where you left off, even after restarting the Mac.
+- **💿 Change discs while the VM runs:** insert, swap or eject the disc in either CD drive, like opening the tray. Handy for driver discs during a Windows install.
+- **🗄️ Extra disks:** give a VM up to 8 more disks, empty or copied from an image. Snapshots, clones, templates and backups include them.
+- **🏷️ Tags, notes and search:** label VMs (`dev`, `games`, `lab`…), keep notes on each one, and filter the dashboard by tag or by searching names, notes and IPs.
 - **📸 Snapshots and 🧬 clones:** roll back with one click. Each clone gets its own SSH port, hostname and SSH host keys.
 - **📊 Live dashboard:** screen thumbnails for each VM, CPU/RAM sparklines and host stats.
 - **📦 Bring your own disks:** import `qcow2`, `vmdk`, `vdi`, `vhdx` or `raw` disks from UTM, VirtualBox or Parallels.
@@ -87,7 +91,19 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 **macOS guests:** choose a fresh install from Apple's restore image (about 15 GB, 20 to 40 minutes) or a prebuilt Cirrus Labs image (`admin`/`admin`). Apple's license allows at most two macOS VMs running at once. Tart is free for personal use; check its license for other uses.
 
-**Snapshots** are offline: shut the VM down, then take or restore one. They're stored inside the qcow2 disk, with the UEFI variables saved next to it.
+**Snapshots** are offline: shut the VM down, then take or restore one. They're stored inside each qcow2 disk, with the UEFI variables saved next to them. A disk added after a snapshot keeps its contents when you restore it.
+
+**Pause, resume and suspend** (QEMU VMs)
+- **Pause** freezes the VM in memory; **Resume** carries on. The Mac keeps the VM's memory in use while it's paused.
+- **Suspend** (on the VM's page) saves the VM's memory to `suspend-state.bin` in its folder and stops it. **Resume** (the Start button) loads it, and the guest carries on where it was. Autostart resumes suspended VMs too. **Discard saved state** throws it away and the next start boots fresh, like after a power cut.
+- While a VM is suspended, its hardware, discs and disks can't change, because QEMU can only load the state into the same hardware. Notes and tags can.
+- Suspend needs QEMU 10.1 or newer when the shared clipboard is on (Homebrew's QEMU is newer). It isn't available for VMs with 3D acceleration, or while a shared folder is mounted in the guest; the error says which. macOS VMs can't be paused or suspended.
+
+**Discs and extra disks** (QEMU VMs): use the VM page's **Drives & disks** card.
+- Every QEMU VM has two CD drives. Discs change immediately on a running VM and are remembered for the next start. VMs started before 3.7.0 need one restart before discs can change while running.
+- Extra disks are added and removed while the VM is shut down, and use the same controller as the boot disk (`/dev/vdb`… or `nvme1n1`… in Linux). They're new and unformatted: partition and format them in the guest. **Remove** deletes the disk's contents permanently.
+
+**Tags and search:** add tags under **Settings** on the VM's page. On the Machines page, click a tag to show only VMs with it (several tags narrow it down), or type in the search box to match names, notes, tags, OS, IP addresses and status.
 
 **Clipboard, files and shared folders**
 
@@ -201,7 +217,13 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 | GET / POST | `/api/vms` | List and create (ISO install or `sourceImage` import) |
 | POST | `/api/vms/quick` | Cloud image + cloud-init (`image`, `cloudInit{username, sshKeys, password, packages, customUserData}`) |
 | GET / PATCH / DELETE | `/api/vms/:id` | Read, change settings, delete |
-| POST | `/api/vms/:id/{start,stop,kill,reset}` | Power |
+| POST | `/api/vms/:id/{start,stop,kill,reset}` | Power (start also resumes a suspended VM) |
+| POST | `/api/vms/:id/{pause,resume,suspend}` | Pause in memory, resume, or suspend to disk |
+| DELETE | `/api/vms/:id/suspend` | Discard a suspended VM's saved state |
+| PATCH | `/api/vms/:id` with `iso` / `extraIso` | Change or eject (`null`) the disc in CD drive 1 or 2, live if running |
+| POST | `/api/vms/:id/disks` | Add a disk (`sizeGB`, optional `source` image from the library) |
+| PATCH / DELETE | `/api/vms/:id/disks/:diskId` | Grow (`sizeGB`) or remove an extra disk |
+| PATCH | `/api/vms/:id` with `tags`, `notes` | Up to 12 tags, notes up to 10,000 characters |
 | POST | `/api/vms/:id/clone` | Clone (`name`) |
 | GET / POST | `/api/vms/:id/snapshots` | List and take (`name`) |
 | POST | `/api/vms/:id/snapshots/:name/restore` | Roll back |

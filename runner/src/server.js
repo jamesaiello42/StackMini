@@ -91,9 +91,20 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/reset$/, (m, req, url) => engineOf(url.searchParams.get('engine')).reset(m[1])],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/resize$/, async (m, req) => {
     const body = await readJson(req);
-    await qemu.resizeDisk(m[1], body.diskGB);
+    await qemu.resizeDisk(m[1], body.diskGB, body.diskId || null);
     return { ok: true };
   }],
+  // ---- extra disks, discs, pause/suspend (QEMU VMs) ----
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/disks$/, async (m, req) => qemu.addDisk(m[1], await readJson(req))],
+  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/disks\/(d[1-8])$/, (m) => qemu.removeDisk(m[1], m[2])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/media$/, async (m, req) => {
+    const body = await readJson(req);
+    return qemu.changeMedia(m[1], body.slot === 1 ? 1 : 0, body.iso || null);
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/pause$/, (m) => qemu.pause(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/resume$/, (m) => qemu.resume(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, (m) => qemu.suspend(m[1])],
+  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, (m) => qemu.discardSuspend(m[1])],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => ({ ...engineOf(url.searchParams.get('engine')).status(m[1]), backup: backup.activeJob(m[1]) })],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/log$/, (m, req, url) => engineOf(url.searchParams.get('engine')).log(m[1])],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, (m, req, url) => engineOf(url.searchParams.get('engine')).listSnapshots(m[1])],

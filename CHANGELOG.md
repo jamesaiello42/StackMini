@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.7.0
+
+- **Pause and resume** QEMU VMs in memory, from the dashboard or the VM page.
+- **Suspend to disk:** saves the VM's memory and device state to a file (QEMU migration to `file:`) and stops it; Start loads it and the guest carries on. Refused, with a clear message, if the VM's hardware changed since; **Discard saved state** boots it fresh. While suspended, hardware, disc and disk changes are blocked.
+- **Change discs while running:** both CD drives always exist (empty when no disc is in them), and discs are inserted, swapped or ejected live through QMP. Changes are remembered for the next start. A second CD drive is now available for every QEMU VM, not just Windows.
+- **Extra disks:** up to 8 more disks per QEMU VM (`disk-d1.qcow2`…), empty or copied from a library image, growable. Included in snapshots, clones, linked clones, templates, backups (live and offline) and restores, and in disk usage.
+- **Tags** on VMs, shown on dashboard cards; a dashboard **search** box (name, notes, tags, OS, IP, status) and tag filter chips. Notes (up to 10,000 characters) show on the cards.
+- Fix: saving the VM settings form no longer puts back a disc changed in the Drives card.
+
 ## 3.6.0
 
 - **Login limit:** 5 wrong passwords from one address in 15 minutes lock that address for a minute, doubling up to 15 minutes; a flood from many addresses pauses new logins for everyone. Locked attempts get `429` with `Retry-After`, and wrong attempts are logged.

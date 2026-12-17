@@ -212,17 +212,27 @@ function statusOf(vm) {
   if (s.install === 'creating') return { cls: 'installing', label: 'Installing macOS' };
   if (s.install === 'error') return { cls: 'error', label: 'Install failed' };
   if (vm.template) return { cls: 'template', label: 'Template' };
+  if (s.running && s.paused) return { cls: 'paused', label: 'Paused' };
   if (s.running) return { cls: 'running', label: 'Running' };
+  if (s.suspended) return { cls: 'suspended', label: 'Suspended' };
   return { cls: 'stopped', label: 'Stopped' };
 }
 
-function vmActions(vm) {
+function vmActions(vm, { full = false } = {}) {
   const s = vm.status || {};
   const busy = s.install === 'creating' || s.install === 'error' || s.error || s.pending;
+  const qemu = vm.engine === 'qemu';
   if (s.running) {
     return `<button class="btn small primary" data-act="console">Console</button>
+      ${qemu ? (s.paused ? '<button class="btn small primary" data-act="resume" title="Carry on where it was">▶ Resume</button>'
+        : '<button class="btn small" data-act="pause" title="Freeze the VM in memory">⏸ Pause</button>') : ''}
+      ${qemu && full ? '<button class="btn small" data-act="suspend" title="Save the VM\'s memory to disk and stop it; Start carries on where it was">Suspend</button>' : ''}
       <button class="btn small" data-act="stop" title="Send ACPI shutdown">Shut down</button>
       <button class="btn small danger" data-act="kill" title="Pull the plug">Force off</button>`;
+  }
+  if (s.suspended) {
+    return `<button class="btn small primary" data-act="start" ${busy ? 'disabled' : ''} title="Load the saved state and carry on">▶ Resume</button>
+      ${full ? '<button class="btn small danger" data-act="discard" title="Throw away the saved memory; the next start boots fresh">Discard saved state</button>' : ''}`;
   }
   return `<button class="btn small primary" data-act="start" ${busy ? 'disabled' : ''}>Start</button>`;
 }
@@ -235,12 +245,35 @@ function bindVmActions(root, vm, after) {
     if (a === 'console') return openConsole(vm.id);
     if (a === 'kill' && !confirm(`Force off "${vm.name}"? Unsaved data in the VM will be lost.`)) return;
     if (a === 'reset' && !confirm(`Hard-reset "${vm.name}"?`)) return;
-    const msg = { start: 'Starting…', stop: 'Shutdown signal sent', kill: 'Powered off', reset: 'Reset' }[a];
+    if (a === 'discard') {
+      if (!confirm(`Discard the saved state of "${vm.name}"?\n\nWhatever was open in the VM is lost, like pulling the plug. The next start boots it fresh.`)) return;
+      await act(b, () => api('DELETE', `/api/vms/${vm.id}/suspend`), 'Saved state discarded');
+      return after();
+    }
+    const msg = { start: vm.status?.suspended ? 'Resuming…' : 'Starting…', stop: 'Shutdown signal sent', kill: 'Powered off', reset: 'Reset',
+      pause: 'Paused', resume: 'Resumed', suspend: 'Suspended: Start carries on where it was' }[a];
+    if (a === 'suspend') b.textContent = 'Saving…';
     const r = await act(b, () => api('POST', `/api/vms/${vm.id}/${a}`), msg);
     if (r?.start?.warning) toast(r.start.warning, 'err');
     if (r && a === 'start') setTimeout(() => openConsole(vm.id), 600);
     after();
   }));
+}
+
+function userTags(vm) {
+  if (!(vm.tags || []).length) return '';
+  return `<div class="user-tags">${vm.tags.map((t) => `<a href="#" class="tag user-tag" data-tagfilter="${esc(t)}" title="Show only “${esc(t)}”">${esc(t)}</a>`).join('')}</div>`;
+}
+
+/** Dashboard filter: every search word must appear somewhere; every selected tag must be on the VM. */
+function matchesFilter(vm) {
+  const tags = (vm.tags || []).map((t) => t.toLowerCase());
+  if ((state.vmTags || []).some((t) => !tags.includes(t.toLowerCase()))) return false;
+  const words = (state.vmSearch || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = [vm.name, vm.notes, ...(vm.tags || []), OS_LABEL[vm.os], vm.os, vm.arch, vm.status?.ip, vm.iso, statusOf(vm).label, vm.template ? 'template' : '']
+    .filter(Boolean).join(' ').toLowerCase();
+  return words.every((w) => hay.includes(w));
 }
 
 function openConsole(id) {
@@ -256,7 +289,10 @@ async function viewMachines() {
       <button class="btn primary" id="new-vm">+ New machine</button></div>
     </div>
     <div id="host-strip" class="host-strip"></div>
+    <div class="vm-filter"><input type="search" id="vm-search" placeholder="Search name, notes, tags, IP…" value="${esc(state.vmSearch || '')}" aria-label="Search machines">
+      <div id="tag-chips" class="tag-chips"></div></div>
     <div id="vm-list"><div class="hint">Loading…</div></div>`;
+  $('#vm-search').oninput = (e) => { state.vmSearch = e.target.value; render(); };
   $('#new-vm').onclick = () => newVmModal();
   $('#quick-vm').onclick = () => quickCreateModal();
   const render = async () => {
@@ -265,8 +301,16 @@ async function viewMachines() {
     try { vms = allVms = await api('GET', '/api/vms'); } catch (e) { $('#vm-list').innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
     const list = $('#vm-list');
     if (!list) return;
-    const templates = vms.filter((v) => v.template);
-    vms = vms.filter((v) => !v.template);
+    drawTagChips(allVms);
+    const filtered = vms.filter(matchesFilter);
+    const hiding = filtered.length !== vms.length;
+    let templates = filtered.filter((v) => v.template);
+    vms = filtered.filter((v) => !v.template);
+    if (hiding && !vms.length && !templates.length) {
+      list.innerHTML = `<div class="card empty" style="padding:30px"><p style="margin:0">No machines match. <a href="#" id="clear-filter">Clear the search</a></p></div>`;
+      $('#clear-filter').onclick = (e) => { e.preventDefault(); clearFilter(); };
+      return;
+    }
     if (!vms.length && !templates.length) {
       list.innerHTML = `<div class="card empty"><h2>No machines yet</h2>
         <p>Spin up a ready-to-SSH Linux server in about a minute, or install any OS from an ISO.</p>
@@ -276,7 +320,7 @@ async function viewMachines() {
       $('#empty-quick').onclick = () => quickCreateModal();
       return;
     }
-    list.innerHTML = (vms.length ? '' : '<div class="card empty" style="padding:30px"><p style="margin:0">No machines yet. Deploy one from a template below.</p></div>') + `<div class="vm-grid">${vms.map((vm) => {
+    list.innerHTML = (vms.length ? '' : `<div class="card empty" style="padding:30px"><p style="margin:0">${hiding ? 'No machines match.' : 'No machines yet. Deploy one from a template below.'}</p></div>`) + `<div class="vm-grid">${vms.map((vm) => {
       const st = statusOf(vm);
       const live = vm.status?.running && vm.engine === 'qemu';
       const ssh = vm.status?.running && sshCommand(vm);
@@ -288,7 +332,9 @@ async function viewMachines() {
           <div class="vm-meta">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch] || vm.arch}${vm.iso && vm.bootFromCd ? ' · boots from ISO' : ''}</div></div>
           <span class="status ${st.cls}"><span class="dot"></span>${st.label}</span>
         </div>
-        <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span>${vm.autostart ? '<span class="tag">autostart</span>' : ''}${vm.network?.mode === 'bridged' ? `<span class="tag accent">${vm.status?.ip ? esc(vm.status.ip) : 'bridged'}</span>` : ''}${vm.baseTemplate ? '<span class="tag">linked</span>' : ''}${vm.status?.backup ? `<span class="tag warn-tag">backing up ${Math.round(vm.status.backup.progress)}%</span>` : ''}${vm.lastBackup && !vm.lastBackup.ok ? '<span class="tag err-tag" title="Last backup failed">backup failed</span>' : ''}</div>
+        <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span>${vm.autostart ? '<span class="tag">autostart</span>' : ''}${vm.network?.mode === 'bridged' ? `<span class="tag accent">${vm.status?.ip ? esc(vm.status.ip) : 'bridged'}</span>` : ''}${vm.baseTemplate ? '<span class="tag">linked</span>' : ''}${(vm.disks || []).length ? `<span class="tag">+${vm.disks.length} disk${vm.disks.length > 1 ? 's' : ''}</span>` : ''}${vm.status?.backup ? `<span class="tag warn-tag">backing up ${Math.round(vm.status.backup.progress)}%</span>` : ''}${vm.lastBackup && !vm.lastBackup.ok ? '<span class="tag err-tag" title="Last backup failed">backup failed</span>' : ''}</div>
+        ${userTags(vm)}
+        ${vm.notes ? `<div class="vm-notes" title="${esc(vm.notes)}">${esc(vm.notes.split('\n')[0])}</div>` : ''}
         ${vm.status?.pending?.stage === 'error' ? `<div class="error">${esc(vm.status.pending.error)}</div>` : ''}
         ${vm.status?.pending?.stage === 'downloading' && vm.status.pending.total ? `<div class="progress"><div style="width:${(vm.status.pending.received / vm.status.pending.total) * 100}%"></div></div>` : ''}
         ${vm.status?.running ? `<div class="live-stats" data-stats="${vm.id}"></div>` : ''}
@@ -303,13 +349,41 @@ async function viewMachines() {
           <span class="status template"><span class="dot"></span>Template</span></div>
         <div class="specs"><span><b>${t.cpus}</b> vCPU</span><span><b>${(t.memoryMB / 1024).toFixed(t.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${t.diskGB}</b> GB disk</span>
           <span class="tag">${allVms.filter((v) => v.baseTemplate === t.id).length} linked</span></div>
+        ${userTags(t)}
         <div class="btn-row"><button class="btn small primary" data-deploy="${t.id}">Deploy</button><a class="btn small ghost" href="#/vm/${t.id}" style="margin-left:auto">Details</a></div>
       </div>`).join('')}</div></div>` : '');
     vms.forEach((vm) => bindVmActions($(`[data-id="${vm.id}"]`, list), vm, render));
     $$('[data-deploy]', list).forEach((b) => (b.onclick = () => deployModal(templates.find((t) => t.id === b.dataset.deploy))));
     $$('[data-copy]', list).forEach((b) => (b.onclick = () => copyText(b.dataset.copy, b)));
+    $$('[data-tagfilter]', list).forEach((b) => (b.onclick = (e) => { e.preventDefault(); toggleTag(b.dataset.tagfilter); }));
     refreshShots();
     drawStats(vms);
+  };
+  const clearFilter = () => {
+    state.vmSearch = '';
+    state.vmTags = [];
+    $('#vm-search').value = '';
+    render();
+  };
+  const toggleTag = (t) => {
+    const on = (state.vmTags ||= []);
+    state.vmTags = on.some((x) => x.toLowerCase() === t.toLowerCase()) ? on.filter((x) => x.toLowerCase() !== t.toLowerCase()) : [...on, t];
+    render();
+  };
+  const drawTagChips = (all) => {
+    const box = $('#tag-chips');
+    if (!box) return;
+    const counts = new Map();
+    for (const vm of all) for (const t of vm.tags || []) {
+      const k = t.toLowerCase();
+      counts.set(k, { name: counts.get(k)?.name || t, n: (counts.get(k)?.n || 0) + 1 });
+    }
+    const on = (state.vmTags || []).map((x) => x.toLowerCase());
+    const chips = [...counts.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
+    box.innerHTML = chips.map(([k, c]) => `<button type="button" class="tag-chip ${on.includes(k) ? 'on' : ''}" data-chip="${esc(c.name)}" aria-pressed="${on.includes(k)}">${esc(c.name)} <span>${c.n}</span></button>`).join('')
+      + (on.length || state.vmSearch ? '<button type="button" class="btn small ghost" id="chip-clear">Clear</button>' : '');
+    $$('[data-chip]', box).forEach((b) => (b.onclick = () => toggleTag(b.dataset.chip)));
+    if ($('#chip-clear')) $('#chip-clear').onclick = clearFilter;
   };
   const refreshShots = () => $$('img[data-shot]').forEach((img) => {
     const next = new Image();
@@ -1034,7 +1108,8 @@ async function viewVm(id) {
         ${vm.network?.mode === 'bridged' && vm.status?.running ? `<span class="tag accent">${vm.status.ip ? `IP ${esc(vm.status.ip)}` : 'looking for IP…'}</span>` : ''}
         ${vm.status?.backup ? `<span class="tag warn-tag">${esc(vm.status.backup.phase)} ${Math.round(vm.status.backup.progress)}%</span>` : ''}</div></div>
       </div>
-      <div class="btn-row">${vm.template ? '<button class="btn small primary" id="head-deploy">Deploy from template</button>' : vmActions(vm)}${vm.status?.running && vm.engine === 'qemu' ? '<button class="btn small" data-act="reset">Reset</button>' : ''}</div>`;
+      <div class="btn-row">${vm.template ? '<button class="btn small primary" id="head-deploy">Deploy from template</button>' : vmActions(vm, { full: true })}${vm.status?.running && vm.engine === 'qemu' ? '<button class="btn small" data-act="reset">Reset</button>' : ''}</div>
+      ${vm.status?.suspended ? '<div class="hint" style="flex-basis:100%">Suspended: its memory is saved on disk. <b>Resume</b> carries on exactly where it was. Hardware, disc and disk changes wait until it has been resumed and shut down.</div>' : ''}`;
     bindVmActions($('#vm-head'), vm, refresh);
     if ($('#head-deploy')) $('#head-deploy').onclick = () => deployModal(vm);
   };
@@ -1046,7 +1121,7 @@ async function viewVm(id) {
     if (wasPending && !vm.status?.pending) return viewVm(id);
     if (wasBackingUp && !vm.status?.backup) { loadBackups(); lastLine(); }
     if ($('#vm-head')) drawHead();
-    if (wasRunning !== !!vm.status?.running) loadSnaps();
+    if (wasRunning !== !!vm.status?.running) { loadSnaps(); drawDrives(); }
   };
 
   v.innerHTML = `
@@ -1066,7 +1141,9 @@ async function viewVm(id) {
         <label>Name<input name="name" value="${esc(vm.name)}" maxlength="64"></label>
         ${hardwareFields(vm, { isNew: false })}
         <label class="check"><input type="checkbox" name="autostart" ${vm.autostart ? 'checked' : ''}> Start automatically when the Mac boots</label>
-        <label>Notes<textarea name="notes" rows="3" placeholder="Password hints, IPs, what this VM is for…">${esc(vm.notes || '')}</textarea></label>
+        <label>Notes<textarea name="notes" rows="3" maxlength="10000" placeholder="Password hints, IPs, what this VM is for…">${esc(vm.notes || '')}</textarea></label>
+        <label>Tags<input name="tags" value="${esc((vm.tags || []).join(', '))}" placeholder="e.g. dev, games, test" autocomplete="off">
+          <span class="hint">Separate with commas. Click a tag on the Machines page to show only those VMs.</span></label>
         <div class="hint">Hardware changes apply the next time the VM starts and require it to be stopped. Disks can grow but not shrink (grow the partition inside the guest afterwards).</div>
         <div class="btn-row"><button class="btn primary" type="submit">Save changes</button></div>
       </form>
@@ -1099,6 +1176,7 @@ async function viewVm(id) {
           <div class="btn-row"><button class="btn small" id="backup-save">Save schedule</button><span class="hint" id="backup-last"></span></div>`}
           <div id="backup-list"></div>
         </div>
+        ${vm.engine === 'qemu' && !vm.template ? '<div class="card stack" id="drives-card"></div>' : ''}
         ${vm.template ? '' : sharesCard(vm)}
         ${usbCard(vm)}
         ${gpuDriverCard(vm)}
@@ -1129,6 +1207,72 @@ async function viewVm(id) {
     const r = await act(e.target, () => api('POST', `/api/vms/${id}/template`, { on: true }), 'Now a template');
     if (r) viewVm(id);
   };
+
+  // ---- discs and extra disks ----
+  const drawDrives = () => {
+    const box = $('#drives-card');
+    if (!box) return;
+    const st = vm.status || {};
+    const running = !!st.running;
+    const locked = running || !!st.suspended || !!st.pending;
+    const slot = (key, label) => `<div class="drive-row" data-slot="${key}">
+        <div><b>${label}</b><div class="hint">${vm[key] ? `💿 ${esc(vm[key])}` : 'Empty'}</div></div>
+        <div class="btn-row"><select data-iso aria-label="Disc for the ${label.toLowerCase()}">${isoOptions('', { none: 'Choose a disc…' })}</select>
+          <button class="btn small" data-insert ${st.suspended ? 'disabled' : ''}>${vm[key] ? 'Change' : 'Insert'}</button>
+          <button class="btn small" data-eject ${vm[key] && !st.suspended ? '' : 'disabled'}>Eject</button></div></div>`;
+    const disks = vm.disks || [];
+    box.innerHTML = `<h2 style="margin:0;font-size:15px">Drives &amp; disks</h2>
+      <div class="hint">${running ? 'Discs change right away, like opening the tray. Disks can be added or removed while the VM is shut down.' : 'Discs and disks you add here are used the next time the VM starts.'}</div>
+      ${slot('iso', 'CD drive 1 (installer)')}
+      ${slot('extraIso', 'CD drive 2')}
+      <div class="drive-row"><div><b>Boot disk</b><div class="hint">${vm.diskGB} GB · disk.qcow2 (change its size in Settings)</div></div></div>
+      ${disks.map((d) => `<div class="drive-row" data-disk="${d.id}">
+        <div><b>Disk ${esc(d.id.slice(1))}</b><div class="hint">${d.sizeGB} GB${d.source ? ` · copied from ${esc(d.source)}` : ''} · disk-${esc(d.id)}.qcow2</div></div>
+        <div class="btn-row"><button class="btn small" data-grow ${locked ? 'disabled' : ''}>Grow…</button>
+          <button class="btn small danger" data-rmdisk ${locked ? 'disabled' : ''}>Remove…</button></div></div>`).join('')}
+      ${disks.length < 8 ? `<details class="add-disk"><summary>+ Add a disk</summary><div class="stack" style="margin-top:8px">
+        <div class="grid2"><label>Size (GB)<input type="number" name="newDiskGB" min="1" max="4096" value="16"></label>
+          <label>Start from<select name="newDiskSource">${isoOptions('', { none: 'An empty disk', kind: 'disk' })}</select></label></div>
+        <div class="hint">An image from the ISO library is copied, so the original stays untouched, and enlarged to this size if it's smaller. Linux sees the disk as <code>/dev/vdb</code> (or <code>nvme1n1</code>); format it before use. In Windows, set it up in Disk Management.</div>
+        <div><button class="btn small primary" id="add-disk" ${locked ? 'disabled' : ''}>Add disk</button>${locked ? ' <span class="hint">Shut the VM down first.</span>' : ''}</div></div></details>` : ''}`;
+    const update = (r) => {
+      if (!r) return;
+      vm = r;
+      // keep the Settings form in step, so saving it doesn't put the old disc back
+      for (const k of ['iso', 'extraIso']) {
+        const sel = $(`#settings [name=${k}]`);
+        if (sel) sel.value = vm[k] || '';
+      }
+      drawDrives();
+    };
+    $$('[data-slot]', box).forEach((row) => {
+      const key = row.dataset.slot;
+      $('[data-insert]', row).onclick = async (e) => {
+        const iso = $('[data-iso]', row).value;
+        if (!iso) return toast('Choose a disc first', 'err');
+        update(await act(e.target, () => api('PATCH', `/api/vms/${id}`, { [key]: iso }), running ? `Inserted ${iso}` : `${iso} will be in the drive at the next start`));
+      };
+      $('[data-eject]', row).onclick = async (e) => update(await act(e.target, () => api('PATCH', `/api/vms/${id}`, { [key]: null }), 'Ejected'));
+    });
+    $$('[data-disk]', box).forEach((row) => {
+      const d = disks.find((x) => x.id === row.dataset.disk);
+      $('[data-grow]', row).onclick = async (e) => {
+        const size = prompt(`New size for disk ${d.id.slice(1)} in GB (now ${d.sizeGB} GB; disks can only grow):`, String(d.sizeGB * 2));
+        if (!size) return;
+        update(await act(e.target, () => api('PATCH', `/api/vms/${id}/disks/${d.id}`, { sizeGB: parseInt(size, 10) }), 'Disk grown. Extend the partition inside the guest.'));
+      };
+      $('[data-rmdisk]', row).onclick = async (e) => {
+        if (!confirm(`Remove disk ${d.id.slice(1)} (${d.sizeGB} GB) from "${vm.name}"?\n\nIts contents are deleted permanently.`)) return;
+        update(await act(e.target, () => api('DELETE', `/api/vms/${id}/disks/${d.id}`), 'Disk removed'));
+      };
+    });
+    if ($('#add-disk', box)) $('#add-disk', box).onclick = async (e) => {
+      const source = $('[name=newDiskSource]', box).value || null;
+      e.target.textContent = source ? 'Copying…' : 'Adding…';
+      update(await act(e.target, () => api('POST', `/api/vms/${id}/disks`, { sizeGB: parseInt($('[name=newDiskGB]', box).value, 10), source }), 'Disk added'));
+    };
+  };
+  drawDrives();
 
   bindShares(v, vm, id);
   bindUsb(v, vm, id);
@@ -1203,7 +1347,8 @@ async function viewVm(id) {
 
   $('#settings').onsubmit = async (e) => {
     e.preventDefault();
-    const body = { name: $('[name=name]', e.target).value.trim(), notes: $('[name=notes]', e.target).value, autostart: $('[name=autostart]', e.target).checked, ...readHardware(e.target) };
+    const body = { name: $('[name=name]', e.target).value.trim(), notes: $('[name=notes]', e.target).value, autostart: $('[name=autostart]', e.target).checked,
+      tags: $('[name=tags]', e.target).value.split(',').map((t) => t.trim()).filter(Boolean), ...readHardware(e.target) };
     delete body.arch;
     const r = await act($('button[type=submit]', e.target), () => api('PATCH', `/api/vms/${id}`, body), 'Saved');
     if (r) { vm = r; drawHead(); }

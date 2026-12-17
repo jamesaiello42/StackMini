@@ -88,10 +88,11 @@ async function runner(method, p, body, timeoutMs) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB } = vm;
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks } = vm;
   return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, nic, display, diskBus, cdBus,
     portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
     gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
+    disks: (disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })),
     sourceImage: sourceImage ? `isos/${sourceImage}` : null,
     iso: iso ? `isos/${iso}` : null, extraIso: extraIso ? `isos/${extraIso}` : null };
 }
@@ -258,6 +259,21 @@ const NAME_RE = /^[\w .\-()]{1,64}$/;
 const ISO_RE = /^[\w.\-]+\.(iso|img|qcow2|vmdk|vdi|vhdx|raw)$/i;
 const DISK_RE = /\.(img|qcow2|vmdk|vdi|vhdx|raw)$/i;
 
+const TAG_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._+#-]{0,23}$/u;
+/** Up to 12 short tags, trimmed, duplicates (any case) removed. */
+function cleanTags(input) {
+  if (input === null) return [];
+  if (!Array.isArray(input) || input.length > 12) throw bad('Up to 12 tags');
+  const out = [];
+  for (const raw of input) {
+    const t = String(raw ?? '').trim().replace(/\s+/g, ' ');
+    if (!t) continue;
+    if (!TAG_RE.test(t)) throw bad(`Tags use letters, numbers, spaces and . _ + # - (up to 24): ${t.slice(0, 30)}`);
+    if (!out.some((x) => x.toLowerCase() === t.toLowerCase())) out.push(t);
+  }
+  return out;
+}
+
 function validateVm(input, existing = {}) {
   const vm = { ...existing };
   const str = (k, re) => {
@@ -343,7 +359,8 @@ function validateVm(input, existing = {}) {
   if (vm.sourceImage && !DISK_RE.test(vm.sourceImage)) throw bad('Disk images must be .qcow2, .img, .vmdk, .vdi, .vhdx or .raw');
   if (input.cloudInit !== undefined) vm.cloudInit = input.cloudInit ? validateCloudInit(input.cloudInit) : null;
   if (input.bootFromCd !== undefined) vm.bootFromCd = !!input.bootFromCd;
-  if (input.notes !== undefined) vm.notes = String(input.notes).slice(0, 2000);
+  if (input.notes !== undefined) vm.notes = String(input.notes ?? '').slice(0, 10000);
+  if (input.tags !== undefined) vm.tags = cleanTags(input.tags);
   if (input.portForwards !== undefined) {
     if (!Array.isArray(input.portForwards) || input.portForwards.length > 20) throw bad('invalid portForwards');
     vm.portForwards = input.portForwards.map((f) => ({
@@ -756,10 +773,90 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   }
   const st = await withStatus(vm);
   if (hwChanged && st.status.running) throw bad('Stop the VM before changing its hardware', 409);
+  const mediaChanged = ['iso', 'extraIso'].filter((k) => changes[k] !== undefined && (next[k] || null) !== (vm[k] || null));
+  const usbChanged = changes.usb !== undefined && JSON.stringify(next.usb) !== JSON.stringify(vm.usb);
+  if (st.status.suspended && (hwChanged || mediaChanged.length || usbChanged)) {
+    throw bad('This VM is suspended. Start it (or discard its saved state) before you change its hardware or discs.', 409);
+  }
+  // a running QEMU VM gets the new disc right away
+  if (st.status.running && vm.engine === 'qemu') {
+    for (const k of mediaChanged) await runner('POST', `/api/vms/${vm.id}/media`, { slot: k === 'extraIso' ? 1 : 0, iso: next[k] ? `isos/${next[k]}` : null });
+  }
   if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
   if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
   if (next.diskGB > vm.diskGB && vm.engine === 'qemu') await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: next.diskGB });
   Object.assign(vm, next);
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+
+// ---------- extra disks ----------
+function qemuVmFor(req, { template = false } = {}) {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.pending) throw bad('This VM is still being set up', 409);
+  if (vm.engine !== 'qemu') throw bad('This works for QEMU VMs (Linux, Windows, other), not macOS VMs', 400);
+  if (vm.template && !template) throw bad('Convert the template back to a VM first', 409);
+  return vm;
+}
+
+app.post('/api/vms/:id/disks', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  const disks = vm.disks || [];
+  const diskId = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'].find((x) => !disks.some((d) => d.id === x));
+  if (!diskId) throw bad('A VM can have up to 8 extra disks', 409);
+  const b = req.body || {};
+  const sizeGB = parseInt(b.sizeGB ?? 16, 10);
+  if (!(sizeGB >= 1 && sizeGB <= 4096)) throw bad('sizeGB must be between 1 and 4096');
+  let source = null;
+  if (b.source) {
+    if (typeof b.source !== 'string' || !ISO_RE.test(b.source) || !DISK_RE.test(b.source)) throw bad('Disk images must be .qcow2, .img, .vmdk, .vdi, .vhdx or .raw');
+    if (!fs.existsSync(path.join(ISO_DIR, b.source))) throw bad(`Image not found: ${b.source}`, 404);
+    source = `isos/${b.source}`;
+  }
+  const r = await runner('POST', `/api/vms/${vm.id}/disks`, { diskId, sizeGB, source }, LONG);
+  vm.disks = [...disks, { id: diskId, sizeGB: r.sizeGB || sizeGB, ...(b.source ? { source: b.source } : {}), addedAt: new Date().toISOString() }];
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+
+app.patch('/api/vms/:id/disks/:diskId', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  const d = (vm.disks || []).find((x) => x.id === req.params.diskId);
+  if (!d) throw bad('No such disk', 404);
+  const sizeGB = parseInt(req.body?.sizeGB, 10);
+  if (!(sizeGB >= 1 && sizeGB <= 4096)) throw bad('sizeGB must be between 1 and 4096');
+  if (sizeGB < d.sizeGB) throw bad('Disks can only grow, not shrink');
+  if (sizeGB > d.sizeGB) await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: sizeGB, diskId: d.id });
+  d.sizeGB = sizeGB;
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+
+app.delete('/api/vms/:id/disks/:diskId', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  if (!(vm.disks || []).some((x) => x.id === req.params.diskId)) throw bad('No such disk', 404);
+  if (db.vms.some((v) => v.baseTemplate === vm.id)) throw bad('Linked VMs depend on this VM\'s disks', 409);
+  await runner('DELETE', `/api/vms/${vm.id}/disks/${req.params.diskId}`);
+  vm.disks = vm.disks.filter((x) => x.id !== req.params.diskId);
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+
+// ---------- pause / resume / suspend ----------
+app.post('/api/vms/:id/:action(pause|resume|suspend)', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  const a = req.params.action;
+  const r = await runner('POST', `/api/vms/${vm.id}/${a}`, {}, a === 'suspend' ? 6 * 60e3 : undefined);
+  vm.lastAction = { action: a, at: new Date().toISOString() };
+  saveDb();
+  res.json({ ...(await withStatus(vm)), ...(a === 'suspend' ? { savedBytes: r.bytes } : {}) });
+}));
+
+app.delete('/api/vms/:id/suspend', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  await runner('DELETE', `/api/vms/${vm.id}/suspend`);
+  vm.lastAction = { action: 'discard-state', at: new Date().toISOString() };
   saveDb();
   res.json(await withStatus(vm));
 }));

@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { DATA_DIR, which, hostArch, run, dataPath, vmDir, pidAlive, readPid, tailFile, sleep } from './util.js';
-import { qmp } from './qmp.js';
+import crypto from 'node:crypto';
+import { qmp, QmpSession } from './qmp.js';
 import { buildSeed } from './cloudinit.js';
 import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
 import { gpu3dInfo, gpu3dOf, gpuDevice, gpuDisplay, gpuEnv } from './gpu3d.js';
@@ -96,7 +97,27 @@ export function paths(id) {
     screen: path.join(dir, 'screen.png'),
     qga: path.join(dir, 'qga.sock'),
     net: path.join(dir, 'net.json'),
+    state: path.join(dir, 'suspend-state.bin'),
+    stateInfo: path.join(dir, 'suspend.json'),
+    paused: path.join(dir, 'paused'),
   };
+}
+
+// ---------- extra disks: disk-d1.qcow2 … disk-d8.qcow2 next to disk.qcow2 ----------
+export const DISK_ID_RE = /^d[1-8]$/;
+export const extraDiskFile = (id, diskId) => path.join(vmDir(id), `disk-${diskId}.qcow2`);
+
+/** All of a VM's disk images: [{ drive, file }], the boot disk first. Works without the spec. */
+export function allDisks(id) {
+  const p = paths(id);
+  const out = [{ drive: 'hd0', diskId: null, file: p.disk }];
+  let names = [];
+  try { names = fs.readdirSync(p.dir); } catch {}
+  for (const n of names.sort()) {
+    const m = n.match(/^disk-(d[1-8])\.qcow2$/);
+    if (m) out.push({ drive: `hd-${m[1]}`, diskId: m[1], file: path.join(p.dir, n) });
+  }
+  return out;
 }
 
 /** Create the VM's directory and disk image (idempotent). */
@@ -120,6 +141,11 @@ export async function prepare(spec, { regenerateSeed = false } = {}) {
       await run(img, ['create', '-f', 'qcow2', p.disk, `${size}G`]);
     }
   }
+  for (const d of spec.disks || []) {
+    if (!DISK_ID_RE.test(d.id)) throw new Error(`bad disk id: ${d.id}`);
+    const f = extraDiskFile(spec.id, d.id);
+    if (!fs.existsSync(f)) await run(img, ['create', '-f', 'qcow2', f, `${Math.max(1, Math.min(4096, parseInt(d.sizeGB, 10) || 16))}G`]);
+  }
   if (spec.cloudInit && (regenerateSeed || !fs.existsSync(p.seed))) {
     fs.writeFileSync(p.seed, buildSeed(spec.cloudInit, { id: spec.id, hostname: spec.name, shares: spec.shares }));
   }
@@ -131,10 +157,48 @@ async function virtualSize(file, force = false) {
   return JSON.parse(stdout)['virtual-size'];
 }
 
-export async function resizeDisk(id, diskGB) {
-  const p = paths(id);
-  if (status(id).running) throw new Error('Stop the VM before resizing its disk');
-  await run(which('qemu-img'), ['resize', p.disk, `${parseInt(diskGB, 10)}G`]);
+export async function resizeDisk(id, diskGB, diskId = null) {
+  requireStopped(id, 'resize its disk');
+  const file = diskId ? extraDiskFile(id, checkDiskId(diskId)) : paths(id).disk;
+  if (!fs.existsSync(file)) throw Object.assign(new Error('No such disk'), { status: 404 });
+  await run(which('qemu-img'), ['resize', file, `${parseInt(diskGB, 10)}G`]);
+}
+
+function checkDiskId(diskId) {
+  if (!DISK_ID_RE.test(diskId || '')) throw Object.assign(new Error('bad disk id'), { status: 400 });
+  return diskId;
+}
+
+/** Add an extra disk: a new empty one, or a copy of an image from the data folder. */
+export async function addDisk(id, { diskId, sizeGB, source } = {}) {
+  requireStopped(id, 'add a disk');
+  const file = extraDiskFile(id, checkDiskId(diskId));
+  if (fs.existsSync(file)) throw Object.assign(new Error('That disk already exists'), { status: 409 });
+  fs.mkdirSync(vmDir(id), { recursive: true });
+  const img = which('qemu-img');
+  const size = Math.max(1, Math.min(4096, parseInt(sizeGB, 10) || 16));
+  if (source) {
+    const src = dataPath(source);
+    if (!fs.existsSync(src)) throw Object.assign(new Error(`Image not found: ${path.basename(src)}`), { status: 404 });
+    const tmp = file + '.tmp';
+    try {
+      await run(img, ['convert', '-O', 'qcow2', src, tmp]);
+      if (size * 1024 ** 3 > (await virtualSize(tmp))) await run(img, ['resize', tmp, `${size}G`]);
+      fs.renameSync(tmp, file);
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      throw e;
+    }
+  } else {
+    await run(img, ['create', '-f', 'qcow2', file, `${size}G`]);
+  }
+  return { ok: true, sizeGB: Math.ceil((await virtualSize(file)) / 1024 ** 3) };
+}
+
+export async function removeDisk(id, diskId) {
+  requireStopped(id, 'remove a disk');
+  fs.rmSync(extraDiskFile(id, checkDiskId(diskId)), { force: true });
+  return { ok: true };
 }
 
 function ensureVars(p, fw) {
@@ -239,17 +303,27 @@ export function buildArgs(spec, ctx) {
   } else {
     a.push('-device', `virtio-blk-pci,drive=hd0,bootindex=${diskIdx}`);
   }
+  // extra disks, on the same kind of controller as the boot disk
+  for (const d of spec.disks || []) {
+    if (!DISK_ID_RE.test(d.id)) throw new Error(`bad disk id: ${d.id}`);
+    const drive = `hd-${d.id}`;
+    a.push('-drive', `if=none,id=${drive},file=${extraDiskFile(spec.id, d.id)},format=qcow2,discard=unmap,cache=writeback`);
+    if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') a.push('-device', `nvme,drive=${drive},serial=vmm${spec.id}${d.id}`);
+    else a.push('-device', `virtio-blk-pci,drive=${drive}`);
+  }
 
-  // CD-ROMs: installer ISO + optional drivers ISO
+  // CD-ROMs. The installer (cd0) and extra (cd1) drives always exist, empty if no disc is in
+  // them, so discs can be changed or ejected while the VM runs. cd2 is the cloud-init disc.
   const cdBus = spec.cdBus || (isWin ? 'usb' : isArm ? 'scsi' : 'ide');
-  const cds = [];
-  if (spec.iso) cds.push({ file: dataPath(spec.iso), boot: cdFirst ? 0 : 2 });
-  if (spec.extraIso) cds.push({ file: dataPath(spec.extraIso), boot: null });
+  const cds = [
+    { file: spec.iso ? dataPath(spec.iso) : null, boot: cdFirst ? 0 : 2 },
+    { file: spec.extraIso ? dataPath(spec.extraIso) : null, boot: null },
+  ];
   if (fs.existsSync(p.seed)) cds.push({ file: p.seed, boot: null });
-  if (cdBus === 'scsi' && cds.length) a.push('-device', 'virtio-scsi-pci,id=scsi0');
+  if (cdBus === 'scsi') a.push('-device', 'virtio-scsi-pci,id=scsi0');
   cds.forEach((cd, i) => {
-    if (!fs.existsSync(cd.file)) throw new Error(`ISO not found: ${path.basename(cd.file)}`);
-    a.push('-drive', `if=none,id=cd${i},media=cdrom,readonly=on,file=${cd.file}`);
+    if (cd.file && !fs.existsSync(cd.file)) throw new Error(`ISO not found: ${path.basename(cd.file)}`);
+    a.push('-drive', `if=none,id=cd${i},media=cdrom,readonly=on${cd.file ? `,file=${cd.file.replace(/,/g, ',,')}` : ''}`);
     const bi = cd.boot == null ? '' : `,bootindex=${cd.boot}`;
     if (cdBus === 'usb') a.push('-device', `usb-storage,bus=xhci.0,drive=cd${i},removable=on${bi}`);
     else if (cdBus === 'scsi') a.push('-device', `scsi-cd,bus=scsi0.0,drive=cd${i}${bi}`);
@@ -314,11 +388,22 @@ export async function start(spec) {
   let tpm = false;
   if (spec.tpm) tpm = await startTpm(p);
 
-  for (const f of [p.vnc, p.qmp, p.pid, p.qga]) try { fs.unlinkSync(f); } catch {}
+  for (const f of [p.vnc, p.qmp, p.pid, p.qga, p.paused]) try { fs.unlinkSync(f); } catch {}
   const accel = accelFor(spec.arch);
   const netw = qemuNetwork(spec, forwardsString(spec));
   for (const sh of spec.shares || []) checkSharePath(sh.path);
   const args = buildArgs(spec, { p, accel, fwCode, tpm, net: netw, vdagent: vdagentSupported(bin), gpu3d: g3d, platform: process.platform });
+  // Suspended earlier: load the saved memory instead of booting. The hardware must be exactly
+  // what it was when the VM was suspended, or QEMU can't load the state.
+  const resuming = fs.existsSync(p.state);
+  if (resuming) {
+    let saved = null;
+    try { saved = JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')); } catch {}
+    if (!saved || saved.argsHash !== argsHash(args) || saved.bin !== path.basename(bin)) {
+      throw Object.assign(new Error("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh."), { status: 409 });
+    }
+    args.push('-incoming', `file:${p.state}`);
+  }
   const env = g3d ? { ...process.env, ...gpuEnv(g3d) } : process.env;
   const inWindow = g3d?.display === 'window';
   let cmd = netw.wrap ? [...netw.wrap, bin, ...args] : [bin, ...args];
@@ -336,6 +421,7 @@ export async function start(spec) {
       usbCapture = true;
     }
   }
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(args.filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming'))), bin: path.basename(bin) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: spec.network?.mode === 'bridged' ? 'bridged' : 'nat', iface: spec.network?.iface || null }));
   forgetIp(spec.id);
@@ -345,7 +431,8 @@ export async function start(spec) {
   } catch (e) {
     throw new Error(e.message.replace(/\s+/g, ' ').slice(0, 800));
   }
-  return { ok: true, accel, tpm, usbCapture, ...(g3d ? { gpu3d: g3d } : {}), ...(warning ? { warning } : {}) };
+  if (resuming) await finishResume(p);
+  return { ok: true, accel, tpm, usbCapture, ...(resuming ? { resumed: true } : {}), ...(g3d ? { gpu3d: g3d } : {}), ...(warning ? { warning } : {}) };
 }
 
 /**
@@ -385,7 +472,8 @@ export function status(id) {
       if (n.mode === 'bridged') ip = bridgedIp(id, { qgaSock: p.qga, iface: process.platform === 'darwin' ? n.iface : n.iface });
     } catch {}
   }
-  return { running, pid: running ? pid : null, consoleReady: running && fs.existsSync(p.vnc), network, ip, mac: macFor(id) };
+  return { running, pid: running ? pid : null, consoleReady: running && fs.existsSync(p.vnc), network, ip, mac: macFor(id),
+    paused: running && fs.existsSync(p.paused), suspended: !running && fs.existsSync(p.state) };
 }
 
 export async function stop(id, { force = false } = {}) {
@@ -398,9 +486,136 @@ export async function stop(id, { force = false } = {}) {
     for (let i = 0; i < 30 && pidAlive(st.pid); i++) await sleep(100);
     if (pidAlive(st.pid)) try { process.kill(st.pid, 'SIGKILL'); } catch {}
   } else {
+    // a paused guest can't react to the power button
+    if (fs.existsSync(p.paused)) await resume(id);
     await qmp(p.qmp, 'system_powerdown');
   }
   return { ok: true };
+}
+
+// ---------- pause / resume / suspend ----------
+export async function pause(id) {
+  const p = paths(id);
+  if (!status(id).running) throw Object.assign(new Error('The VM is not running'), { status: 409 });
+  await qmp(p.qmp, 'stop');
+  fs.writeFileSync(p.paused, '');
+  return { ok: true };
+}
+
+export async function resume(id) {
+  const p = paths(id);
+  if (!status(id).running) throw Object.assign(new Error('The VM is not running'), { status: 409 });
+  await qmp(p.qmp, 'cont');
+  fs.rmSync(p.paused, { force: true });
+  return { ok: true };
+}
+
+// Which disc is in a CD drive can change while the VM runs, and with it the boot order (a VM
+// with a disc in the installer drive boots from it). Neither is part of the saved state.
+export const argsHash = (args) => crypto.createHash('sha256')
+  .update(JSON.stringify(args.map((x) => (/^if=none,id=cd[01],media=cdrom/.test(x) ? x.replace(/,file=.*$/, '') : x).replace(/,bootindex=\d+/, ''))))
+  .digest('hex');
+
+/**
+ * Suspend to disk: save the VM's memory and device state to suspend-state.bin and quit QEMU.
+ * The next start loads it and the guest carries on where it was.
+ */
+export async function suspend(id) {
+  const p = paths(id);
+  const st = status(id);
+  if (!st.running) throw Object.assign(new Error('The VM is not running'), { status: 409 });
+  let cmd = '';
+  try { cmd = fs.readFileSync(path.join(p.dir, 'last-command.txt'), 'utf8'); } catch {}
+  if (/-display (cocoa|sdl|gtk|egl-headless)/.test(cmd)) {
+    throw Object.assign(new Error("VMs with 3D acceleration can't be suspended. Shut it down instead."), { status: 409 });
+  }
+  const info = JSON.parse(fs.readFileSync(p.stateInfo + '.next', 'utf8'));
+  const tmp = p.state + '.partial';
+  fs.rmSync(tmp, { force: true });
+  const s = await QmpSession.open(p.qmp);
+  try {
+    await s.cmd('stop');
+    try {
+      await s.cmd('migrate', { uri: `file:${tmp}` });
+      for (let i = 0; ; i++) {
+        const m = await s.cmd('query-migrate');
+        if (m.status === 'completed') break;
+        if (m.status === 'failed' || m.status === 'cancelled') throw new Error(m['error-desc'] || `saving failed (${m.status})`);
+        if (i > 3000) throw new Error('saving the VM took longer than 5 minutes');
+        await sleep(100);
+      }
+    } catch (e) {
+      // couldn't save: keep the VM running as it was
+      fs.rmSync(tmp, { force: true });
+      if (!fs.existsSync(p.paused)) await s.cmd('cont').catch(() => {});
+      let why = e.message;
+      if (/vdagent/i.test(why)) why = "this QEMU can't save the shared clipboard channel (QEMU 10.1 or newer can). Update QEMU, or turn off Shared clipboard under Advanced hardware";
+      else if (/virtfs|9p/i.test(why)) why = 'a shared folder is mounted in the VM. Unmount it in the guest first';
+      throw Object.assign(new Error(`Couldn't suspend the VM: ${why}. It's still running.`), { status: 409 });
+    }
+    fs.renameSync(tmp, p.state);
+    fs.writeFileSync(p.stateInfo, JSON.stringify({ ...info, suspendedAt: new Date().toISOString() }));
+    await s.cmd('quit').catch(() => {});
+  } finally {
+    s.close();
+  }
+  for (let i = 0; i < 50 && pidAlive(st.pid); i++) await sleep(100);
+  if (pidAlive(st.pid)) try { process.kill(st.pid, 'SIGKILL'); } catch {}
+  fs.rmSync(p.paused, { force: true });
+  return { ok: true, bytes: fs.statSync(p.state).size };
+}
+
+/** After QEMU has loaded a saved state: start the guest and drop the state file. */
+async function finishResume(p) {
+  for (let i = 0; i < 600; i++) {
+    const st = await qmp(p.qmp, 'query-status').catch(() => null);
+    if (st && st.status !== 'inmigrate') {
+      if (st.status === 'paused' || st.status === 'prelaunch' || st.status === 'postmigrate') await qmp(p.qmp, 'cont');
+      break;
+    }
+    const m = await qmp(p.qmp, 'query-migrate').catch(() => null);
+    if (m?.status === 'failed') throw new Error(`Couldn't load the saved state: ${m['error-desc'] || 'failed'}`);
+    await sleep(100);
+  }
+  discardState(p);
+}
+
+function discardState(p) {
+  fs.rmSync(p.state, { force: true });
+  fs.rmSync(p.stateInfo, { force: true });
+}
+
+/** Throw away a suspended VM's saved memory; the next start boots it fresh. */
+export function discardSuspend(id) {
+  if (status(id).running) throw Object.assign(new Error('The VM is running'), { status: 409 });
+  discardState(paths(id));
+  return { ok: true };
+}
+
+// ---------- removable media (live) ----------
+/** Put a disc in a CD drive of a running VM, or eject it (file = null). slot 0 = installer, 1 = extra. */
+export async function changeMedia(id, slot, iso) {
+  const p = paths(id);
+  if (!status(id).running) return { ok: true, live: false };
+  const drive = `cd${slot === 1 ? 1 : 0}`;
+  const s = await QmpSession.open(p.qmp);
+  try {
+    const block = (await s.cmd('query-block')).find((b) => b.device === drive);
+    if (!block) {
+      throw Object.assign(new Error('This VM was started before VM Manager could change discs while running. Shut it down and start it again once, or change the disc while it is off.'), { status: 409 });
+    }
+    if (iso) {
+      const file = dataPath(iso);
+      if (!fs.existsSync(file)) throw Object.assign(new Error(`ISO not found: ${path.basename(file)}`), { status: 404 });
+      await s.cmd('blockdev-change-medium', { device: drive, filename: file, format: 'raw', 'read-only-mode': 'read-only' });
+    } else {
+      // force: the guest may have locked the tray
+      await s.cmd('eject', { device: drive, force: true });
+    }
+  } finally {
+    s.close();
+  }
+  return { ok: true, live: true };
 }
 
 export async function reset(id) {
@@ -444,11 +659,16 @@ export async function listSnapshots(id) {
   }));
 }
 
-function requireStopped(id, what) {
-  if (status(id).running) {
-    const e = new Error(`Shut the VM down before you ${what}`);
-    e.status = 409;
-    throw e;
+async function diskSnapshots(file) {
+  const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', file]);
+  return (JSON.parse(stdout).snapshots || []).map((x) => x.name);
+}
+
+function requireStopped(id, what, { allowSuspended = false } = {}) {
+  const st = status(id);
+  if (st.running) throw Object.assign(new Error(`Shut the VM down before you ${what}`), { status: 409 });
+  if (st.suspended && !allowSuspended) {
+    throw Object.assign(new Error(`The VM is suspended. Start it and shut it down (or discard its saved state) before you ${what}`), { status: 409 });
   }
 }
 
@@ -457,7 +677,7 @@ export async function createSnapshot(id, name) {
   requireStopped(id, 'take a snapshot');
   const p = paths(id);
   if ((await listSnapshots(id)).some((s) => s.name === name)) throw new Error('A snapshot with that name exists');
-  await run(which('qemu-img'), ['snapshot', '-c', name, p.disk]);
+  for (const d of allDisks(id)) await run(which('qemu-img'), ['snapshot', '-c', name, d.file]);
   fs.mkdirSync(p.snapDir, { recursive: true });
   if (fs.existsSync(p.vars)) fs.copyFileSync(p.vars, path.join(p.snapDir, `${name}.vars.fd`));
   return { ok: true };
@@ -467,7 +687,11 @@ export async function restoreSnapshot(id, name) {
   if (!SNAP_RE.test(name || '')) throw new Error('bad snapshot name');
   requireStopped(id, 'restore a snapshot');
   const p = paths(id);
-  await run(which('qemu-img'), ['snapshot', '-a', name, p.disk]);
+  // disks added after the snapshot have no copy of it and keep their contents
+  for (const d of allDisks(id)) {
+    if (d.diskId && !(await diskSnapshots(d.file)).includes(name)) continue;
+    await run(which('qemu-img'), ['snapshot', '-a', name, d.file]);
+  }
   const vars = path.join(p.snapDir, `${name}.vars.fd`);
   if (fs.existsSync(vars)) fs.copyFileSync(vars, p.vars);
   return { ok: true };
@@ -475,16 +699,19 @@ export async function restoreSnapshot(id, name) {
 
 export async function deleteSnapshot(id, name) {
   if (!SNAP_RE.test(name || '')) throw new Error('bad snapshot name');
-  requireStopped(id, 'delete a snapshot');
+  requireStopped(id, 'delete a snapshot', { allowSuspended: true });
   const p = paths(id);
-  await run(which('qemu-img'), ['snapshot', '-d', name, p.disk]);
+  for (const d of allDisks(id)) {
+    if (d.diskId && !(await diskSnapshots(d.file)).includes(name)) continue;
+    await run(which('qemu-img'), ['snapshot', '-d', name, d.file]);
+  }
   fs.rmSync(path.join(p.snapDir, `${name}.vars.fd`), { force: true });
   return { ok: true };
 }
 
 // ---------- clone ----------
 export async function clone(id, spec, { linked = false } = {}) {
-  requireStopped(id, 'clone it');
+  requireStopped(id, 'clone it', { allowSuspended: true });
   const src = paths(id);
   const dst = paths(spec.id);
   if (fs.existsSync(dst.dir)) throw new Error('target exists');
@@ -495,9 +722,14 @@ export async function clone(id, spec, { linked = false } = {}) {
       await run(which('qemu-img'), ['create', '-f', 'qcow2', '-F', 'qcow2', '-b', `../${id}/disk.qcow2`, dst.disk]);
       const want = Math.max(1, parseInt(spec.diskGB, 10) || 0) * 1024 ** 3;
       if (want > (await virtualSize(dst.disk))) await run(which('qemu-img'), ['resize', dst.disk, `${spec.diskGB}G`]);
+      for (const d of allDisks(id).filter((x) => x.diskId)) {
+        await run(which('qemu-img'), ['create', '-f', 'qcow2', '-F', 'qcow2', '-b', `../${id}/disk-${d.diskId}.qcow2`, extraDiskFile(spec.id, d.diskId)]);
+      }
     } else {
       // convert (not cp) gives an independent, compacted disk without the source's snapshots
-      await run(which('qemu-img'), ['convert', '-O', 'qcow2', src.disk, dst.disk]);
+      for (const d of allDisks(id)) {
+        await run(which('qemu-img'), ['convert', '-O', 'qcow2', d.file, d.diskId ? extraDiskFile(spec.id, d.diskId) : dst.disk]);
+      }
     }
     if (fs.existsSync(src.vars)) fs.copyFileSync(src.vars, dst.vars);
     const padded = path.join(src.dir, 'efi-code.fd');
@@ -524,19 +756,20 @@ export async function screenshot(id) {
 }
 
 export function diskUsage(id) {
-  try {
-    const st = fs.statSync(paths(id).disk);
-    return st.blocks ? st.blocks * 512 : st.size;
-  } catch {
-    return 0;
+  let total = 0;
+  for (const d of allDisks(id)) {
+    try {
+      const st = fs.statSync(d.file);
+      total += st.blocks ? st.blocks * 512 : st.size;
+    } catch {}
   }
+  return total;
 }
 
 // ---------- templates: the base disk becomes read-only so linked clones stay valid ----------
 export async function setTemplate(id, on) {
   requireStopped(id, on ? 'turn it into a template' : 'convert it back');
-  const p = paths(id);
-  fs.chmodSync(p.disk, on ? 0o444 : 0o644);
+  for (const d of allDisks(id)) fs.chmodSync(d.file, on ? 0o444 : 0o644);
   return { ok: true };
 }
 

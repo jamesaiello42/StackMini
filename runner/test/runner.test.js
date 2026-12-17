@@ -287,3 +287,39 @@ test('3D: Windows driver package is checked, install script is safe, status pars
   assert.equal(parseDriverStatus('{"testSigning":true,"adapter":"Microsoft Basic Display Adapter","service":true,"running":false}').rebootNeeded, true);
   assert.equal(parseDriverStatus('garbage').installed, false);
 });
+
+test('CD drives always exist (empty if no disc), so discs can change while running', () => {
+  const a = args({ os: 'linux', arch: 'aarch64' });
+  assert.match(a, /-drive if=none,id=cd0,media=cdrom,readonly=on -device scsi-cd,bus=scsi0\.0,drive=cd0,bootindex=2/);
+  assert.match(a, /-drive if=none,id=cd1,media=cdrom,readonly=on -device scsi-cd,bus=scsi0\.0,drive=cd1( |$)/);
+  const w = args({ os: 'windows', arch: 'aarch64' });
+  assert.match(w, /usb-storage,bus=xhci\.0,drive=cd0,removable=on/);
+  assert.match(w, /usb-storage,bus=xhci\.0,drive=cd1,removable=on/);
+  const x = args({ os: 'linux', arch: 'x86_64', cdBus: 'ide' });
+  assert.match(x, /ide-cd,bus=ide\.1,drive=cd0/);
+  assert.match(x, /ide-cd,bus=ide\.2,drive=cd1/);
+});
+
+test('extra disks: same controller as the boot disk, no boot index, validated ids', () => {
+  const a = args({ os: 'linux', arch: 'aarch64', disks: [{ id: 'd1', sizeGB: 4 }, { id: 'd3', sizeGB: 4 }] });
+  assert.match(a, /-drive if=none,id=hd-d1,file=[^ ]*\/disk-d1\.qcow2,format=qcow2[^ ]* -device virtio-blk-pci,drive=hd-d1( |$)/);
+  assert.match(a, /drive=hd-d3( |$)/);
+  const w = args({ os: 'windows', arch: 'aarch64', disks: [{ id: 'd1' }] });
+  assert.match(w, /-device nvme,drive=hd-d1,serial=vmmabcd1234d1/);
+  assert.throws(() => args({ os: 'linux', disks: [{ id: '../x' }] }), /bad disk id/);
+  assert.doesNotMatch(args({ os: 'linux' }), /hd-d/, 'no extra disks unless added');
+});
+
+test('suspend check ignores the disc in a drive and the boot order, not the hardware', async () => {
+  const { argsHash } = await import('../src/qemu.js');
+  const base = { os: 'linux', arch: 'x86_64', bootFromCd: true };
+  const h = (spec) => argsHash(buildArgs({ id: 'abcd1234', name: 'vm', cpus: 2, memoryMB: 2048, ...base, ...spec }, { p, accel: 'tcg', fwCode: '/fw/code.fd', tpm: false }));
+  const { DATA_DIR } = await import('../src/util.js');
+  fs.mkdirSync(`${DATA_DIR}/isos`, { recursive: true });
+  fs.writeFileSync(`${DATA_DIR}/isos/hash-a.iso`, 'x');
+  fs.writeFileSync(`${DATA_DIR}/isos/hash-b.iso`, 'x');
+  assert.equal(h({}), h({ iso: 'isos/hash-a.iso' }), 'inserting a disc (which also changes the boot order)');
+  assert.equal(h({ iso: 'isos/hash-a.iso' }), h({ iso: 'isos/hash-b.iso', extraIso: 'isos/hash-a.iso' }), 'swapping discs');
+  assert.notEqual(h({}), h({ memoryMB: 4096 }), 'memory is hardware');
+  assert.notEqual(h({}), h({ disks: [{ id: 'd1' }] }), 'disks are hardware');
+});

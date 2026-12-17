@@ -193,3 +193,23 @@ textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-siz
 
 .share-add { display: grid; grid-template-columns: 1fr 2fr auto auto; gap: 8px; align-items: center; }
 @media (max-width: 700px) { .share-add { grid-template-columns: 1fr; } }
+
+/* 3.7: paused / suspended, tags, search, drives */
+.status.paused { color: var(--amber); } .status.paused .dot { background: var(--amber); }
+.status.suspended { color: #8fb4ff; } .status.suspended .dot { background: #8fb4ff; }
+.vm-filter { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 16px; }
+.vm-filter input[type=search] { flex: 0 1 320px; min-width: 200px; }
+.tag-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tag-chip { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 999px; cursor: pointer;
+  background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+.tag-chip span { color: var(--muted); margin-left: 2px; }
+.tag-chip.on { background: rgba(91,140,255,.18); border-color: rgba(91,140,255,.6); }
+.tag-chip:focus-visible { outline: 2px solid #5b8cff; outline-offset: 2px; }
+.user-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tag.user-tag { color: #b9cdff; text-decoration: none; }
+.tag.user-tag:hover { border-color: rgba(91,140,255,.6); }
+.vm-notes { margin-top: 6px; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drive-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 0; border-top: 1px solid var(--border); }
+.drive-row select { max-width: 220px; }
+.add-disk summary { cursor: pointer; color: #b9cdff; }

@@ -15,6 +15,8 @@ const BASE = `http://127.0.0.1:${PORT}`;
 let runner, web, dataDir, cookie;
 const calls = [];
 const running = new Set();
+const suspended = new Set();
+const paused = new Set();
 const uploads = [];
 const bodies = {};
 
@@ -41,9 +43,14 @@ before(async () => {
       else if (req.url.startsWith('/api/backups')) out = req.method === 'GET' ? [{ path: 'ci-vm-x/2026-01-01T00-00-00', vmId: 'x', vmName: 'ci-vm' }] : { ok: true };
       else if (m && m[2] === 'backup') out = { id: 'j1', state: 'running' };
       else if (m && m[2] === 'files') out = req.method === 'PUT' ? { path: '/tmp/a.txt', bytes: body.length } : { dir: '/home', sep: '/', entries: [] };
-      else if (m && m[2] === 'start') running.add(m[1]);
+      else if (m && m[2] === 'start') { running.add(m[1]); suspended.delete(m[1]); }
       else if (m && m[2] === 'stop') running.delete(m[1]);
-      else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null };
+      else if (m && m[2] === 'pause') paused.add(m[1]);
+      else if (m && m[2] === 'resume') paused.delete(m[1]);
+      else if (m && m[2] === 'suspend' && req.method === 'POST') { running.delete(m[1]); paused.delete(m[1]); suspended.add(m[1]); out = { ok: true, bytes: 1234 }; }
+      else if (m && m[2] === 'suspend' && req.method === 'DELETE') suspended.delete(m[1]);
+      else if (m && m[2] === 'disks' && req.method === 'POST') out = { ok: true, sizeGB: JSON.parse(body).sizeGB };
+      else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null, paused: paused.has(m[1]), suspended: suspended.has(m[1]) };
       else if (m && m[2] === 'gpu') out = req.method === 'GET' ? { active: false, installed: false, testSigning: false } : { ok: true, rebooting: true };
       else if (m && m[2] === 'usb') out = req.method === 'GET' ? [] : { ok: true, id: 'usbh-2341-0043-b2-a3' };
       else if (m && m[2] === 'snapshots') out = req.method === 'GET' ? [] : { ok: true };
@@ -342,4 +349,81 @@ test('3D: validated per OS, needs the VM stopped, sent to the runner, driver rou
   assert.equal((await api('GET', `/api/vms/${win.id}/gpu-driver`)).status, 200);
   assert.equal((await api('POST', `/api/vms/${win.id}/gpu-driver`, { reboot: true, mode: 'evil' })).status, 200);
   assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${win.id}/gpu-driver`]), { mode: 'neptune', reboot: true }, 'the mode comes from the VM, not the request');
+});
+
+test('tags and notes: cleaned, validated, searchable data on the VM', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 't-tags', os: 'linux', tags: [' Dev ', 'games', 'dev', '', 'C++ #1'], notes: 'x'.repeat(12000) })).json();
+  assert.deepEqual(vm.tags, ['Dev', 'games', 'C++ #1'], 'trimmed, duplicates (any case) dropped');
+  assert.equal(vm.notes.length, 10000);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { tags: ['<script>'] })).status, 400);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { tags: Array.from({ length: 13 }, (_, i) => `t${i}`) })).status, 400);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { tags: 'dev' })).status, 400, 'must be a list');
+  const r = await (await api('PATCH', `/api/vms/${vm.id}`, { tags: null })).json();
+  assert.deepEqual(r.tags, []);
+  // tags and notes can change while the VM runs
+  await api('POST', `/api/vms/${vm.id}/start`);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { tags: ['live'], notes: 'hi' })).status, 200);
+  await api('POST', `/api/vms/${vm.id}/stop`);
+});
+
+test('extra disks: add, grow, remove; sent to the runner at start; QEMU only', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 't-disks', os: 'linux' })).json();
+  let r = await (await api('POST', `/api/vms/${vm.id}/disks`, { sizeGB: 20 })).json();
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/disks`]), { diskId: 'd1', sizeGB: 20, source: null });
+  r = await (await api('POST', `/api/vms/${vm.id}/disks`, { sizeGB: 5, source: 'disk.qcow2' })).json();
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/disks`]), { diskId: 'd2', sizeGB: 5, source: 'isos/disk.qcow2' });
+  assert.deepEqual(r.disks.map((d) => [d.id, d.sizeGB, d.source || null]), [['d1', 20, null], ['d2', 5, 'disk.qcow2']]);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/disks`, { source: 'missing.qcow2' })).status, 404);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/disks`, { source: '../vms.json' })).status, 400);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/disks`, { sizeGB: 0 })).status, 400);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}/disks/d1`, { sizeGB: 10 })).status, 400, 'no shrinking');
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}/disks/d1`, { sizeGB: 30 })).status, 200);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/resize`]), { diskGB: 30, diskId: 'd1' });
+  assert.equal((await api('DELETE', `/api/vms/${vm.id}/disks/d2`)).status, 200);
+  assert.ok(calls.includes(`DELETE /api/vms/${vm.id}/disks/d2`));
+  assert.equal((await api('DELETE', `/api/vms/${vm.id}/disks/d7`)).status, 404);
+  await api('POST', `/api/vms/${vm.id}/start`);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/start`]).disks, [{ id: 'd1', sizeGB: 30 }]);
+  await api('POST', `/api/vms/${vm.id}/stop`);
+  // the freed slot is reused
+  r = await (await api('POST', `/api/vms/${vm.id}/disks`, {})).json();
+  assert.deepEqual(r.disks.map((d) => d.id), ['d1', 'd2']);
+  const mac = await (await api('POST', '/api/vms', { name: 't-mac', os: 'macos' })).json();
+  assert.equal((await api('POST', `/api/vms/${mac.id}/disks`, {})).status, 400);
+  assert.equal((await api('POST', `/api/vms/${mac.id}/pause`)).status, 400);
+});
+
+test('discs: changed live while running, saved for the next start while stopped', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 't-media', os: 'linux' })).json();
+  delete bodies[`POST /api/vms/${vm.id}/media`];
+  let r = await (await api('PATCH', `/api/vms/${vm.id}`, { iso: 'test.iso' })).json();
+  assert.equal(r.iso, 'test.iso');
+  assert.equal(bodies[`POST /api/vms/${vm.id}/media`], undefined, 'stopped: nothing to change live');
+  await api('POST', `/api/vms/${vm.id}/start`);
+  r = await (await api('PATCH', `/api/vms/${vm.id}`, { extraIso: 'test.iso' })).json();
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/media`]), { slot: 1, iso: 'isos/test.iso' });
+  r = await (await api('PATCH', `/api/vms/${vm.id}`, { iso: null })).json();
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/media`]), { slot: 0, iso: null });
+  assert.equal(r.iso, null);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { iso: 'nope.iso' })).status, 400);
+  await api('POST', `/api/vms/${vm.id}/stop`);
+});
+
+test('pause, resume, suspend, discard; a suspended VM keeps its hardware', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 't-susp', os: 'linux' })).json();
+  await api('POST', `/api/vms/${vm.id}/start`);
+  let r = await (await api('POST', `/api/vms/${vm.id}/pause`)).json();
+  assert.equal(r.status.paused, true);
+  r = await (await api('POST', `/api/vms/${vm.id}/resume`)).json();
+  assert.equal(r.status.paused, false);
+  r = await (await api('POST', `/api/vms/${vm.id}/suspend`)).json();
+  assert.equal(r.status.suspended, true);
+  assert.equal(r.savedBytes, 1234);
+  assert.equal(r.lastAction.action, 'suspend');
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { cpus: 3 })).status, 409);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { iso: 'test.iso' })).status, 409);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { notes: 'still fine' })).status, 200, 'notes and tags are not hardware');
+  r = await (await api('DELETE', `/api/vms/${vm.id}/suspend`)).json();
+  assert.equal(r.status.suspended, false);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { cpus: 3 })).status, 200);
 });
