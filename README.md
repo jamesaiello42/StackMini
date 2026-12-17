@@ -27,6 +27,9 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 - **📊 Live dashboard:** screen thumbnails for each VM, CPU/RAM sparklines and host stats.
 - **📦 Bring your own disks:** import `qcow2`, `vmdk`, `vdi`, `vhdx` or `raw` disks from UTM, VirtualBox or Parallels.
 - **🤖 REST API with tokens:** script it from CI, cron or Home Assistant.
+- **🌐 Bridged networking:** a VM can get its own IP address on your home network, from your router, like a real computer. No port forwards needed.
+- **💾 Scheduled backups:** daily or weekly, to an external drive or a network share. Running VMs are backed up live without pausing. Old backups are pruned automatically, and you restore any backup as a new VM.
+- **🧩 Templates:** turn a configured VM into a locked template, then deploy new VMs from it in seconds. Linked clones only store their changes, so 10 copies of a 20 GB VM start out at a few MB each.
 - **🔁 Autostart:** chosen VMs come back up after the host reboots.
 - **🪶 Tiny footprint:** no frameworks and no build step, three runtime dependencies in total.
 
@@ -79,6 +82,26 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 **Snapshots** are offline: shut the VM down, then take or restore one. They're stored inside the qcow2 disk, with the UEFI variables saved next to it.
 
+**Bridged networking (own IP on your LAN)**
+- On a Mac, run this once. It installs [socket_vmnet](https://github.com/lima-vm/socket_vmnet), the small root helper Lima and Colima use, so QEMU itself never runs as root:
+  ```bash
+  ./runner/scripts/enable-bridged-macos.sh        # detects en0/en1; or pass the interface
+  ```
+  Then pick **Network → Bridged** on any VM. macOS guests (Tart) can bridge without the helper.
+- On Linux, create a bridge such as `br0` on the host. The runner lists the host's bridges, and the Linux Docker runner has the permissions it needs.
+- The VM's IP appears on its card once it has one. Detection uses the QEMU guest agent when the guest runs it (Quick Create VMs do), and otherwise the host's ARP table. Bridging works over Ethernet. Many Wi-Fi access points reject bridged traffic, so use a cable for the Mac mini.
+
+**Backups**
+- Set the backup folder under **Settings, Backups & API**. Use an external drive (`/Volumes/Backup/VMs`) or a mounted network share. The default is `~/VMManager/backups`, on the same disk, which won't protect you if that disk dies.
+- On a VM's page, choose **daily** or **weekly**, the time, and how many backups to keep, or click **Back up now**.
+- Running QEMU VMs are copied live (QEMU `blockdev-backup`), so you get a consistent point-in-time copy without stopping the VM. Stopped VMs and macOS guests are copied offline (`tart export`), so shut a macOS VM down before its backup runs (otherwise that backup fails with a clear message).
+- Each backup is a self-contained folder (disk, UEFI vars, TPM state, `vm.json`). **Restore as new VM** never overwrites the original.
+- Schedules use the time zone in `.env` (`TZ`), which `setup.sh` fills in from your Mac.
+
+**Templates**
+- Set a VM up once (updates, packages, your dotfiles), shut it down, and click **Make template…**. Its disk becomes read-only.
+- Click **Deploy** to create a VM from it. A **linked clone** is instant and only stores its changes. A **full copy** is fully independent. Linux templates made with Quick Create get a fresh hostname, SSH host keys and user on each deploy (cloud-init). For Windows, run `sysprep /generalize /oobe /shutdown` before converting.
+
 ## 🤖 REST API
 
 Create a token under **Settings & API**, then:
@@ -112,6 +135,12 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 | GET | `/api/vms/:id/screenshot` | PNG of the screen |
 | GET | `/api/vms/:id/log` | QEMU command line and serial console |
 | GET / POST / PUT / DELETE | `/api/isos`, `/api/isos/download`, `/api/isos/upload?name=`, `/api/isos/:name` | Image library |
+| POST | `/api/vms/:id/template` | Turn a VM into a template, or back (`on`) |
+| POST | `/api/vms/:id/deploy` | New VM from a template (`name`, `linked`, `cpus`, `memoryMB`, `diskGB`, `network`, `cloudInit`, `start`) |
+| POST | `/api/vms/:id/backup` | Back up now (live if running) |
+| GET / DELETE | `/api/backups`, `/api/backups?path=` | List and delete backups |
+| POST | `/api/backups/restore` | Restore a backup as a new VM (`path`, `name`) |
+| GET / PUT | `/api/settings` | Backup folder, compression |
 | GET | `/api/host`, `/api/stats`, `/api/catalog` | Host info, metrics, catalogs |
 
 </details>
@@ -125,6 +154,7 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 | `VMM_DATA_DIR` | Absolute path for ISOs and VM disks (shared by both parts) |
 | `WEB_PORT` | Web UI port (default 8080) |
 | `RUNNER_BIND` | Runner listen address (default `127.0.0.1`) |
+| `TZ` | Time zone for backup schedules, e.g. `Europe/Berlin` (set by `setup.sh`) |
 
 After you change `.env`, run `docker compose up -d` and `./runner/scripts/install-macos.sh`.
 
@@ -142,7 +172,14 @@ git pull && docker compose up -d --build        # update
 - **"Runner offline":** check the runner log. Some Docker setups, such as Colima, can't reach services bound to the Mac's `127.0.0.1`. Set `RUNNER_BIND=0.0.0.0` in `.env` and re-run the runner installer. The token still protects the runner, but your firewall should block port 7070 from outside.
 - **A VM won't start:** the error appears as a notification. The exact QEMU command is under **Details → Logs**.
 - **Black console:** many Linux installers and cloud images write to the serial console first. Check **Logs → Serial console**.
+- **Bridged option is greyed out:** on a Mac, run `./runner/scripts/enable-bridged-macos.sh`. On Linux, create a bridge (`br0`). The hint under the Network field says what's missing.
+- **Bridged VM gets no IP:** check that the VM requests one with DHCP, and that the Mac is on Ethernet rather than Wi-Fi. Your router's client list shows the VM's MAC, which is listed on its card.
+- **Backup failed:** the VM's Backups card shows the error. Usually the drive isn't mounted or is full. Use **Test** under Settings to check the folder.
 - **Quick create can't SSH in yet:** wait about 30 seconds for cloud-init. Check **Logs → Serial console** for `Cloud-init … finished`.
+
+## 🆚 VM Manager vs. Proxmox
+
+VM Manager is a lightweight manager for **one** Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots and an API. Proxmox still does much more: clusters with live migration and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/USB passthrough. Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps VM Manager fills.
 
 ## 🔒 Security
 

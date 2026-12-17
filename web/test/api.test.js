@@ -29,7 +29,11 @@ before(async () => {
       calls.push(`${req.method} ${req.url.split('?')[0]}`);
       const m = req.url.match(/\/api\/vms\/(\w+)\/(\w+)/);
       let out = { ok: true };
-      if (req.url.startsWith('/api/info')) out = { hostArch: 'aarch64', platform: 'darwin', engines: {}, accel: {} };
+      if (req.url.startsWith('/api/info')) out = { hostArch: 'aarch64', platform: 'darwin', engines: {}, accel: {}, dataDir };
+      else if (req.url.startsWith('/api/jobs/')) out = { id: 'j1', state: 'done', result: { path: 'ci-vm-x/2026-01-01T00-00-00', sizeBytes: 1234, live: false } };
+      else if (req.url.startsWith('/api/backups/manifest')) out = { vm: { name: 'ci-vm', os: 'linux', engine: 'qemu', arch: 'aarch64', cpus: 1, memoryMB: 1024, diskGB: 8 } };
+      else if (req.url.startsWith('/api/backups')) out = req.method === 'GET' ? [{ path: 'ci-vm-x/2026-01-01T00-00-00', vmId: 'x', vmName: 'ci-vm' }] : { ok: true };
+      else if (m && m[2] === 'backup') out = { id: 'j1', state: 'running' };
       else if (m && m[2] === 'start') running.add(m[1]);
       else if (m && m[2] === 'stop') running.delete(m[1]);
       else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null };
@@ -148,4 +152,72 @@ test('ISO names cannot escape the library', async () => {
   const j = await r.json();
   assert.ok(!fs.existsSync(path.join(dataDir, '..', 'evil.iso')));
   assert.ok(!j.name || !j.name.includes('/'));
+});
+
+test('templates: lock, deploy linked clones, protect the base', async () => {
+  let r = await api('POST', '/api/vms', { name: 'tpl-base', os: 'linux', arch: 'aarch64', diskGB: 8 });
+  const base = await r.json();
+  r = await api('POST', `/api/vms/${base.id}/template`, { on: true });
+  assert.equal(r.status, 200);
+  assert.ok(calls.includes(`POST /api/vms/${base.id}/template`));
+  assert.equal((await api('POST', `/api/vms/${base.id}/start`)).status, 409, 'templates cannot start');
+  r = await api('POST', `/api/vms/${base.id}/deploy`, { name: 'tpl-child', linked: true, start: false });
+  const child = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(child));
+  assert.equal(child.baseTemplate, base.id);
+  assert.ok(!child.template);
+  assert.equal((await api('DELETE', `/api/vms/${base.id}`)).status, 409, 'cannot delete a template with linked VMs');
+  assert.equal((await api('POST', `/api/vms/${base.id}/template`, { on: false })).status, 409, 'cannot un-template with linked VMs');
+  assert.equal((await api('POST', `/api/vms/${base.id}/deploy`, { name: '../x' })).status, 400);
+  await api('DELETE', `/api/vms/${child.id}`);
+  assert.equal((await api('DELETE', `/api/vms/${base.id}`)).status, 200);
+});
+
+test('network: bridged mode is validated', async () => {
+  assert.equal((await api('POST', '/api/vms', { name: 'n1', os: 'linux', network: { mode: 'wifi' } })).status, 400);
+  assert.equal((await api('POST', '/api/vms', { name: 'n2', os: 'linux', network: { mode: 'bridged', iface: 'en0; rm' } })).status, 400);
+  const r = await api('POST', '/api/vms', { name: 'n3', os: 'linux', network: { mode: 'bridged', iface: 'en0' } });
+  assert.deepEqual((await r.json()).network, { mode: 'bridged', iface: 'en0' });
+});
+
+test('backups: settings, back up now, list, restore as new VM', async () => {
+  let r = await api('PUT', '/api/settings', { backupDir: '/Volumes/Backup/VMs', compress: true });
+  assert.equal(r.status, 200);
+  assert.equal((await api('PUT', '/api/settings', { backupDir: 'relative/path' })).status, 400);
+  r = await api('PATCH', `/api/vms/${vmId}`, { backup: { schedule: 'weekly', time: '03:30', weekday: 0, keep: 4 } });
+  assert.deepEqual((await r.json()).backup, { schedule: 'weekly', time: '03:30', weekday: 0, keep: 4 });
+  assert.equal((await api('PATCH', `/api/vms/${vmId}`, { backup: { schedule: 'hourly' } })).status, 400);
+  assert.equal((await api('POST', `/api/vms/${vmId}/backup`)).status, 200);
+  let vm;
+  for (let i = 0; i < 40 && !vm?.lastBackup; i++) {
+    await new Promise((res) => setTimeout(res, 250));
+    vm = await (await api('GET', `/api/vms/${vmId}`)).json();
+  }
+  assert.equal(vm.lastBackup?.ok, true, JSON.stringify(vm.lastBackup));
+  const list = await (await api('GET', '/api/backups')).json();
+  assert.equal(list.backups[0].vmExists, false);
+  r = await api('POST', '/api/backups/restore', { path: list.backups[0].path, name: 'restored' });
+  const restored = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(restored));
+  assert.notEqual(restored.id, vmId);
+  for (const bad of ['../../etc', '../vms', './x', 'a/..', 'a/b/c', '']) {
+    assert.equal((await api('POST', '/api/backups/restore', { path: bad, name: 'x' })).status, 400, bad);
+    assert.equal((await api('DELETE', `/api/backups?path=${encodeURIComponent(bad)}`)).status, 400, bad);
+  }
+});
+
+test('backup schedule: daily, weekly, missed runs', async () => {
+  const { backupDue } = await import('../src/schedule.js');
+  const at = (s) => new Date(s);
+  const daily = { backup: { schedule: 'daily', time: '03:00' } };
+  assert.equal(backupDue(daily, at('2026-03-10T02:59:00')), false, 'not before the time');
+  assert.equal(backupDue(daily, at('2026-03-10T03:00:00')), true);
+  assert.equal(backupDue(daily, at('2026-03-10T15:00:00')), true, 'missed run catches up later that day');
+  assert.equal(backupDue({ ...daily, lastBackup: { at: '2026-03-10T03:01:00' } }, at('2026-03-10T15:00:00')), false, 'once per day');
+  assert.equal(backupDue({ ...daily, lastBackup: { at: '2026-03-09T03:01:00' } }, at('2026-03-10T03:05:00')), true);
+  const weekly = { backup: { schedule: 'weekly', time: '01:30', weekday: 0 } }; // Sunday
+  assert.equal(backupDue(weekly, at('2026-03-08T02:00:00')), true, 'Sunday');
+  assert.equal(backupDue(weekly, at('2026-03-09T02:00:00')), false, 'Monday');
+  assert.equal(backupDue({ ...daily, template: true }, at('2026-03-10T04:00:00')), false, 'templates are skipped');
+  assert.equal(backupDue({ backup: { schedule: 'off' } }, at('2026-03-10T04:00:00')), false);
 });

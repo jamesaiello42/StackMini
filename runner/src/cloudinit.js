@@ -140,6 +140,10 @@ export function buildUserData(ci, hostname) {
     for (const p of ci.packages) lines.push(`  - ${q(p)}`);
   }
   lines.push('growpart:', '  mode: auto', '  devices: ["/"]');
+  if (ci.packages?.includes('qemu-guest-agent')) {
+    // the agent lets VM Manager read the VM's IP address
+    lines.push('runcmd:', '  - [systemctl, enable, --now, qemu-guest-agent]');
+  }
   return lines.join('\n') + '\n';
 }
 

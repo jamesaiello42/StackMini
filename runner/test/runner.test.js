@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { makeIso, buildUserData, buildSeed } from '../src/cloudinit.js';
 import { buildArgs } from '../src/qemu.js';
 import { parseCpuTime } from '../src/stats.js';
+import { macFor, parseArpDarwin, qemuNetwork } from '../src/network.js';
 
 const p = {
   dir: '/d', disk: '/d/disk.qcow2', vars: '/d/vars.fd', pid: '/d/pid', qmp: '/d/qmp', vnc: '/d/vnc',
@@ -78,4 +79,44 @@ test('ps cpu time parsing (Linux and macOS formats)', () => {
   assert.equal(parseCpuTime('00:01:05'), 65);
   assert.equal(parseCpuTime('1-00:00:01'), 86401);
   assert.equal(parseCpuTime('3:04.50'), 184.5);
+});
+
+test('per-VM MAC addresses are stable, unique and locally administered', () => {
+  assert.equal(macFor('abcd1234'), macFor('abcd1234'));
+  assert.notEqual(macFor('abcd1234'), macFor('abcd1235'));
+  assert.match(macFor('x'), /^52:54:00(:[0-9a-f]{2}){3}$/);
+});
+
+test('macOS arp output is parsed (zero-stripped octets)', () => {
+  const out = '? (192.168.1.1) at a0:4:a:b:c:d on en0 ifscope [ethernet]\n? (192.168.1.57) at 52:54:0:ab:cd:e on en0 ifscope [ethernet]\n? (192.168.1.9) at (incomplete) on en0 ifscope [ethernet]\n';
+  assert.deepEqual(parseArpDarwin(out), [['a0:04:0a:0b:0c:0d', '192.168.1.1'], ['52:54:00:ab:cd:0e', '192.168.1.57']]);
+});
+
+test('NAT networking is the default; NIC gets the VM MAC', () => {
+  assert.deepEqual(qemuNetwork({ id: 'a' }, ',hostfwd=tcp::2222-:22'), { netdev: 'user,id=net0,hostfwd=tcp::2222-:22', wrap: null });
+  assert.match(args({ os: 'linux', arch: 'aarch64' }), new RegExp(`virtio-net-pci,netdev=net0,mac=${macFor('abcd1234')}`));
+  assert.match(args({ os: 'linux', arch: 'aarch64' }), /org\.qemu\.guest_agent\.0/);
+});
+
+test('bridged networking refuses an interface that is not set up', () => {
+  assert.throws(() => qemuNetwork({ id: 'a', network: { mode: 'bridged', iface: 'nope0' } }, ''), /not set up/);
+});
+
+test('backup paths cannot escape the backup folder', async () => {
+  const { readManifest, deleteBackup } = await import('../src/backup.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-bk-'));
+  const dest = path.join(root, 'backups');
+  fs.mkdirSync(path.join(dest, 'web-ab12', '2026-01-01T00-00-00'), { recursive: true });
+  fs.writeFileSync(path.join(dest, 'web-ab12', '2026-01-01T00-00-00', 'vm.json'), '{"vm":{"name":"web"}}');
+  fs.mkdirSync(path.join(root, 'victim'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'victim', 'vm.json'), '{}');
+  assert.equal(readManifest(dest, 'web-ab12/2026-01-01T00-00-00').vm.name, 'web');
+  for (const bad of ['../victim', './web-ab12', '../../etc', 'a/..', 'web-ab12/2026-01-01T00-00-00/x', '']) {
+    assert.throws(() => deleteBackup(dest, bad), /bad backup path/, bad);
+  }
+  assert.ok(fs.existsSync(path.join(root, 'victim', 'vm.json')));
+  fs.rmSync(root, { recursive: true, force: true });
 });

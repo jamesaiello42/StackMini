@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { CATALOG, PROFILES, CLOUD_IMAGES, resolveEntry, resolveCloudImage } from './catalog.js';
+import { backupDue } from './schedule.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '8080', 10);
@@ -49,6 +50,7 @@ function loadDb() {
   }
 }
 let db = loadDb();
+db.settings ||= {};
 function saveDb() {
   fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db, null, 2));
   fs.renameSync(DB_FILE + '.tmp', DB_FILE);
@@ -82,9 +84,9 @@ async function runner(method, p, body, timeoutMs) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage } = vm;
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network } = vm;
   return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, nic, display, diskBus, cdBus,
-    portForwards, bootFromCd, tart, cloudInit,
+    portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' },
     sourceImage: sourceImage ? `isos/${sourceImage}` : null,
     iso: iso ? `isos/${iso}` : null, extraIso: extraIso ? `isos/${extraIso}` : null };
 }
@@ -271,6 +273,22 @@ function validateVm(input, existing = {}) {
   oneOf('cdBus', ['scsi', 'usb', 'ide']);
   if (input.tpm !== undefined) vm.tpm = !!input.tpm;
   if (input.autostart !== undefined) vm.autostart = !!input.autostart;
+  if (input.network !== undefined) {
+    const n = input.network || {};
+    if (!['nat', 'bridged'].includes(n.mode || 'nat')) throw bad('network.mode must be nat or bridged');
+    if (n.iface && !/^[\w.\-]{1,32}$/.test(n.iface)) throw bad('invalid network interface');
+    vm.network = { mode: n.mode || 'nat', iface: n.mode === 'bridged' ? n.iface || null : null };
+  }
+  if (input.backup !== undefined) {
+    const b = input.backup || {};
+    if (!['off', 'daily', 'weekly'].includes(b.schedule || 'off')) throw bad('backup.schedule must be off, daily or weekly');
+    if (b.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) throw bad('backup.time must be HH:MM');
+    vm.backup = {
+      schedule: b.schedule || 'off', time: b.time || '03:00',
+      weekday: Math.min(6, Math.max(0, parseInt(b.weekday ?? 0, 10) || 0)),
+      keep: Math.min(365, Math.max(1, parseInt(b.keep ?? 7, 10) || 7)),
+    };
+  }
   str('sourceImage', ISO_RE);
   if (vm.sourceImage && !DISK_RE.test(vm.sourceImage)) throw bad('Disk images must be .qcow2, .img, .vmdk, .vdi, .vhdx or .raw');
   if (input.cloudInit !== undefined) vm.cloudInit = input.cloudInit ? validateCloudInit(input.cloudInit) : null;
@@ -340,11 +358,12 @@ async function waitForDownload(name, vm) {
   }
 }
 
-async function provision(vm, { start = false, cloneFrom = null } = {}) {
+async function provision(vm, { start = false, cloneFrom = null, linked = false, restoreFrom = null } = {}) {
   try {
     if (vm.pending?.downloadName) await waitForDownload(vm.pending.downloadName, vm);
-    vm.pending = { stage: cloneFrom ? 'cloning' : 'preparing' };
-    if (cloneFrom) await runner('POST', `/api/vms/${cloneFrom}/clone`, specFor(vm), LONG);
+    vm.pending = { stage: restoreFrom ? 'restoring' : cloneFrom ? 'cloning' : 'preparing' };
+    if (restoreFrom) await runner('POST', '/api/backups/restore', { dest: backupDir(), path: restoreFrom, spec: specFor(vm) }, LONG);
+    else if (cloneFrom) await runner('POST', `/api/vms/${cloneFrom}/clone${linked ? '?linked=1' : ''}`, specFor(vm), LONG);
     else await runner('POST', `/api/vms/${vm.id}/prepare`, specFor(vm), LONG);
     delete vm.pending;
     saveDb();
@@ -408,13 +427,21 @@ app.post('/api/vms/quick', wrap(async (req, res) => {
   const arch = b.arch || host.hostArch;
   if (!['aarch64', 'x86_64'].includes(arch)) throw bad('invalid arch');
   const used = usedHostPorts();
-  const sshPort = b.sshPort ? parseInt(b.sshPort, 10) : freePort(2222, used);
-  if (!(sshPort > 1023 && sshPort < 65536)) throw bad('SSH port must be 1024-65535');
-  if (b.sshPort && used.has(`tcp:${sshPort}`)) throw bad(`Port ${sshPort} is already forwarded by another VM`);
+  const bridged = b.network?.mode === 'bridged';
+  const sshPort = bridged ? null : b.sshPort ? parseInt(b.sshPort, 10) : freePort(2222, used);
+  if (!bridged && !(sshPort > 1023 && sshPort < 65536)) throw bad('SSH port must be 1024-65535');
+  if (!bridged && b.sshPort && used.has(`tcp:${sshPort}`)) throw bad(`Port ${sshPort} is already forwarded by another VM`);
+  const ci = { ...(b.cloudInit || {}) };
+  if (bridged) {
+    // the guest agent reports the VM's LAN address back to VM Manager
+    const pk = Array.isArray(ci.packages) ? ci.packages : String(ci.packages || '').split(/[\s,]+/).filter(Boolean);
+    ci.packages = [...new Set([...pk, 'qemu-guest-agent'])];
+  }
   const base = { ...PROFILES.linux, os: 'linux', arch, cpus: 2, memoryMB: 2048, diskGB: 20, bootFromCd: false };
   const vm = validateVm({
     name: b.name || entry.name, cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart,
-    cloudInit: b.cloudInit || {}, portForwards: [{ proto: 'tcp', host: sshPort, guest: 22 }, ...(b.portForwards || [])],
+    cloudInit: ci, network: b.network || { mode: 'nat' },
+    portForwards: bridged ? [] : [{ proto: 'tcp', host: sshPort, guest: 22 }, ...(b.portForwards || [])],
   }, base);
   const target = await resolveCloudImage(entry, arch);
   const name = cleanName(target.filename);
@@ -431,7 +458,7 @@ app.post('/api/vms/quick', wrap(async (req, res) => {
   db.vms.push(vm);
   saveDb();
   provision(vm, { start: b.start !== false });
-  res.json({ ...(await withStatus(vm)), ssh: `ssh -p ${sshPort} ${vm.cloudInit.username}@${hostAddress(req)}` });
+  res.json({ ...(await withStatus(vm)), ssh: bridged ? `ssh ${vm.cloudInit.username}@<vm-ip>` : `ssh -p ${sshPort} ${vm.cloudInit.username}@${hostAddress(req)}` });
 }));
 
 app.post('/api/vms/:id/clone', wrap(async (req, res) => {
@@ -443,7 +470,7 @@ app.post('/api/vms/:id/clone', wrap(async (req, res) => {
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad('invalid name');
   const used = usedHostPorts();
-  const { id, createdAt, lastAction, status, pending, ...rest } = src;
+  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, ...rest } = src;
   const vm = {
     ...rest, name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
     autostart: false, sourceImage: null, pending: { stage: 'cloning' },
@@ -454,6 +481,168 @@ app.post('/api/vms/:id/clone', wrap(async (req, res) => {
   saveDb();
   provision(vm, { cloneFrom: src.id });
   res.json(await withStatus(vm));
+}));
+
+// ---------- templates ----------
+app.post('/api/vms/:id/template', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.pending) throw bad('This VM is still being set up', 409);
+  const on = req.body?.on !== false;
+  if (!on) {
+    const children = db.vms.filter((v) => v.baseTemplate === vm.id);
+    if (children.length) throw bad(`Linked VMs depend on this template: ${children.map((v) => v.name).join(', ')}`, 409);
+  }
+  await runner('POST', `/api/vms/${vm.id}/template?engine=${vm.engine}`, { on });
+  vm.template = on;
+  if (on) {
+    vm.autostart = false;
+    vm.bootFromCd = false;
+    vm.backup = { ...(vm.backup || {}), schedule: 'off' };
+  }
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+
+app.post('/api/vms/:id/deploy', wrap(async (req, res) => {
+  const tpl = findVm(req.params.id);
+  if (!tpl) throw bad('not found', 404);
+  if (!tpl.template) throw bad('That VM is not a template', 400);
+  const b = req.body || {};
+  const linked = b.linked !== false && tpl.engine === 'qemu';
+  const used = usedHostPorts();
+  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, autostart, notes, ...rest } = tpl;
+  const overrides = {
+    name: b.name || `${tpl.name}-${Math.random().toString(36).slice(2, 6)}`,
+    cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart, network: b.network,
+  };
+  if (tpl.cloudInit || b.cloudInit) overrides.cloudInit = { ...(tpl.cloudInit || {}), ...(b.cloudInit || {}) };
+  const vm = validateVm(overrides, { ...rest, sourceImage: null });
+  if (vm.diskGB < tpl.diskGB) throw bad(`Disk can't be smaller than the template's ${tpl.diskGB} GB`);
+  Object.assign(vm, {
+    id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), fromTemplate: tpl.id,
+    baseTemplate: linked ? tpl.id : null, template: false, backup: { schedule: 'off' }, pending: { stage: 'cloning' },
+    portForwards: vm.network?.mode === 'bridged' ? [] : (tpl.portForwards || []).map((f) => ({ ...f, host: freePort(f.host + 1, used, f.proto) })),
+  });
+  db.vms.push(vm);
+  saveDb();
+  provision(vm, { cloneFrom: tpl.id, linked, start: b.start !== false });
+  res.json(await withStatus(vm));
+}));
+
+// ---------- backups ----------
+let defaultBackupDir = null;
+function backupDir() {
+  return db.settings.backupDir || defaultBackupDir;
+}
+async function ensureBackupDir() {
+  if (!backupDir()) {
+    const info = await runner('GET', '/api/info');
+    defaultBackupDir = `${info.dataDir}/backups`;
+  }
+  return backupDir();
+}
+
+const backupQueue = [];
+let backupRunning = false;
+const BACKUP_PATH_RE = /^\w[\w.\-]*\/\w[\w.\-]*$/; // <vm folder>/<timestamp>, never . or ..
+function queueBackup(vm, reason) {
+  if (backupQueue.some((q) => q.vm.id === vm.id)) return;
+  backupQueue.push({ vm, reason });
+  pumpBackups();
+}
+async function pumpBackups() {
+  if (backupRunning) return;
+  const next = backupQueue.shift();
+  if (!next) return;
+  backupRunning = true;
+  const { vm, reason } = next;
+  const started = new Date().toISOString();
+  try {
+    const dest = await ensureBackupDir();
+    const { id, status, pending, lastBackup, ...record } = vm;
+    const job = await runner('POST', `/api/vms/${vm.id}/backup`, {
+      spec: { ...record, id }, dest, keep: vm.backup?.keep || 7, compress: db.settings.compress !== false,
+    });
+    let j = job;
+    while (j.state === 'running') {
+      await new Promise((r) => setTimeout(r, 2000));
+      j = await runner('GET', `/api/jobs/${job.id}`);
+    }
+    if (j.state !== 'done') throw new Error(j.error || 'backup failed');
+    vm.lastBackup = { at: started, ok: true, reason, path: j.result.path, sizeBytes: j.result.sizeBytes, live: j.result.live };
+    console.log(`backup: ${vm.name} -> ${j.result.path}`);
+  } catch (e) {
+    vm.lastBackup = { at: started, ok: false, reason, error: e.message };
+    console.error(`backup: ${vm.name}: ${e.message}`);
+  } finally {
+    if (findVm(vm.id)) saveDb();
+    backupRunning = false;
+    pumpBackups();
+  }
+}
+
+setInterval(() => {
+  for (const vm of db.vms) if (backupDue(vm)) queueBackup(vm, 'scheduled');
+}, 60_000).unref();
+
+app.post('/api/vms/:id/backup', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.pending) throw bad('This VM is still being set up', 409);
+  await ensureBackupDir();
+  queueBackup(vm, 'manual');
+  res.json({ ok: true, queued: backupQueue.length + (backupRunning ? 1 : 0) });
+}));
+
+app.get('/api/backups', wrap(async (req, res) => {
+  const dest = await ensureBackupDir();
+  const list = await runner('GET', `/api/backups?dest=${encodeURIComponent(dest)}`);
+  res.json({ dest, queue: backupQueue.map((q) => q.vm.id), backups: list.map((b) => ({ ...b, vmExists: !!findVm(b.vmId) })) });
+}));
+
+app.delete('/api/backups', wrap(async (req, res) => {
+  if (!BACKUP_PATH_RE.test(String(req.query.path || ''))) throw bad('invalid backup path');
+  res.json(await runner('DELETE', `/api/backups?dest=${encodeURIComponent(await ensureBackupDir())}&path=${encodeURIComponent(req.query.path || '')}`));
+}));
+
+app.post('/api/backups/restore', wrap(async (req, res) => {
+  const dest = await ensureBackupDir();
+  const rel = String(req.body?.path || '');
+  if (!BACKUP_PATH_RE.test(rel)) throw bad('invalid backup path');
+  const m = await runner('GET', `/api/backups/manifest?dest=${encodeURIComponent(dest)}&path=${encodeURIComponent(rel)}`);
+  const used = usedHostPorts();
+  const { id, status, pending, lastBackup, template, baseTemplate, ...rest } = m.vm;
+  const name = String(req.body?.name || `${rest.name} (restored)`).slice(0, 64);
+  if (!NAME_RE.test(name)) throw bad('invalid name');
+  const vm = {
+    ...rest, name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), restoredFrom: rel,
+    template: false, baseTemplate: null, autostart: false, sourceImage: null, backup: { schedule: 'off' }, pending: { stage: 'restoring' },
+    portForwards: (rest.portForwards || []).map((f) => ({ ...f, host: freePort(f.host, used, f.proto) })),
+  };
+  db.vms.push(vm);
+  saveDb();
+  provision(vm, { restoreFrom: rel });
+  res.json(await withStatus(vm));
+}));
+
+app.get('/api/settings', wrap(async (req, res) => {
+  res.json({ backupDir: await ensureBackupDir(), compress: db.settings.compress !== false, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+}));
+app.put('/api/settings', wrap(async (req, res) => {
+  const b = req.body || {};
+  if (b.backupDir !== undefined) {
+    const dir = String(b.backupDir).trim();
+    if (dir && (!dir.startsWith('/') || dir.split('/').includes('..'))) throw bad('backup folder must be an absolute path, e.g. /Volumes/Backup/VMs');
+    if (dir) await runner('POST', '/api/backups/check', { dest: dir });
+    db.settings.backupDir = dir || undefined;
+  }
+  if (b.compress !== undefined) db.settings.compress = !!b.compress;
+  saveDb();
+  res.json({ ok: true, backupDir: await ensureBackupDir(), compress: db.settings.compress !== false });
+}));
+app.post('/api/settings/check-backup-dir', wrap(async (req, res) => {
+  res.json(await runner('POST', '/api/backups/check', { dest: String(req.body?.dest || '') }));
 }));
 
 // ---------- snapshots ----------
@@ -503,11 +692,12 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   if (vm.pending) throw bad('This VM is still being set up', 409);
   const { engine, arch, os, sourceImage, cloudInit, ...changes } = req.body || {};
   const next = validateVm(changes, vm);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards']
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards', 'network']
     .some((k) => changes[k] !== undefined && JSON.stringify(changes[k]) !== JSON.stringify(vm[k]));
   const st = await withStatus(vm);
   if (hwChanged && st.status.running) throw bad('Stop the VM before changing its hardware', 409);
   if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
+  if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
   if (next.diskGB > vm.diskGB && vm.engine === 'qemu') await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: next.diskGB });
   Object.assign(vm, next);
   saveDb();
@@ -518,6 +708,8 @@ app.delete('/api/vms/:id', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
   if (vm.pending && !['error'].includes(vm.pending.stage)) throw bad('Wait for setup to finish before deleting', 409);
+  const children = db.vms.filter((v) => v.baseTemplate === vm.id);
+  if (children.length) throw bad(`These VMs are linked to this template: ${children.map((v) => v.name).join(', ')}. Delete them first.`, 409);
   await runner('DELETE', `/api/vms/${vm.id}?engine=${vm.engine}`);
   db.vms = db.vms.filter((v) => v.id !== vm.id);
   saveDb();
@@ -529,6 +721,7 @@ app.post('/api/vms/:id/:action(start|stop|kill|reset)', wrap(async (req, res) =>
   if (!vm) throw bad('not found', 404);
   const a = req.params.action;
   if (vm.pending) throw bad('This VM is still being set up', 409);
+  if (vm.template && a === 'start') throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (a === 'start') {
     if (vm.iso && !fs.existsSync(path.join(ISO_DIR, vm.iso))) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
     await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));

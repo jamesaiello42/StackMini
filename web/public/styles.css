@@ -168,6 +168,13 @@ details[open] summary { margin-bottom: 12px; }
 .seg button.on { background: var(--panel-2); color: var(--text); }
 textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; }
 
+.tag.accent { color: #b9cdff; border-color: rgba(91,140,255,.45); }
+.tag.warn-tag { color: var(--amber); border-color: rgba(242,177,60,.4); }
+.tag.err-tag { color: var(--red); border-color: rgba(240,99,99,.4); }
+.status.template { color: #c7a6ff; } .status.template .dot { background: #c7a6ff; }
+.tpl-card { border-style: dashed; }
+.backup-policy { align-items: end; }
+
 @media (max-width: 760px) {
   .image-picker { grid-template-columns: 1fr 1fr; }
   #app { flex-direction: column; }
@@ -180,3 +187,6 @@ textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-siz
   .grid2, .grid3, .os-picker { grid-template-columns: 1fr 1fr; }
   .kv { grid-template-columns: 1fr; }
 }
+
+/* NAT selected: the network dropdown takes the full row */
+.grid2:has(> .net-iface.hidden) > label:first-child { grid-column: 1 / -1; }

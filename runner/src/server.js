@@ -10,6 +10,8 @@ import * as qemu from './qemu.js';
 import * as tart from './tart.js';
 import { DATA_DIR, hostArch } from './util.js';
 import { processStats, hostStats } from './stats.js';
+import { bridgedInfo } from './network.js';
+import * as backup from './backup.js';
 
 const PORT = parseInt(process.env.RUNNER_PORT || '7070', 10);
 const BIND = process.env.RUNNER_BIND || '127.0.0.1';
@@ -62,6 +64,7 @@ function info() {
     dataDir: DATA_DIR,
     accel: { aarch64: qemu.accelFor('aarch64'), x86_64: qemu.accelFor('x86_64') },
     engines: { qemu: qemu.qemuInfo(), tart: tart.tartInfo() },
+    network: { bridged: bridgedInfo() },
   };
 }
 
@@ -87,7 +90,7 @@ const routes = [
     await qemu.resizeDisk(m[1], body.diskGB);
     return { ok: true };
   }],
-  ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => engineOf(url.searchParams.get('engine')).status(m[1])],
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => ({ ...engineOf(url.searchParams.get('engine')).status(m[1]), backup: backup.activeJob(m[1]) })],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/log$/, (m, req, url) => engineOf(url.searchParams.get('engine')).log(m[1])],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, (m, req, url) => engineOf(url.searchParams.get('engine')).listSnapshots(m[1])],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, async (m, req, url) => {
@@ -96,10 +99,30 @@ const routes = [
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)\/restore$/, (m, req, url) => engineOf(url.searchParams.get('engine')).restoreSnapshot(m[1], m[2])],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)$/, (m, req, url) => engineOf(url.searchParams.get('engine')).deleteSnapshot(m[1], m[2])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/clone$/, async (m, req) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/clone$/, async (m, req, url) => {
     const spec = await readJson(req);
     if (!/^[a-z0-9]{4,32}$/.test(spec.id || '') || spec.id === m[1]) throw httpError(400, 'bad clone id');
-    return engineOf(spec.engine).clone(m[1], spec);
+    return engineOf(spec.engine).clone(m[1], spec, { linked: url.searchParams.get('linked') === '1' });
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/template$/, async (m, req, url) => {
+    const body = await readJson(req);
+    return engineOf(url.searchParams.get('engine')).setTemplate(m[1], !!body.on);
+  }],
+  // ---- backups ----
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/backup$/, async (m, req) => {
+    const body = await readJson(req);
+    if (!body.spec || body.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
+    return backup.startBackup(body.spec, { dest: body.dest, keep: body.keep, compress: body.compress !== false });
+  }],
+  ['GET', /^\/api\/jobs\/([a-z0-9]+)$/, (m) => backup.getJob(m[1]) || Promise.reject(httpError(404, 'job not found'))],
+  ['POST', /^\/api\/backups\/check$/, async (m, req) => backup.checkDest((await readJson(req)).dest)],
+  ['GET', /^\/api\/backups$/, (m, req, url) => backup.listBackups(url.searchParams.get('dest'))],
+  ['GET', /^\/api\/backups\/manifest$/, (m, req, url) => backup.readManifest(url.searchParams.get('dest'), url.searchParams.get('path'))],
+  ['DELETE', /^\/api\/backups$/, (m, req, url) => backup.deleteBackup(url.searchParams.get('dest'), url.searchParams.get('path'))],
+  ['POST', /^\/api\/backups\/restore$/, async (m, req) => {
+    const body = await readJson(req);
+    if (!/^[a-z0-9]{4,32}$/.test(body.spec?.id || '')) throw httpError(400, 'bad id');
+    return backup.restoreBackup(body.dest, body.path, body.spec);
   }],
   ['GET', /^\/api\/stats$/, async (m, req, url) => {
     // ids=qemu:abc,tart:def

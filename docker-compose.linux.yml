@@ -10,6 +10,9 @@ services:
     network_mode: host
     devices:
       - /dev/kvm
+      - /dev/net/tun          # bridged networking
+    cap_add:
+      - NET_ADMIN             # bridged networking (attach VM taps to e.g. br0)
     environment:
       RUNNER_TOKEN: ${RUNNER_TOKEN:?RUNNER_TOKEN missing - run ./setup.sh}
       RUNNER_BIND: 127.0.0.1
@@ -29,5 +32,6 @@ services:
       RUNNER_TOKEN: ${RUNNER_TOKEN}
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      TZ: ${TZ:-UTC}
     volumes:
       - ${VMM_DATA_DIR}:/data

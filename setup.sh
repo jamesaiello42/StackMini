@@ -26,6 +26,13 @@ set -a
 set +a
 mkdir -p "$VMM_DATA_DIR/isos" "$VMM_DATA_DIR/vms"
 
+# time zone for backup schedules (the container would otherwise use UTC)
+if ! grep -q '^TZ=' .env; then
+  tz=""
+  if [ -L /etc/localtime ]; then tz=$(readlink /etc/localtime | sed 's#.*zoneinfo/##'); fi
+  [ -n "$tz" ] && echo "TZ=$tz" >> .env && export TZ="$tz"
+fi
+
 # 2. runner + web
 case "$(uname -s)" in
   Darwin)

@@ -14,6 +14,7 @@ services:
       RUNNER_TOKEN: ${RUNNER_TOKEN:?RUNNER_TOKEN missing - run ./setup.sh}
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      TZ: ${TZ:-UTC}          # backup schedules run in this time zone
     volumes:
       # Must be the SAME folder the runner uses (VMM_DATA_DIR in .env)
       - ${VMM_DATA_DIR:?VMM_DATA_DIR missing - run ./setup.sh}:/data

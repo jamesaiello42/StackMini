@@ -37,10 +37,60 @@ function sparkline(values, max = 100, w = 120, h = 28) {
 }
 
 function sshCommand(vm) {
+  const user = vm.cloudInit?.username || 'user';
+  if (vm.network?.mode === 'bridged') return vm.status?.ip ? `ssh ${user}@${vm.status.ip}` : null;
   const f = (vm.portForwards || []).find((x) => x.guest === 22 && x.proto === 'tcp');
   if (!f) return null;
-  const user = vm.cloudInit?.username || 'user';
   return `ssh -p ${f.host} ${user}@${location.hostname}`;
+}
+
+function networkFields(vm) {
+  const br = state.host?.network?.bridged || {};
+  const isMac = vm.os === 'macos';
+  const ifaces = isMac ? br.tartInterfaces || [] : br.interfaces || [];
+  const avail = isMac ? ifaces.length > 0 : !!br.available;
+  const mode = vm.network?.mode || 'nat';
+  return `<div class="grid2">
+      <label>Network<select name="netMode">
+        <option value="nat" ${mode === 'nat' ? 'selected' : ''}>NAT: private, reach it with port forwards</option>
+        <option value="bridged" ${mode === 'bridged' ? 'selected' : ''} ${avail || mode === 'bridged' ? '' : 'disabled'}>Bridged: own IP on your home network</option>
+      </select></label>
+      <label class="net-iface">LAN interface<select name="netIface">${ifaces.map((i) => `<option ${vm.network?.iface === i ? 'selected' : ''}>${esc(i)}</option>`).join('') || '<option value="">none</option>'}</select></label>
+    </div>
+    ${!avail ? `<div class="hint">Bridged networking isn't set up on this host yet: ${esc(br.hint || 'not available')}.</div>` : ''}`;
+}
+
+function setupNetworkToggle(root) {
+  const sel = $('[name=netMode]', root);
+  if (!sel) return;
+  const update = () => {
+    const bridged = sel.value === 'bridged';
+    $$('.net-iface', root).forEach((el) => el.classList.toggle('hidden', !bridged));
+    $$('#pf-section', root).forEach((el) => el.classList.toggle('hidden', bridged));
+    $$('.ssh-port-field', root).forEach((el) => el.classList.toggle('hidden', bridged));
+  };
+  sel.addEventListener('change', update);
+  update();
+}
+
+function setupGithubImport(root) {
+  const btn = $('#gh-import', root);
+  if (!btn) return;
+  btn.onclick = async () => {
+    const user = $('[name=ghUser]', root).value.trim();
+    if (!user) return;
+    $('#gh-msg', root).textContent = 'Fetching…';
+    try {
+      const { keys } = await api('GET', `/api/github-keys/${encodeURIComponent(user)}`);
+      const ta = $('[name=sshKeys]', root);
+      const existing = new Set(ta.value.split('\n').map((x) => x.trim()).filter(Boolean));
+      keys.forEach((k) => existing.add(k));
+      ta.value = [...existing].join('\n');
+      $('#gh-msg', root).textContent = `Added ${keys.length} key${keys.length === 1 ? '' : 's'} from @${user}`;
+    } catch (e) {
+      $('#gh-msg', root).textContent = e.message;
+    }
+  };
 }
 
 async function api(method, url, body) {
@@ -155,11 +205,13 @@ function statusOf(vm) {
     if (p.stage === 'error') return { cls: 'error', label: 'Setup failed' };
     if (p.stage === 'downloading') return { cls: 'installing', label: p.total ? `Downloading ${Math.floor((p.received / p.total) * 100)}%` : 'Downloading image' };
     if (p.stage === 'cloning') return { cls: 'installing', label: 'Cloning' };
+    if (p.stage === 'restoring') return { cls: 'installing', label: 'Restoring backup' };
     return { cls: 'installing', label: 'Preparing disk' };
   }
   if (s.error) return { cls: 'error', label: 'Runner offline' };
   if (s.install === 'creating') return { cls: 'installing', label: 'Installing macOS' };
   if (s.install === 'error') return { cls: 'error', label: 'Install failed' };
+  if (vm.template) return { cls: 'template', label: 'Template' };
   if (s.running) return { cls: 'running', label: 'Running' };
   return { cls: 'stopped', label: 'Stopped' };
 }
@@ -208,10 +260,13 @@ async function viewMachines() {
   $('#quick-vm').onclick = () => quickCreateModal();
   const render = async () => {
     let vms;
-    try { vms = await api('GET', '/api/vms'); } catch (e) { $('#vm-list').innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
+    let allVms;
+    try { vms = allVms = await api('GET', '/api/vms'); } catch (e) { $('#vm-list').innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
     const list = $('#vm-list');
     if (!list) return;
-    if (!vms.length) {
+    const templates = vms.filter((v) => v.template);
+    vms = vms.filter((v) => !v.template);
+    if (!vms.length && !templates.length) {
       list.innerHTML = `<div class="card empty"><h2>No machines yet</h2>
         <p>Spin up a ready-to-SSH Linux server in about a minute, or install any OS from an ISO.</p>
         <div class="btn-row" style="justify-content:center"><button class="btn primary" id="empty-quick">⚡ Quick create Linux</button>
@@ -220,7 +275,7 @@ async function viewMachines() {
       $('#empty-quick').onclick = () => quickCreateModal();
       return;
     }
-    list.innerHTML = `<div class="vm-grid">${vms.map((vm) => {
+    list.innerHTML = (vms.length ? '' : '<div class="card empty" style="padding:30px"><p style="margin:0">No machines yet. Deploy one from a template below.</p></div>') + `<div class="vm-grid">${vms.map((vm) => {
       const st = statusOf(vm);
       const live = vm.status?.running && vm.engine === 'qemu';
       const ssh = vm.status?.running && sshCommand(vm);
@@ -232,15 +287,25 @@ async function viewMachines() {
           <div class="vm-meta">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch] || vm.arch}${vm.iso && vm.bootFromCd ? ' · boots from ISO' : ''}</div></div>
           <span class="status ${st.cls}"><span class="dot"></span>${st.label}</span>
         </div>
-        <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span>${vm.autostart ? '<span class="tag">autostart</span>' : ''}</div>
+        <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span>${vm.autostart ? '<span class="tag">autostart</span>' : ''}${vm.network?.mode === 'bridged' ? `<span class="tag accent">${vm.status?.ip ? esc(vm.status.ip) : 'bridged'}</span>` : ''}${vm.baseTemplate ? '<span class="tag">linked</span>' : ''}${vm.status?.backup ? `<span class="tag warn-tag">backing up ${Math.round(vm.status.backup.progress)}%</span>` : ''}${vm.lastBackup && !vm.lastBackup.ok ? '<span class="tag err-tag" title="Last backup failed">backup failed</span>' : ''}</div>
         ${vm.status?.pending?.stage === 'error' ? `<div class="error">${esc(vm.status.pending.error)}</div>` : ''}
         ${vm.status?.pending?.stage === 'downloading' && vm.status.pending.total ? `<div class="progress"><div style="width:${(vm.status.pending.received / vm.status.pending.total) * 100}%"></div></div>` : ''}
         ${vm.status?.running ? `<div class="live-stats" data-stats="${vm.id}"></div>` : ''}
         ${ssh ? `<div class="ssh-line"><code>${esc(ssh)}</code><button class="btn small ghost" data-copy="${esc(ssh)}">Copy</button></div>` : ''}
         <div class="btn-row">${vmActions(vm)}<a class="btn small ghost" href="#/vm/${vm.id}" style="margin-left:auto">Details</a></div>
       </div>`;
-    }).join('')}</div>`;
+    }).join('')}</div>` + (templates.length ? `<div class="section"><h2>Templates</h2><div class="vm-grid">${templates.map((t) => `
+      <div class="card vm-card tpl-card" data-tpl="${t.id}">
+        <div class="vm-top"><div class="os-badge os-${t.os}">${OS_ICON[t.os] || '?'}</div>
+          <div style="min-width:0"><div class="vm-name"><a href="#/vm/${t.id}" style="color:inherit">${esc(t.name)}</a></div>
+          <div class="vm-meta">${OS_LABEL[t.os]} · ${ARCH_LABEL[t.arch] || t.arch}${t.cloudInit ? ' · cloud-init' : ''}</div></div>
+          <span class="status template"><span class="dot"></span>Template</span></div>
+        <div class="specs"><span><b>${t.cpus}</b> vCPU</span><span><b>${(t.memoryMB / 1024).toFixed(t.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${t.diskGB}</b> GB disk</span>
+          <span class="tag">${allVms.filter((v) => v.baseTemplate === t.id).length} linked</span></div>
+        <div class="btn-row"><button class="btn small primary" data-deploy="${t.id}">Deploy</button><a class="btn small ghost" href="#/vm/${t.id}" style="margin-left:auto">Details</a></div>
+      </div>`).join('')}</div></div>` : '');
     vms.forEach((vm) => bindVmActions($(`[data-id="${vm.id}"]`, list), vm, render));
+    $$('[data-deploy]', list).forEach((b) => (b.onclick = () => deployModal(templates.find((t) => t.id === b.dataset.deploy))));
     $$('[data-copy]', list).forEach((b) => (b.onclick = () => copyText(b.dataset.copy, b)));
     refreshShots();
     drawStats(vms);
@@ -336,6 +401,7 @@ function hardwareFields(vm, { isNew }) {
       <label>Memory (GB)<input type="number" name="memoryGB" min="0.5" step="0.5" max="${Math.floor((host.memoryMB || 262144) / 1024)}" value="${vm.memoryMB / 1024}"></label>
       <label>Disk (GB)<input type="number" name="diskGB" min="${isNew ? 1 : vm.diskGB}" max="4096" value="${vm.diskGB}"></label>
     </div>
+    ${networkFields(vm)}
     ${isMac ? '' : `
     <details ${isNew ? '' : 'open'}><summary>Advanced hardware</summary>
       <div class="stack">
@@ -347,7 +413,7 @@ function hardwareFields(vm, { isNew }) {
           <label>Display<select name="display">${opt(['', 'Auto'], ['virtio', 'VirtIO GPU'], ['ramfb', 'ramfb (Windows ARM)'], ['std', 'Standard VGA'], vm.display || '')}</select></label>
           <label class="check" style="margin-top:22px"><input type="checkbox" name="tpm" ${vm.tpm ? 'checked' : ''}> TPM 2.0</label>
         </div>
-        <div>
+        <div id="pf-section">
           <div class="hint" style="margin-bottom:8px">Port forwarding (host → guest), e.g. 2222 → 22 for SSH. Reach it at the Mac's IP.</div>
           <div id="pf-list" class="stack" style="gap:8px"></div>
           <button type="button" class="btn small" id="pf-add" style="margin-top:8px">+ Add forward</button>
@@ -386,10 +452,11 @@ function readHardware(root) {
     if (el && !el.disabled) out[k] = el.value || null;
   }
   for (const k of ['bootFromCd', 'tpm']) if (val(k)) out[k] = val(k).checked;
+  if (val('netMode')) out.network = { mode: val('netMode').value, iface: val('netMode').value === 'bridged' ? val('netIface')?.value || null : null };
   out.cpus = parseInt(val('cpus').value, 10);
   out.memoryMB = Math.round(parseFloat(val('memoryGB').value) * 1024);
   out.diskGB = parseInt(val('diskGB').value, 10);
-  if ($('#pf-list', root)) {
+  if ($('#pf-list', root) && !(out.network?.mode === 'bridged')) {
     out.portForwards = $$('.pf-row', root).map((r) => ({
       proto: $('[data-pf=proto]', r).value, host: $('[data-pf=host]', r).value, guest: $('[data-pf=guest]', r).value,
     })).filter((f) => f.host && f.guest);
@@ -464,6 +531,7 @@ async function newVmModal(presetOs = 'linux') {
     }
     $$('[data-close-link]', m.root).forEach((a) => a.addEventListener('click', () => ($('#modal-root').innerHTML = '')));
     setupPortForwards(m.root, vm.portForwards);
+    setupNetworkToggle(m.root);
     archHint(m.root);
     // pick a matching ISO automatically
     const isoSel = $('[name=iso]', m.root);
@@ -544,8 +612,9 @@ async function quickCreateModal() {
         <label>Disk (GB)<input type="number" name="diskGB" min="4" value="20"></label>
       </div>
       <details><summary>Advanced</summary><div class="stack">
+        ${networkFields({ os: 'linux', network: { mode: 'nat' } })}
         <div class="grid2">
-          <label>SSH port on host<input type="number" name="sshPort" placeholder="auto (2222+)"></label>
+          <label class="ssh-port-field">SSH port on host<input type="number" name="sshPort" placeholder="auto (2222+)"></label>
           <label>Extra packages<input name="packages" placeholder="git docker.io htop"></label>
         </div>
         <label class="check"><input type="checkbox" name="autostart"> Start automatically when the Mac boots</label>
@@ -559,21 +628,8 @@ async function quickCreateModal() {
     image = el.dataset.img;
     $$('[data-img]', m.root).forEach((x) => x.classList.toggle('selected', x === el));
   }));
-  $('#gh-import', m.root).onclick = async () => {
-    const user = $('[name=ghUser]', m.root).value.trim();
-    if (!user) return;
-    $('#gh-msg').textContent = 'Fetching…';
-    try {
-      const { keys } = await api('GET', `/api/github-keys/${encodeURIComponent(user)}`);
-      const ta = $('[name=sshKeys]', m.root);
-      const existing = new Set(ta.value.split('\n').map((x) => x.trim()).filter(Boolean));
-      keys.forEach((k) => existing.add(k));
-      ta.value = [...existing].join('\n');
-      $('#gh-msg').textContent = `Added ${keys.length} key${keys.length === 1 ? '' : 's'} from @${user}`;
-    } catch (e) {
-      $('#gh-msg').textContent = e.message;
-    }
-  };
+  setupGithubImport(m.root);
+  setupNetworkToggle(m.root);
   $('#qc-create', m.root).onclick = async (e) => {
     const v = (n) => $(`[name=${n}]`, m.root).value.trim();
     const btn = e.target;
@@ -586,6 +642,7 @@ async function quickCreateModal() {
         image, arch, name: v('name') || undefined,
         cpus: parseInt(v('cpus'), 10), memoryMB: Math.round(parseFloat(v('memoryGB')) * 1024), diskGB: parseInt(v('diskGB'), 10),
         sshPort: v('sshPort') || undefined, autostart: $('[name=autostart]', m.root).checked,
+        network: { mode: v('netMode'), iface: v('netMode') === 'bridged' ? v('netIface') : null },
         cloudInit: { username: v('username'), sshKeys, password: $('[name=password]', m.root).value, packages: v('packages'), customUserData: v('customUserData') },
       });
       localStorage.setItem('vmm.sshKeys', sshKeys.join('\n'));
@@ -599,6 +656,93 @@ async function quickCreateModal() {
       btn.textContent = 'Create & start';
     }
   };
+}
+
+
+// ---------------- templates: deploy ----------------
+function deployModal(tpl) {
+  const host = state.host || {};
+  const qemu = tpl.engine === 'qemu';
+  const ci = tpl.cloudInit;
+  const m = modal(`Deploy from “${tpl.name}”`, `<div class="stack">
+      <label>Name<input name="name" placeholder="${esc(tpl.name)}-web1" maxlength="64"></label>
+      ${qemu ? `<div class="seg"><button type="button" class="on" data-linked="1">Linked clone</button><button type="button" data-linked="0">Full copy</button></div>
+      <div class="hint" id="linked-hint"></div>` : '<div class="hint">macOS templates are copied with APFS copy-on-write, so deploys are fast and small.</div>'}
+      <div class="grid3">
+        <label>vCPUs<input type="number" name="cpus" min="1" max="${host.cpus || 64}" value="${tpl.cpus}"></label>
+        <label>Memory (GB)<input type="number" name="memoryGB" min="0.5" step="0.5" value="${tpl.memoryMB / 1024}"></label>
+        <label>Disk (GB)<input type="number" name="diskGB" min="${tpl.diskGB}" value="${tpl.diskGB}"></label>
+      </div>
+      ${networkFields(tpl)}
+      ${ci ? `<div class="info">This template uses cloud-init, so each deployed VM gets its own hostname, machine ID and SSH host keys. You can change the login below.</div>
+        <div class="grid2"><label>Username<input name="username" value="${esc(ci.username || 'dev')}"></label>
+        <label>Password (optional)<input name="password" type="password" autocomplete="new-password" placeholder="keep template's"></label></div>
+        <label>SSH public keys<textarea name="sshKeys" rows="3">${esc((ci.sshKeys || []).join('\n'))}</textarea></label>
+        <div class="gh-import"><input name="ghUser" placeholder="GitHub username"><button type="button" class="btn small" id="gh-import">Import keys from GitHub</button><span class="hint" id="gh-msg"></span></div>`
+        : `<div class="hint">Tip: for Windows templates, run <code>sysprep /generalize /oobe /shutdown</code> before converting, so every deployed copy is unique.</div>`}
+      <label class="check"><input type="checkbox" name="autostart"> Start automatically when the Mac boots</label>
+      <div class="error" id="dp-error"></div>
+    </div>`,
+    `<button class="btn" data-close>Cancel</button><button class="btn primary" id="dp-go">Deploy & start</button>`);
+  let linked = qemu;
+  const hint = () => {
+    const h = $('#linked-hint', m.root);
+    if (h) h.textContent = linked
+      ? 'Instant and tiny: the new disk only stores what changes. The template stays locked while linked VMs exist.'
+      : 'An independent copy of the whole disk. Takes longer and uses more space, but has no tie to the template.';
+  };
+  $$('[data-linked]', m.root).forEach((b) => (b.onclick = () => {
+    linked = b.dataset.linked === '1';
+    $$('[data-linked]', m.root).forEach((x) => x.classList.toggle('on', x === b));
+    hint();
+  }));
+  hint();
+  setupNetworkToggle(m.root);
+  setupGithubImport(m.root);
+  $('#dp-go', m.root).onclick = async (e) => {
+    const v = (n) => $(`[name=${n}]`, m.root)?.value.trim();
+    const body = {
+      name: v('name') || undefined, linked,
+      cpus: parseInt(v('cpus'), 10), memoryMB: Math.round(parseFloat(v('memoryGB')) * 1024), diskGB: parseInt(v('diskGB'), 10),
+      network: { mode: v('netMode'), iface: v('netMode') === 'bridged' ? v('netIface') : null },
+      autostart: $('[name=autostart]', m.root).checked,
+    };
+    if (ci) {
+      body.cloudInit = { username: v('username'), sshKeys: v('sshKeys').split('\n').map((x) => x.trim()).filter(Boolean) };
+      if ($('[name=password]', m.root).value) body.cloudInit.password = $('[name=password]', m.root).value;
+    }
+    const r = await act(e.target, () => api('POST', `/api/vms/${tpl.id}/deploy`, body));
+    if (!r) return;
+    m.close();
+    toast(`Deploying ${r.name}…`, 'ok');
+    location.hash = `#/vm/${r.id}`;
+  };
+}
+
+// ---------------- backups ----------------
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function backupRows(list, { showVm = false } = {}) {
+  if (!list.length) return '<div class="hint">No backups yet.</div>';
+  return `<table><tbody>${list.map((b) => `<tr>
+    ${showVm ? `<td><b>${esc(b.vmName)}</b>${b.vmExists ? '' : ' <span class="tag">VM deleted</span>'}</td>` : ''}
+    <td>${new Date(b.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}<div class="hint">${fmtBytes(b.sizeBytes)}${b.live ? ' · live' : ''}${b.compressed ? ' · compressed' : ''}</div></td>
+    <td style="text-align:right;white-space:nowrap"><button class="btn small" data-brestore="${esc(b.path)}" data-bname="${esc(b.vmName)}" title="Creates a new VM; the original is not touched">Restore as new VM</button>
+    <button class="btn small danger" data-bdel="${esc(b.path)}">Delete</button></td></tr>`).join('')}</tbody></table>`;
+}
+
+function bindBackupRows(root, reload) {
+  $$('[data-brestore]', root).forEach((b) => (b.onclick = async () => {
+    const name = prompt('Name for the restored VM (your existing VM is not touched)', `${b.dataset.bname} (restored)`);
+    if (!name) return;
+    const r = await act(b, () => api('POST', '/api/backups/restore', { path: b.dataset.brestore, name }), 'Restoring…');
+    if (r) location.hash = `#/vm/${r.id}`;
+  }));
+  $$('[data-bdel]', root).forEach((b) => (b.onclick = async () => {
+    if (!confirm('Delete this backup permanently?')) return;
+    await act(b, () => api('DELETE', `/api/backups?path=${encodeURIComponent(b.dataset.bdel)}`), 'Backup deleted');
+    reload();
+  }));
 }
 
 // ---------------- VM detail ----------------
@@ -616,16 +760,21 @@ async function viewVm(id) {
         <div class="os-badge os-${vm.os}">${OS_ICON[vm.os]}</div>
         <div style="min-width:0"><h1 style="word-break:break-word">${esc(vm.name)}</h1>
         <div class="sub">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch]} · <span class="status ${st.cls}" style="margin:0"><span class="dot"></span>${st.label}</span>
-        ${vm.status?.running && vm.status?.pid ? `<span class="tag">pid ${vm.status.pid}</span>` : ''}</div></div>
+        ${vm.status?.running && vm.status?.pid ? `<span class="tag">pid ${vm.status.pid}</span>` : ''}
+        ${vm.network?.mode === 'bridged' && vm.status?.running ? `<span class="tag accent">${vm.status.ip ? `IP ${esc(vm.status.ip)}` : 'looking for IP…'}</span>` : ''}
+        ${vm.status?.backup ? `<span class="tag warn-tag">${esc(vm.status.backup.phase)} ${Math.round(vm.status.backup.progress)}%</span>` : ''}</div></div>
       </div>
-      <div class="btn-row">${vmActions(vm)}${vm.status?.running && vm.engine === 'qemu' ? '<button class="btn small" data-act="reset">Reset</button>' : ''}</div>`;
+      <div class="btn-row">${vm.template ? '<button class="btn small primary" id="head-deploy">Deploy from template</button>' : vmActions(vm)}${vm.status?.running && vm.engine === 'qemu' ? '<button class="btn small" data-act="reset">Reset</button>' : ''}</div>`;
     bindVmActions($('#vm-head'), vm, refresh);
+    if ($('#head-deploy')) $('#head-deploy').onclick = () => deployModal(vm);
   };
   const refresh = async () => {
     const wasPending = !!vm.status?.pending;
     const wasRunning = !!vm.status?.running;
+    const wasBackingUp = !!vm.status?.backup;
     try { vm = await api('GET', `/api/vms/${id}`); } catch { return; }
     if (wasPending && !vm.status?.pending) return viewVm(id);
+    if (wasBackingUp && !vm.status?.backup) { loadBackups(); lastLine(); }
     if ($('#vm-head')) drawHead();
     if (wasRunning !== !!vm.status?.running) loadSnaps();
   };
@@ -636,6 +785,9 @@ async function viewVm(id) {
     ${vm.os === 'macos' && vm.status?.install === 'error' ? `<div class="warn" style="margin-bottom:16px">Install failed: ${esc(vm.status.installError)}. Delete this VM and try again.</div>` : ''}
     ${vm.status?.pending && vm.status.pending.stage !== 'error' ? `<div class="info" style="margin-bottom:16px">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
     ${vm.status?.pending?.stage === 'error' ? `<div class="warn" style="margin-bottom:16px">Setup failed: ${esc(vm.status.pending.error)}</div>` : ''}
+    ${vm.template ? `<div class="info" style="margin-bottom:16px"><b>This is a template.</b> It can't be started; deploy new VMs from it instead. Its disk is locked read-only so linked VMs stay valid.
+      <div class="btn-row" style="margin-top:10px"><button class="btn small primary" id="tpl-deploy">Deploy</button><button class="btn small" id="tpl-off">Convert back to a VM</button></div></div>` : ''}
+    ${vm.baseTemplate ? `<div class="hint" style="margin:-6px 0 14px">Linked to template <a href="#/vm/${vm.baseTemplate}">${esc(state.tplName || 'template')}</a>: its disk only stores changes on top of it.</div>` : ''}
     ${sshCommand(vm) ? `<div class="card ssh-card"><div><b>Connect over SSH</b><div class="hint">Forwarded from the host${vm.cloudInit ? `; logs in as <code>${esc(vm.cloudInit.username)}</code>` : ''}. Give cloud-init ~30s after first boot.</div></div>
       <div class="ssh-line"><code>${esc(sshCommand(vm))}</code><button class="btn small" id="copy-ssh">Copy</button></div></div>` : ''}
     <div class="grid2" style="align-items:start">
@@ -657,10 +809,25 @@ async function viewVm(id) {
         <div class="card stack">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <h2 style="margin:0;font-size:15px">Snapshots</h2>
-            <div class="btn-row"><button class="btn small" id="clone">Clone…</button><button class="btn small primary" id="snap-take">Take snapshot</button></div>
+            <div class="btn-row">${vm.template ? '' : '<button class="btn small" id="make-tpl">Make template…</button>'}<button class="btn small" id="clone">Clone…</button><button class="btn small primary" id="snap-take">Take snapshot</button></div>
           </div>
           <div class="hint" id="snap-hint">Snapshots save the disk (and UEFI settings) so you can roll back. Shut the VM down to take, restore or delete them.</div>
           <div id="snap-list"></div>
+        </div>
+        <div class="card stack" id="backup-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <h2 style="margin:0;font-size:15px">Backups</h2>
+            <button class="btn small primary" id="backup-now">Back up now</button>
+          </div>
+          <div class="hint">Saved to <code id="backup-dest">…</code> (change it in Settings). Running VMs are backed up live without pausing them.</div>
+          ${vm.template ? '' : `<div class="grid3 backup-policy">
+            <label>Schedule<select name="bschedule">${opt(['off', 'Off'], ['daily', 'Daily'], ['weekly', 'Weekly'], vm.backup?.schedule || 'off')}</select></label>
+            <label class="b-time">At<input type="time" name="btime" value="${esc(vm.backup?.time || '03:00')}"></label>
+            <label class="b-keep">Keep last<input type="number" name="bkeep" min="1" max="365" value="${vm.backup?.keep || 7}"></label>
+            <label class="b-day">On<select name="bweekday">${WEEKDAYS.map((d, i) => `<option value="${i}" ${(vm.backup?.weekday ?? 0) === i ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
+          </div>
+          <div class="btn-row"><button class="btn small" id="backup-save">Save schedule</button><span class="hint" id="backup-last"></span></div>`}
+          <div id="backup-list"></div>
         </div>
         <div class="card stack">
           <h2 style="margin:0;font-size:15px">Danger zone</h2>
@@ -671,8 +838,51 @@ async function viewVm(id) {
     </div>`;
   drawHead();
   setupPortForwards(v, vm.portForwards);
+  setupNetworkToggle(v);
 
   if ($('#copy-ssh')) $('#copy-ssh').onclick = (e) => copyText(sshCommand(vm), e.target);
+  if (vm.baseTemplate) api('GET', `/api/vms/${vm.baseTemplate}`).then((t) => { state.tplName = t.name; const a = $(`a[href="#/vm/${vm.baseTemplate}"]`); if (a) a.textContent = t.name; }).catch(() => {});
+  if ($('#tpl-deploy')) $('#tpl-deploy').onclick = () => deployModal(vm);
+  if ($('#tpl-off')) $('#tpl-off').onclick = async (e) => {
+    const r = await act(e.target, () => api('POST', `/api/vms/${id}/template`, { on: false }), 'Converted back to a VM');
+    if (r) viewVm(id);
+  };
+  if ($('#make-tpl')) $('#make-tpl').onclick = async (e) => {
+    if (!confirm(`Turn "${vm.name}" into a template?\n\nIts disk becomes read-only and it can no longer be started; you deploy new VMs from it instead. Shut it down first.${vm.os === 'windows' ? '\n\nFor Windows, run sysprep /generalize /oobe /shutdown first.' : ''}`)) return;
+    const r = await act(e.target, () => api('POST', `/api/vms/${id}/template`, { on: true }), 'Now a template');
+    if (r) viewVm(id);
+  };
+
+  // backups
+  const policyUi = () => {
+    const sched = $('[name=bschedule]', v)?.value;
+    if (!sched) return;
+    $$('.b-time, .b-keep', v).forEach((el) => el.classList.toggle('hidden', sched === 'off'));
+    $$('.b-day', v).forEach((el) => el.classList.toggle('hidden', sched !== 'weekly'));
+  };
+  if ($('[name=bschedule]', v)) { $('[name=bschedule]', v).onchange = policyUi; policyUi(); }
+  const lastLine = () => {
+    const lb = vm.lastBackup;
+    const el = $('#backup-last');
+    if (!el) return;
+    el.innerHTML = !lb ? 'No backup yet.' : lb.ok ? `Last backup ${new Date(lb.at).toLocaleString()} (${fmtBytes(lb.sizeBytes)})` : `<span class="error">Last backup failed: ${esc(lb.error)}</span>`;
+  };
+  lastLine();
+  const loadBackups = async () => {
+    const data = await api('GET', '/api/backups').catch((e) => ({ error: e.message }));
+    if (!$('#backup-list')) return;
+    if (data.error) { $('#backup-list').innerHTML = `<div class="error">${esc(data.error)}</div>`; return; }
+    $('#backup-dest').textContent = data.dest;
+    $('#backup-list').innerHTML = backupRows(data.backups.filter((b) => b.vmId === id));
+    bindBackupRows($('#backup-list'), loadBackups);
+  };
+  loadBackups();
+  $('#backup-now').onclick = (e) => act(e.target, () => api('POST', `/api/vms/${id}/backup`), 'Backup started');
+  if ($('#backup-save')) $('#backup-save').onclick = async (e) => {
+    const body = { backup: { schedule: $('[name=bschedule]', v).value, time: $('[name=btime]', v).value, keep: parseInt($('[name=bkeep]', v).value, 10), weekday: parseInt($('[name=bweekday]', v).value, 10) } };
+    const r = await act(e.target, () => api('PATCH', `/api/vms/${id}`, body), 'Backup schedule saved');
+    if (r) vm = r;
+  };
 
   const loadSnaps = async () => {
     const box = $('#snap-list');
@@ -858,6 +1068,14 @@ async function viewSettings() {
     'curl -s -X POST -H "Authorization: Bearer $TOKEN" $VMM/api/vms/<id>/snapshots/clean/restore',
     `curl -s -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"name":"copy"}' $VMM/api/vms/<id>/clone`,
     '',
+    '# templates: lock a VM as a template, then stamp out linked clones',
+    `curl -s -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"on":true}' $VMM/api/vms/<id>/template`,
+    `curl -s -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"name":"web2","linked":true}' $VMM/api/vms/<id>/deploy`,
+    '',
+    '# back up now (live if running), then list backups',
+    'curl -s -X POST -H "Authorization: Bearer $TOKEN" $VMM/api/vms/<id>/backup',
+    'curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/backups',
+    '',
     '# host + per-VM CPU/RAM',
     'curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats',
   ].join('\n');
@@ -870,11 +1088,22 @@ async function viewSettings() {
       <div id="new-token"></div>
       <table><thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody id="tok-rows"></tbody></table>
     </div>
+    <div class="section"><h2>Backups</h2>
+      <div class="card stack">
+        <form id="bk-form" class="stack">
+          <label>Backup folder on the host (an external drive like <code>/Volumes/Backup/VMs</code> or a mounted network share)
+            <div class="btn-row" style="flex-wrap:nowrap"><input name="dir" placeholder="/Volumes/Backup/VMs"><button type="button" class="btn" id="bk-test">Test</button><button class="btn primary">Save</button></div></label>
+          <label class="check"><input type="checkbox" name="compress"> Compress backups (smaller, slower)</label>
+          <div class="hint" id="bk-msg"></div>
+        </form>
+        <div id="all-backups"></div>
+      </div>
+    </div>
     <div class="section"><h2>REST API quick reference</h2>
       <div class="card stack">
         <div class="hint">Send <code>Authorization: Bearer &lt;token&gt;</code>. Request bodies are JSON.</div>
         <pre class="log">${esc(examples)}</pre>
-        <div class="hint">All endpoints: <code>GET/POST /api/vms</code>, <code>POST /api/vms/quick</code>, <code>GET/PATCH/DELETE /api/vms/:id</code>, <code>POST /api/vms/:id/{start,stop,kill,reset,clone}</code>, <code>GET/POST /api/vms/:id/snapshots</code>, <code>POST /api/vms/:id/snapshots/:name/restore</code>, <code>DELETE /api/vms/:id/snapshots/:name</code>, <code>GET /api/vms/:id/{log,screenshot}</code>, <code>GET /api/isos</code>, <code>POST /api/isos/download</code>, <code>PUT /api/isos/upload?name=</code>, <code>GET /api/host</code>, <code>GET /api/stats</code>, <code>GET /api/catalog</code>.</div>
+        <div class="hint">All endpoints: <code>GET/POST /api/vms</code>, <code>POST /api/vms/quick</code>, <code>GET/PATCH/DELETE /api/vms/:id</code>, <code>POST /api/vms/:id/{start,stop,kill,reset,clone}</code>, <code>POST /api/vms/:id/{template,deploy,backup}</code>, <code>GET/DELETE /api/backups</code>, <code>POST /api/backups/restore</code>, <code>GET/PUT /api/settings</code>, <code>GET/POST /api/vms/:id/snapshots</code>, <code>POST /api/vms/:id/snapshots/:name/restore</code>, <code>DELETE /api/vms/:id/snapshots/:name</code>, <code>GET /api/vms/:id/{log,screenshot}</code>, <code>GET /api/isos</code>, <code>POST /api/isos/download</code>, <code>PUT /api/isos/upload?name=</code>, <code>GET /api/host</code>, <code>GET /api/stats</code>, <code>GET /api/catalog</code>.</div>
       </div>
     </div>`;
   const render = async () => {
@@ -888,6 +1117,27 @@ async function viewSettings() {
       await act(b, () => api('DELETE', `/api/tokens/${b.dataset.revoke}`), 'Token revoked');
       render();
     }));
+  };
+  const loadAll = async () => {
+    const data = await api('GET', '/api/backups').catch((e) => ({ error: e.message, backups: [] }));
+    if (!$('#all-backups')) return;
+    $('#all-backups').innerHTML = data.error ? `<div class="error">${esc(data.error)}</div>` : `<h3 style="font-size:14px;margin:6px 0">All backups</h3>${backupRows(data.backups, { showVm: true })}`;
+    bindBackupRows($('#all-backups'), loadAll);
+  };
+  api('GET', '/api/settings').then((st) => {
+    $('[name=dir]').value = st.backupDir || '';
+    $('[name=compress]').checked = st.compress;
+    $('#bk-msg').textContent = `Schedules use the ${st.timezone} time zone (set TZ in .env to change it).`;
+  });
+  loadAll();
+  $('#bk-test').onclick = (e) => act(e.target, async () => {
+    const r = await api('POST', '/api/settings/check-backup-dir', { dest: $('[name=dir]').value.trim() });
+    $('#bk-msg').textContent = `✓ Writable${r.freeBytes != null ? `, ${fmtBytes(r.freeBytes)} free` : ''}`;
+  });
+  $('#bk-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await act($('button.primary', e.target), () => api('PUT', '/api/settings', { backupDir: $('[name=dir]').value.trim(), compress: $('[name=compress]').checked }), 'Backup settings saved');
+    if (r) { $('[name=dir]').value = r.backupDir; loadAll(); }
   };
   $('#tok-form').onsubmit = async (e) => {
     e.preventDefault();

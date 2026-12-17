@@ -50,11 +50,22 @@ jobs:
             -d '{"name":"smoke","os":"linux","arch":"x86_64","cpus":1,"memoryMB":512,"diskGB":2}' localhost:8080/api/vms | jq -r .id)
           curl -fsS -b jar -H 'x-vmm: 1' -X POST localhost:8080/api/vms/$ID/start | jq -e '.status.running == true'
           sleep 3
+          # live backup of the running VM
+          curl -fsS -b jar -H 'x-vmm: 1' -X POST localhost:8080/api/vms/$ID/backup
+          for i in $(seq 30); do sleep 2; curl -fsS -b jar localhost:8080/api/vms/$ID | jq -e '.lastBackup.ok == true' && break; done
+          curl -fsS -b jar localhost:8080/api/vms/$ID | jq -e '.lastBackup.ok == true and .lastBackup.live == true'
+          curl -fsS -b jar localhost:8080/api/backups | jq -e '.backups | length == 1'
           curl -fsS -b jar -o shot.png localhost:8080/api/vms/$ID/screenshot && file shot.png | grep -q PNG
           curl -fsS -b jar -H 'x-vmm: 1' -X POST localhost:8080/api/vms/$ID/kill
           sleep 1
           curl -fsS -b jar -H 'x-vmm: 1' -H 'content-type: application/json' -d '{"name":"base"}' localhost:8080/api/vms/$ID/snapshots
           curl -fsS -b jar localhost:8080/api/vms/$ID/snapshots | jq -e 'length == 1'
+          # template + linked clone
+          curl -fsS -b jar -H 'x-vmm: 1' -H 'content-type: application/json' -d '{"on":true}' localhost:8080/api/vms/$ID/template
+          C=$(curl -fsS -b jar -H 'x-vmm: 1' -H 'content-type: application/json' -d '{"name":"linked","linked":true,"start":true}' localhost:8080/api/vms/$ID/deploy | jq -r .id)
+          sleep 3
+          curl -fsS -b jar localhost:8080/api/vms/$C | jq -e '.status.running == true'
+          qemu-img info -U $VMM_DATA_DIR/vms/$C/disk.qcow2 | grep -q 'backing file'
 
   docker:
     name: Docker image builds

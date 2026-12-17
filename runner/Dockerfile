@@ -4,6 +4,8 @@ FROM node:22-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
       qemu-system-x86 qemu-system-arm qemu-utils ovmf qemu-efi-aarch64 swtpm \
     && rm -rf /var/lib/apt/lists/*
+# bridged networking: let qemu-bridge-helper attach VMs to host bridges (e.g. br0)
+RUN mkdir -p /etc/qemu && echo 'allow all' > /etc/qemu/bridge.conf
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./

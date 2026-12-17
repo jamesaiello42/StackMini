@@ -13,6 +13,20 @@ export function tartInfo() {
 }
 
 const vmName = (id) => `vmm-${id}`;
+const ipCache = new Map();
+
+function tartIp(id, network) {
+  const c = ipCache.get(id) || { ip: null, at: 0, busy: false };
+  ipCache.set(id, c);
+  if (!c.busy && Date.now() - c.at > (c.ip ? 30_000 : 5_000)) {
+    c.busy = true;
+    run(which('tart'), ['ip', vmName(id), ...(network === 'bridged' ? ['--resolver=arp'] : [])], { timeout: 4000 })
+      .then(({ stdout }) => Object.assign(c, { ip: stdout.trim().split('\n')[0] || null }))
+      .catch(() => {})
+      .finally(() => Object.assign(c, { at: Date.now(), busy: false }));
+  }
+  return c.ip;
+}
 
 function paths(id) {
   const dir = vmDir(id);
@@ -94,7 +108,12 @@ export async function start(spec) {
   await applySettings(spec).catch(() => {});
   fs.writeFileSync(p.runLog, '');
   const out = fs.openSync(p.runLog, 'a');
-  const child = spawn(which('tart'), ['run', vmName(spec.id), '--no-graphics', '--vnc-experimental'], {
+  const runArgs = ['run', vmName(spec.id), '--no-graphics', '--vnc-experimental'];
+  // Tart bridges natively through Virtualization.framework (no socket_vmnet needed)
+  if (spec.network?.mode === 'bridged') runArgs.push(`--net-bridged=${spec.network.iface || 'en0'}`);
+  fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: spec.network?.mode === 'bridged' ? 'bridged' : 'nat' }));
+  ipCache.delete(spec.id);
+  const child = spawn(which('tart'), runArgs, {
     stdio: ['ignore', out, out],
     detached: true,
   });
@@ -124,8 +143,12 @@ export function status(id) {
   const pid = readPid(p.pid);
   const running = pidAlive(pid);
   const st = readState(p) || { state: 'missing' };
+  let network = 'nat';
+  try { network = JSON.parse(fs.readFileSync(path.join(p.dir, 'net.json'), 'utf8')).mode; } catch {}
   return {
     running,
+    network,
+    ip: running ? tartIp(id, network) : null,
     pid: running ? pid : null,
     consoleReady: running && !!vncInfo(id),
     install: st.state,
@@ -166,6 +189,10 @@ export function consoleTarget(id) {
 export function log(id) {
   const p = paths(id);
   return { install: tailFile(p.createLog, 16 * 1024), run: tailFile(p.runLog, 16 * 1024) };
+}
+
+export async function setTemplate() {
+  return { ok: true }; // Tart clones are copy-on-write (APFS), so templates need no special handling
 }
 
 export async function clone(id, spec) {

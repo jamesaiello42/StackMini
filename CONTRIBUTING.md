@@ -34,8 +34,11 @@ CI also boots a real (emulated) VM through the API, builds both Docker images an
 | `runner/src/qemu.js` | QEMU command line, disks, snapshots, clones, screenshots |
 | `runner/src/tart.js` | macOS guests via Tart |
 | `runner/src/cloudinit.js` | Pure-JS ISO9660 writer for cloud-init seeds |
+| `runner/src/network.js` | NAT/bridged networking, MAC addresses, IP discovery (guest agent, ARP) |
+| `runner/src/backup.js` | Live/offline backups, retention, restore |
 | `web/src/server.js` | REST API, auth, ISO library, provisioning, console proxy |
 | `web/src/catalog.js` | Installer ISOs, cloud images and per-OS defaults |
+| `web/src/schedule.js` | When a scheduled backup is due |
 | `web/public/` | The whole frontend (`app.js`, `console.html`, `styles.css`) |
 
 ## Guidelines

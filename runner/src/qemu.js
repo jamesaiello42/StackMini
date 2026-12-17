@@ -3,6 +3,7 @@ import path from 'node:path';
 import { which, hostArch, run, dataPath, vmDir, pidAlive, readPid, tailFile, sleep } from './util.js';
 import { qmp } from './qmp.js';
 import { buildSeed } from './cloudinit.js';
+import { macFor, qemuNetwork, bridgedIp, forgetIp } from './network.js';
 
 const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
 const SIXTY_FOUR_MB = 64 * 1024 * 1024;
@@ -72,7 +73,7 @@ export function findFirmware(arch, bin) {
   return null;
 }
 
-function paths(id) {
+export function paths(id) {
   const dir = vmDir(id);
   return {
     dir,
@@ -88,6 +89,8 @@ function paths(id) {
     seed: path.join(dir, 'cidata.iso'),
     snapDir: path.join(dir, 'snapshots'),
     screen: path.join(dir, 'screen.png'),
+    qga: path.join(dir, 'qga.sock'),
+    net: path.join(dir, 'net.json'),
   };
 }
 
@@ -158,6 +161,16 @@ async function startTpm(p) {
   return fs.existsSync(p.tpmSock);
 }
 
+function forwardsString(spec) {
+  let out = '';
+  for (const f of spec.portForwards || []) {
+    const proto = f.proto === 'udp' ? 'udp' : 'tcp';
+    const h = parseInt(f.host, 10), g = parseInt(f.guest, 10);
+    if (h > 0 && h < 65536 && g > 0 && g < 65536) out += `,hostfwd=${proto}::${h}-:${g}`;
+  }
+  return out;
+}
+
 export function buildArgs(spec, ctx) {
   const { p, accel, fwCode, tpm } = ctx;
   const arch = spec.arch;
@@ -216,16 +229,15 @@ export function buildArgs(spec, ctx) {
     else a.push('-device', `ide-cd,bus=ide.${i + 1},drive=cd${i}${bi}`);
   });
 
-  // network: user-mode NAT with optional port forwards
-  let netdev = 'user,id=net0';
-  for (const f of spec.portForwards || []) {
-    const proto = f.proto === 'udp' ? 'udp' : 'tcp';
-    const h = parseInt(f.host, 10), g = parseInt(f.guest, 10);
-    if (h > 0 && h < 65536 && g > 0 && g < 65536) netdev += `,hostfwd=${proto}::${h}-:${g}`;
-  }
-  a.push('-netdev', netdev);
+  // network: NAT with port forwards, or bridged onto the LAN
+  const netw = ctx.net || qemuNetwork(spec, forwardsString(spec));
+  a.push('-netdev', netw.netdev);
   const nic = spec.nic || (isWin && !isArm ? 'e1000e' : 'virtio-net-pci');
-  a.push('-device', `${nic},netdev=net0`);
+  a.push('-device', `${nic},netdev=net0,mac=${macFor(spec.id)}`);
+
+  // QEMU guest agent channel (used to read the VM's IP address when the agent is installed)
+  a.push('-device', 'virtio-serial-pci,id=vser0', '-chardev', `socket,id=qga0,path=${p.qga},server=on,wait=off`,
+    '-device', 'virtserialport,bus=vser0.0,chardev=qga0,name=org.qemu.guest_agent.0');
 
   if (tpm) {
     a.push('-chardev', `socket,id=chrtpm,path=${p.tpmSock}`, '-tpmdev', 'emulator,id=tpm0,chardev=chrtpm');
@@ -253,12 +265,16 @@ export async function start(spec) {
   let tpm = false;
   if (spec.tpm) tpm = await startTpm(p);
 
-  for (const f of [p.vnc, p.qmp, p.pid]) try { fs.unlinkSync(f); } catch {}
+  for (const f of [p.vnc, p.qmp, p.pid, p.qga]) try { fs.unlinkSync(f); } catch {}
   const accel = accelFor(spec.arch);
-  const args = buildArgs(spec, { p, accel, fwCode, tpm });
-  fs.writeFileSync(path.join(p.dir, 'last-command.txt'), [bin, ...args].map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
+  const netw = qemuNetwork(spec, forwardsString(spec));
+  const args = buildArgs(spec, { p, accel, fwCode, tpm, net: netw });
+  const cmd = netw.wrap ? [...netw.wrap, bin, ...args] : [bin, ...args];
+  fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
+  fs.writeFileSync(p.net, JSON.stringify({ mode: spec.network?.mode === 'bridged' ? 'bridged' : 'nat', iface: spec.network?.iface || null }));
+  forgetIp(spec.id);
   try {
-    await run(bin, args, { cwd: p.dir });
+    await run(cmd[0], cmd.slice(1), { cwd: p.dir });
   } catch (e) {
     throw new Error(e.message.replace(/\s+/g, ' ').slice(0, 800));
   }
@@ -269,7 +285,16 @@ export function status(id) {
   const p = paths(id);
   const pid = readPid(p.pid);
   const running = pidAlive(pid);
-  return { running, pid: running ? pid : null, consoleReady: running && fs.existsSync(p.vnc) };
+  let ip = null;
+  let network = 'nat';
+  if (running) {
+    try {
+      const n = JSON.parse(fs.readFileSync(p.net, 'utf8'));
+      network = n.mode;
+      if (n.mode === 'bridged') ip = bridgedIp(id, { qgaSock: p.qga, iface: process.platform === 'darwin' ? n.iface : n.iface });
+    } catch {}
+  }
+  return { running, pid: running ? pid : null, consoleReady: running && fs.existsSync(p.vnc), network, ip, mac: macFor(id) };
 }
 
 export async function stop(id, { force = false } = {}) {
@@ -364,15 +389,22 @@ export async function deleteSnapshot(id, name) {
 }
 
 // ---------- clone ----------
-export async function clone(id, spec) {
+export async function clone(id, spec, { linked = false } = {}) {
   requireStopped(id, 'clone it');
   const src = paths(id);
   const dst = paths(spec.id);
   if (fs.existsSync(dst.dir)) throw new Error('target exists');
   fs.mkdirSync(dst.dir, { recursive: true });
   try {
-    // convert (not cp) gives an independent, compacted disk without the source's snapshots
-    await run(which('qemu-img'), ['convert', '-O', 'qcow2', src.disk, dst.disk]);
+    if (linked) {
+      // linked clone: a thin overlay on top of the template's (read-only) disk; instant and tiny
+      await run(which('qemu-img'), ['create', '-f', 'qcow2', '-F', 'qcow2', '-b', `../${id}/disk.qcow2`, dst.disk]);
+      const want = Math.max(1, parseInt(spec.diskGB, 10) || 0) * 1024 ** 3;
+      if (want > (await virtualSize(dst.disk))) await run(which('qemu-img'), ['resize', dst.disk, `${spec.diskGB}G`]);
+    } else {
+      // convert (not cp) gives an independent, compacted disk without the source's snapshots
+      await run(which('qemu-img'), ['convert', '-O', 'qcow2', src.disk, dst.disk]);
+    }
     if (fs.existsSync(src.vars)) fs.copyFileSync(src.vars, dst.vars);
     const padded = path.join(src.dir, 'efi-code.fd');
     if (fs.existsSync(padded)) fs.copyFileSync(padded, path.join(dst.dir, 'efi-code.fd'));
@@ -404,4 +436,12 @@ export function diskUsage(id) {
   } catch {
     return 0;
   }
+}
+
+// ---------- templates: the base disk becomes read-only so linked clones stay valid ----------
+export async function setTemplate(id, on) {
+  requireStopped(id, on ? 'turn it into a template' : 'convert it back');
+  const p = paths(id);
+  fs.chmodSync(p.disk, on ? 0o444 : 0o644);
+  return { ok: true };
 }
