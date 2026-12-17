@@ -213,3 +213,10 @@ textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-siz
   padding: 8px 0; border-top: 1px solid var(--border); }
 .drive-row select { max-width: 220px; }
 .add-disk summary { cursor: pointer; color: #b9cdff; }
+
+/* sandbox */
+table.runs td { vertical-align: top; }
+table.runs { width: 100%; }
+table.runs td.run-main { width: 100%; max-width: 0; }
+.run-src, .run-cmd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.run-src { color: var(--muted); }

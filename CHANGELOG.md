@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.8.0
+
+- **AI test sandbox:** run a command on a project in a disposable linked clone of a Linux template and get passed/failed with the exit code. The project comes from a folder on the host (packed without `node_modules`, virtualenvs and caches, copied in through the guest agent) or a Git URL cloned in the guest. Runs are queued (2 at once by default, `VMM_SANDBOX_PARALLEL`), have a time limit, can be cancelled, and survive a runner restart (interrupted runs are marked and their VMs deleted).
+- Sandbox VMs get no shared folders, clipboard, USB, sound or port forwards. **No internet** mode uses QEMU's `restrict=on` user networking, which also blocks the host and LAN.
+- **Keep the VM** never, on failure, or always: kept VMs appear on the Machines page, tagged `sandbox`.
+- **Sandbox page** in the web UI with a live log, re-run and cancel; REST API under `/api/sandbox`.
+- **`scripts/vmm-sandbox.mjs`:** a dependency-free CLI for AI coding tools (Aider's `--test-cmd`, Continue, scripts, git hooks). Streams the log and exits with the command's exit code (124 timeout, 125 sandbox error, 130 cancelled); Ctrl+C cancels the run.
+- A template used by a running sandbox can't be deleted or turned back into a VM.
+
 ## 3.7.0
 
 - **Pause and resume** QEMU VMs in memory, from the dashboard or the VM page.

@@ -323,3 +323,33 @@ test('suspend check ignores the disc in a drive and the boot order, not the hard
   assert.notEqual(h({}), h({ memoryMB: 4096 }), 'memory is hardware');
   assert.notEqual(h({}), h({ disks: [{ id: 'd1' }] }), 'disks are hardware');
 });
+
+test('sandbox: validateRequest checks commands, sources, refs and users', async () => {
+  const { validateRequest, DEFAULT_EXCLUDES } = await import('../src/sandbox.js');
+  const os = await import('node:os');
+  const dir = fs.mkdtempSync(os.default.tmpdir() + '/vmm-sbx-');
+  const template = { id: 'tpl1', name: 'Ubuntu', spec: { engine: 'qemu', arch: 'x86_64' } };
+  const ok = validateRequest({ command: 'npm test', source: { type: 'folder', path: dir }, template });
+  assert.equal(ok.user, 'root');
+  assert.equal(ok.network, 'internet');
+  assert.equal(ok.keep, 'never');
+  assert.equal(ok.timeoutSec, 900);
+  assert.deepEqual(ok.source.exclude, DEFAULT_EXCLUDES);
+  const off = validateRequest({ command: 'x', source: { type: 'git', url: 'https://github.com/a/b.git', ref: 'v1.2' }, template, network: 'none', keep: 'on-failure', user: 'dev' });
+  assert.equal(off.network, 'none');
+  assert.equal(off.keep, 'on-failure');
+  const bad = [
+    { command: '', source: { type: 'folder', path: dir }, template },
+    { command: 'x', source: { type: 'folder', path: 'relative/dir' }, template },
+    { command: 'x', source: { type: 'folder', path: dir + '/../etc' }, template },
+    { command: 'x', source: { type: 'folder', path: dir + '/missing' }, template },
+    { command: 'x', source: { type: 'git', url: 'file:///etc' }, template },
+    { command: 'x', source: { type: 'git', url: 'https://h/x', ref: '--upload-pack=evil' }, template },
+    { command: 'x', source: { type: 'folder', path: dir }, template, user: 'root; rm -rf /' },
+    { command: 'x', source: { type: 'folder', path: dir }, template, timeoutSec: 5 },
+    { command: 'x', source: { type: 'folder', path: dir }, template: { id: 'tpl1', spec: { engine: 'tart' } } },
+    { command: 'x', source: { type: 'folder', path: dir, exclude: ['a b'] }, template },
+  ];
+  for (const b of bad) assert.throws(() => validateRequest(b), (e) => e.status === 400, JSON.stringify(b));
+  fs.rmSync(dir, { recursive: true });
+});

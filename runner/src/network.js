@@ -79,7 +79,8 @@ function physicalInterfaces() {
  */
 export function qemuNetwork(spec, forwards) {
   const mode = spec.network?.mode === 'bridged' ? 'bridged' : 'nat';
-  if (mode === 'nat') return { netdev: `user,id=net0${forwards}`, wrap: null };
+  // restrict=on: the VM can't reach the host or the internet (sandbox runs without internet)
+  if (mode === 'nat') return { netdev: `user,id=net0${spec.network?.restrict ? ',restrict=on' : ''}${forwards}`, wrap: null };
   const info = bridgedInfo();
   const iface = spec.network.iface || info.interfaces[0];
   if (!info.available || !info.interfaces.includes(iface)) {

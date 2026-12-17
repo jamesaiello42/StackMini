@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+// vmm-sandbox: run a command on the current folder in a throwaway VM Manager sandbox VM.
+// Prints the output as it runs and exits with the command's exit code, so AI coding tools
+// (and you) can use it as a safe test command. Needs Node 18+ and nothing else.
+//
+//   export VMM_URL=http://localhost:8080 VMM_TOKEN=vmm_…
+//   node vmm-sandbox.mjs [options] -- <command…>
+//
+// Options:
+//   --template NAME     sandbox template (default: the one set in VM Manager, or the first)
+//   --dir PATH          project folder (default: the current folder)
+//   --git URL           clone this repository instead of copying a folder
+//   --ref REF           branch, tag or commit for --git
+//   --no-internet       the VM can't reach the internet or this Mac
+//   --timeout SECONDS   time limit (default 900)
+//   --keep MODE         keep the VM: never (default), on-failure, always
+//   --quiet             only print the command's output
+//
+// Exit codes: the command's own exit code; 124 on timeout; 125 if the sandbox itself failed.
+import path from 'node:path';
+
+const usage = () => {
+  process.stderr.write('usage: vmm-sandbox [--template NAME] [--dir PATH | --git URL [--ref REF]] [--no-internet] [--timeout SEC] [--keep never|on-failure|always] [--quiet] -- <command…>\n');
+  process.exit(125);
+};
+
+const argv = process.argv.slice(2);
+const opts = { dir: process.cwd(), network: 'internet', timeoutSec: 900, keep: 'never' };
+let command = null;
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  const val = () => (i + 1 < argv.length ? argv[++i] : usage());
+  if (a === '--') { command = argv.slice(i + 1).join(' '); break; }
+  else if (a === '--template') opts.template = val();
+  else if (a === '--dir') opts.dir = path.resolve(val());
+  else if (a === '--git') opts.git = val();
+  else if (a === '--ref') opts.ref = val();
+  else if (a === '--no-internet') opts.network = 'none';
+  else if (a === '--timeout') opts.timeoutSec = parseInt(val(), 10);
+  else if (a === '--keep') opts.keep = val();
+  else if (a === '--quiet') opts.quiet = true;
+  else if (a === '-h' || a === '--help') usage();
+  else { command = argv.slice(i).join(' '); break; }
+}
+if (!command) usage();
+
+const base = (process.env.VMM_URL || 'http://localhost:8080').replace(/\/$/, '');
+const token = process.env.VMM_TOKEN;
+if (!token) {
+  process.stderr.write('vmm-sandbox: set VMM_TOKEN to an API token (VM Manager → Settings & API)\n');
+  process.exit(125);
+}
+if (process.env.VMM_INSECURE === '1') process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'; // self-signed HTTPS
+
+const info = (msg) => { if (!opts.quiet) process.stderr.write(`\x1b[2m[sandbox] ${msg}\x1b[0m\n`); };
+async function api(method, url, body) {
+  let res;
+  try {
+    res = await fetch(base + url, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-vmm': '1' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) {
+    throw new Error(`can't reach VM Manager at ${base}: ${e.cause?.message || e.message}`);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+let run = null;
+let stopping = false;
+process.on('SIGINT', async () => {
+  if (!run || stopping) process.exit(130);
+  stopping = true;
+  info('cancelling…');
+  await api('POST', `/api/sandbox/runs/${run.id}/cancel`).catch(() => {});
+});
+
+try {
+  run = await api('POST', '/api/sandbox/runs', {
+    template: opts.template, command, timeoutSec: opts.timeoutSec, network: opts.network, keep: opts.keep,
+    source: opts.git ? { type: 'git', url: opts.git, ref: opts.ref } : { type: 'folder', path: opts.dir },
+    label: opts.git ? opts.git : path.basename(opts.dir),
+  });
+  info(`run ${run.id} on template "${run.template.name}" (${base}/#/sandbox)`);
+  let from = 0;
+  let inCommand = false;
+  for (;;) {
+    const log = await api('GET', `/api/sandbox/runs/${run.id}/log?from=${from}`);
+    if (log.text) {
+      from = log.next;
+      // VM Manager's own progress lines start with ▸; the rest is the command's output
+      for (const line of log.text.split(/(?<=\n)/)) {
+        if (line.startsWith('▸ ')) { info(line.slice(2).trimEnd()); if (line.startsWith('▸ Running as')) inCommand = true; }
+        else if (inCommand) process.stdout.write(line);
+      }
+      if (log.next < log.size) continue;
+    }
+    run = await api('GET', `/api/sandbox/runs/${run.id}`);
+    if (run.final) {
+      const rest = await api('GET', `/api/sandbox/runs/${run.id}/log?from=${from}`);
+      for (const line of (rest.text || '').split(/(?<=\n)/)) {
+        if (line.startsWith('▸ ')) info(line.slice(2).trimEnd());
+        else if (line && inCommand) process.stdout.write(line);
+      }
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  info(`${run.state}${run.exitCode != null ? ` (exit ${run.exitCode})` : ''} in ${run.durationSec ?? '?'} s`);
+  if (run.state === 'passed') process.exit(0);
+  if (run.state === 'failed') process.exit(run.exitCode || 1);
+  if (run.state === 'timeout') process.exit(124);
+  if (run.state === 'cancelled') process.exit(130);
+  process.stderr.write(`vmm-sandbox: ${run.error || run.state}\n`);
+  process.exit(125);
+} catch (e) {
+  process.stderr.write(`vmm-sandbox: ${e.message}\n`);
+  process.exit(125);
+}

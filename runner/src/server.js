@@ -16,6 +16,7 @@ import * as backup from './backup.js';
 import * as ga from './guestagent.js';
 import * as usb from './usb.js';
 import * as gpu3d from './gpu3d.js';
+import * as sandbox from './sandbox.js';
 
 const PORT = parseInt(process.env.RUNNER_PORT || '7070', 10);
 const BIND = process.env.RUNNER_BIND || '127.0.0.1';
@@ -123,6 +124,13 @@ const routes = [
     const body = await readJson(req);
     return engineOf(url.searchParams.get('engine')).setTemplate(m[1], !!body.on);
   }],
+  // ---- sandbox runs ----
+  ['POST', /^\/api\/sandbox\/runs$/, async (m, req) => sandbox.createRun(await readJson(req))],
+  ['GET', /^\/api\/sandbox\/runs$/, (m, req, url) => sandbox.listRuns({ templateId: url.searchParams.get('template') || undefined })],
+  ['GET', /^\/api\/sandbox\/runs\/(sbx[a-f0-9]{8})$/, (m) => sandbox.getRun(m[1])],
+  ['GET', /^\/api\/sandbox\/runs\/(sbx[a-f0-9]{8})\/log$/, (m, req, url) => sandbox.readLog(m[1], parseInt(url.searchParams.get('from') || '0', 10) || 0)],
+  ['POST', /^\/api\/sandbox\/runs\/(sbx[a-f0-9]{8})\/cancel$/, (m) => sandbox.cancelRun(m[1])],
+  ['DELETE', /^\/api\/sandbox\/runs\/(sbx[a-f0-9]{8})$/, (m) => sandbox.deleteRun(m[1])],
   // ---- backups ----
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/backup$/, async (m, req) => {
     const body = await readJson(req);
@@ -320,4 +328,5 @@ server.listen(PORT, BIND, () => {
   console.log(`  data dir: ${DATA_DIR}`);
   console.log(`  host: ${i.platform}/${i.hostArch}, accel: aarch64=${i.accel.aarch64} x86_64=${i.accel.x86_64}`);
   console.log(`  qemu: ${i.engines.qemu.available ? Object.keys(i.engines.qemu.binaries).join(', ') : 'NOT FOUND'}; tart: ${i.engines.tart.available ? 'yes' : 'no'}; swtpm: ${i.engines.qemu.swtpm ? 'yes' : 'no'}`);
+  sandbox.recover().catch((e) => console.error('sandbox recovery:', e.message));
 });

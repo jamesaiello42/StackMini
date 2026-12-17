@@ -41,6 +41,7 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 - **🌐 Bridged networking:** a VM can get its own IP address on your home network, from your router, like a real computer. No port forwards needed.
 - **💾 Scheduled backups:** daily or weekly, to an external drive or a network share. Running VMs are backed up live without pausing. Old backups are pruned automatically, and you restore any backup as a new VM.
 - **🧩 Templates:** turn a configured VM into a locked template, then deploy new VMs from it in seconds. Linked clones only store their changes, so 10 copies of a 20 GB VM start out at a few MB each.
+- **🧪 AI test sandbox:** run your project's tests in a throwaway VM, so code written by an AI coding assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. Copies your folder or clones a repo, runs the command, reports pass or fail, and deletes the VM. Optional no-internet mode, a time limit, and a small CLI that exits with the test's exit code.
 - **🔁 Autostart:** chosen VMs come back up after the host reboots.
 - **🪶 Tiny footprint:** no frameworks and no build step, three runtime dependencies in total.
 
@@ -192,6 +193,33 @@ Limits:
 - Set a VM up once (updates, packages, your dotfiles), shut it down, and click **Make template…**. Its disk becomes read-only.
 - Click **Deploy** to create a VM from it. A **linked clone** is instant and only stores its changes. A **full copy** is fully independent. Linux templates made with Quick Create get a fresh hostname, SSH host keys and user on each deploy (cloud-init). For Windows, run `sysprep /generalize /oobe /shutdown` before converting.
 
+**AI test sandbox**
+
+AI coding assistants often write code that looks right but isn't. The sandbox lets you, or the assistant itself, run the tests on that code without running it on your Mac.
+
+![Sandbox](docs/screenshots/sandbox.png)
+
+- **Set up once:** Quick Create a Linux VM (Ubuntu or Debian), install what your projects need (`python3`, `nodejs`, `git`, compilers…) and the `qemu-guest-agent` package, shut it down and click **Make template…**. Any Linux QEMU template can be a sandbox template.
+- **Run:** on the **Sandbox** page, pick the project folder on the Mac (or a Git URL), the command (`npm test`, `pytest`, `cargo test`, `make check`…) and click **Run**. Each run gets a fresh linked clone of the template, then the log streams live and the run ends as **passed** or **failed** with the exit code. The VM is deleted afterwards.
+- **What's protected:** the code runs inside the VM, on a copy of your project. `rm -rf`, installed packages, background processes and runaway loops stay in the VM. The sandbox gets no shared folders, clipboard, USB or sound, and nothing is copied back. **No internet** also blocks access to the Mac and your home network. A time limit stops hung tests.
+- **What's copied:** the folder, minus `node_modules`, virtual environments, caches and `target` folders (the command reinstalls them inside the VM). The folder must be on the Mac where the runner runs; from another computer use a Git URL.
+- **Keep the VM** when a run fails (or always) to log in and investigate. It appears on the Machines page tagged `sandbox`.
+- **From your AI tool:** `scripts/vmm-sandbox.mjs` runs the current folder in the sandbox, streams the output and exits with the test's exit code (124 on timeout, 125 if the sandbox itself failed), so any tool that runs a test command can use it. Create a token under **Settings & API**, then:
+
+```bash
+export VMM_URL=http://localhost:8080 VMM_TOKEN=vmm_xxx
+node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test
+node ~/vm-manager/scripts/vmm-sandbox.mjs --no-internet --timeout 600 -- pytest -q
+```
+
+  For example with Aider, which runs the tests after every change and asks the model to fix failures:
+
+```bash
+aider --auto-test --test-cmd "node ~/vm-manager/scripts/vmm-sandbox.mjs --quiet -- pytest -q"
+```
+
+- **Limits:** Linux templates only. Up to 2 runs at once (`VMM_SANDBOX_PARALLEL` for the runner). Projects up to 2 GB. A sandbox is a VM, not a security boundary against a determined attacker who can break out of QEMU, but it keeps ordinary mistakes off your Mac.
+
 ## 🤖 REST API
 
 Create a token under **Settings & API**, then:
@@ -246,6 +274,10 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 | GET / DELETE | `/api/backups`, `/api/backups?path=` | List and delete backups |
 | POST | `/api/backups/restore` | Restore a backup as a new VM (`path`, `name`) |
 | GET / PUT | `/api/settings` | Backup folder, compression |
+| GET | `/api/sandbox/templates` | Linux QEMU templates usable for sandbox runs |
+| POST | `/api/sandbox/runs` | Start a run (`command`, `source{type:'folder', path}` or `source{type:'git', url, ref}`, `template`, `network: 'internet'\|'none'`, `timeoutSec`, `keep: 'never'\|'on-failure'\|'always'`) |
+| GET | `/api/sandbox/runs`, `/api/sandbox/runs/:id`, `/api/sandbox/runs/:id/log?from=` | List runs, read one (`state`, `exitCode`), tail its log |
+| POST / DELETE | `/api/sandbox/runs/:id/cancel`, `/api/sandbox/runs/:id/rerun`, `/api/sandbox/runs/:id` | Cancel, run again, delete |
 | GET | `/api/host`, `/api/stats`, `/api/catalog` | Host info, metrics, catalogs |
 
 </details>
@@ -290,6 +322,8 @@ git pull && docker compose up -d --build        # update
 - **USB device won't attach:** on a Mac, eject it in Finder and try again. Devices macOS is using (keyboards, mice, wired Xbox controllers) need USB capture, then **At every start** and a VM restart. On Linux, check the runner's access to `/dev/bus/usb` (udev rules, or the Docker runner's device mapping). The VM's **Logs** show QEMU's own message.
 - **"Too many wrong passwords":** wait the time shown, or run `docker compose restart web` to clear it. With Docker Desktop, every device on your network can reach the container from the same address, so one device's mistakes can lock out new logins from the others too. Browsers already signed in are not affected.
 - **Can't open the UI after `HTTPS=on`:** use `https://`, not `http://`. If the address bar shows a name or IP the certificate doesn't cover, add it to `TLS_HOSTNAMES` and run `docker compose up -d`.
+- **Sandbox run ends with "guest agent didn't answer":** the template needs the `qemu-guest-agent` package, enabled at boot. Install it in the template (turn the template back into a VM, start it, `sudo apt install qemu-guest-agent`, shut down, make it a template again).
+- **Sandbox command not found:** the sandbox runs what's installed in the template. Add the tool there (for example `python3-venv`, `nodejs`, `build-essential`), or install it as part of the command when internet is on.
 - **Quick create can't SSH in yet:** wait about 30 seconds for cloud-init. Check **Logs → Serial console** for `Cloud-init … finished`.
 
 ## 🆚 VM Manager vs. Proxmox

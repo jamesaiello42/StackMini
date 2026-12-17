@@ -17,6 +17,7 @@ const calls = [];
 const running = new Set();
 const suspended = new Set();
 const paused = new Set();
+const sandboxRuns = [];
 const uploads = [];
 const bodies = {};
 
@@ -36,6 +37,24 @@ before(async () => {
       if (req.method === 'PUT' && /\/files\?/.test(req.url)) uploads.push(body);
       const m = req.url.match(/\/api\/vms\/(\w+)\/(\w+)/);
       let out = { ok: true };
+      if (req.url.startsWith('/api/sandbox/runs')) {
+        const id = req.url.match(/runs\/(sbx\w+)/)?.[1];
+        if (req.method === 'POST' && !id) {
+          const b = JSON.parse(body);
+          const run = { id: `sbx${String(sandboxRuns.length).padStart(8, '0')}`, ...b, template: { id: b.template.id, name: b.template.name }, state: 'running', final: false, createdAt: new Date().toISOString() };
+          sandboxRuns.push(run);
+          out = run;
+        } else if (req.method === 'GET' && !id) {
+          const t = new URL(req.url, 'http://x').searchParams.get('template');
+          out = sandboxRuns.filter((r) => !t || r.template.id === t);
+        } else if (req.url.endsWith('/cancel')) {
+          const r = sandboxRuns.find((x) => x.id === id);
+          Object.assign(r, { state: 'cancelled', final: true });
+          out = r;
+        } else out = sandboxRuns.find((x) => x.id === id) || {};
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify(out));
+      }
       if (req.url.startsWith('/api/info')) out = { hostArch: 'aarch64', platform: 'darwin', engines: {}, accel: {}, dataDir };
       else if (req.url.startsWith('/api/usb/devices')) out = { available: true, devices: [{ vendorId: '2341', productId: '0043', name: 'Arduino Uno', vendor: 'Arduino', bus: 2, addr: 3 }] };
       else if (req.url.startsWith('/api/jobs/')) out = { id: 'j1', state: 'done', result: { path: 'ci-vm-x/2026-01-01T00-00-00', sizeBytes: 1234, live: false } };
@@ -426,4 +445,48 @@ test('pause, resume, suspend, discard; a suspended VM keeps its hardware', async
   r = await (await api('DELETE', `/api/vms/${vm.id}/suspend`)).json();
   assert.equal(r.status.suspended, false);
   assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { cpus: 3 })).status, 200);
+});
+
+test('sandbox: needs a Linux template, resolves it by name, sends a locked-down spec, protects the template', async () => {
+  let r = await api('POST', '/api/sandbox/runs', { command: 'npm test', source: { type: 'folder', path: '/tmp' }, template: 'nope' });
+  assert.equal(r.status, 400);
+  const vm = await (await api('POST', '/api/vms', { name: 'sbx-base', os: 'linux', cloudInit: { username: 'coder', password: 'pw' } })).json();
+  { const t = await api('POST', `/api/vms/${vm.id}/template`, { on: true }); assert.equal(t.status, 200, await t.text()); }
+  const tpls = await (await api('GET', '/api/sandbox/templates')).json();
+  assert.ok(tpls.some((t) => t.id === vm.id && t.user === 'coder'));
+  r = await api('POST', '/api/sandbox/runs', { command: 'npm test', source: { type: 'folder', path: '/tmp' }, template: 'sbx-base', network: 'none', keep: 'on-failure', timeoutSec: 60 });
+  assert.equal(r.status, 200);
+  const sent = JSON.parse(bodies['POST /api/sandbox/runs']);
+  assert.equal(sent.template.id, vm.id);
+  assert.equal(sent.template.spec.id, vm.id, 'the template spec goes to the runner');
+  assert.equal(sent.user, 'coder');
+  assert.deepEqual([sent.command, sent.network, sent.keep, sent.timeoutSec], ['npm test', 'none', 'on-failure', 60]);
+  const run = await r.json();
+  // the template can't be converted back or deleted while a run uses it
+  assert.equal((await api('POST', `/api/vms/${vm.id}/template`, { on: false })).status, 409);
+  assert.equal((await api('DELETE', `/api/vms/${vm.id}`)).status, 409);
+  // re-run repeats the request
+  delete bodies['POST /api/sandbox/runs'];
+  assert.equal((await api('POST', `/api/sandbox/runs/${run.id}/rerun`)).status, 200);
+  assert.equal(JSON.parse(bodies['POST /api/sandbox/runs']).command, 'npm test');
+  for (const x of sandboxRuns) await api('POST', `/api/sandbox/runs/${x.id}/cancel`);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/template`, { on: false })).status, 200, 'free again once runs are done');
+  // default template setting
+  await api('POST', `/api/vms/${vm.id}/template`, { on: true });
+  assert.equal((await api('PUT', '/api/sandbox/settings', { template: vm.id })).status, 200);
+  assert.equal((await api('PUT', '/api/sandbox/settings', { template: 'zzzz9999' })).status, 400);
+});
+
+test('sandbox: a run that kept its VM puts it on the Machines page', async () => {
+  const tpl = (await (await api('GET', '/api/sandbox/templates')).json())[0];
+  sandboxRuns.push({ id: 'sbxkept0001', state: 'failed', final: true, command: 'pytest', template: { id: tpl.id, name: tpl.name },
+    keptVm: { id: 'sbxkept0001', name: 'sandbox-kept0001', spec: { os: 'linux', arch: 'aarch64', cpus: 2, memoryMB: 2048, diskGB: 20, cloudInit: { username: 'coder' } } } });
+  await api('GET', '/api/sandbox/runs');
+  const vms = await (await api('GET', '/api/vms')).json();
+  const kept = vms.find((v) => v.id === 'sbxkept0001');
+  assert.ok(kept, 'kept VM listed');
+  assert.deepEqual(kept.tags, ['sandbox']);
+  assert.equal(kept.baseTemplate, tpl.id, 'linked to the template, which then stays locked');
+  await api('GET', '/api/sandbox/runs');
+  assert.equal((await (await api('GET', '/api/vms')).json()).filter((v) => v.id === 'sbxkept0001').length, 1, 'added once');
 });
