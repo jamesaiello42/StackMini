@@ -722,3 +722,18 @@ test('live migration: source drives the other Mac; destination accepts with an A
     other.close();
   }
 });
+
+test('console typing: shifted characters press Shift with the right physical key', async () => {
+  const { keyEvents, typeInto } = await import('../public/typekeys.js');
+  assert.deepEqual(keyEvents(':'), [[0xffe1, 'ShiftLeft', true], [0x3a, 'Semicolon', true], [0x3a, 'Semicolon', false], [0xffe1, 'ShiftLeft', false]]);
+  assert.deepEqual(keyEvents(';'), [[0x3b, 'Semicolon', true], [0x3b, 'Semicolon', false]]);
+  assert.deepEqual(keyEvents('B').map((e) => e[1]), ['ShiftLeft', 'KeyB', 'KeyB', 'ShiftLeft']);
+  assert.deepEqual(keyEvents('(').map((e) => e[1]), ['ShiftLeft', 'Digit9', 'Digit9', 'ShiftLeft']);
+  assert.deepEqual(keyEvents('\n'), [[0xff0d, 'Enter', true], [0xff0d, 'Enter', false]]);
+  assert.deepEqual(keyEvents('\t')[0], [0xff09, 'Tab', true]);
+  const sent = [];
+  await typeInto({ sendKey: (...a) => sent.push(a) }, 'a:B"?');
+  const downs = sent.filter((e) => e[2]).map((e) => e[1]);
+  assert.deepEqual(downs, ['KeyA', 'ShiftLeft', 'Semicolon', 'ShiftLeft', 'KeyB', 'ShiftLeft', 'Quote', 'ShiftLeft', 'Slash']);
+  assert.equal(sent.filter((e) => e[1] === 'ShiftLeft' && e[2]).length, sent.filter((e) => e[1] === 'ShiftLeft' && !e[2]).length);
+});

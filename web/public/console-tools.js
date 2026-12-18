@@ -3,6 +3,8 @@
 // Clipboard: QEMU relays the guest clipboard (spice-vdagent in the guest) over VNC; noVNC
 // surfaces it as "clipboard" events and clipboardPasteFrom(). Files go through the QEMU
 // guest agent via the web app (PUT/GET /api/vms/:id/files).
+import { typeInto } from '/typekeys.js';
+
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmtBytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} KB` : `${n} B`);
@@ -205,11 +207,7 @@ export function initConsoleTools({ id, getRfb, info }) {
   async function typeText(text) {
     const rfb = getRfb();
     if (!text || !rfb) return;
-    for (const ch of text) {
-      const code = ch === '\n' ? 0xff0d : ch.codePointAt(0) < 256 ? ch.codePointAt(0) : 0x01000000 + ch.codePointAt(0);
-      rfb.sendKey(code);
-      await new Promise((r) => setTimeout(r, 8));
-    }
+    await typeInto(rfb, text);
   }
 
   // guest -> host

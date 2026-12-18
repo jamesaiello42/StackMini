@@ -141,6 +141,7 @@
     import RFB from '/vendor/novnc/core/rfb.js';
     import { initConsoleTools } from '/console-tools.js';
     import { initTouch } from '/console-touch.js';
+    import { typeInto } from '/typekeys.js';
 
     const id = new URLSearchParams(location.search).get('id');
     // extra monitors open in their own window: console.html?id=…&head=1
@@ -435,11 +436,7 @@
       let text;
       try { text = await navigator.clipboard.readText(); } catch { text = prompt('Text to type into the VM:'); }
       if (!text || !rfb) return;
-      for (const ch of text) {
-        const code = ch === '\n' ? 0xff0d : ch.codePointAt(0) < 256 ? ch.codePointAt(0) : 0x01000000 + ch.codePointAt(0);
-        rfb.sendKey(code);
-        await new Promise((r) => setTimeout(r, 8));
-      }
+      await typeInto(rfb, text);
     };
     // ---------- phones and tablets: mouse/touch modes, gestures, zoom ----------
     const coarse = matchMedia('(pointer: coarse)').matches;
