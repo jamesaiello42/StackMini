@@ -3,3 +3,8 @@ node_modules/
 *.log
 *.zip
 ._*
+
+# guardrails: the one-hour unlock file; macOS extras
+.unlock
+.DS_Store
+.claude/settings.local.json

@@ -4,6 +4,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Commit checks: every commit (yours or a coding assistant's) must pass scripts/check.sh first
+if [ -d .git ] && [ "$(git config core.hooksPath 2>/dev/null)" != "scripts/git-hooks" ]; then
+  git config core.hooksPath scripts/git-hooks && echo "Commit checks turned on (scripts/git-hooks)."
+fi
+
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 
 # 1. .env with random secrets

@@ -1,0 +1,3 @@
+#!/bin/bash
+# Cline runs this AFTER every edit. It tells the model at once when the edit broke something.
+cd "$(dirname "$0")/../.." && exec node scripts/guard.mjs after

@@ -1,0 +1,21 @@
+#!/bin/bash
+# Git runs this before every commit, whoever makes it: you, Cline, Claude Code or any other
+# assistant. A change that breaks a test, touches a locked file or adds a secret can't be committed.
+# Turn it on once with:  git config core.hooksPath scripts/git-hooks   (setup.sh does it for you)
+# LOCKED FILE (see scripts/guard.mjs).
+cd "$(git rev-parse --show-toplevel)" || exit 1
+NODE="$(command -v node || ls /opt/homebrew/bin/node /usr/local/bin/node 2>/dev/null | head -1)"
+if [ -z "$NODE" ]; then
+  echo "NOT COMMITTED: Node.js isn't installed, so the commit couldn't be checked."
+  exit 1
+fi
+
+if ! "$NODE" scripts/guard.mjs commit; then
+  echo
+  echo "NOT COMMITTED. Nothing was lost; see the list above."
+  exit 1
+fi
+if ! ./scripts/check.sh; then
+  echo "NOT COMMITTED. Fix the problems above and commit again."
+  exit 1
+fi
