@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.8.1
+
+- **Fix: VMs wouldn't start on a Mac.** QEMU was given `-name …,process=…`, which only works on Linux, so every start failed with "Change of process name not supported by your OS". Commas in VM names are now escaped too.
+- **Fix: a failed first start no longer shows as "Setup failed".** The VM was made, so Start stays available and the error shows as "Couldn't start" until the next successful start. VMs left stuck by the bug above are repaired when the web app starts. Start errors when creating from **New machine** are no longer swallowed.
+- **Fix: Windows on ARM VMs with a TPM failed to start under Apple's hypervisor** (`tpm-tis-device`: `HV_BAD_ARGUMENT`). They use `tpm-crb-device` where QEMU has it; otherwise they start without a TPM and say how to bypass Windows setup's TPM check.
+- **Fix: suspending an ARM VM on a Mac crashed QEMU** (Objective-C fork-safety abort in Hypervisor.framework after `-daemonize`), and the runner then waited forever. QEMU now runs with `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`, and QMP commands fail at once when QEMU exits. If you use USB capture, run `./runner/scripts/enable-usb-capture-macos.sh` again to update the root helper.
+- A clearer message for names with characters that aren't allowed.
+
 ## 3.8.0
 
 - **AI test sandbox:** run a command on a project in a disposable linked clone of a Linux template and get passed/failed with the exit code. The project comes from a folder on the host (packed without `node_modules`, virtualenvs and caches, copied in through the guest agent) or a Git URL cloned in the guest. Runs are queued (2 at once by default, `VMM_SANDBOX_PARALLEL`), have a time limit, can be cancelled, and survive a runner restart (interrupted runs are marked and their VMs deleted).

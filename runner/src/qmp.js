@@ -62,7 +62,7 @@ export class QmpSession {
       s.ready = false;
       const t = setTimeout(() => { s.sock.destroy(); reject(new Error('QMP connect timed out')); }, timeoutMs);
       s.sock.on('error', (e) => { clearTimeout(t); if (!s.ready) reject(e); s.fail(e); });
-      s.sock.on('close', () => s.fail(new Error('QMP connection closed')));
+      s.sock.on('close', () => { s.closed = true; clearTimeout(t); if (!s.ready) reject(new Error('QMP connection closed')); s.fail(new Error('QMP connection closed (QEMU exited)')); });
       s.sock.on('data', (chunk) => {
         s.buf += chunk.toString('utf8');
         let i;
@@ -90,6 +90,8 @@ export class QmpSession {
 
   cmd(execute, args) {
     return new Promise((resolve, reject) => {
+      // QEMU gone (crashed or quit): fail now rather than wait for a reply that never comes
+      if (this.closed) return reject(new Error('QMP connection closed (QEMU exited)'));
       this.pending.push({ resolve, reject });
       this.sock.write(JSON.stringify(args ? { execute, arguments: args } : { execute }) + '\n');
     });

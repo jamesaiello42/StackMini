@@ -337,6 +337,7 @@ async function viewMachines() {
         ${userTags(vm)}
         ${vm.notes ? `<div class="vm-notes" title="${esc(vm.notes)}">${esc(vm.notes.split('\n')[0])}</div>` : ''}
         ${vm.status?.pending?.stage === 'error' ? `<div class="error">${esc(vm.status.pending.error)}</div>` : ''}
+        ${vm.status?.startError ? `<div class="error">Couldn't start: ${esc(vm.status.startError)}</div>` : ''}
         ${vm.status?.pending?.stage === 'downloading' && vm.status.pending.total ? `<div class="progress"><div style="width:${(vm.status.pending.received / vm.status.pending.total) * 100}%"></div></div>` : ''}
         ${vm.status?.running ? `<div class="live-stats" data-stats="${vm.id}"></div>` : ''}
         ${ssh ? `<div class="ssh-line"><code>${esc(ssh)}</code><button class="btn small ghost" data-copy="${esc(ssh)}">Copy</button></div>` : ''}
@@ -720,7 +721,7 @@ async function newVmModal(presetOs = 'linux') {
       if (body.sourceImage) {
         toast('Converting the disk image in the background…');
       } else if (startNow && os !== 'macos') {
-        await api('POST', `/api/vms/${vm.id}/start`).then(() => openConsole(vm.id)).catch((err) => toast(err.message, 'err'));
+        await api('POST', `/api/vms/${vm.id}/start`).then((r) => { if (r?.start?.warning) toast(r.start.warning, 'err'); openConsole(vm.id); }).catch((err) => toast(err.message, 'err'));
       } else if (os === 'macos') {
         toast('macOS is installing in the background. This can take 20–40 minutes.');
       }
@@ -1131,6 +1132,7 @@ async function viewVm(id) {
     ${vm.os === 'macos' && vm.status?.install === 'error' ? `<div class="warn" style="margin-bottom:16px">Install failed: ${esc(vm.status.installError)}. Delete this VM and try again.</div>` : ''}
     ${vm.status?.pending && vm.status.pending.stage !== 'error' ? `<div class="info" style="margin-bottom:16px">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
     ${vm.status?.pending?.stage === 'error' ? `<div class="warn" style="margin-bottom:16px">Setup failed: ${esc(vm.status.pending.error)}</div>` : ''}
+    ${vm.status?.startError ? `<div class="warn" style="margin-bottom:16px">The last start failed: ${esc(vm.status.startError)}</div>` : ''}
     ${vm.template ? `<div class="info" style="margin-bottom:16px"><b>This is a template.</b> It can't be started; deploy new VMs from it instead. Its disk is locked read-only so linked VMs stay valid.
       <div class="btn-row" style="margin-top:10px"><button class="btn small primary" id="tpl-deploy">Deploy</button><button class="btn small" id="tpl-off">Convert back to a VM</button></div></div>` : ''}
     ${vm.baseTemplate ? `<div class="hint" style="margin:-6px 0 14px">Linked to template <a href="#/vm/${vm.baseTemplate}">${esc(state.tplName || 'template')}</a>: its disk only stores changes on top of it.</div>` : ''}

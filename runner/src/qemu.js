@@ -248,7 +248,10 @@ export function buildArgs(spec, ctx) {
   const cpus = Math.max(1, Math.min(64, parseInt(spec.cpus, 10) || 2));
   const mem = Math.max(256, Math.min(262144, parseInt(spec.memoryMB, 10) || 2048));
   const a = [];
-  a.push('-name', `${spec.name || spec.id},process=vmm-${spec.id}`);
+  // A literal comma in a QEMU option value is ",,". process= (the process name shown by ps)
+  // is Linux-only: QEMU on macOS refuses to start with it.
+  const vmName = String(spec.name || spec.id).replace(/,/g, ',,');
+  a.push('-name', (ctx.platform || process.platform) === 'linux' ? `${vmName},process=vmm-${spec.id}` : vmName);
   const audio = audioDevice(spec);
   const g3d = ctx.gpu3d || null; // experimental 3D: { mode, display, hostmemMB }
   const inWindow = g3d?.display === 'window';
@@ -356,7 +359,7 @@ export function buildArgs(spec, ctx) {
 
   if (tpm) {
     a.push('-chardev', `socket,id=chrtpm,path=${p.tpmSock}`, '-tpmdev', 'emulator,id=tpm0,chardev=chrtpm');
-    a.push('-device', `${isArm ? 'tpm-tis-device' : 'tpm-tis'},tpmdev=tpm0`);
+    a.push('-device', `${ctx.tpmDevice || (isArm ? 'tpm-tis-device' : 'tpm-tis')},tpmdev=tpm0`);
   }
   a.push('-device', isArm ? 'virtio-rng-pci' : 'virtio-rng-pci');
   return a;
@@ -385,14 +388,24 @@ export async function start(spec) {
     const padded = path.join(p.dir, 'efi-code.fd');
     fwCode = fs.existsSync(padded) ? padded : fw.code;
   }
+  const accel = accelFor(spec.arch);
   let tpm = false;
-  if (spec.tpm) tpm = await startTpm(p);
+  let tpmDevice = null;
+  let tpmWarning = null;
+  if (spec.tpm) {
+    // Apple's hypervisor can't map the ARM TIS TPM's registers (QEMU fails with
+    // HV_BAD_ARGUMENT); the CRB one works where QEMU has it. Otherwise start without a TPM.
+    if (spec.arch === 'aarch64' && accel === 'hvf') {
+      if (deviceSupported(bin, 'tpm-crb-device')) tpmDevice = 'tpm-crb-device';
+      else tpmWarning = "This QEMU can't give ARM VMs a TPM on a Mac, so the VM started without one. Windows setup: press Shift+F10 and run reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1.";
+    }
+    if (!tpmWarning) tpm = await startTpm(p);
+  }
 
   for (const f of [p.vnc, p.qmp, p.pid, p.qga, p.paused]) try { fs.unlinkSync(f); } catch {}
-  const accel = accelFor(spec.arch);
   const netw = qemuNetwork(spec, forwardsString(spec));
   for (const sh of spec.shares || []) checkSharePath(sh.path);
-  const args = buildArgs(spec, { p, accel, fwCode, tpm, net: netw, vdagent: vdagentSupported(bin), gpu3d: g3d, platform: process.platform });
+  const args = buildArgs(spec, { p, accel, fwCode, tpm, tpmDevice, net: netw, vdagent: vdagentSupported(bin), gpu3d: g3d, platform: process.platform });
   // Suspended earlier: load the saved memory instead of booting. The hardware must be exactly
   // what it was when the VM was suspended, or QEMU can't load the state.
   const resuming = fs.existsSync(p.state);
@@ -404,13 +417,17 @@ export async function start(spec) {
     }
     args.push('-incoming', `file:${p.state}`);
   }
-  const env = g3d ? { ...process.env, ...gpuEnv(g3d) } : process.env;
+  const env = { ...process.env, ...(g3d ? gpuEnv(g3d) : {}) };
+  // -daemonize forks without exec. On macOS, Hypervisor.framework later sets up Objective-C
+  // classes in that child (saving the GIC state when suspending), and the Objective-C runtime
+  // kills a forked child that does that. QEMU never relies on what the check protects.
+  if (process.platform === 'darwin') env.OBJC_DISABLE_INITIALIZE_FORK_SAFETY = 'YES';
   const inWindow = g3d?.display === 'window';
   let cmd = netw.wrap ? [...netw.wrap, bin, ...args] : [bin, ...args];
   // Saved USB devices + USB capture enabled: start through the root wrapper so QEMU can take
   // the devices from macOS, then run as this user (see scripts/vmm-qemu-capture).
   let usbCapture = false;
-  let warning = null;
+  let warning = tpmWarning;
   if ((spec.usb || []).length && usbCaptureInfo().enabled) {
     if (netw.wrap) warning = "USB capture doesn't work together with bridged networking yet, so devices macOS is using stay with the Mac.";
     else if (inWindow) warning = "USB capture doesn't work with the window display yet (use the browser display), so devices macOS is using stay with the Mac.";
@@ -785,6 +802,16 @@ export function audioDevice(spec) {
 
 const vdagentCache = new Map();
 /** Does this QEMU build have the qemu-vdagent chardev (needs SPICE protocol headers at build time)? */
+const deviceCache = new Map();
+/** Whether this QEMU binary has a -device of that name. */
+export function deviceSupported(bin, name) {
+  if (!deviceCache.has(bin)) {
+    const r = spawnSync(bin, ['-device', 'help'], { encoding: 'utf8', timeout: 10000 });
+    deviceCache.set(bin, new Set([...`${r.stdout}${r.stderr}`.matchAll(/name "([^"]+)"/g)].map((m) => m[1])));
+  }
+  return deviceCache.get(bin).has(name);
+}
+
 export function vdagentSupported(bin) {
   if (!vdagentCache.has(bin)) {
     const r = spawnSync(bin, ['-chardev', 'help'], { encoding: 'utf8', timeout: 10000 });

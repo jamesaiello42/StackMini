@@ -353,3 +353,15 @@ test('sandbox: validateRequest checks commands, sources, refs and users', async 
   for (const b of bad) assert.throws(() => validateRequest(b), (e) => e.status === 400, JSON.stringify(b));
   fs.rmSync(dir, { recursive: true });
 });
+
+test('-name escapes commas and only sets process= on Linux', () => {
+  const mac = args({ name: 'Ubuntu, 24.04' }, { platform: 'darwin' });
+  assert.ok(mac.includes('-name Ubuntu,, 24.04 '));
+  assert.ok(!mac.includes('process='));
+  assert.ok(args({}, { platform: 'linux' }).includes('-name vm,process=vmm-abcd1234 '));
+});
+
+test('TPM device can be overridden (CRB on Apple Silicon)', () => {
+  const a = args({ os: 'windows', arch: 'aarch64', tpm: true }, { tpm: true, tpmDevice: 'tpm-crb-device' });
+  assert.match(a, /-device tpm-crb-device,tpmdev=tpm0/);
+});

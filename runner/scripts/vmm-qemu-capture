@@ -70,6 +70,10 @@ else
   DROP=(-runas "$USER_NAME")
 fi
 
+# sudo clears the environment; this one keeps a daemonized QEMU alive when it suspends
+# (see the note in runner/src/qemu.js start()).
+export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
+
 cd "$VM_DIR"
 RC=0
 "$BIN" "$@" "${DROP[@]}" || RC=$?

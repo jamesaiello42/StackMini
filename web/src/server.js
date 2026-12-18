@@ -256,6 +256,7 @@ app.get('/api/github-keys/:user', wrap(async (req, res) => {
 
 // ---------- VMs ----------
 const NAME_RE = /^[\w .\-()]{1,64}$/;
+const NAME_MSG = 'Names use letters, numbers, spaces and . _ - ( ) (up to 64)';
 const ISO_RE = /^[\w.\-]+\.(iso|img|qcow2|vmdk|vdi|vhdx|raw)$/i;
 const DISK_RE = /\.(img|qcow2|vmdk|vdi|vhdx|raw)$/i;
 
@@ -279,7 +280,7 @@ function validateVm(input, existing = {}) {
   const str = (k, re) => {
     if (input[k] === undefined) return;
     if (input[k] === null || input[k] === '') { vm[k] = null; return; }
-    if (typeof input[k] !== 'string' || (re && !re.test(input[k]))) throw bad(`invalid ${k}`);
+    if (typeof input[k] !== 'string' || (re && !re.test(input[k]))) throw bad(re === NAME_RE ? NAME_MSG : `invalid ${k}`);
     vm[k] = input[k];
   };
   const int = (k, min, max) => {
@@ -440,10 +441,22 @@ async function provision(vm, { start = false, cloneFrom = null, linked = false, 
     else await runner('POST', `/api/vms/${vm.id}/prepare`, specFor(vm), LONG);
     delete vm.pending;
     saveDb();
-    if (start) await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
   } catch (e) {
     console.error(`provisioning ${vm.name}:`, e.message);
     vm.pending = { stage: 'error', error: e.message };
+    saveDb();
+    return;
+  }
+  // The VM exists now: a failed first start is not a failed setup, and the VM can still be
+  // started again (from its page, after fixing whatever stopped it).
+  if (start) {
+    try {
+      await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+      delete vm.startError;
+    } catch (e) {
+      console.error(`starting ${vm.name}:`, e.message);
+      vm.startError = e.message;
+    }
     saveDb();
   }
 }
@@ -452,6 +465,7 @@ async function withStatus(vm) {
   if (vm.pending) return { ...vm, status: { running: false, pending: vm.pending } };
   try {
     const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+    if (vm.startError && !st.running) st.startError = vm.startError;
     return { ...vm, status: st };
   } catch (e) {
     return { ...vm, status: { running: false, error: e.message } };
@@ -487,7 +501,9 @@ app.post('/api/vms', wrap(async (req, res) => {
   await runner('POST', `/api/vms/${vm.id}/prepare`, specFor(vm));
   db.vms.push(vm);
   saveDb();
-  if (req.body.start) await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm)).catch(() => {});
+  if (req.body.start) {
+    await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm)).catch((e) => { vm.startError = e.message; saveDb(); });
+  }
   res.json(await withStatus(vm));
 }));
 
@@ -541,7 +557,7 @@ app.post('/api/vms/:id/clone', wrap(async (req, res) => {
   const st = await runner('GET', `/api/vms/${src.id}/status?engine=${src.engine}`);
   if (st.running) throw bad('Shut the VM down before you clone it', 409);
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
-  if (!NAME_RE.test(name)) throw bad('invalid name');
+  if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const used = usedHostPorts();
   const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, ...rest } = src;
   const vm = {
@@ -771,7 +787,7 @@ app.post('/api/backups/restore', wrap(async (req, res) => {
   const used = usedHostPorts();
   const { id, status, pending, lastBackup, template, baseTemplate, ...rest } = m.vm;
   const name = String(req.body?.name || `${rest.name} (restored)`).slice(0, 64);
-  if (!NAME_RE.test(name)) throw bad('invalid name');
+  if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const vm = {
     ...rest, name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), restoredFrom: rel,
     template: false, baseTemplate: null, autostart: false, sourceImage: null, backup: { schedule: 'off' }, pending: { stage: 'restoring' },
@@ -966,7 +982,15 @@ app.post('/api/vms/:id/:action(start|stop|kill|reset)', wrap(async (req, res) =>
   if (vm.template && a === 'start') throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (a === 'start') {
     if (vm.iso && !fs.existsSync(path.join(ISO_DIR, vm.iso))) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
-    const started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+    let started;
+    try {
+      started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+    } catch (e) {
+      vm.startError = e.message;
+      saveDb();
+      throw e;
+    }
+    delete vm.startError;
     res.locals.startInfo = { usbCapture: !!started?.usbCapture, warning: started?.warning || null };
   } else if (a === 'stop' || a === 'kill') {
     await runner('POST', `/api/vms/${vm.id}/stop?engine=${vm.engine}`, { force: a === 'kill' });
@@ -1234,6 +1258,13 @@ server.on('upgrade', (req, socket, head) => {
 async function onBoot() {
   for (const vm of db.vms.filter((v) => v.pending && v.pending.stage !== 'error')) {
     vm.pending = { stage: 'error', error: 'Interrupted by a restart; delete this VM and try again' };
+  }
+  // Before 3.8.1 a failed first start was saved as a failed setup, which left the VM unusable.
+  // Its disk was made, so let it be started again.
+  for (const vm of db.vms.filter((v) => v.pending?.stage === 'error' && /^qemu-system-\S+ failed:/.test(v.pending.error || '')
+    && fs.existsSync(path.join(DATA_DIR, 'vms', v.id, 'disk.qcow2')))) {
+    vm.startError = vm.pending.error;
+    delete vm.pending;
   }
   saveDb();
   const auto = db.vms.filter((v) => v.autostart && !v.pending);
