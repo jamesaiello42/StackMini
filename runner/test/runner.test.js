@@ -568,3 +568,20 @@ test('Windows drivers disc: picks each VirtIO driver for the right CPU, newest W
   assert.deepEqual(pickDriverDirs(listing, 'aarch64'), ['NetKVM/w11/ARM64', 'viostor/w10/ARM64']);
   assert.deepEqual(pickDriverDirs(listing, 'x86_64'), ['Balloon/2k22/amd64', 'NetKVM/w11/amd64']);
 });
+
+test('Windows drivers disc: also extracts the files the picked folders hard-link to', async () => {
+  const { linkTargets } = await import('../src/windrivers.js');
+  const verbose = [
+    'dr-xr-xr-x  2 0      0        2048 Aug 27 04:26 NetKVM/w11/ARM64',
+    '-r-xr-xr-x  2 0      0       12496 Jul 22 19:49 NetKVM/2k25/ARM64/netkvm.cat',
+    '-r-xr-xr-x  2 0      0           0 Jul 22 19:49 NetKVM/w11/ARM64/netkvm.cat link to NetKVM/2k25/ARM64/netkvm.cat',
+    '-r-xr-xr-x 10 0      0           0 Jul 22 19:47 NetKVM/w11/ARM64/Readme.md link to NetKVM/2k25/ARM64/Readme.md',
+    '-r-xr-xr-x 10 0      0           0 Jul 22 19:47 NetKVM/2k25/ARM64/Readme.md link to NetKVM/2k25/amd64/Readme.md',
+    '-r-xr-xr-x  2 0      0           0 Jul 22 19:49 viostor/w11/ARM64/viostor.sys link to viostor/w11/amd64/x.sys',
+    '-r-xr-xr-x  2 0      0           0 Jul 22 19:49 NetKVM/w10/ARM64/netkvm.sys link to NetKVM/2k25/ARM64/netkvm.sys',
+    '-r-xr-xr-x  2 0      0           0 Jul 22 19:49 Balloon/w11/ARM64/a.sys link to Balloon/w11/ARM64/b.sys',
+  ];
+  assert.deepEqual(linkTargets(verbose, ['NetKVM/w11/ARM64', 'Balloon/w11/ARM64']),
+    ['NetKVM/2k25/ARM64/Readme.md', 'NetKVM/2k25/ARM64/netkvm.cat', 'NetKVM/2k25/amd64/Readme.md']);
+  assert.deepEqual(linkTargets(['plain listing line NetKVM/w11/ARM64/netkvm.inf'], ['NetKVM/w11/ARM64']), []);
+});

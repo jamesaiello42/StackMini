@@ -51,6 +51,34 @@ export function pickDriverDirs(listing, arch) {
   return [...byDriver.values()].map((v) => v.dir).sort();
 }
 
+/**
+ * The virtio-win ISO stores identical files once: in `tar -tv` they show as hard links
+ * ("NetKVM/w11/ARM64/netkvm.sys link to NetKVM/2k25/ARM64/netkvm.sys"). Extracting only the
+ * picked folders then fails, so this returns the link targets that must be extracted with them.
+ */
+export function linkTargets(verboseListing, dirs) {
+  const links = new Map();
+  for (const line of verboseListing) {
+    const m = line.match(/\s(\S+) link to (\S+)\s*$/);
+    if (m) links.set(m[1].replace(/^\.\//, ''), m[2].replace(/^\.\//, ''));
+  }
+  const inDirs = (f) => dirs.some((d) => f.startsWith(`${d}/`));
+  const need = new Set();
+  for (const [name, target] of links) {
+    if (!inDirs(name)) continue;
+    // follow chains of links; stop at a loop
+    for (let t = target, seen = 0; t && seen < 32; t = links.get(t), seen++) if (!inDirs(t)) need.add(t);
+  }
+  return [...need].sort();
+}
+
+/** Deletes a scratch folder even when it holds read-only folders copied off an ISO. */
+async function clearDir(dir) {
+  if (!fs.existsSync(dir)) return;
+  await run('chmod', ['-R', 'u+w', dir]).catch(() => {});
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 async function makeIso(srcDir, out, label) {
   if (process.platform === 'darwin' && which('hdiutil')) {
     await run(which('hdiutil'), ['makehybrid', '-iso', '-joliet', '-default-volume-name', label, '-o', out, srcDir]);
@@ -88,22 +116,30 @@ export async function windowsDriversDisc(spec, vmDirPath) {
   if (!dirs.some((d) => /^netkvm\//i.test(d))) {
     return { warning: `${path.basename(src)} has no ${ARCH_DIR[spec.arch] || spec.arch} network driver, so Windows Setup won't have network. Download the latest "VirtIO drivers for Windows".` };
   }
+  const targets = linkTargets((await run(tar, ['-tvf', src])).stdout.split('\n'), dirs);
   const tmp = path.join(vmDirPath, '.win-drivers-tmp');
-  fs.rmSync(tmp, { recursive: true, force: true });
-  const dest = path.join(tmp, '$WinPEDriver$');
+  await clearDir(tmp);
+  const stage = path.join(tmp, 'stage');
+  const disc = path.join(tmp, 'disc');
+  const dest = path.join(disc, '$WinPEDriver$');
+  fs.mkdirSync(stage, { recursive: true });
   fs.mkdirSync(dest, { recursive: true });
   try {
-    await run(tar, ['-xf', src, '-C', dest, ...dirs.map((d) => `${d}/`)]);
-    // files on the ISO are read-only: make the copies deletable again
-    await run('chmod', ['-R', 'u+w', tmp]);
-    fs.writeFileSync(path.join(tmp, 'README.txt'), `VirtIO drivers for Windows (${ARCH_DIR[spec.arch]}), from ${path.basename(src)}.\r\nWindows Setup loads them from $WinPEDriver$ automatically. Added by VM Manager.\r\n`);
+    await run(tar, ['-xf', src, '-C', stage, ...dirs.map((d) => `${d}/`), ...targets]);
+    // files on the ISO are read-only: make the copies movable and deletable again
+    await run('chmod', ['-R', 'u+w', stage]);
+    for (const d of dirs) {
+      fs.mkdirSync(path.dirname(path.join(dest, d)), { recursive: true });
+      fs.renameSync(path.join(stage, d), path.join(dest, d));
+    }
+    fs.writeFileSync(path.join(disc, 'README.txt'), `VirtIO drivers for Windows (${ARCH_DIR[spec.arch]}), from ${path.basename(src)}.\r\nWindows Setup loads them from $WinPEDriver$ automatically. Added by VM Manager.\r\n`);
     const part = `${out}.part.iso`;
     fs.rmSync(part, { force: true });
-    await makeIso(tmp, part, 'VMM-DRIVERS');
+    await makeIso(disc, part, 'VMM-DRIVERS');
     fs.renameSync(part, out);
     fs.writeFileSync(stampFile, JSON.stringify(stamp));
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    await clearDir(tmp);
   }
   return { file: out, drivers: dirs };
 }
