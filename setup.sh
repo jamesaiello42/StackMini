@@ -57,10 +57,28 @@ case "$(uname -s)" in
     ./runner/scripts/install-macos.sh
     if ! command -v docker >/dev/null 2>&1; then
       echo
-      bold "Docker is not installed. Install Docker Desktop (or OrbStack), start it, then run: docker compose up -d --build"
+      bold "Docker is not installed. Install Docker Desktop (or OrbStack), start it, then run ./setup.sh again."
       exit 1
     fi
-    docker compose up -d --build
+    if docker compose version >/dev/null 2>&1; then
+      COMPOSE="docker compose"
+    elif command -v docker-compose >/dev/null 2>&1; then
+      COMPOSE="docker-compose"
+    else
+      echo
+      bold "Docker Compose is missing."
+      echo "  Your 'docker' command has no 'compose' plugin. This happens when Docker was installed"
+      echo "  with 'brew install docker' instead of Docker Desktop. Fix it with one of these:"
+      echo "    - Install Docker Desktop (https://www.docker.com/products/docker-desktop/), start it, run ./setup.sh again"
+      echo "    - Or: brew install docker-compose   then run ./setup.sh again"
+      exit 1
+    fi
+    if ! docker info >/dev/null 2>&1; then
+      echo
+      bold "Docker is installed but not running. Start Docker Desktop (or 'colima start'), wait for it, then run ./setup.sh again."
+      exit 1
+    fi
+    $COMPOSE up -d --build
     ;;
   Linux)
     [ -e /dev/kvm ] || echo "Warning: /dev/kvm not found; VMs will be emulated (slow)."
@@ -84,4 +102,4 @@ if [ "$scheme" = https ] && [ -z "${TLS_CERT:-}" ]; then
   echo "  HTTPS:     self-signed certificate: your browser warns once. Its fingerprint is in: docker logs vm-manager"
 fi
 echo "  Username:  ${ADMIN_USER}"
-echo "  Password:  ${ADMIN_PASSWORD}   (change it in .env, then: docker compose up -d)"
+echo "  Password:  ${ADMIN_PASSWORD}   (change it in .env, then: ${COMPOSE:-docker compose} up -d)"

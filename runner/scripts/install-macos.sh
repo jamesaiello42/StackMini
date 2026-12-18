@@ -74,9 +74,16 @@ echo "==> Starting runner…"
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 launchctl kickstart -k "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
-sleep 2
-if curl -fsS "http://127.0.0.1:${RUNNER_PORT:-7070}/healthz" >/dev/null; then
+ok=""
+for _ in $(seq 1 20); do
+  if curl -fsS "http://127.0.0.1:${RUNNER_PORT:-7070}/healthz" >/dev/null 2>&1; then ok=1; break; fi
+  sleep 1
+done
+if [ -n "$ok" ]; then
   echo "==> Runner is running. Log: $LOG"
 else
-  echo "!!  Runner did not answer yet. Check the log: $LOG"
+  echo "!!  Runner did not answer after 20 seconds. Last lines of its log ($LOG):"
+  tail -n 25 "$LOG" 2>/dev/null || echo "    (no log yet)"
+  echo "    launchd status:"
+  launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null | grep -E "state =|last exit code|pid =" | sed 's/^/    /' || true
 fi
