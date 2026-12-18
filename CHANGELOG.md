@@ -1,5 +1,27 @@
 # Changelog
 
+## 4.1.0
+
+- **Encryption:** encrypt a QEMU VM's disks (LUKS, AES-256-XTS) and TPM state (AES-256) with a password. Locked VMs ask for it when they start; the runner keeps it in memory only until **Lock** or a restart. Change the password or remove the encryption later. Backups and full clones stay encrypted. Encrypted VMs can't be suspended, take live snapshots, be templates or have linked clones.
+- **Live migration:** move a running QEMU VM to another Mac running VM Manager without shutting it down. Disks are mirrored over NBD and memory follows with QEMU's migration, both over TLS with a one-time key. On failure the VM keeps running where it was. New API: `POST /api/vms/:id/migrate`, `POST /api/migrations/incoming`, `/finish`, `/abort`.
+- **Multiple network cards:** up to 4 per VM, each with its own mode (NAT, bridged, internal network), model and MAC.
+- **Multiple monitors:** up to 4 on the VirtIO GPU, each extra one in its own console window.
+- **CPU limit** (execution cap, changes live) and **low CPU priority**.
+- **Snapshots for macOS VMs:** instant APFS clones in Tart's storage.
+- **📁 Browse buttons:** every field that takes a folder on the Mac opens a folder picker (drives, home folders, new folder), and **Move…** uses it too.
+- Fix: **Windows setup no longer drops to the UEFI shell.** Windows install discs wait a few seconds for "Press any key to boot from CD or DVD" and otherwise skip to the empty disk and then the shell. While a new Windows VM (empty disk) boots from its installer disc, VM Manager now presses the key for you, and stops as soon as Setup starts loading.
+- Fix: Tart moved to the `openai/tools` Homebrew tap, so the installer's `brew install cirruslabs/cli/tart` failed. The installer and the app's hints now use `brew install openai/tools/tart`.
+
+## 4.0.0
+
+- **Storage locations:** choose the default folder for new VMs and the image library folder (ISO downloads, uploads, exported appliances) under Settings. Optionally move the library's files to the new folder. Folders on external drives work; a folder that isn't available is reported clearly.
+- **Per-VM location:** create, clone, deploy, import or restore a VM into a folder of your choice, and **move** an existing VM to another folder or drive. Linked clones keep finding their template.
+- The image library is now kept by the runner (which can reach any folder on the host); the web app talks to it. Library files can be downloaded to the browser.
+- **Live snapshots:** take a snapshot of a running QEMU VM, memory included. Restore it on the running VM, or start a shut-down VM from it. Snapshots can be deleted while the VM runs.
+- **Appliances:** import `.ova` files from VirtualBox, VMware and VM Manager (disks converted straight out of the `.ova`), and export VMs as `.ova` (OVF 1.0, streamOptimized VMDK).
+- **Networking:** internal networks between VMs (no root needed), "not connected", and plugging or unplugging the network cable of a running VM.
+- **Compact disks**, **boot menu at start**, and **screenshots and screen recording** in the browser console.
+
 ## 3.8.1
 
 - **Fix: VMs wouldn't start on a Mac.** QEMU was given `-name …,process=…`, which only works on Linux, so every start failed with "Change of process name not supported by your OS". Commas in VM names are now escaped too.

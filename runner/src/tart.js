@@ -4,6 +4,7 @@ import { checkSharePath } from './qemu.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { removeVmDir } from './storage.js';
 import { which, run, vmDir, pidAlive, readPid, tailFile, sleep, hostArch } from './util.js';
 
 const jobs = new Map(); // id -> { state, error }
@@ -64,7 +65,7 @@ function spawnLogged(bin, args, logFile) {
 /** Create the macOS VM in the background: download IPSW + install, or clone a prebuilt image. */
 export async function prepare(spec) {
   const bin = which('tart');
-  if (!bin) throw new Error('tart not found. Install it with: brew install cirruslabs/cli/tart');
+  if (!bin) throw new Error('tart not found. Install it with: brew install openai/tools/tart');
   const p = paths(spec.id);
   fs.mkdirSync(p.dir, { recursive: true });
   const existing = readState(p);
@@ -181,8 +182,11 @@ export async function remove(id) {
   await stop(id, { force: true }).catch(() => {});
   await sleep(500);
   const bin = which('tart');
-  if (bin) await run(bin, ['delete', vmName(id)]).catch(() => {});
-  fs.rmSync(paths(id).dir, { recursive: true, force: true });
+  if (bin) {
+    for (const sn of readSnaps(id)) await run(bin, ['delete', snapName(id, sn.name)]).catch(() => {});
+    await run(bin, ['delete', vmName(id)]).catch(() => {});
+  }
+  removeVmDir(id);
   return { ok: true };
 }
 
@@ -217,10 +221,72 @@ export async function clone(id, spec) {
   return { ok: true };
 }
 
-const unsupported = async () => { throw Object.assign(new Error('Snapshots are not supported for macOS VMs yet; use Clone instead'), { status: 400 }); };
-export const listSnapshots = async () => [];
-export const createSnapshot = unsupported;
-export const restoreSnapshot = unsupported;
-export const deleteSnapshot = unsupported;
+// ---------- snapshots: instant APFS copy-on-write clones of the VM in Tart's storage ----------
+// A snapshot "x" of VM vmm-<id> is the Tart VM vmm-<id>.snap.x. Taking one costs no space at
+// first (APFS clones share blocks); restoring swaps the VM for a fresh clone of the snapshot.
+const SNAP_RE = /^[\w.\-]{1,40}$/;
+const snapName = (id, name) => `${vmName(id)}.snap.${name}`;
+const snapFile = (id) => path.join(paths(id).dir, 'snapshots.json');
+const readSnaps = (id) => { try { return JSON.parse(fs.readFileSync(snapFile(id), 'utf8')); } catch { return []; } };
+const writeSnaps = (id, list) => fs.writeFileSync(snapFile(id), JSON.stringify(list, null, 2));
+const err = (m, status = 400) => Object.assign(new Error(m), { status });
+
+function requireReady(id, what) {
+  if (status(id).running) throw err(`Shut the VM down before you ${what}`, 409);
+  const st = readState(paths(id));
+  if (!st || st.state !== 'ready') throw err('The VM is not ready', 409);
+}
+
+/** The VM's config.json in Tart's storage (for keeping its MAC address across a restore). */
+function tartConfig(name) {
+  const home = process.env.TART_HOME || path.join(process.env.HOME || '', '.tart');
+  return path.join(home, 'vms', name, 'config.json');
+}
+
+export async function listSnapshots(id) {
+  return readSnaps(id).map(({ name, created }) => ({ name, created, live: false, memoryBytes: 0 }));
+}
+
+export async function createSnapshot(id, name) {
+  if (!SNAP_RE.test(name || '')) throw err('Snapshot names: letters, numbers, . _ - (max 40)');
+  requireReady(id, 'take a snapshot');
+  const list = readSnaps(id);
+  if (list.some((x) => x.name === name)) throw err('A snapshot with that name exists');
+  await run(which('tart'), ['clone', vmName(id), snapName(id, name)]);
+  writeSnaps(id, [...list, { name, created: new Date().toISOString() }]);
+  return { ok: true, live: false };
+}
+
+export async function restoreSnapshot(id, name) {
+  if (!SNAP_RE.test(name || '')) throw err('bad snapshot name');
+  requireReady(id, 'restore a snapshot');
+  if (!readSnaps(id).some((x) => x.name === name)) throw err('No such snapshot', 404);
+  const bin = which('tart');
+  const tmp = `${vmName(id)}.restoring`;
+  await run(bin, ['delete', tmp]).catch(() => {});
+  // clone first, so a failure leaves the VM as it was
+  await run(bin, ['clone', snapName(id, name), tmp]);
+  let mac = null;
+  try { mac = JSON.parse(fs.readFileSync(tartConfig(vmName(id)), 'utf8')).macAddress; } catch {}
+  await run(bin, ['delete', vmName(id)]);
+  await run(bin, ['rename', tmp, vmName(id)]);
+  if (mac) {
+    // keep the VM's network identity (and with it its DHCP address)
+    try {
+      const f = tartConfig(vmName(id));
+      const cfg = JSON.parse(fs.readFileSync(f, 'utf8'));
+      cfg.macAddress = mac;
+      fs.writeFileSync(f, JSON.stringify(cfg, null, 2));
+    } catch {}
+  }
+  return { ok: true, live: false };
+}
+
+export async function deleteSnapshot(id, name) {
+  if (!SNAP_RE.test(name || '')) throw err('bad snapshot name');
+  await run(which('tart'), ['delete', snapName(id, name)]).catch(() => {});
+  writeSnaps(id, readSnaps(id).filter((x) => x.name !== name));
+  return { ok: true };
+}
 export const screenshot = async () => null;
 export function diskUsage() { return 0; }

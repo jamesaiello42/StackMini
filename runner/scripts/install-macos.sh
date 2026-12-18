@@ -30,7 +30,7 @@ done
 if [ "$(uname -m)" = "arm64" ]; then
   if ! command -v tart >/dev/null 2>&1; then
     echo "==> Installing Tart (needed for macOS guests)…"
-    brew install cirruslabs/cli/tart || echo "   Tart install failed; macOS guests will be unavailable (Linux/Windows still work)."
+    brew install openai/tools/tart || echo "   Tart install failed; macOS guests will be unavailable (Linux/Windows still work)."
   fi
 fi
 

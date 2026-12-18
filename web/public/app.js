@@ -54,10 +54,137 @@ function networkFields(vm) {
       <label>Network<select name="netMode">
         <option value="nat" ${mode === 'nat' ? 'selected' : ''}>NAT: private, reach it with port forwards</option>
         <option value="bridged" ${mode === 'bridged' ? 'selected' : ''} ${avail || mode === 'bridged' ? '' : 'disabled'}>Bridged: own IP on your home network</option>
+        ${isMac ? '' : `<option value="internal" ${mode === 'internal' ? 'selected' : ''}>Internal network: only VMs on the same network</option>
+        <option value="none" ${mode === 'none' ? 'selected' : ''}>Not connected (no network card)</option>`}
       </select></label>
       <label class="net-iface">LAN interface<select name="netIface">${ifaces.map((i) => `<option ${vm.network?.iface === i ? 'selected' : ''}>${esc(i)}</option>`).join('') || '<option value="">none</option>'}</select></label>
+      <label class="net-name" title="VMs with the same internal network name can reach each other, and nothing else">Internal network name<input name="netName" value="${esc(vm.network?.name || 'intnet')}" maxlength="32" autocomplete="off"></label>
     </div>
+    <div class="hint net-name">Like VirtualBox's internal network: no internet and no DHCP. Give each VM a fixed address, e.g. 10.10.0.1/24 and 10.10.0.2/24.</div>
     ${!avail ? `<div class="hint">Bridged networking isn't set up on this host yet: ${esc(br.hint || 'not available')}.</div>` : ''}`;
+}
+
+/** The network settings in a form, as the API wants them. */
+function readNetwork(root) {
+  const mode = $('[name=netMode]', root)?.value || 'nat';
+  return { mode, iface: mode === 'bridged' ? $('[name=netIface]', root)?.value || null : null, ...(mode === 'internal' ? { name: $('[name=netName]', root)?.value.trim() || 'intnet' } : {}) };
+}
+
+// ---------------- 📁 folder / file picker (browses the host through the runner) ----------------
+/**
+ * Pick a folder (mode 'dir') or file (mode 'file') on the host. Resolves with the path, or null.
+ * extra: { label, value } adds a button that resolves with `value` (e.g. "Default folder").
+ */
+function pickPath({ start = '', mode = 'dir', ext = '', title = '', extra = null } = {}) {
+  return new Promise((resolve) => {
+    const root = document.createElement('div');
+    root.className = 'modal-backdrop picker-backdrop';
+    root.innerHTML = `<div class="modal picker" role="dialog" aria-label="${esc(title || (mode === 'file' ? 'Choose a file' : 'Choose a folder'))}">
+      <div class="modal-head"><h2>${esc(title || (mode === 'file' ? 'Choose a file' : 'Choose a folder'))}</h2><button class="btn ghost small" data-pk="cancel">✕</button></div>
+      <div class="modal-body stack" style="gap:10px">
+        <div class="btn-row" style="flex-wrap:nowrap"><button class="btn small" data-pk="up" title="Up one folder">⬆</button>
+          <input class="mono pk-path" autocomplete="off" spellcheck="false" aria-label="Path"><button class="btn small" data-pk="go">Go</button></div>
+        <div class="picker-main"><div class="picker-roots"></div><div class="picker-list" tabindex="0"></div></div>
+        <div class="error pk-err"></div>
+      </div>
+      <div class="modal-foot" style="flex-wrap:wrap">
+        <button class="btn small" data-pk="mkdir">New folder</button>
+        <label class="check" style="margin-right:auto"><input type="checkbox" class="pk-hidden"> Show hidden</label>
+        ${extra ? `<button class="btn" data-pk="extra">${esc(extra.label)}</button>` : ''}
+        <button class="btn ghost" data-pk="cancel">Cancel</button>
+        <button class="btn primary" data-pk="ok">${mode === 'file' ? 'Choose file' : 'Choose this folder'}</button>
+      </div></div>`;
+    document.body.append(root);
+    const q = (sel) => root.querySelector(sel);
+    let cur = null;
+    let chosenFile = null;
+    const done = (v) => { root.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+    document.addEventListener('keydown', onKey, true);
+    const okBtn = q('[data-pk=ok]');
+    const syncOk = () => { okBtn.disabled = mode === 'file' ? !chosenFile : !cur; };
+    const load = async (p) => {
+      q('.pk-err').textContent = '';
+      const params = new URLSearchParams({ path: p || '', files: mode === 'file' ? '1' : '0', hidden: q('.pk-hidden').checked ? '1' : '0', ...(ext ? { ext } : {}) });
+      let r;
+      try { r = await api('GET', `/api/fs/list?${params}`); } catch (e) { q('.pk-err').textContent = e.message; return; }
+      cur = r;
+      chosenFile = null;
+      q('.pk-path').value = r.path;
+      q('[data-pk=up]').disabled = !r.parent;
+      q('[data-pk=mkdir]').disabled = !r.writable;
+      q('.picker-roots').innerHTML = r.roots.map((x) => `<button type="button" class="pk-root ${r.path === x.path || r.path.startsWith(x.path + '/') && x.path !== '/' ? 'on' : ''}" data-path="${esc(x.path)}" title="${esc(x.path)}">${x.drive ? '💽' : x.path === '/' ? '🖥' : '🏠'} ${esc(x.name)}</button>`).join('');
+      const rows = r.dirs.map((d) => `<button type="button" class="pk-row" data-dir="${esc(d)}">📁 ${esc(d)}</button>`)
+        .concat((r.files || []).map((f) => `<button type="button" class="pk-row pk-file" data-file="${esc(f.name)}">📄 ${esc(f.name)}<span class="hint">${f.size != null ? fmtBytes(f.size) : ''}</span></button>`));
+      q('.picker-list').innerHTML = rows.join('') || `<div class="hint" style="padding:10px">${mode === 'file' ? 'No folders or matching files here.' : 'No folders inside this one.'}</div>`
+        + (r.missing ? `<div class="hint" style="padding:10px">${esc(r.missing)} doesn't exist yet. ${mode === 'dir' ? 'Choosing it creates it when it\u2019s used, or make it with New folder.' : ''}</div>` : '')
+        + (r.truncated ? '<div class="hint" style="padding:10px">Only the first 2000 entries are shown.</div>' : '');
+      syncOk();
+    };
+    q('.picker-roots').addEventListener('click', (e) => { const b = e.target.closest('[data-path]'); if (b) load(b.dataset.path); });
+    q('.picker-list').addEventListener('click', (e) => {
+      const d = e.target.closest('[data-dir]');
+      if (d) return load(`${cur.path.replace(/\/$/, '')}/${d.dataset.dir}`);
+      const f = e.target.closest('[data-file]');
+      if (f) {
+        root.querySelectorAll('.pk-file.on').forEach((x) => x.classList.remove('on'));
+        f.classList.add('on');
+        chosenFile = `${cur.path.replace(/\/$/, '')}/${f.dataset.file}`;
+        syncOk();
+      }
+    });
+    q('.picker-list').addEventListener('dblclick', (e) => { if (e.target.closest('[data-file]') && chosenFile) done(chosenFile); });
+    root.querySelectorAll('[data-pk=cancel]').forEach((b) => b.addEventListener('click', () => done(null)));
+    root.addEventListener('mousedown', (e) => { if (e.target === root) done(null); });
+    q('[data-pk=up]').addEventListener('click', () => cur?.parent && load(cur.parent));
+    q('[data-pk=go]').addEventListener('click', () => load(q('.pk-path').value));
+    q('.pk-path').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); load(q('.pk-path').value); } });
+    q('.pk-hidden').addEventListener('change', () => load(cur?.path || start));
+    if (extra) q('[data-pk=extra]').addEventListener('click', () => done(extra.value));
+    q('[data-pk=mkdir]').addEventListener('click', async () => {
+      const name = prompt(`New folder in ${cur.path}:`, 'New Folder');
+      if (!name) return;
+      try {
+        const r = await api('POST', '/api/fs/mkdir', { parent: cur.path, name });
+        await load(r.path);
+      } catch (e) { q('.pk-err').textContent = e.message; }
+    });
+    okBtn.addEventListener('click', () => done(mode === 'file' ? chosenFile : cur?.missing || cur?.path));
+    load(start);
+  });
+}
+
+// Every <input data-browse="dir|file"> gets a 📁 button next to it that opens the picker.
+function enhanceBrowseInputs(scope = document) {
+  scope.querySelectorAll('input[data-browse]:not([data-browse-ready])').forEach((input) => {
+    input.dataset.browseReady = '1';
+    const wrap = document.createElement('span');
+    wrap.className = 'browse-wrap';
+    input.replaceWith(wrap);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn browse-btn';
+    btn.title = input.dataset.browse === 'file' ? 'Choose a file on the Mac' : 'Choose a folder on the Mac';
+    btn.textContent = '📁 Browse';
+    btn.disabled = input.disabled;
+    wrap.append(input, btn);
+    btn.addEventListener('click', async () => {
+      const v = await pickPath({ start: input.value.trim() || input.dataset.browseStart || '', mode: input.dataset.browse, ext: input.dataset.browseExt || '', title: input.dataset.browseTitle || '' });
+      if (v == null) return;
+      input.value = v;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      input.focus();
+    });
+  });
+}
+new MutationObserver(() => enhanceBrowseInputs()).observe(document.documentElement, { childList: true, subtree: true });
+
+/** Optional folder for a new VM's files. */
+function locationField() {
+  const def = state.host?.storage?.vmsDir || '';
+  return `<label>Store in folder (optional)<input name="location" placeholder="${esc(def || '/Volumes/External/VMs')}" autocomplete="off" spellcheck="false" data-browse="dir" data-browse-start="${esc(def)}" data-browse-title="Store the VM in this folder">
+    <span class="hint">Leave empty to use the default VM folder${def ? ` (<code>${esc(def)}</code>)` : ''}. Set the default in Settings. A folder on an external drive works too.</span></label>`;
 }
 
 function setupNetworkToggle(root) {
@@ -65,9 +192,11 @@ function setupNetworkToggle(root) {
   if (!sel) return;
   const update = () => {
     const bridged = sel.value === 'bridged';
+    const nat = sel.value === 'nat';
     $$('.net-iface', root).forEach((el) => el.classList.toggle('hidden', !bridged));
-    $$('#pf-section', root).forEach((el) => el.classList.toggle('hidden', bridged));
-    $$('.ssh-port-field', root).forEach((el) => el.classList.toggle('hidden', bridged));
+    $$('.net-name', root).forEach((el) => el.classList.toggle('hidden', sel.value !== 'internal'));
+    $$('#pf-section', root).forEach((el) => el.classList.toggle('hidden', !nat));
+    $$('.ssh-port-field', root).forEach((el) => el.classList.toggle('hidden', !nat));
   };
   sel.addEventListener('change', update);
   update();
@@ -104,8 +233,51 @@ async function api(method, url, body) {
     throw new Error('Please sign in');
   }
   const data = await res.json().catch(() => ({}));
+  // an encrypted VM is locked: ask for its password, unlock it and try once more
+  const locked = res.status === 423 && url.match(/^\/api\/vms\/([a-z0-9]+)\//);
+  if (locked && !url.endsWith('/unlock')) {
+    if (await unlockVm(locked[1])) return api(method, url, body);
+    throw new Error('The VM is encrypted and still locked');
+  }
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
+}
+
+/** Password form in a modal. fields: [{ name, label, autocomplete }]. Resolves with the result of onSubmit, or null. */
+function passwordModal(title, intro, fields, submitLabel, onSubmit) {
+  return new Promise((resolve) => {
+    const m = modal(title, `<form class="stack" id="pw-form">${intro ? `<p class="hint" style="margin:0">${intro}</p>` : ''}
+      ${fields.map((f) => `<label>${esc(f.label)}<input type="password" name="${f.name}" autocomplete="${f.autocomplete || 'off'}" required minlength="${f.min || 1}"></label>`).join('')}
+      <div class="error" id="pw-err"></div></form>`,
+      `<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="pw-ok">${esc(submitLabel)}</button>`);
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    $$('[data-close]', $('#modal-root')).forEach((b) => b.addEventListener('click', () => finish(null)));
+    const go = async (e) => {
+      e?.preventDefault();
+      const vals = Object.fromEntries(fields.map((f) => [f.name, $(`[name=${f.name}]`, m.root).value]));
+      const btn = $('#pw-ok', $('#modal-root'));
+      btn.disabled = true;
+      try {
+        const r = await onSubmit(vals);
+        m.close();
+        finish(r || true);
+      } catch (err) {
+        $('#pw-err', m.root).textContent = err.message;
+        btn.disabled = false;
+      }
+    };
+    $('#pw-ok', $('#modal-root')).onclick = go;
+    $('#pw-form', m.root).onsubmit = go;
+    setTimeout(() => $('input', m.root)?.focus(), 30);
+  });
+}
+
+async function unlockVm(id) {
+  const vm = state.vms?.find((v) => v.id === id) || await fetch(`/api/vms/${id}`).then((r) => r.json()).catch(() => null);
+  return passwordModal(`Unlock ${vm?.name || 'VM'}`, 'This VM is encrypted. Enter its password to unlock it. It stays unlocked until you lock it or the runner restarts.',
+    [{ name: 'password', label: 'Password', autocomplete: 'current-password' }], 'Unlock',
+    (v) => api('POST', `/api/vms/${id}/unlock`, { password: v.password }));
 }
 
 function toast(msg, kind = '') {
@@ -207,12 +379,16 @@ function statusOf(vm) {
     if (p.stage === 'downloading') return { cls: 'installing', label: p.total ? `Downloading ${Math.floor((p.received / p.total) * 100)}%` : 'Downloading image' };
     if (p.stage === 'cloning') return { cls: 'installing', label: 'Cloning' };
     if (p.stage === 'restoring') return { cls: 'installing', label: 'Restoring backup' };
+    if (p.stage === 'importing') return { cls: 'installing', label: 'Importing appliance' };
+    if (p.stage === 'moving') return { cls: 'installing', label: 'Moving to new folder' };
+    if (p.stage === 'migrating') return { cls: 'installing', label: 'Arriving from another Mac' };
     return { cls: 'installing', label: 'Preparing disk' };
   }
   if (s.error) return { cls: 'error', label: 'Runner offline' };
   if (s.install === 'creating') return { cls: 'installing', label: 'Installing macOS' };
   if (s.install === 'error') return { cls: 'error', label: 'Install failed' };
   if (vm.template) return { cls: 'template', label: 'Template' };
+  if (s.running && vm.migration?.state === 'running') return { cls: 'installing', label: `Migrating${s.migration?.pct ? ` ${s.migration.pct}%` : ''}` };
   if (s.running && s.paused) return { cls: 'paused', label: 'Paused' };
   if (s.running) return { cls: 'running', label: 'Running' };
   if (s.suspended) return { cls: 'suspended', label: 'Suspended' };
@@ -291,6 +467,7 @@ async function viewMachines() {
     <div class="page-head">
       <div><h1>Machines</h1><div class="sub">Create, start and connect to your virtual machines.</div></div>
       <div class="btn-row"><button class="btn" id="quick-vm" title="Ready-to-SSH Linux in about a minute">⚡ Quick create</button>
+      <button class="btn" id="import-ova" title="Import a VirtualBox or VMware appliance (.ova)">Import appliance…</button>
       <button class="btn primary" id="new-vm">+ New machine</button></div>
     </div>
     <div id="host-strip" class="host-strip"></div>
@@ -299,6 +476,7 @@ async function viewMachines() {
     <div id="vm-list"><div class="hint">Loading…</div></div>`;
   $('#vm-search').oninput = (e) => { state.vmSearch = e.target.value; render(); };
   $('#new-vm').onclick = () => newVmModal();
+  $('#import-ova').onclick = () => importApplianceModal();
   $('#quick-vm').onclick = () => quickCreateModal();
   const render = async () => {
     let vms;
@@ -492,15 +670,24 @@ function hardwareFields(vm, { isNew }) {
           <label>CD-ROM bus<select name="cdBus">${opt(['', 'Auto'], ['scsi', 'VirtIO SCSI'], ['usb', 'USB'], ['ide', 'IDE/SATA (x86)'], vm.cdBus || '')}</select></label>
           <label>Network card<select name="nic">${opt(['', 'Auto'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], ['usb-net', 'USB network'], vm.nic || '')}</select></label>
           <label>Display<select name="display">${opt(['', 'Auto'], ['virtio', 'VirtIO GPU'], ['ramfb', 'ramfb (Windows ARM)'], ['std', 'Standard VGA'], vm.display || '')}</select></label>
+          <label title="2 to 4 monitors need the VirtIO GPU display (and no 3D). Each extra monitor opens in its own console window (🖥 buttons).">Monitors<select name="monitors">${opt(['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], String(vm.monitors || 1))}</select></label>
+          <label title="Like VirtualBox's execution cap: the VM may use at most this share of each CPU. Changes apply right away, even while it runs.">CPU limit<select name="cpuCap">${opt(['100', 'No limit'], ['90', '90%'], ['75', '75%'], ['50', '50%'], ['25', '25%'], ['10', '10%'], String(vm.cpuCap || 100))}</select></label>
+          <label title="Low priority lets your Mac's own apps go first when both want the CPU">CPU priority<select name="cpuPriority">${opt(['normal', 'Normal'], ['low', 'Low (background)'], vm.cpuPriority || 'normal')}</select></label>
           <label title="Sound plays in the browser console (🔊 button)">Sound<select name="audio">${opt(['off', 'Off'], ['auto', 'On (auto)'], ['hda', 'Intel HD Audio'], ['usb', 'USB audio'], vm.audio || 'off')}</select></label>
           ${gpu3dField(vm)}
           <label class="check" style="margin-top:22px"><input type="checkbox" name="tpm" ${vm.tpm ? 'checked' : ''}> TPM 2.0</label>
           <label class="check" style="margin-top:22px" title="Copy and paste between your computer and the VM (needs the SPICE agent in the guest)"><input type="checkbox" name="clipboard" ${vm.clipboard !== false ? 'checked' : ''}> Shared clipboard</label>
+          <label class="check" style="margin-top:22px" title="Show the firmware's boot menu for 5 seconds at start (press Esc or F12 in the console) to pick a boot device"><input type="checkbox" name="bootMenu" ${vm.bootMenu ? 'checked' : ''}> Boot menu at start</label>
         </div>
         <div id="pf-section">
           <div class="hint" style="margin-bottom:8px">Port forwarding (host → guest), e.g. 2222 → 22 for SSH. Reach it at the Mac's IP.</div>
           <div id="pf-list" class="stack" style="gap:8px"></div>
           <button type="button" class="btn small" id="pf-add" style="margin-top:8px">+ Add forward</button>
+        </div>
+        <div id="nic-section">
+          <div class="hint" style="margin-bottom:8px">More network cards (up to 3), each on its own network. On a Mac, only one card per VM can be bridged.</div>
+          <div id="nic-list" class="stack" style="gap:8px"></div>
+          <button type="button" class="btn small" id="nic-add" style="margin-top:8px">+ Add network card</button>
         </div>
       </div>
     </details>`}`;
@@ -526,6 +713,34 @@ function setupPortForwards(root, list) {
   };
   (list || []).forEach(add);
   $('#pf-add', root).onclick = () => add();
+}
+
+/** Network cards 2-4 in the hardware form. */
+function setupNics(root, list) {
+  const box = $('#nic-list', root);
+  if (!box) return;
+  const ifaces = state.host?.network?.bridged?.interfaces || [];
+  const add = (n = { mode: 'internal', name: 'intnet' }) => {
+    if ($$('.nic-row', box).length >= 3) return;
+    const row = document.createElement('div');
+    row.className = 'nic-row';
+    row.innerHTML = `<select data-nic="mode">${opt(['nat', 'NAT'], ['bridged', 'Bridged'], ['internal', 'Internal network'], n.mode)}</select>
+      <select data-nic="iface" title="LAN interface">${ifaces.map((i) => `<option ${n.iface === i ? 'selected' : ''}>${esc(i)}</option>`).join('') || '<option value="">no bridge set up</option>'}</select>
+      <input data-nic="name" placeholder="network name" value="${esc(n.name || 'intnet')}" maxlength="32">
+      <select data-nic="model" title="Card model">${opt(['', 'Same as card 1'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], n.model || '')}</select>
+      <button type="button" class="btn small ghost">✕</button>`;
+    const sync = () => {
+      const m = $('[data-nic=mode]', row).value;
+      $('[data-nic=iface]', row).classList.toggle('hidden', m !== 'bridged');
+      $('[data-nic=name]', row).classList.toggle('hidden', m !== 'internal');
+    };
+    $('[data-nic=mode]', row).onchange = sync;
+    sync();
+    $('button', row).onclick = () => row.remove();
+    box.append(row);
+  };
+  (list || []).forEach(add);
+  $('#nic-add', root).onclick = () => add();
 }
 
 // ---------------- 3D acceleration (experimental) ----------------
@@ -599,18 +814,27 @@ function readHardware(root) {
     const el = val(k);
     if (el && !el.disabled) out[k] = el.value || null;
   }
-  for (const k of ['bootFromCd', 'tpm', 'clipboard']) if (val(k)) out[k] = val(k).checked;
+  for (const k of ['bootFromCd', 'tpm', 'clipboard', 'bootMenu']) if (val(k)) out[k] = val(k).checked;
   if (val('audio')) out.audio = val('audio').value;
+  if (val('cpuCap')) out.cpuCap = parseInt(val('cpuCap').value, 10) || 100;
+  if (val('cpuPriority')) out.cpuPriority = val('cpuPriority').value;
+  if (val('monitors')) out.monitors = parseInt(val('monitors').value, 10) || 1;
+  if ($('#nic-list', root)) {
+    out.nics = $$('.nic-row', root).map((r) => {
+      const mode = $('[data-nic=mode]', r).value;
+      return { mode, ...(mode === 'bridged' ? { iface: $('[data-nic=iface]', r).value || null } : {}), ...(mode === 'internal' ? { name: $('[data-nic=name]', r).value.trim() || 'intnet' } : {}), ...($('[data-nic=model]', r).value ? { model: $('[data-nic=model]', r).value } : {}) };
+    });
+  }
   if (val('gpu3d')) {
     out.gpu3d = val('gpu3d').value;
     out.gpu3dDisplay = val('gpu3dDisplay').value;
     out.gpu3dHostmemMB = parseInt(val('gpu3dHostmemMB').value, 10) || 1024;
   }
-  if (val('netMode')) out.network = { mode: val('netMode').value, iface: val('netMode').value === 'bridged' ? val('netIface')?.value || null : null };
+  if (val('netMode')) out.network = readNetwork(root);
   out.cpus = parseInt(val('cpus').value, 10);
   out.memoryMB = Math.round(parseFloat(val('memoryGB').value) * 1024);
   out.diskGB = parseInt(val('diskGB').value, 10);
-  if ($('#pf-list', root) && !(out.network?.mode === 'bridged')) {
+  if ($('#pf-list', root) && (out.network?.mode || 'nat') === 'nat') {
     out.portForwards = $$('.pf-row', root).map((r) => ({
       proto: $('[data-pf=proto]', r).value, host: $('[data-pf=host]', r).value, guest: $('[data-pf=guest]', r).value,
     })).filter((f) => f.host && f.guest);
@@ -658,7 +882,7 @@ async function newVmModal(presetOs = 'linux') {
       <div class="os-picker">${options.map(([k, l, s, ok]) => `<div class="os-option ${k === os ? 'selected' : ''} ${ok ? '' : 'disabled'}" data-os="${k}" tabindex="0">
         <div class="os-badge os-${k}">${OS_ICON[k]}</div>${l}<small>${s}</small></div>`).join('')}</div>
       ${!host.connected ? `<div class="warn">The runner on your Mac isn't reachable, so machines can't be created yet. See the Host page.</div>` : ''}
-      ${os === 'macos' && !tartOk ? `<div class="warn">macOS guests need an Apple Silicon Mac with Tart installed on the host (<code>brew install cirruslabs/cli/tart</code>), then restart the runner.</div>` : ''}
+      ${os === 'macos' && !tartOk ? `<div class="warn">macOS guests need an Apple Silicon Mac with Tart installed on the host (<code>brew install openai/tools/tart</code>), then restart the runner.</div>` : ''}
       <label>Name<input name="name" placeholder="${os === 'windows' ? 'Windows 11' : os === 'macos' ? 'macOS Sandbox' : 'ubuntu-server'}" maxlength="64"></label>
       ${os !== 'macos' ? `<div class="seg" id="src-seg"><button type="button" class="${src === 'iso' ? 'on' : ''}" data-src="iso">Install from ISO</button><button type="button" class="${src === 'disk' ? 'on' : ''}" data-src="disk">Import existing disk</button></div>
       ${src === 'disk' ? `<label>Disk image (qcow2, img, vmdk, vdi, vhdx, raw; upload it in the library first)<select name="sourceImage">${isoOptions(null, { none: 'Choose a disk image…', kind: 'disk' })}</select></label>
@@ -673,6 +897,7 @@ async function newVmModal(presetOs = 'linux') {
         If setup says the PC doesn't meet requirements, press Shift+F10 and run <code>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1</code> (same for BypassSecureBootCheck and BypassRAMCheck), then go back.
         To skip the online account, press Shift+F10 at the network screen and run <code>OOBE\\BYPASSNRO</code>.</div>` : ''}
       ${hardwareFields(vm, { isNew: true })}
+      ${os !== 'macos' ? `<details><summary>Storage location</summary><div class="stack" style="margin-top:8px">${locationField()}</div></details>` : ''}
       ${!state.isos.length && os !== 'macos' ? `<div class="hint">No ISOs yet. <a href="#/isos" data-close-link>Get one from the ISO library</a> (you can also create the VM now and attach one later).</div>` : ''}
       <div class="error" id="create-error"></div>
     </div>`;
@@ -685,6 +910,7 @@ async function newVmModal(presetOs = 'linux') {
     }
     $$('[data-close-link]', m.root).forEach((a) => a.addEventListener('click', () => ($('#modal-root').innerHTML = '')));
     setupPortForwards(m.root, vm.portForwards);
+    setupNics(m.root, vm.nics);
     setupNetworkToggle(m.root);
     archHint(m.root);
     bindGpu3d(m.root);
@@ -702,6 +928,8 @@ async function newVmModal(presetOs = 'linux') {
   $('#create', m.root).onclick = async (e) => {
     const name = $('[name=name]', m.root).value.trim() || $('[name=name]', m.root).placeholder;
     const body = { name, os, ...readHardware(m.root) };
+    const loc = $('[name=location]', m.root)?.value.trim();
+    if (loc) body.location = loc;
     if (src === 'disk' && os !== 'macos') {
       body.sourceImage = $('[name=sourceImage]', m.root).value;
       if (!body.sourceImage) { $('#create-error').textContent = 'Choose a disk image'; return; }
@@ -740,6 +968,54 @@ async function newVmModal(presetOs = 'linux') {
 }
 
 
+// ---------------- import an appliance (.ova from VirtualBox, VMware, VM Manager) ----------------
+async function importApplianceModal(preset = '') {
+  const lib = await api('GET', '/api/isos').catch(() => ({ isos: [] }));
+  const ovas = lib.isos.filter((i) => i.kind === 'appliance');
+  const m = modal('Import appliance', `<div class="stack">
+      <div class="hint">Bring in a VM exported from VirtualBox (File → Export Appliance), VMware (File → Export to OVF, as .ova) or VM Manager.
+        Put the <code>.ova</code> file in the <a href="#/isos" data-close-link>image library</a> first: upload it or download it from a URL.</div>
+      ${ovas.length ? `<label>Appliance<select name="ova">${ovas.map((o) => `<option value="${esc(o.name)}" ${o.name === preset ? 'selected' : ''}>${esc(o.name)} (${fmtBytes(o.size)})</option>`).join('')}</select></label>
+      <div id="ova-info" class="hint">Reading…</div>
+      <label>Name<input name="vmName" maxlength="64"></label>
+      <div class="grid2"><label>vCPUs<input type="number" name="cpus" min="1" max="${state.host?.cpus || 64}"></label>
+        <label>Memory (GB)<input type="number" name="memoryGB" min="0.5" step="0.5"></label></div>
+      ${locationField()}` : '<div class="warn">No .ova files in the image library yet.</div>'}
+      <div class="error" id="ova-error"></div></div>`,
+    `<label class="check" style="margin-right:auto"><input type="checkbox" id="ova-start"> Start after importing</label>
+     <button class="btn" data-close>Cancel</button><button class="btn primary" id="ova-go" ${ovas.length ? '' : 'disabled'}>Import</button>`);
+  $$('[data-close-link]', m.root).forEach((a) => a.addEventListener('click', () => m.close()));
+  if (!ovas.length) return;
+  const sel = $('[name=ova]', m.root);
+  const load = async () => {
+    $('#ova-info', m.root).textContent = 'Reading…';
+    try {
+      const i = await api('GET', `/api/appliances/inspect?name=${encodeURIComponent(sel.value)}`);
+      $('[name=vmName]', m.root).value = i.name;
+      $('[name=cpus]', m.root).value = i.cpus;
+      $('[name=memoryGB]', m.root).value = Math.max(0.5, Math.round((i.memoryMB / 1024) * 2) / 2);
+      const native = (state.host?.accel?.[i.arch] || 'tcg') !== 'tcg';
+      $('#ova-info', m.root).innerHTML = `${OS_LABEL[i.os] || 'Other'} · ${ARCH_LABEL[i.arch]} · ${i.firmware === 'uefi' ? 'UEFI' : 'BIOS'} · ${i.disks.map((d) => `${d.sizeGB} GB disk`).join(', ')}
+        ${native ? '' : `<div class="warn" style="margin-top:6px">This is an ${ARCH_LABEL[i.arch]} VM. Your Mac runs it with emulation, which is much slower than native.</div>`}`;
+    } catch (e) {
+      $('#ova-info', m.root).innerHTML = `<span class="error">${esc(e.message)}</span>`;
+    }
+  };
+  sel.onchange = load;
+  load();
+  $('#ova-go', m.root).onclick = async (e) => {
+    const v = (n) => $(`[name=${n}]`, m.root).value.trim();
+    const r = await act(e.target, () => api('POST', '/api/appliances/import', {
+      name: sel.value, vmName: v('vmName') || undefined, cpus: parseInt(v('cpus'), 10) || undefined,
+      memoryMB: Math.round(parseFloat(v('memoryGB')) * 1024) || undefined, location: v('location') || undefined, start: $('#ova-start', m.root).checked,
+    }));
+    if (!r) return;
+    m.close();
+    toast(`Importing ${r.name}…`, 'ok');
+    location.hash = `#/vm/${r.id}`;
+  };
+}
+
 // ---------------- Quick create (cloud image + cloud-init) ----------------
 async function quickCreateModal() {
   const host = state.host || {};
@@ -773,6 +1049,7 @@ async function quickCreateModal() {
           <label>Extra packages<input name="packages" placeholder="git docker.io htop"></label>
         </div>
         <label class="check"><input type="checkbox" name="autostart"> Start automatically when the Mac boots</label>
+        ${locationField()}
         <label>Custom cloud-config (replaces everything above except name/hardware)
           <textarea name="customUserData" rows="5" class="mono" placeholder="#cloud-config&#10;runcmd:&#10;  - echo hello > /tmp/hi"></textarea></label>
       </div></details>
@@ -797,7 +1074,7 @@ async function quickCreateModal() {
         image, arch, name: v('name') || undefined,
         cpus: parseInt(v('cpus'), 10), memoryMB: Math.round(parseFloat(v('memoryGB')) * 1024), diskGB: parseInt(v('diskGB'), 10),
         sshPort: v('sshPort') || undefined, autostart: $('[name=autostart]', m.root).checked,
-        network: { mode: v('netMode'), iface: v('netMode') === 'bridged' ? v('netIface') : null },
+        network: readNetwork(m.root), location: v('location') || undefined,
         cloudInit: { username: v('username'), sshKeys, password: $('[name=password]', m.root).value, packages: v('packages'), customUserData: v('customUserData') },
       });
       localStorage.setItem('vmm.sshKeys', sshKeys.join('\n'));
@@ -836,6 +1113,7 @@ function deployModal(tpl) {
         <div class="gh-import"><input name="ghUser" placeholder="GitHub username"><button type="button" class="btn small" id="gh-import">Import keys from GitHub</button><span class="hint" id="gh-msg"></span></div>`
         : `<div class="hint">Tip: for Windows templates, run <code>sysprep /generalize /oobe /shutdown</code> before converting, so every deployed copy is unique.</div>`}
       <label class="check"><input type="checkbox" name="autostart"> Start automatically when the Mac boots</label>
+      ${locationField()}
       <div class="error" id="dp-error"></div>
     </div>`,
     `<button class="btn" data-close>Cancel</button><button class="btn primary" id="dp-go">Deploy & start</button>`);
@@ -859,7 +1137,7 @@ function deployModal(tpl) {
     const body = {
       name: v('name') || undefined, linked,
       cpus: parseInt(v('cpus'), 10), memoryMB: Math.round(parseFloat(v('memoryGB')) * 1024), diskGB: parseInt(v('diskGB'), 10),
-      network: { mode: v('netMode'), iface: v('netMode') === 'bridged' ? v('netIface') : null },
+      network: readNetwork(m.root), location: v('location') || undefined,
       autostart: $('[name=autostart]', m.root).checked,
     };
     if (ci) {
@@ -912,7 +1190,7 @@ function sharesCard(vm) {
       : '<div class="hint">No shared folders yet.</div>'}
     <div class="share-add">
       <input name="share-tag" placeholder="Name, e.g. projects" maxlength="31" ${running ? 'disabled' : ''}>
-      <input name="share-path" placeholder="Folder on the host, e.g. /Users/you/Projects" ${running ? 'disabled' : ''}>
+      <input name="share-path" placeholder="Folder on the host, e.g. /Users/you/Projects" data-browse="dir" data-browse-title="Folder to share with the VM" ${running ? 'disabled' : ''}>
       <label class="check"><input type="checkbox" name="share-ro" ${running ? 'disabled' : ''}> Read-only</label>
       <button class="btn small primary" id="share-add" ${stoppedOnly}>Add folder</button>
     </div>
@@ -1114,10 +1392,16 @@ async function viewVm(id) {
         ${vm.network?.mode === 'bridged' && vm.status?.running ? `<span class="tag accent">${vm.status.ip ? `IP ${esc(vm.status.ip)}` : 'looking for IP…'}</span>` : ''}
         ${vm.status?.backup ? `<span class="tag warn-tag">${esc(vm.status.backup.phase)} ${Math.round(vm.status.backup.progress)}%</span>` : ''}</div></div>
       </div>
-      <div class="btn-row">${vm.template ? '<button class="btn small primary" id="head-deploy">Deploy from template</button>' : vmActions(vm, { full: true })}${vm.status?.running && vm.engine === 'qemu' ? '<button class="btn small" data-act="reset">Reset</button>' : ''}</div>
+      <div class="btn-row">${vm.template ? '<button class="btn small primary" id="head-deploy">Deploy from template</button>' : vmActions(vm, { full: true })}${vm.status?.running && vm.engine === 'qemu' ? '<button class="btn small" data-act="reset">Reset</button>' : ''}
+        ${vm.status?.running && vm.engine === 'qemu' && (vm.network?.mode || 'nat') !== 'none' ? `<button class="btn small" id="cable" title="Plug the VM's network cable in or pull it out, without changing its settings">${vm.status.cableConnected === false ? '🔌 Plug in cable' : '✂️ Unplug cable'}</button>` : ''}</div>
       ${vm.status?.suspended ? '<div class="hint" style="flex-basis:100%">Suspended: its memory is saved on disk. <b>Resume</b> carries on exactly where it was. Hardware, disc and disk changes wait until it has been resumed and shut down.</div>' : ''}`;
     bindVmActions($('#vm-head'), vm, refresh);
     if ($('#head-deploy')) $('#head-deploy').onclick = () => deployModal(vm);
+    if ($('#cable')) $('#cable').onclick = async (e) => {
+      const connected = vm.status.cableConnected === false;
+      const r = await act(e.target, () => api('POST', `/api/vms/${id}/cable`, { connected }), connected ? 'Network cable plugged in' : 'Network cable unplugged');
+      if (r) { vm = r; drawHead(); }
+    };
   };
   const refresh = async () => {
     const wasPending = !!vm.status?.pending;
@@ -1125,6 +1409,7 @@ async function viewVm(id) {
     const wasBackingUp = !!vm.status?.backup;
     try { vm = await api('GET', `/api/vms/${id}`); } catch { return; }
     if (wasPending && !vm.status?.pending) return viewVm(id);
+    if ($('#storage-card')) drawStorage();
     if (wasBackingUp && !vm.status?.backup) { loadBackups(); lastLine(); }
     if ($('#vm-head')) drawHead();
     if (wasRunning !== !!vm.status?.running) { loadSnaps(); drawDrives(); }
@@ -1165,7 +1450,7 @@ async function viewVm(id) {
             <h2 style="margin:0;font-size:15px">Snapshots</h2>
             <div class="btn-row">${vm.template ? '' : '<button class="btn small" id="make-tpl">Make template…</button>'}<button class="btn small" id="clone">Clone…</button><button class="btn small primary" id="snap-take">Take snapshot</button></div>
           </div>
-          <div class="hint" id="snap-hint">Snapshots save the disk (and UEFI settings) so you can roll back. Shut the VM down to take, restore or delete them.</div>
+          <div class="hint" id="snap-hint">${vm.engine === 'qemu' ? 'Snapshots save the disks (and UEFI settings) so you can roll back. Taken while the VM runs, a snapshot also saves its memory: restoring it puts the VM back exactly where it was, running.' : 'Snapshots save the disk so you can roll back. Shut the VM down to take, restore or delete them.'}</div>
           <div id="snap-list"></div>
         </div>
         <div class="card stack" id="backup-card">
@@ -1187,6 +1472,7 @@ async function viewVm(id) {
         ${vm.template ? '' : sharesCard(vm)}
         ${usbCard(vm)}
         ${gpuDriverCard(vm)}
+        ${vm.engine === 'qemu' ? '<div class="card stack" id="storage-card"></div>' : ''}
         <div class="card stack">
           <h2 style="margin:0;font-size:15px">Danger zone</h2>
           <div class="hint">Deleting removes the VM and its disk permanently. ISOs in the library are kept.</div>
@@ -1196,6 +1482,7 @@ async function viewVm(id) {
     </div>`;
   drawHead();
   setupPortForwards(v, vm.portForwards);
+  setupNics(v, vm.nics);
   setupNetworkToggle(v);
   const hwRoot = $('[name=gpu3d]', v)?.closest('form, .card, details') || v;
   hwRoot.dataset.os = vm.os;
@@ -1281,6 +1568,112 @@ async function viewVm(id) {
   };
   drawDrives();
 
+  // ---- storage: where the VM lives, move, compact, export ----
+  const drawStorage = () => {
+    const box = $('#storage-card');
+    if (!box) return;
+    const st = vm.status || {};
+    const loc = st.location;
+    const busy = !!st.running || !!st.pending || !!st.suspended;
+    const ex = vm.exportJob;
+    const enc = st.encryption || { encrypted: false };
+    const mig = vm.migration;
+    box.innerHTML = `<h2 style="margin:0;font-size:15px">Storage &amp; export</h2>
+      <div class="drive-row"><div style="min-width:0"><b>Folder</b><div class="hint mono" style="word-break:break-all">${loc ? esc(loc.path) : '…'}</div>
+        ${loc && !loc.available ? '<div class="error">Not available. Is its drive connected?</div>' : ''}</div>
+        <div class="btn-row"><button class="btn small" id="vm-move" ${busy ? 'disabled' : ''}>Move…</button></div></div>
+      ${vm.lastMove && !vm.lastMove.ok ? `<div class="error">Moving failed: ${esc(vm.lastMove.error)}</div>` : ''}
+      <div class="drive-row"><div><b>Compact disks</b><div class="hint">Gives back the space of files deleted in the VM. Run <code>sudo fstrim -av</code> (Linux) or Optimize Drives (Windows) in the VM first. Disks with snapshots are skipped.</div></div>
+        <div class="btn-row"><button class="btn small" id="vm-compact" ${busy || vm.template ? 'disabled' : ''}>Compact</button></div></div>
+      <div class="drive-row"><div><b>Export appliance</b><div class="hint">Saves the VM as an <code>.ova</code> file in the image library, which VirtualBox, VMware and VM Manager can import.</div>
+        ${ex?.state === 'running' ? `<div class="hint">Exporting ${esc(ex.file)}…</div>` : ''}
+        ${ex?.state === 'done' ? `<div class="hint">Exported <a href="/api/isos/${encodeURIComponent(ex.file)}/download">${esc(ex.file)}</a> (${fmtBytes(ex.size)})</div>` : ''}
+        ${ex?.state === 'error' ? `<div class="error">Export failed: ${esc(ex.error)}</div>` : ''}</div>
+        <div class="btn-row"><button class="btn small" id="vm-export" ${busy || ex?.state === 'running' ? 'disabled' : ''}>Export…</button></div></div>
+      <div class="drive-row"><div><b>Encryption</b><div class="hint">${!enc.encrypted
+        ? 'Off. Encrypting protects the disks and TPM with a password (AES-256), like VMware and VirtualBox. Without the password the VM can\'t be opened, so keep it safe.'
+        : `On (AES-256). ${enc.locked ? '🔒 Locked: you\'ll be asked for the password when the VM starts.' : '🔓 Unlocked until you lock it or the runner restarts.'} Encrypted VMs can't be suspended or take live snapshots.`}</div></div>
+        <div class="btn-row">${!enc.encrypted
+          ? `<button class="btn small" id="vm-encrypt" ${busy || vm.template ? 'disabled' : ''}>Encrypt…</button>`
+          : `${enc.locked ? '<button class="btn small" id="vm-unlock">Unlock…</button>' : '<button class="btn small" id="vm-lock">Lock</button>'}
+             <button class="btn small" id="vm-pw" ${busy ? 'disabled' : ''}>Change password…</button>
+             <button class="btn small" id="vm-decrypt" ${busy ? 'disabled' : ''}>Remove encryption…</button>`}</div></div>
+      <div class="drive-row"><div><b>Live migration</b><div class="hint">Moves the running VM to another Mac running VM Manager without shutting it down (like vMotion). The other Mac needs the same kind of chip and QEMU version.</div>
+        ${mig?.state === 'running' ? `<div class="hint">Migrating to ${esc(mig.to)}: ${esc(st.migration?.phase || mig.phase || 'starting')}${st.migration?.pct ? ` (${st.migration.pct}%)` : ''}…</div>` : ''}
+        ${mig?.state === 'done' ? `<div class="hint">Moved to <a href="${esc(mig.to)}" target="_blank" rel="noopener">${esc(mig.to)}</a> on ${new Date(mig.at).toLocaleString()}. This copy is out of date: don't start it, delete it when you've checked the VM there.</div>` : ''}
+        ${mig?.state === 'error' ? `<div class="error">Migration failed: ${esc(mig.error)}</div>` : ''}</div>
+        <div class="btn-row"><button class="btn small" id="vm-migrate" ${!st.running || mig?.state === 'running' ? 'disabled' : ''}>Migrate…</button></div></div>
+      ${busy && !st.pending ? '<div class="hint">Shut the VM down to move, compact, export or change its encryption.</div>' : ''}`;
+    $('#vm-migrate', box).onclick = () => {
+      const m = modal(`Migrate ${vm.name} to another Mac`, `<form class="stack" id="mig-form">
+        <p class="hint" style="margin:0">The VM keeps running while its disks and memory are copied (encrypted) to the other Mac, then continues there after a pause of well under a second. If anything fails, it keeps running here.</p>
+        <label>Other Mac's VM Manager address<input name="url" placeholder="http://mac-mini.local:8080" required value="${esc(localStorage.getItem('vmm-migrate-url') || '')}"></label>
+        <label>API token made on the other Mac <span class="hint">(Settings → API tokens there)</span><input name="token" type="password" autocomplete="off" placeholder="vmm_…" required></label>
+        <label class="check"><input type="checkbox" name="deleteSource"> Delete the copy on this Mac when the move succeeds</label>
+        <div class="hint">Both Macs must reach each other on the network. If the Mac's firewall asks whether QEMU may accept incoming connections on the other Mac, allow it.</div>
+        <div class="error" id="mig-err"></div></form>`,
+        '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="mig-go">Migrate</button>');
+      $('#mig-go', $('#modal-root')).onclick = async (e) => {
+        const f = $('#mig-form', m.root);
+        const body = { url: f.url.value.trim(), token: f.token.value.trim(), deleteSource: f.deleteSource.checked };
+        e.target.disabled = true;
+        try {
+          vm = await api('POST', `/api/vms/${id}/migrate`, body);
+          localStorage.setItem('vmm-migrate-url', body.url);
+          m.close();
+          toast('Migration started', 'ok');
+          drawHead(); drawStorage();
+        } catch (err) {
+          $('#mig-err', m.root).textContent = err.message;
+          e.target.disabled = false;
+        }
+      };
+    };
+    const refreshVm = async () => { vm = await api('GET', `/api/vms/${id}`); drawHead(); drawStorage(); };
+    if ($('#vm-encrypt', box)) $('#vm-encrypt', box).onclick = async () => {
+      if (await passwordModal(`Encrypt ${vm.name}`, 'Every disk and the TPM are encrypted with this password. <b>If you forget it, the VM can\'t be recovered.</b> Snapshots must be deleted first. This rewrites the disks, so it can take a while for big VMs.',
+        [{ name: 'password', label: 'Password (at least 8 characters)', autocomplete: 'new-password', min: 8 }, { name: 'confirm', label: 'Repeat password', autocomplete: 'new-password', min: 8 }], 'Encrypt',
+        (x) => api('POST', `/api/vms/${id}/encrypt`, x))) { toast('Encrypted', 'ok'); await refreshVm(); }
+    };
+    if ($('#vm-unlock', box)) $('#vm-unlock', box).onclick = async () => { if (await unlockVm(id)) await refreshVm(); };
+    if ($('#vm-lock', box)) $('#vm-lock', box).onclick = async (e) => {
+      if (await act(e.target, () => api('POST', `/api/vms/${id}/lock`), st.running ? 'Locked. The running VM keeps running; it needs the password next time it starts.' : 'Locked')) await refreshVm();
+    };
+    if ($('#vm-pw', box)) $('#vm-pw', box).onclick = async () => {
+      if (await passwordModal(`Change password of ${vm.name}`, '',
+        [{ name: 'oldPassword', label: 'Current password', autocomplete: 'current-password' }, { name: 'newPassword', label: 'New password (at least 8 characters)', autocomplete: 'new-password', min: 8 }, { name: 'confirm', label: 'Repeat new password', autocomplete: 'new-password', min: 8 }], 'Change password',
+        (x) => api('POST', `/api/vms/${id}/password`, x))) toast('Password changed', 'ok');
+    };
+    if ($('#vm-decrypt', box)) $('#vm-decrypt', box).onclick = async () => {
+      if (await passwordModal(`Remove encryption of ${vm.name}`, 'The disks and TPM are rewritten unencrypted. Snapshots must be deleted first.',
+        [{ name: 'password', label: 'Password', autocomplete: 'current-password' }], 'Remove encryption',
+        (x) => api('POST', `/api/vms/${id}/decrypt`, x))) { toast('Encryption removed', 'ok'); await refreshVm(); }
+    };
+    $('#vm-move', box).onclick = async (e) => {
+      const def = state.host?.storage?.vmsDir || '';
+      const to = await pickPath({ start: loc?.external ? loc.path.replace(/\/[^/]*$/, '') : '/Volumes', title: `Move "${vm.name}" to… (it gets its own subfolder there)`,
+        extra: { label: 'Default VM folder', value: '' } });
+      if (to === null) return;
+      if (!confirm(`Move "${vm.name}" ${to ? `into ${to}` : `back to the default VM folder${def ? ` (${def})` : ''}`}?\n\nNow in: ${loc?.path || '?'}`)) return;
+      const r = await act(e.target, () => api('POST', `/api/vms/${id}/move`, { location: to.trim() || null }), 'Moving… This page updates when it is done.');
+      if (r) { vm = r; drawHead(); drawStorage(); }
+    };
+    $('#vm-compact', box).onclick = async (e) => {
+      e.target.textContent = 'Compacting…';
+      const r = await act(e.target, () => api('POST', `/api/vms/${id}/compact`));
+      if (r) toast(`Compacted: ${fmtBytes(r.compact.savedBytes)} freed${r.compact.disks.some((d) => d.skipped) ? ' (disks with snapshots were skipped)' : ''}`, 'ok');
+      drawStorage();
+    };
+    $('#vm-export', box).onclick = async (e) => {
+      const def = `${vm.name.replace(/[^\w.-]+/g, '-').replace(/^[.-]+|[.-]+$/g, '') || vm.id}.ova`;
+      const name = prompt('File name for the appliance (saved in the image library)', def);
+      if (!name) return;
+      const r = await act(e.target, () => api('POST', `/api/vms/${id}/export`, { fileName: name.trim() }), 'Exporting… This can take a few minutes.');
+      if (r) { vm = r; drawStorage(); }
+    };
+  };
+  drawStorage();
+
   bindShares(v, vm, id);
   bindUsb(v, vm, id);
   bindGpuDriver(v, vm, id);
@@ -1322,33 +1715,48 @@ async function viewVm(id) {
     const snaps = await api('GET', `/api/vms/${id}/snapshots`).catch((e) => ({ error: e.message }));
     if (snaps.error) { box.innerHTML = `<div class="error">${esc(snaps.error)}</div>`; return; }
     const running = !!vm.status?.running;
-    box.innerHTML = snaps.length ? `<table><tbody>${snaps.map((sn) => `<tr><td class="mono">${esc(sn.name)}</td><td class="hint">${new Date(sn.created).toLocaleString()}</td>
-      <td style="text-align:right;white-space:nowrap"><button class="btn small" data-restore="${esc(sn.name)}" ${running ? 'disabled' : ''}>Restore</button>
-      <button class="btn small danger" data-dsnap="${esc(sn.name)}" ${running ? 'disabled' : ''}>Delete</button></td></tr>`).join('')}</tbody></table>`
+    const live = vm.engine === 'qemu';
+    box.innerHTML = snaps.length ? `<table><tbody>${snaps.map((sn) => `<tr><td class="mono">${esc(sn.name)} ${sn.live ? `<span class="tag accent" title="Includes the VM's memory (${fmtBytes(sn.memoryBytes)}): restoring it resumes the VM where it was">with memory</span>` : ''}</td><td class="hint">${new Date(sn.created).toLocaleString()}</td>
+      <td style="text-align:right;white-space:nowrap"><button class="btn small" data-restore="${esc(sn.name)}" data-live="${sn.live ? 1 : 0}" ${running && !(live && sn.live) ? 'disabled title="Shut the VM down to restore a snapshot taken while it was off"' : ''}>Restore</button>
+      <button class="btn small danger" data-dsnap="${esc(sn.name)}" ${running && !live ? 'disabled' : ''}>Delete</button></td></tr>`).join('')}</tbody></table>`
       : '<div class="hint">No snapshots yet.</div>';
     $$('[data-restore]', box).forEach((b) => (b.onclick = async () => {
-      if (!confirm(`Roll "${vm.name}" back to snapshot "${b.dataset.restore}"? Changes since then will be lost.`)) return;
-      await act(b, () => api('POST', `/api/vms/${id}/snapshots/${encodeURIComponent(b.dataset.restore)}/restore`), 'Snapshot restored');
+      const isLive = b.dataset.live === '1';
+      if (!confirm(`Roll "${vm.name}" back to snapshot "${b.dataset.restore}"? Changes since then will be lost.${isLive && !running ? '\n\nThis snapshot includes memory, so the VM starts and carries on from that moment.' : ''}`)) return;
+      const r = await act(b, () => api('POST', `/api/vms/${id}/snapshots/${encodeURIComponent(b.dataset.restore)}/restore`), 'Snapshot restored');
+      if (r?.warning) toast(r.warning, 'err');
+      if (r?.started) setTimeout(() => openConsole(id), 600);
+      refresh();
     }));
     $$('[data-dsnap]', box).forEach((b) => (b.onclick = async () => {
       if (!confirm(`Delete snapshot "${b.dataset.dsnap}"?`)) return;
       await act(b, () => api('DELETE', `/api/vms/${id}/snapshots/${encodeURIComponent(b.dataset.dsnap)}`), 'Snapshot deleted');
       loadSnaps();
     }));
-    $('#snap-take').disabled = running || !!vm.status?.pending;
+    $('#snap-take').disabled = (running && !live) || !!vm.status?.pending || !!vm.status?.suspended;
+    $('#snap-take').textContent = running && live ? 'Take live snapshot' : 'Take snapshot';
     $('#clone').disabled = running || !!vm.status?.pending;
   };
   $('#snap-take').onclick = async (e) => {
     const name = prompt('Snapshot name (letters, numbers, . _ -)', `before-${new Date().toISOString().slice(0, 10)}`);
     if (!name) return;
-    await act(e.target, () => api('POST', `/api/vms/${id}/snapshots`, { name: name.trim() }), 'Snapshot saved');
+    const running = !!vm.status?.running;
+    if (running) e.target.textContent = 'Saving memory…';
+    await act(e.target, () => api('POST', `/api/vms/${id}/snapshots`, { name: name.trim() }), running ? 'Live snapshot saved (with memory)' : 'Snapshot saved');
     loadSnaps();
   };
-  $('#clone').onclick = async (e) => {
-    const name = prompt('Name for the copy', `${vm.name} copy`);
-    if (!name) return;
-    const r = await act(e.target, () => api('POST', `/api/vms/${id}/clone`, { name: name.trim() }), 'Cloning…');
-    if (r) location.hash = `#/vm/${r.id}`;
+  $('#clone').onclick = () => {
+    const cm = modal(`Clone ${vm.name}`, `<div class="stack">
+        <label>Name for the copy<input name="cname" value="${esc(`${vm.name} copy`)}" maxlength="64"></label>
+        ${vm.engine === 'qemu' ? locationField() : ''}
+        <div class="hint">A full, independent copy. The copy gets its own forwarded ports, hostname and SSH host keys.</div></div>`,
+      '<button class="btn" data-close>Cancel</button><button class="btn primary" id="clone-go">Clone</button>');
+    $('#clone-go', cm.root).onclick = async (e) => {
+      const name = $('[name=cname]', cm.root).value.trim();
+      if (!name) return;
+      const r = await act(e.target, () => api('POST', `/api/vms/${id}/clone`, { name, location: $('[name=location]', cm.root)?.value.trim() || undefined }), 'Cloning…');
+      if (r) { cm.close(); location.hash = `#/vm/${r.id}`; }
+    };
   };
   loadSnaps();
 
@@ -1370,6 +1778,7 @@ async function viewVm(id) {
   let logKey = null;
   const loadLog = async () => {
     const log = await api('GET', `/api/vms/${id}/log`).catch((err) => ({ error: err.message }));
+    if (!$('#log-tabs')) return; // left the page meanwhile
     const keys = Object.keys(log).filter((k) => k !== 'error');
     if (!logKey || !keys.includes(logKey)) logKey = keys.find((k) => log[k]) || keys[0];
     const names = { serial: 'Serial console', command: 'QEMU command', install: 'Install', run: 'Run' };
@@ -1411,7 +1820,7 @@ async function viewSandbox() {
         <label>Template<select name="template" ${tpls.length ? '' : 'disabled'}>${tpls.map((t) => `<option value="${t.id}" ${t.id === (last.template || tpls.find((x) => x.default)?.id) ? 'selected' : ''}>${esc(t.name)}${t.default ? ' (default)' : ''} · runs as ${esc(t.user)}</option>`).join('') || '<option>No Linux templates yet</option>'}</select></label>
         <div class="grid2">
           <label>Project<select name="srcType">${opt(['folder', 'A folder on this Mac'], ['git', 'A git repository'], last.srcType || 'folder')}</select></label>
-          <label class="src-folder">Folder<input name="path" placeholder="/Users/you/code/my-app" value="${esc(last.path || '')}" autocomplete="off"></label>
+          <label class="src-folder">Folder<input name="path" placeholder="/Users/you/code/my-app" value="${esc(last.path || '')}" autocomplete="off" data-browse="dir" data-browse-title="Project folder"></label>
           <label class="src-git">Repository URL<input name="url" placeholder="https://github.com/you/app.git" value="${esc(last.url || '')}" autocomplete="off"></label>
         </div>
         <label class="src-git">Branch, tag or commit (optional)<input name="ref" value="${esc(last.ref || '')}" autocomplete="off"></label>
@@ -1533,16 +1942,16 @@ async function viewIsos() {
   const arch = state.host?.hostArch;
   v.innerHTML = `
     <div class="page-head">
-      <div><h1>Image library</h1><div class="sub">Installer ISOs, cloud images and disk images shared by all machines. Stored in <code>isos/</code> in your data folder.</div></div>
+      <div><h1>Image library</h1><div class="sub">Installer ISOs, cloud images, disk images and appliances (.ova) shared by all machines. Stored in <code id="lib-dir">…</code> (<a href="#/settings">change</a>).</div></div>
       <div class="btn-row">
-        <label class="btn" style="flex-direction:row;color:var(--text)">Upload ISO<input type="file" id="upload" accept=".iso,.img,.qcow2,.vmdk,.vdi,.vhdx,.raw" hidden></label>
+        <label class="btn" style="flex-direction:row;color:var(--text)">Upload file<input type="file" id="upload" accept=".iso,.img,.qcow2,.vmdk,.vdi,.vhdx,.raw,.ova" hidden></label>
       </div>
     </div>
     <div class="card" id="upload-box" class="hidden" style="display:none;margin-bottom:16px"></div>
     <div class="card"><table><thead><tr><th>Name</th><th>Size</th><th>Used by</th><th></th></tr></thead><tbody id="iso-rows"></tbody></table></div>
     <div class="section"><h2>Download from a URL</h2>
       <form class="card url-form" id="url-form">
-        <label>ISO URL<input name="url" type="url" placeholder="https://…/installer.iso" required></label>
+        <label>ISO, disk image or .ova URL<input name="url" type="url" placeholder="https://…/installer.iso" required></label>
         <label>Save as (optional)<input name="filename" placeholder="name.iso"></label>
         <button class="btn primary" type="submit">Download</button>
       </form>
@@ -1599,6 +2008,7 @@ async function viewIsos() {
     const data = await api('GET', '/api/isos').catch(() => null);
     if (!data || !$('#iso-rows')) return;
     state.isos = data.isos;
+    $('#lib-dir').textContent = data.dir || 'isos/';
     const dl = data.downloads.filter((d) => d.state === 'downloading' || d.state === 'error');
     const rows = dl.map((d) => {
       const pct = d.total ? (d.received / d.total) * 100 : 0;
@@ -1606,10 +2016,13 @@ async function viewIsos() {
         ? `<span class="error">Failed: ${esc(d.error)}</span>`
         : `<div class="progress"><div style="width:${pct}%"></div></div><div class="hint" style="margin-top:4px">${fmtBytes(d.received)}${d.total ? ` of ${fmtBytes(d.total)}` : ''}</div>`}</td>
         <td style="text-align:right">${d.state === 'downloading' ? `<button class="btn small" data-cancel="${d.id}">Cancel</button>` : ''}</td></tr>`;
-    }).concat(data.isos.map((i) => `<tr><td class="mono">${esc(i.name)} ${i.kind === 'disk' ? '<span class="tag">disk image</span>' : ''}</td><td>${fmtBytes(i.size)}</td>
+    }).concat(data.isos.map((i) => `<tr><td class="mono">${esc(i.name)} ${i.kind === 'disk' ? '<span class="tag">disk image</span>' : i.kind === 'appliance' ? '<span class="tag accent">appliance</span>' : ''}</td><td>${fmtBytes(i.size)}</td>
       <td>${i.usedBy.length ? esc(i.usedBy.join(', ')) : '<span class="hint">—</span>'}</td>
-      <td style="text-align:right"><button class="btn small danger" data-del="${esc(i.name)}" ${i.usedBy.length ? 'disabled title="Detach it from its machines first"' : ''}>Delete</button></td></tr>`));
-    $('#iso-rows').innerHTML = rows.join('') || '<tr><td colspan="4" class="hint">No ISOs yet. Download one below or upload your own.</td></tr>';
+      <td style="text-align:right;white-space:nowrap">${i.kind === 'appliance' ? `<button class="btn small primary" data-import="${esc(i.name)}">Import…</button> ` : ''}<a class="btn small" href="/api/isos/${encodeURIComponent(i.name)}/download" download title="Download to this computer">⬇</a>
+        <button class="btn small danger" data-del="${esc(i.name)}" ${i.usedBy.length ? 'disabled title="Detach it from its machines first"' : ''}>Delete</button></td></tr>`));
+    $('#iso-rows').innerHTML = (data.available === false ? `<tr><td colspan="4"><div class="warn">The library folder <code>${esc(data.dir)}</code> isn't available. Connect its drive, or change the folder in Settings.</div></td></tr>` : '')
+      + (rows.join('') || '<tr><td colspan="4" class="hint">No images yet. Download one below or upload your own.</td></tr>');
+    $$('[data-import]').forEach((b) => (b.onclick = () => importApplianceModal(b.dataset.import)));
     $$('[data-cancel]').forEach((b) => (b.onclick = () => act(b, () => api('DELETE', `/api/isos/downloads/${b.dataset.cancel}`).then(render))));
     $$('[data-del]').forEach((b) => (b.onclick = () => {
       if (confirm(`Delete ${b.dataset.del}?`)) act(b, () => api('DELETE', `/api/isos/${encodeURIComponent(b.dataset.del)}`).then(render), 'Deleted');
@@ -1664,11 +2077,25 @@ async function viewSettings() {
       <div id="new-token"></div>
       <table><thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody id="tok-rows"></tbody></table>
     </div>
+    <div class="section"><h2>Storage locations</h2>
+      <div class="card stack">
+        <form id="st-form" class="stack">
+          <label>Default folder for new machines
+            <div class="btn-row" style="flex-wrap:nowrap"><input name="vmsDir" placeholder="/Volumes/External/VMs" autocomplete="off" spellcheck="false" data-browse="dir" data-browse-title="Default folder for new machines"><button type="button" class="btn" data-test="vmsDir">Test</button></div>
+            <span class="hint">New, cloned, imported and restored machines go here unless you pick another folder for them. Existing machines stay where they are; use <b>Move…</b> on a machine's page to move one.</span></label>
+          <label>Image library folder (ISO downloads, uploads, exported appliances)
+            <div class="btn-row" style="flex-wrap:nowrap"><input name="isoDir" placeholder="/Volumes/External/ISOs" autocomplete="off" spellcheck="false" data-browse="dir" data-browse-title="Image library folder (ISO downloads)"><button type="button" class="btn" data-test="isoDir">Test</button></div></label>
+          <label class="check"><input type="checkbox" name="moveIsos" checked> Move the files already in the library to the new folder</label>
+          <div class="hint">Paths are on the Mac that runs your VMs. Leave a field empty to go back to the default in the data folder. A folder that doesn't exist yet is created.</div>
+          <div class="btn-row"><button class="btn primary">Save storage locations</button><span class="hint" id="st-msg"></span></div>
+        </form>
+      </div>
+    </div>
     <div class="section"><h2>Backups</h2>
       <div class="card stack">
         <form id="bk-form" class="stack">
           <label>Backup folder on the host (an external drive like <code>/Volumes/Backup/VMs</code> or a mounted network share)
-            <div class="btn-row" style="flex-wrap:nowrap"><input name="dir" placeholder="/Volumes/Backup/VMs"><button type="button" class="btn" id="bk-test">Test</button><button class="btn primary">Save</button></div></label>
+            <div class="btn-row" style="flex-wrap:nowrap"><input name="dir" placeholder="/Volumes/Backup/VMs" data-browse="dir" data-browse-title="Backup folder"><button type="button" class="btn" id="bk-test">Test</button><button class="btn primary">Save</button></div></label>
           <label class="check"><input type="checkbox" name="compress"> Compress backups (smaller, slower)</label>
           <div class="hint" id="bk-msg"></div>
         </form>
@@ -1706,6 +2133,41 @@ async function viewSettings() {
     $('#bk-msg').textContent = `Schedules use the ${st.timezone} time zone (set TZ in .env to change it).`;
   });
   loadAll();
+  // storage locations
+  let storage = null;
+  const showStorage = (st) => {
+    storage = st;
+    $('[name=vmsDir]').value = st.custom.vmsDir ? st.vmsDir : '';
+    $('[name=isoDir]').value = st.custom.isoDir ? st.isoDir : '';
+    $('[name=vmsDir]').placeholder = st.defaults.vmsDir;
+    $('[name=isoDir]').placeholder = st.defaults.isoDir;
+    const free = (k) => (st.freeBytes[k] != null ? `${fmtBytes(st.freeBytes[k])} free` : '');
+    $('#st-msg').innerHTML = `Machines: <code>${esc(st.vmsDir)}</code> ${st.available.vmsDir ? free('vmsDir') : '<span class="error">not available</span>'} · Library: <code>${esc(st.isoDir)}</code> ${st.available.isoDir ? free('isoDir') : '<span class="error">not available</span>'}`;
+    if (state.host) state.host.storage = st;
+  };
+  api('GET', '/api/storage').then(showStorage).catch((e) => ($('#st-msg').textContent = e.message));
+  $$('[data-test]').forEach((b) => (b.onclick = (e) => act(e.target, async () => {
+    const p = $(`[name=${b.dataset.test}]`).value.trim();
+    if (!p) throw new Error('Type a folder path first');
+    const r = await api('POST', '/api/storage/check', { path: p });
+    toast(`✓ ${r.path} is writable${r.freeBytes != null ? `, ${fmtBytes(r.freeBytes)} free` : ''}`, 'ok');
+  })));
+  $('#st-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const vmsDir = $('[name=vmsDir]').value.trim() || null;
+    const isoDir = $('[name=isoDir]').value.trim() || null;
+    const body = { vmsDir };
+    const isoChanged = storage && (isoDir || storage.defaults.isoDir) !== storage.isoDir;
+    if (isoChanged) {
+      body.isoDir = isoDir;
+      body.moveIsos = $('[name=moveIsos]').checked;
+    }
+    const btn = $('button.primary', e.target);
+    if (body.moveIsos) btn.textContent = 'Moving images…';
+    const r = await act(btn, () => api('PUT', '/api/storage', body), 'Storage locations saved');
+    btn.textContent = 'Save storage locations';
+    if (r) showStorage(r);
+  };
   $('#bk-test').onclick = (e) => act(e.target, async () => {
     const r = await api('POST', '/api/settings/check-backup-dir', { dest: $('[name=dir]').value.trim() });
     $('#bk-msg').textContent = `✓ Writable${r.freeBytes != null ? `, ${fmtBytes(r.freeBytes)} free` : ''}`;
@@ -1750,12 +2212,13 @@ async function viewHost() {
       <div>CPU cores</div><div>${h.cpus}</div>
       <div>Memory</div><div>${(h.memoryMB / 1024).toFixed(1)} GB (${(h.freeMemoryMB / 1024).toFixed(1)} GB free)</div>
       <div>Data folder</div><div class="mono">${esc(h.dataDir)}</div>
+      ${h.storage ? `<div>Machines folder</div><div class="mono">${esc(h.storage.vmsDir)}</div><div>Image library</div><div class="mono">${esc(h.storage.isoDir)}</div>` : ''}
       <div>Runner URL</div><div class="mono">${esc(h.runnerUrl)}</div>
     </div>
     <div class="section"><h2>Engines</h2><div class="card kv">
       <div>QEMU (Linux, Windows, other)</div><div>${q.available ? Object.entries(q.binaries).map(([a, p]) => `<div><b>${ARCH_LABEL[a]}</b>: ${accelLabel(h.accel[a])} <span class="hint mono">${esc(p)}</span></div>`).join('') : '<span class="error">Not installed. Run: brew install qemu</span>'}</div>
       <div>swtpm (TPM for Windows 11)</div><div>${q.swtpm ? 'Installed' : '<span class="hint">Not installed (optional): brew install swtpm</span>'}</div>
-      <div>Tart (macOS guests)</div><div>${t.available ? 'Installed' : `<span class="hint">${h.platform === 'darwin' && h.hostArch === 'aarch64' ? 'Not installed (optional): brew install cirruslabs/cli/tart' : 'Needs an Apple Silicon Mac'}</span>`}</div>
+      <div>Tart (macOS guests)</div><div>${t.available ? 'Installed' : `<span class="hint">${h.platform === 'darwin' && h.hostArch === 'aarch64' ? 'Not installed (optional): brew install openai/tools/tart' : 'Needs an Apple Silicon Mac'}</span>`}</div>
     </div></div>`;
 }
 

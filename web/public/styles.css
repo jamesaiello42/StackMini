@@ -132,6 +132,10 @@ pre.log { background: #090b0f; border: 1px solid var(--border); border-radius: 8
 details summary { cursor: pointer; color: var(--muted); font-weight: 550; margin: 4px 0; }
 details[open] summary { margin-bottom: 12px; }
 .pf-row { display: grid; grid-template-columns: 90px 1fr 1fr 36px; gap: 8px; align-items: center; }
+.nic-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.nic-row > select[data-nic=mode] { flex: 0 0 150px; }
+.nic-row > input, .nic-row > select { flex: 1 1 120px; min-width: 0; }
+.nic-row > button { flex: 0 0 36px; }
 
 #toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 100; }
 .toast { background: var(--panel-2); border: 1px solid var(--border); padding: 11px 14px; border-radius: 10px; max-width: 420px; box-shadow: 0 8px 30px rgba(0,0,0,.4); font-size: 13.5px; }
@@ -277,3 +281,18 @@ table.runs td.run-main { width: 100%; max-width: 0; }
   .tag-chip { padding: 6px 12px; }
   input[type=checkbox] { width: 20px; height: 20px; }
 }
+
+/* 📁 Browse buttons and the folder picker */
+.browse-wrap { display: flex; gap: 8px; align-items: center; min-width: 0; flex: 1; }
+.browse-wrap > input { flex: 1; min-width: 0; }
+.browse-btn { white-space: nowrap; flex: 0 0 auto; }
+.picker-backdrop { z-index: 70; }
+.modal.picker { width: min(820px, 100%); }
+.pk-path { flex: 1; min-width: 0; }
+.picker-main { display: grid; grid-template-columns: 190px 1fr; gap: 10px; height: min(52vh, 460px); }
+.picker-roots, .picker-list { overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 4px; }
+.pk-root, .pk-row { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; background: none; border: 0; color: inherit; padding: 7px 9px; border-radius: 7px; cursor: pointer; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-root:hover, .pk-row:hover { background: rgba(127,127,127,.12); }
+.pk-root.on, .pk-row.on { background: rgba(90,140,255,.22); }
+.pk-root { display: block; }
+@media (max-width: 700px) { .picker-main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: 60vh; } .picker-roots { max-height: 110px; } }

@@ -6,9 +6,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { which, run, vmDir, sleep } from './util.js';
+import { createVmDir, removeVmDir } from './storage.js';
 import { QmpSession } from './qmp.js';
 import * as qemu from './qemu.js';
 import * as tart from './tart.js';
+import * as crypt from './crypt.js';
 
 const jobs = new Map(); // jobId -> job
 const activeByVm = new Map(); // vmId -> jobId
@@ -64,11 +66,14 @@ async function liveCopy(id, disk, target, onPct) {
   const p = qemu.paths(id);
   const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', disk.file]);
   const size = JSON.parse(stdout)['virtual-size'];
-  await run(which('qemu-img'), ['create', '-q', '-f', 'qcow2', target, String(size)]);
+  // an encrypted VM's backup is encrypted too, with the key QEMU already holds
+  const encrypted = crypt.isEncrypted(id);
+  await crypt.withKey(id, (k) => run(which('qemu-img'), ['create', '-q', '-f', 'qcow2', ...(k ? [...k.objects, ...k.create] : []), target, String(size)]));
   const node = `vmmbk${crypto.randomBytes(3).toString('hex')}`;
   const s = await QmpSession.open(p.qmp);
   try {
     await s.cmd('blockdev-add', { driver: 'qcow2', 'node-name': node, discard: 'unmap', 'detect-zeroes': 'unmap',
+      ...(encrypted ? { encrypt: { format: 'luks', 'key-secret': crypt.KEY_ID } } : {}),
       file: { driver: 'file', filename: target } });
     await s.cmd('blockdev-backup', { 'job-id': node, device: disk.drive, target: node, sync: 'full' });
     for (;;) {
@@ -92,6 +97,7 @@ async function liveCopy(id, disk, target, onPct) {
 export function startBackup(spec, { dest, keep = 7, compress = true }) {
   const id = spec.id;
   if (activeByVm.has(id)) throw Object.assign(new Error('A backup of this VM is already running'), { status: 409 });
+  if (spec.engine !== 'tart' && crypt.isEncrypted(id)) crypt.passwordFor(id); // locked: 423
   checkDest(dest);
   const job = { id: crypto.randomBytes(4).toString('hex'), vmId: id, state: 'running', progress: 0, phase: 'starting', startedAt: new Date().toISOString() };
   jobs.set(job.id, job);
@@ -110,6 +116,9 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
     } else {
       const p = qemu.paths(id);
       live = qemu.status(id).running;
+      // encrypted disks don't compress (encrypted data looks random); they're copied as they are
+      const encrypted = crypt.isEncrypted(id);
+      if (encrypted) { compress = false; crypt.passwordFor(id); }
       const disks = qemu.allDisks(id);
       // only disks the running VM has attached can be copied live (a disk added while it runs isn't)
       disks.forEach((disk, n) => {
@@ -126,7 +135,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
           await liveCopy(id, disk, tmp, (x) => pct(x, false));
         } else {
           job.phase = `copying${label}`;
-          await runProgress(['convert', '-p', '-O', 'qcow2', disk.file, tmp], (x) => pct(x, false));
+          await crypt.withKey(id, (k) => runProgress(['convert', '-p', ...(k ? k.objects : []), '-O', 'qcow2', ...(k ? k.create : []), ...crypt.imgArgs(k, disk.file), tmp], (x) => pct(x, false)));
         }
         if (compress) {
           job.phase = `compressing${label}`;
@@ -134,7 +143,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
           fs.rmSync(tmp);
         }
       }
-      for (const f of ['efi-vars.fd', 'efi-code.fd', 'cidata.iso']) {
+      for (const f of ['efi-vars.fd', 'efi-code.fd', 'cidata.iso', 'encryption.json']) {
         if (fs.existsSync(path.join(src, f))) fs.copyFileSync(path.join(src, f), path.join(partial, f));
       }
       if (fs.existsSync(p.tpmDir)) fs.cpSync(p.tpmDir, path.join(partial, 'tpm'), { recursive: true, filter: (f) => !/\.(sock|pid)$/.test(f) });
@@ -208,9 +217,9 @@ export function deleteBackup(dest, rel) {
 /** Restore a backup as a NEW VM (spec.id is the new id); the original VM is never touched. */
 export async function restoreBackup(dest, rel, spec) {
   const set = resolveSet(dest, rel);
-  const dir = vmDir(spec.id);
-  if (fs.existsSync(dir)) throw new Error('target exists');
-  fs.mkdirSync(dir, { recursive: true });
+  const dir = fs.existsSync(path.join(set, 'vm.tvm'))
+    ? (fs.mkdirSync(vmDir(spec.id)), vmDir(spec.id)) // macOS VMs live in Tart's own storage
+    : createVmDir(spec.id, { location: spec.location || null, name: spec.name });
   try {
     if (fs.existsSync(path.join(set, 'vm.tvm'))) {
       await run(which('tart'), ['import', path.join(set, 'vm.tvm'), `vmm-${spec.id}`]);
@@ -221,12 +230,12 @@ export async function restoreBackup(dest, rel, spec) {
       if (f === 'disk.qcow2' || /^disk-d[1-8]\.qcow2$/.test(f)) fs.copyFileSync(path.join(set, f), path.join(dir, f));
     }
     if (!fs.existsSync(path.join(dir, 'disk.qcow2'))) throw new Error('This backup has no disk.qcow2');
-    for (const f of ['efi-vars.fd', 'efi-code.fd', 'cidata.iso']) {
+    for (const f of ['efi-vars.fd', 'efi-code.fd', 'cidata.iso', 'encryption.json']) {
       if (fs.existsSync(path.join(set, f))) fs.copyFileSync(path.join(set, f), path.join(dir, f));
     }
     if (fs.existsSync(path.join(set, 'tpm'))) fs.cpSync(path.join(set, 'tpm'), path.join(dir, 'tpm'), { recursive: true });
   } catch (e) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeVmDir(spec.id);
     throw e;
   }
   return { ok: true };

@@ -4,8 +4,6 @@ import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { CATALOG, PROFILES, CLOUD_IMAGES, resolveEntry, resolveCloudImage } from './catalog.js';
@@ -20,12 +18,10 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || '/data');
 const RUNNER_URL = (process.env.RUNNER_URL || 'http://host.docker.internal:7070').replace(/\/$/, '');
 const RUNNER_TOKEN = process.env.RUNNER_TOKEN || '';
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
-const ISO_DIR = path.join(DATA_DIR, 'isos');
 const DB_FILE = path.join(DATA_DIR, 'vms.json');
 const TOKENS_FILE = path.join(DATA_DIR, 'api-tokens.json');
 const LONG = 12 * 3600 * 1000; // disk conversions can take a while
 
-fs.mkdirSync(ISO_DIR, { recursive: true });
 fs.mkdirSync(path.join(DATA_DIR, 'vms'), { recursive: true });
 
 function persistentSecret(file, gen) {
@@ -88,8 +84,8 @@ async function runner(method, p, body, timeoutMs) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks } = vm;
-  return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, nic, display, diskBus, cdBus,
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority } = vm;
+  return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
     gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
     disks: (disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })),
@@ -258,6 +254,29 @@ app.get('/api/github-keys/:user', wrap(async (req, res) => {
 const NAME_RE = /^[\w .\-()]{1,64}$/;
 const NAME_MSG = 'Names use letters, numbers, spaces and . _ - ( ) (up to 64)';
 const ISO_RE = /^[\w.\-]+\.(iso|img|qcow2|vmdk|vdi|vhdx|raw)$/i;
+// everything the image library can hold: discs, disk images and appliances (.ova)
+const LIB_RE = /^[\w.\-]+\.(iso|img|qcow2|vmdk|vdi|vhdx|raw|ova)$/i;
+
+/** A VM's folder location chosen by the user: an absolute host path, or null for the default. */
+function cleanLocation(x) {
+  if (x === undefined || x === null || x === '') return null;
+  const p = String(x).trim();
+  if (!p.startsWith('/') || p.length > 1024 || p.split('/').includes('..') || /[\u0000-\u001f]/.test(p)) throw bad('Location must be an absolute folder path, e.g. /Volumes/External/VMs');
+  return p;
+}
+
+// ---------- image library (kept by the runner, which can reach any folder on the host) ----------
+let library = { isos: [], downloads: [], known: false };
+async function refreshLibrary({ strict = false } = {}) {
+  try {
+    library = { ...(await runner('GET', '/api/isos')), known: true };
+  } catch (e) {
+    if (strict) throw e;
+    library = { ...library, known: false };
+  }
+  return library;
+}
+const inLibrary = (name) => library.isos.some((i) => i.name === name);
 const DISK_RE = /\.(img|qcow2|vmdk|vdi|vhdx|raw)$/i;
 
 const TAG_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._+#-]{0,23}$/u;
@@ -340,12 +359,23 @@ function validateVm(input, existing = {}) {
   }
   if (input.tpm !== undefined) vm.tpm = !!input.tpm;
   if (input.autostart !== undefined) vm.autostart = !!input.autostart;
-  if (input.network !== undefined) {
-    const n = input.network || {};
-    if (!['nat', 'bridged'].includes(n.mode || 'nat')) throw bad('network.mode must be nat or bridged');
-    if (n.iface && !/^[\w.\-]{1,32}$/.test(n.iface)) throw bad('invalid network interface');
-    vm.network = { mode: n.mode || 'nat', iface: n.mode === 'bridged' ? n.iface || null : null };
+  if (input.network !== undefined) vm.network = cleanNetwork(input.network);
+  if (input.nics !== undefined) {
+    // network cards 2-4
+    if (input.nics !== null && (!Array.isArray(input.nics) || input.nics.length > 3)) throw bad('up to 3 extra network cards');
+    vm.nics = (input.nics || []).map((n) => {
+      const c = cleanNetwork(n, { extra: true });
+      if (n?.model) {
+        if (!['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'usb-net'].includes(n.model)) throw bad('invalid network card model');
+        c.model = n.model;
+      }
+      return c;
+    });
   }
+  if (input.bootMenu !== undefined) vm.bootMenu = !!input.bootMenu;
+  int('monitors', 1, 4);
+  int('cpuCap', 10, 100);
+  oneOf('cpuPriority', ['normal', 'low']);
   if (input.backup !== undefined) {
     const b = input.backup || {};
     if (!['off', 'daily', 'weekly'].includes(b.schedule || 'off')) throw bad('backup.schedule must be off, daily or weekly');
@@ -379,17 +409,34 @@ function validateVm(input, existing = {}) {
   }
   if (!vm.name) throw bad('name is required');
   if (vm.os === 'macos') vm.engine = 'tart';
-  if (vm.engine === 'tart') { vm.arch = 'aarch64'; vm.os = 'macos'; }
+  if (vm.engine === 'tart') {
+    vm.arch = 'aarch64';
+    vm.os = 'macos';
+    if (['internal', 'none'].includes(vm.network?.mode)) throw bad('macOS VMs support NAT and bridged networking');
+    if ((vm.nics || []).length) throw bad('macOS VMs have one network card');
+  }
   if (vm.gpu3d && vm.gpu3d !== 'off') {
     if (vm.engine !== 'qemu') throw bad('3D acceleration is for QEMU VMs');
     if (vm.os === 'windows' && vm.gpu3d === 'opengl') throw bad('Windows VMs use the "vulkan" or "neptune" 3D mode (they come with the viogpu3d driver)');
     if (vm.gpu3d === 'neptune' && (vm.os !== 'windows' || vm.arch !== 'aarch64')) throw bad('Neptune (Direct3D 11) is for Windows on ARM VMs');
     if (vm.os === 'windows' && vm.arch !== 'aarch64') throw bad('3D for Windows needs a Windows on ARM (ARM64) VM');
   }
+  // checked against the library as last read (refreshLibrary() first); skipped if it couldn't be read
   for (const k of ['iso', 'extraIso', ...(vm.pending ? [] : ['sourceImage'])]) {
-    if (vm[k] && !fs.existsSync(path.join(ISO_DIR, vm[k]))) throw bad(`ISO not found: ${vm[k]}`);
+    if (input[k] !== undefined && vm[k] && library.known && !inLibrary(vm[k])) throw bad(`ISO not found: ${vm[k]}`);
   }
   return vm;
+}
+
+/** One network card's settings: { mode, iface?, name? }. */
+function cleanNetwork(input, { extra = false } = {}) {
+  const n = input || {};
+  const modes = extra ? ['nat', 'bridged', 'internal'] : ['nat', 'bridged', 'internal', 'none'];
+  if (!modes.includes(n.mode || 'nat')) throw bad(`network mode must be ${modes.join(', ')}`);
+  if (n.iface && !/^[\w.\-]{1,32}$/.test(n.iface)) throw bad('invalid network interface');
+  const name = n.mode === 'internal' ? String(n.name || 'intnet').trim() : null;
+  if (name !== null && !/^[\w.\-]{1,32}$/.test(name)) throw bad('Internal network names use letters, numbers, . _ - (up to 32)');
+  return { mode: n.mode || 'nat', iface: n.mode === 'bridged' ? n.iface || null : null, ...(name ? { name } : {}) };
 }
 
 function validateCloudInit(ci) {
@@ -423,8 +470,9 @@ function hostAddress(req) {
 // ---------- background provisioning (image download -> disk conversion -> optional start) ----------
 async function waitForDownload(name, vm) {
   for (;;) {
-    if (fs.existsSync(path.join(ISO_DIR, name))) return;
-    const d = [...downloads.values()].find((x) => x.name === name);
+    await refreshLibrary({ strict: true });
+    if (inLibrary(name)) return;
+    const d = [...library.downloads].reverse().find((x) => x.name === name);
     if (!d) throw new Error(`Download of ${name} is not running`);
     if (d.state === 'error' || d.state === 'cancelled') throw new Error(`Download failed: ${d.error || d.state}`);
     vm.pending = { ...vm.pending, stage: 'downloading', received: d.received, total: d.total };
@@ -432,13 +480,19 @@ async function waitForDownload(name, vm) {
   }
 }
 
-async function provision(vm, { start = false, cloneFrom = null, linked = false, restoreFrom = null } = {}) {
+async function provision(vm, { start = false, cloneFrom = null, linked = false, restoreFrom = null, appliance = null, location = null } = {}) {
   try {
     if (vm.pending?.downloadName) await waitForDownload(vm.pending.downloadName, vm);
-    vm.pending = { stage: restoreFrom ? 'restoring' : cloneFrom ? 'cloning' : 'preparing' };
-    if (restoreFrom) await runner('POST', '/api/backups/restore', { dest: backupDir(), path: restoreFrom, spec: specFor(vm) }, LONG);
-    else if (cloneFrom) await runner('POST', `/api/vms/${cloneFrom}/clone${linked ? '?linked=1' : ''}`, specFor(vm), LONG);
-    else await runner('POST', `/api/vms/${vm.id}/prepare`, specFor(vm), LONG);
+    vm.pending = { stage: restoreFrom ? 'restoring' : cloneFrom ? 'cloning' : appliance ? 'importing' : 'preparing' };
+    const spec = { ...specFor(vm), location };
+    if (restoreFrom) await runner('POST', '/api/backups/restore', { dest: backupDir(), path: restoreFrom, spec }, LONG);
+    else if (cloneFrom) await runner('POST', `/api/vms/${cloneFrom}/clone${linked ? '?linked=1' : ''}`, spec, LONG);
+    else if (appliance) {
+      const r = await runner('POST', `/api/vms/${vm.id}/import-appliance`, { name: appliance, location, vmName: vm.name }, LONG);
+      vm.diskGB = r.bootSizeGB;
+      vm.disks = r.disks.map((d) => ({ ...d, addedAt: new Date().toISOString() }));
+      await runner('POST', `/api/vms/${vm.id}/prepare`, specFor(vm), LONG);
+    } else await runner('POST', `/api/vms/${vm.id}/prepare`, spec, LONG);
     delete vm.pending;
     saveDb();
   } catch (e) {
@@ -483,6 +537,8 @@ app.get('/api/vms/:id', wrap(async (req, res) => {
 }));
 
 app.post('/api/vms', wrap(async (req, res) => {
+  await refreshLibrary();
+  const location = cleanLocation(req.body?.location);
   const os = req.body?.os || 'linux';
   const base = { ...(PROFILES[os] || PROFILES.other), os, bootFromCd: true, portForwards: [] };
   const vm = validateVm(req.body || {}, base);
@@ -495,10 +551,10 @@ app.post('/api/vms', wrap(async (req, res) => {
     vm.pending = { stage: 'preparing' };
     db.vms.push(vm);
     saveDb();
-    provision(vm, { start: !!req.body.start });
+    provision(vm, { start: !!req.body.start, location });
     return res.json(await withStatus(vm));
   }
-  await runner('POST', `/api/vms/${vm.id}/prepare`, specFor(vm));
+  await runner('POST', `/api/vms/${vm.id}/prepare`, { ...specFor(vm), location });
   db.vms.push(vm);
   saveDb();
   if (req.body.start) {
@@ -512,11 +568,13 @@ app.post('/api/vms/quick', wrap(async (req, res) => {
   const b = req.body || {};
   const entry = CLOUD_IMAGES.find((c) => c.id === b.image);
   if (!entry) throw bad('Pick a cloud image');
+  const location = cleanLocation(b.location);
+  await refreshLibrary({ strict: true });
   const host = await runner('GET', '/api/info');
   const arch = b.arch || host.hostArch;
   if (!['aarch64', 'x86_64'].includes(arch)) throw bad('invalid arch');
   const used = usedHostPorts();
-  const bridged = b.network?.mode === 'bridged';
+  const bridged = (b.network?.mode || 'nat') !== 'nat'; // no port forwards outside NAT
   const sshPort = bridged ? null : b.sshPort ? parseInt(b.sshPort, 10) : freePort(2222, used);
   if (!bridged && !(sshPort > 1023 && sshPort < 65536)) throw bad('SSH port must be 1024-65535');
   if (!bridged && b.sshPort && used.has(`tcp:${sshPort}`)) throw bad(`Port ${sshPort} is already forwarded by another VM`);
@@ -539,14 +597,14 @@ app.post('/api/vms/quick', wrap(async (req, res) => {
   vm.sourceImage = name;
   vm.cloudImage = entry.id;
   vm.pending = { stage: 'downloading' };
-  if (!fs.existsSync(path.join(ISO_DIR, name))) {
-    const existing = [...downloads.values()].find((d) => d.name === name && d.state === 'downloading');
-    if (!existing) startDownload(target.url, name);
+  if (!inLibrary(name)) {
+    const existing = library.downloads.find((d) => d.name === name && d.state === 'downloading');
+    if (!existing) await runner('POST', '/api/isos/download', { url: target.url, name });
     vm.pending.downloadName = name;
   }
   db.vms.push(vm);
   saveDb();
-  provision(vm, { start: b.start !== false });
+  provision(vm, { start: b.start !== false, location });
   res.json({ ...(await withStatus(vm)), ssh: bridged ? `ssh ${vm.cloudInit.username}@<vm-ip>` : `ssh -p ${sshPort} ${vm.cloudInit.username}@${hostAddress(req)}` });
 }));
 
@@ -568,7 +626,7 @@ app.post('/api/vms/:id/clone', wrap(async (req, res) => {
   };
   db.vms.push(vm);
   saveDb();
-  provision(vm, { cloneFrom: src.id });
+  provision(vm, { cloneFrom: src.id, location: cleanLocation(req.body?.location) });
   res.json(await withStatus(vm));
 }));
 
@@ -599,6 +657,8 @@ app.post('/api/vms/:id/deploy', wrap(async (req, res) => {
   if (!tpl) throw bad('not found', 404);
   if (!tpl.template) throw bad('That VM is not a template', 400);
   const b = req.body || {};
+  const location = cleanLocation(b.location);
+  await refreshLibrary();
   const linked = b.linked !== false && tpl.engine === 'qemu';
   const used = usedHostPorts();
   const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, autostart, notes, ...rest } = tpl;
@@ -612,11 +672,11 @@ app.post('/api/vms/:id/deploy', wrap(async (req, res) => {
   Object.assign(vm, {
     id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), fromTemplate: tpl.id,
     baseTemplate: linked ? tpl.id : null, template: false, backup: { schedule: 'off' }, pending: { stage: 'cloning' },
-    portForwards: vm.network?.mode === 'bridged' ? [] : (tpl.portForwards || []).map((f) => ({ ...f, host: freePort(f.host + 1, used, f.proto) })),
+    portForwards: (vm.network?.mode || 'nat') !== 'nat' ? [] : (tpl.portForwards || []).map((f) => ({ ...f, host: freePort(f.host + 1, used, f.proto) })),
   });
   db.vms.push(vm);
   saveDb();
-  provision(vm, { cloneFrom: tpl.id, linked, start: b.start !== false });
+  provision(vm, { cloneFrom: tpl.id, linked, start: b.start !== false, location });
   res.json(await withStatus(vm));
 }));
 
@@ -795,7 +855,7 @@ app.post('/api/backups/restore', wrap(async (req, res) => {
   };
   db.vms.push(vm);
   saveDb();
-  provision(vm, { restoreFrom: rel });
+  provision(vm, { restoreFrom: rel, location: cleanLocation(req.body?.location) });
   res.json(await withStatus(vm));
 }));
 
@@ -834,7 +894,16 @@ app.post('/api/vms/:id/snapshots', wrap(async (req, res) => {
 app.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
-  res.json(await runner('POST', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}/restore?engine=${vm.engine}`, {}, LONG));
+  if (vm.pending) throw bad('This VM is busy', 409);
+  // a live snapshot of a shut-down VM is restored by starting the VM from it
+  const body = vm.engine === 'qemu' && !vm.template ? { spec: specFor(vm) } : {};
+  const r = await runner('POST', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}/restore?engine=${vm.engine}`, body, LONG);
+  if (r.started) {
+    delete vm.startError;
+    vm.lastAction = { action: 'start', at: new Date().toISOString() };
+    saveDb();
+  }
+  res.json(r);
 }));
 app.delete('/api/vms/:id/snapshots/:name', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
@@ -864,8 +933,9 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   if (!vm) throw bad('not found', 404);
   if (vm.pending) throw bad('This VM is still being set up', 409);
   const { engine, arch, os, sourceImage, cloudInit, ...changes } = req.body || {};
+  if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
   const next = validateVm(changes, vm);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB']
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors']
     .some((k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]));
   // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
   for (const sh of next.shares || []) {
@@ -881,6 +951,11 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   // a running QEMU VM gets the new disc right away
   if (st.status.running && vm.engine === 'qemu') {
     for (const k of mediaChanged) await runner('POST', `/api/vms/${vm.id}/media`, { slot: k === 'extraIso' ? 1 : 0, iso: next[k] ? `isos/${next[k]}` : null });
+  }
+  // the CPU limit changes on a running VM right away
+  const cpuChanged = ['cpuCap', 'cpuPriority'].some((k) => changes[k] !== undefined && next[k] !== vm[k]);
+  if (cpuChanged && st.status.running && vm.engine === 'qemu') {
+    await runner('POST', `/api/vms/${vm.id}/cpu-limit`, { cap: next.cpuCap || 100, priority: next.cpuPriority || 'normal' });
   }
   if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
   if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
@@ -911,7 +986,8 @@ app.post('/api/vms/:id/disks', wrap(async (req, res) => {
   let source = null;
   if (b.source) {
     if (typeof b.source !== 'string' || !ISO_RE.test(b.source) || !DISK_RE.test(b.source)) throw bad('Disk images must be .qcow2, .img, .vmdk, .vdi, .vhdx or .raw');
-    if (!fs.existsSync(path.join(ISO_DIR, b.source))) throw bad(`Image not found: ${b.source}`, 404);
+    await refreshLibrary({ strict: true });
+    if (!inLibrary(b.source)) throw bad(`Image not found: ${b.source}`, 404);
     source = `isos/${b.source}`;
   }
   const r = await runner('POST', `/api/vms/${vm.id}/disks`, { diskId, sizeGB, source }, LONG);
@@ -981,7 +1057,9 @@ app.post('/api/vms/:id/:action(start|stop|kill|reset)', wrap(async (req, res) =>
   if (vm.pending) throw bad('This VM is still being set up', 409);
   if (vm.template && a === 'start') throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (a === 'start') {
-    if (vm.iso && !fs.existsSync(path.join(ISO_DIR, vm.iso))) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
+    if (vm.exportJob?.state === 'running') throw bad('The VM is being exported. Wait for the export to finish before starting it.', 409);
+    await refreshLibrary();
+    if (vm.iso && library.known && !inLibrary(vm.iso)) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
     let started;
     try {
       started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
@@ -1026,6 +1104,7 @@ app.get('/api/vms/:id/console', wrap(async (req, res) => {
   res.json({
     ready: !!st.consoleReady, password, name: vm.name, engine: vm.engine, os: vm.os,
     window: inWindow, running: !!st.running,
+    monitors: vm.engine === 'qemu' && (vm.display || (vm.os === 'windows' ? 'x' : 'virtio')) === 'virtio' && (vm.gpu3d || 'off') === 'off' ? vm.monitors || 1 : 1,
     audio: vm.engine === 'qemu' && (vm.audio || 'off') !== 'off' && !inWindow,
     clipboard: vm.engine === 'qemu' && vm.clipboard !== false,
     files: vm.engine === 'qemu',
@@ -1033,57 +1112,27 @@ app.get('/api/vms/:id/console', wrap(async (req, res) => {
   });
 }));
 
-// ---------- ISO library ----------
-const downloads = new Map();
-
-function listIsos() {
-  return fs.readdirSync(ISO_DIR).filter((f) => ISO_RE.test(f)).map((f) => {
-    const st = fs.statSync(path.join(ISO_DIR, f));
-    return { name: f, size: st.size, modified: st.mtime, usedBy: db.vms.filter((v) => v.iso === f || v.extraIso === f).map((v) => v.name), kind: DISK_RE.test(f) && !/\.iso$/i.test(f) ? 'disk' : 'iso' };
-  }).sort((a, b) => a.name.localeCompare(b.name));
+// ---------- image library ----------
+async function listIsos() {
+  const lib = await refreshLibrary({ strict: true });
+  return {
+    ...lib,
+    isos: lib.isos.map((i) => ({
+      ...i,
+      usedBy: db.vms.filter((v) => v.iso === i.name || v.extraIso === i.name || (v.pending && v.sourceImage === i.name)).map((v) => v.name),
+    })),
+  };
 }
 
-app.get('/api/isos', (req, res) => {
-  res.json({
-    isos: listIsos(),
-    downloads: [...downloads.values()].map(({ controller, ...d }) => d),
-  });
-});
+app.get('/api/isos', wrap(async (req, res) => {
+  const { known, ...lib } = await listIsos();
+  res.json(lib);
+}));
 
 function cleanName(name) {
   const n = String(name || '').replace(/[^\w.\-]+/g, '_').replace(/^\.+/, '');
-  if (!ISO_RE.test(n)) throw bad('File name must end in .iso, .img, .qcow2, .vmdk, .vdi, .vhdx or .raw');
+  if (!LIB_RE.test(n)) throw bad('File name must end in .iso, .img, .qcow2, .vmdk, .vdi, .vhdx, .raw or .ova');
   return n;
-}
-
-function startDownload(url, filename) {
-  if (!/^https?:\/\//i.test(url)) throw bad('Only http(s) URLs are supported');
-  const name = cleanName(filename || new URL(url).pathname.split('/').pop());
-  if (fs.existsSync(path.join(ISO_DIR, name))) throw bad(`${name} already exists`, 409);
-  if ([...downloads.values()].some((d) => d.name === name && d.state === 'downloading')) throw bad('Already downloading', 409);
-  const id = crypto.randomBytes(4).toString('hex');
-  const controller = new AbortController();
-  const d = { id, name, url, received: 0, total: 0, state: 'downloading', startedAt: Date.now(), controller };
-  downloads.set(id, d);
-  const part = path.join(ISO_DIR, `.${name}.part`);
-  (async () => {
-    try {
-      const res = await fetch(url, { signal: controller.signal, redirect: 'follow' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      d.total = Number(res.headers.get('content-length')) || 0;
-      const body = Readable.fromWeb(res.body);
-      body.on('data', (c) => { d.received += c.length; });
-      await pipeline(body, fs.createWriteStream(part));
-      fs.renameSync(part, path.join(ISO_DIR, name));
-      d.state = 'done';
-    } catch (e) {
-      d.state = controller.signal.aborted ? 'cancelled' : 'error';
-      d.error = e.message;
-      fs.rmSync(part, { force: true });
-    }
-    setTimeout(() => downloads.delete(id), 60_000);
-  })();
-  return d;
 }
 
 app.post('/api/isos/download', wrap(async (req, res) => {
@@ -1094,15 +1143,320 @@ app.post('/api/isos/download', wrap(async (req, res) => {
     if (!entry) throw bad('unknown catalog entry');
     target = await resolveEntry(entry);
   }
-  const { controller, ...d } = startDownload(target.url, target.filename);
-  res.json(d);
+  if (!/^https?:\/\//i.test(String(target.url || ''))) throw bad('Only http(s) URLs are supported');
+  const name = cleanName(target.filename || new URL(target.url).pathname.split('/').pop());
+  res.json(await runner('POST', '/api/isos/download', { url: target.url, name }));
 }));
 
-app.delete('/api/isos/downloads/:id', (req, res) => {
-  const d = downloads.get(req.params.id);
-  if (d && d.state === 'downloading') d.controller.abort();
+app.delete('/api/isos/downloads/:id', wrap(async (req, res) => {
+  if (!/^[a-f0-9]{1,16}$/.test(req.params.id)) throw bad('bad download id');
+  res.json(await runner('DELETE', `/api/isos/downloads/${req.params.id}`));
+}));
+
+app.get('/api/isos/:name/download', wrap(async (req, res) => {
+  const name = String(req.params.name);
+  if (!LIB_RE.test(name) || name.startsWith('.')) throw bad('bad file name');
+  await runnerStream('GET', `/api/isos/${encodeURIComponent(name)}/download`, null, res);
+}));
+
+// ---------- storage locations ----------
+app.get('/api/storage', wrap(async (req, res) => res.json(await runner('GET', '/api/storage'))));
+app.put('/api/storage', wrap(async (req, res) => {
+  const b = req.body || {};
+  const body = {};
+  if (b.vmsDir !== undefined) body.vmsDir = cleanLocation(b.vmsDir);
+  if (b.isoDir !== undefined) body.isoDir = cleanLocation(b.isoDir);
+  if (body.isoDir !== undefined && b.moveIsos) {
+    if (db.vms.some((v) => v.pending && v.pending.stage !== 'error')) throw bad('Wait for machines that are being set up to finish first', 409);
+    body.moveIsos = true;
+  }
+  res.json(await runner('PUT', '/api/storage', body, LONG));
+}));
+app.post('/api/storage/check', wrap(async (req, res) => {
+  res.json(await runner('POST', '/api/storage/check', { path: cleanLocation(req.body?.path) || '' }));
+}));
+
+// ---------- move a VM to another folder or drive ----------
+app.post('/api/vms/:id/move', wrap(async (req, res) => {
+  const vm = qemuVmFor(req, { template: true });
+  const location = cleanLocation(req.body?.location);
+  const st = await withStatus(vm);
+  if (st.status.running) throw bad('Shut the VM down before you move it', 409);
+  if (vm.exportJob?.state === 'running') throw bad('Wait for the export to finish', 409);
+  vm.pending = { stage: 'moving' };
+  saveDb();
+  (async () => {
+    try {
+      const r = await runner('POST', `/api/vms/${vm.id}/move?engine=${vm.engine}`, { location, name: vm.name }, LONG);
+      vm.lastMove = { ok: true, at: new Date().toISOString(), path: r.path };
+    } catch (e) {
+      console.error(`moving ${vm.name}:`, e.message);
+      vm.lastMove = { ok: false, at: new Date().toISOString(), error: e.message };
+    }
+    delete vm.pending;
+    saveDb();
+  })();
+  res.json(await withStatus(vm));
+}));
+
+// ---------- compact disks ----------
+app.post('/api/vms/:id/compact', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  const r = await runner('POST', `/api/vms/${vm.id}/compact`, {}, LONG);
+  res.json({ ...(await withStatus(vm)), compact: r });
+}));
+
+// ---------- folder browser for the 📁 Browse buttons (lists folders on the host) ----------
+app.get('/api/fs/list', wrap(async (req, res) => {
+  const q = new URLSearchParams();
+  for (const k of ['path', 'files', 'hidden', 'ext']) if (typeof req.query[k] === 'string') q.set(k, req.query[k]);
+  res.json(await runner('GET', `/api/fs/list?${q}`));
+}));
+app.post('/api/fs/mkdir', wrap(async (req, res) => {
+  res.json(await runner('POST', '/api/fs/mkdir', { parent: String(req.body?.parent || ''), name: String(req.body?.name || '') }));
+}));
+
+// ---------- live migration to another Mac running VM Manager ----------
+// The source's web app drives it: it asks the destination's web app (with an API token made
+// there) to get ready, has its runner copy disks + memory straight to the destination's QEMU
+// (TLS with a one-time key), then tells the destination it's done.
+const MIGRATE_FIELDS = ['name', 'os', 'arch', 'cpus', 'memoryMB', 'diskGB', 'firmware', 'tpm', 'nic', 'display', 'diskBus', 'cdBus', 'bootMenu',
+  'nics', 'monitors', 'cpuCap', 'cpuPriority', 'network', 'audio', 'clipboard', 'portForwards', 'notes'];
+
+function migrationBlocker(vm) {
+  if (vm.engine !== 'qemu') return 'macOS VMs can\'t be live-migrated (Apple\'s framework doesn\'t allow it). Shut it down and use a backup or Tart to copy it.';
+  if (vm.template) return 'Templates can\'t be migrated';
+  if (!vm.status?.running) return 'Only a running VM can be live-migrated. Start it first.';
+  if (vm.status?.paused) return 'Resume the VM first';
+  if ((vm.usb || []).length) return 'Detach the USB devices first (they belong to this Mac)';
+  if ((vm.shares || []).length) return 'Remove the shared folders first (they are folders on this Mac)';
+  if ((vm.gpu3d || 'off') !== 'off') return 'VMs with 3D acceleration can\'t be migrated';
+  if (vm.status?.encryption?.encrypted) return 'Encrypted VMs can\'t be live-migrated yet';
+  return null;
+}
+
+async function remote(base, token, method, p, body, timeoutMs = 300000) {
+  let res;
+  try {
+    res = await fetch(new URL(p, base), {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    throw bad(`Can't reach ${base}: ${e.cause?.code || e.message}`, 502);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) throw bad('The other Mac refused the API token', 502);
+  if (!res.ok) throw bad(`The other Mac: ${data.error || res.status}`, 502);
+  return data;
+}
+
+app.post('/api/vms/:id/migrate', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.pending) throw bad('This VM is still being set up', 409);
+  if (vm.migration?.state === 'running') throw bad('This VM is already being migrated', 409);
+  const b = req.body || {};
+  let base;
+  try { base = new URL(String(b.url || '')); } catch { throw bad('Enter the other Mac\'s VM Manager address, like http://mac-mini.local:8080'); }
+  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) throw bad('The address must start with http:// or https://');
+  const token = String(b.token || '');
+  if (!/^vmm_[\w-]+$/.test(token)) throw bad('Enter an API token made on the other Mac (Settings → API tokens)');
+  const full = await withStatus(vm);
+  const why = migrationBlocker(full);
+  if (why) throw bad(why, 409);
+  const target = `${base.protocol}//${base.host}`;
+  // the destination must not be this Mac
+  const here = await remote(target, token, 'GET', '/api/host', null, 15000);
+  if (!here.connected) throw bad('VM Manager on the other Mac can\'t reach its runner', 502);
+  const mine = await runner('GET', '/api/info');
+  if (here.hostname && mine.hostname && here.hostname === mine.hostname && here.dataDir === mine.dataDir) throw bad('That address is this Mac');
+  vm.migration = { state: 'running', to: target, phase: 'preparing', startedAt: new Date().toISOString() };
+  saveDb();
+  res.json(await withStatus(vm));
+  (async () => {
+    let prepared = false;
+    try {
+      const info = await runner('GET', `/api/vms/${vm.id}/migration-info`);
+      const record = Object.fromEntries(MIGRATE_FIELDS.filter((k) => vm[k] !== undefined).map((k) => [k, vm[k]]));
+      const t = await remote(target, token, 'POST', '/api/migrations/incoming', {
+        id: vm.id, vm: { ...record, disks: (vm.disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })), cloudInit: vm.cloudInit || null }, info,
+      });
+      prepared = true;
+      vm.migration.phase = 'copying';
+      saveDb();
+      await runner('POST', `/api/vms/${vm.id}/migrate-out`, { target: { ...t, host: base.hostname.replace(/^\[|\]$/g, '') } }, LONG);
+      await remote(target, token, 'POST', `/api/migrations/${vm.id}/finish`, {});
+      vm.migration = { state: 'done', to: target, at: new Date().toISOString() };
+      // this copy is now stale: never start it by itself
+      vm.autostart = false;
+      if (b.deleteSource) {
+        await runner('DELETE', `/api/vms/${vm.id}?engine=qemu`).catch(() => {});
+        db.vms = db.vms.filter((v) => v.id !== vm.id);
+      }
+    } catch (e) {
+      if (prepared) await remote(target, token, 'POST', `/api/migrations/${vm.id}/abort`, {}).catch(() => {});
+      vm.migration = { state: 'error', to: target, error: e.message, at: new Date().toISOString() };
+    }
+    saveDb();
+  })();
+}));
+
+// the destination side (called by the other Mac with an API token)
+app.post('/api/migrations/incoming', wrap(async (req, res) => {
+  const b = req.body || {};
+  const id = String(b.id || '');
+  if (!/^[a-z0-9]{4,32}$/.test(id)) throw bad('bad id');
+  if (findVm(id)) throw bad('A VM with this id is already on this Mac', 409);
+  const host = await runner('GET', '/api/info');
+  const info = b.info || {};
+  const input = b.vm || {};
+  if (info.hostArch && host.hostArch && info.hostArch !== host.hostArch) throw bad(`This Mac is ${host.hostArch} and the VM's is ${info.hostArch}: live migration needs the same kind of Mac`, 409);
+  const os = ['linux', 'windows', 'other'].includes(input.os) ? input.os : 'other';
+  const vm = validateVm(Object.fromEntries(MIGRATE_FIELDS.filter((k) => input[k] !== undefined).map((k) => [k, input[k]])), { ...(PROFILES[os] || PROFILES.other), os });
+  vm.engine = 'qemu';
+  vm.arch = ['aarch64', 'x86_64'].includes(input.arch) ? input.arch : host.hostArch;
+  vm.id = id;
+  vm.disks = (Array.isArray(input.disks) ? input.disks : []).filter((d) => /^d[1-8]$/.test(d?.id)).map((d) => ({ id: d.id, sizeGB: parseInt(d.sizeGB, 10) || 1 }));
+  if (input.cloudInit && typeof input.cloudInit === 'object') vm.cloudInit = input.cloudInit;
+  vm.createdAt = new Date().toISOString();
+  vm.migratedIn = { at: vm.createdAt };
+  vm.pending = { stage: 'migrating' };
+  db.vms.push(vm);
+  saveDb();
+  try {
+    const disks = (Array.isArray(info.disks) ? info.disks : []).map((d) => ({ drive: String(d.drive), sizeBytes: parseInt(d.sizeBytes, 10) }));
+    const r = await runner('POST', `/api/vms/${id}/incoming`, { spec: specFor(vm), disks, qemuVersion: info.qemuVersion || null }, 600000);
+    res.json(r);
+  } catch (e) {
+    db.vms = db.vms.filter((v) => v.id !== id);
+    saveDb();
+    throw e;
+  }
+}));
+
+app.post('/api/migrations/:id/finish', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm || vm.pending?.stage !== 'migrating') throw bad('No migration of this VM is waiting here', 404);
+  await runner('POST', `/api/vms/${vm.id}/incoming/finish`, {});
+  delete vm.pending;
+  vm.migratedIn = { ...(vm.migratedIn || {}), finishedAt: new Date().toISOString() };
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+
+app.post('/api/migrations/:id/abort', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm || vm.pending?.stage !== 'migrating') throw bad('No migration of this VM is waiting here', 404);
+  await runner('POST', `/api/vms/${vm.id}/incoming/abort`, {});
+  db.vms = db.vms.filter((v) => v.id !== vm.id);
+  saveDb();
   res.json({ ok: true });
-});
+}));
+
+// ---------- encryption (QEMU VMs: disks + TPM, password to unlock) ----------
+const pwOf = (v) => (typeof v === 'string' ? v : '');
+app.post('/api/vms/:id/unlock', wrap(async (req, res) => {
+  const vm = qemuVmFor(req, { template: true });
+  await runner('POST', `/api/vms/${vm.id}/unlock`, { password: pwOf(req.body?.password) });
+  res.json(await withStatus(vm));
+}));
+app.post('/api/vms/:id/lock', wrap(async (req, res) => {
+  const vm = qemuVmFor(req, { template: true });
+  await runner('POST', `/api/vms/${vm.id}/lock`, {});
+  res.json(await withStatus(vm));
+}));
+app.post('/api/vms/:id/encrypt', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  const password = pwOf(req.body?.password);
+  if (password.length < 8) throw bad('The password must be at least 8 characters');
+  if (password !== pwOf(req.body?.confirm)) throw bad("The passwords don't match");
+  await runner('POST', `/api/vms/${vm.id}/encrypt`, { password }, LONG);
+  // the disks were rewritten as full copies: a linked clone no longer needs its template
+  if (vm.baseTemplate) vm.baseTemplate = null;
+  vm.encrypted = true;
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+app.post('/api/vms/:id/decrypt', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  await runner('POST', `/api/vms/${vm.id}/decrypt`, { password: pwOf(req.body?.password) || null }, LONG);
+  vm.encrypted = false;
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+app.post('/api/vms/:id/password', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  const b = req.body || {};
+  if (pwOf(b.newPassword).length < 8) throw bad('The new password must be at least 8 characters');
+  if (pwOf(b.newPassword) !== pwOf(b.confirm)) throw bad("The new passwords don't match");
+  await runner('POST', `/api/vms/${vm.id}/password`, { oldPassword: pwOf(b.oldPassword), newPassword: pwOf(b.newPassword) }, LONG);
+  res.json(await withStatus(vm));
+}));
+
+// ---------- network cable ----------
+app.post('/api/vms/:id/cable', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  await runner('POST', `/api/vms/${vm.id}/link`, { up: req.body?.connected !== false });
+  res.json(await withStatus(vm));
+}));
+
+// ---------- appliances (.ova): export and import ----------
+app.post('/api/vms/:id/export', wrap(async (req, res) => {
+  const vm = qemuVmFor(req, { template: true });
+  if (vm.exportJob?.state === 'running') throw bad('This VM is already being exported', 409);
+  const st = await withStatus(vm);
+  if (st.status.running || st.status.suspended) throw bad('Shut the VM down before you export it', 409);
+  const base = String(vm.name).replace(/[^\w.\-]+/g, '-').replace(/^[.\-]+|[.\-]+$/g, '') || vm.id;
+  const fileName = req.body?.fileName ? cleanName(String(req.body.fileName).replace(/(\.ova)?$/i, '.ova')) : `${base}.ova`;
+  if (!/\.ova$/i.test(fileName)) throw bad('The file name must end in .ova');
+  await refreshLibrary();
+  if (inLibrary(fileName)) throw bad(`${fileName} already exists in the image library`, 409);
+  vm.exportJob = { state: 'running', file: fileName, startedAt: new Date().toISOString() };
+  saveDb();
+  (async () => {
+    try {
+      const { id, status, pending, lastBackup, exportJob, ...record } = vm;
+      const r = await runner('POST', `/api/vms/${vm.id}/export`, { spec: { ...record, id }, fileName }, LONG);
+      vm.exportJob = { state: 'done', file: r.name, size: r.size, at: new Date().toISOString() };
+    } catch (e) {
+      console.error(`exporting ${vm.name}:`, e.message);
+      vm.exportJob = { state: 'error', file: fileName, error: e.message, at: new Date().toISOString() };
+    }
+    if (findVm(vm.id)) saveDb();
+  })();
+  res.json(await withStatus(vm));
+}));
+
+app.get('/api/appliances/inspect', wrap(async (req, res) => {
+  const name = cleanName(req.query.name);
+  res.json(await runner('GET', `/api/appliances/inspect?name=${encodeURIComponent(name)}`, null, 60000));
+}));
+
+app.post('/api/appliances/import', wrap(async (req, res) => {
+  const b = req.body || {};
+  const file = cleanName(b.name);
+  if (!/\.ova$/i.test(file)) throw bad('Pick an .ova file from the image library');
+  const location = cleanLocation(b.location);
+  const info = await runner('GET', `/api/appliances/inspect?name=${encodeURIComponent(file)}`, null, 60000);
+  const os = ['linux', 'windows', 'other'].includes(info.os) ? info.os : 'other';
+  const name = String(b.vmName || info.name || file.replace(/\.ova$/i, '')).replace(/[^\w .\-()]+/g, '_').trim().slice(0, 64) || 'Imported VM';
+  const base = { ...(PROFILES[os] || PROFILES.other), os, bootFromCd: false, portForwards: [] };
+  const vm = validateVm({
+    name, arch: info.arch, firmware: info.firmware, tpm: info.tpm,
+    cpus: b.cpus ?? info.cpus, memoryMB: b.memoryMB ?? info.memoryMB, diskGB: Math.min(4096, Math.max(1, info.disks?.[0]?.sizeGB || 1)),
+    notes: info.notes ? String(info.notes).slice(0, 10000) : undefined,
+  }, base);
+  // VirtualBox and VMware guests have drivers for these, not for VirtIO (Windows)
+  if (os === 'windows') Object.assign(vm, { diskBus: 'nvme', nic: 'e1000e' });
+  Object.assign(vm, { engine: 'qemu', id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), importedFrom: file, pending: { stage: 'importing' } });
+  db.vms.push(vm);
+  saveDb();
+  provision(vm, { appliance: file, location, start: !!b.start });
+  res.json(await withStatus(vm));
+}));
 
 // raw streaming upload: PUT /api/isos/upload?name=foo.iso  (body = file bytes)
 // ---------- guest integration: files in and out of a running VM, shared folders ----------
@@ -1197,25 +1551,14 @@ app.post('/api/shares/check', wrap(async (req, res) => {
 
 app.put('/api/isos/upload', wrap(async (req, res) => {
   const name = cleanName(req.query.name);
-  const dest = path.join(ISO_DIR, name);
-  if (fs.existsSync(dest)) throw bad(`${name} already exists`, 409);
-  const part = path.join(ISO_DIR, `.${name}.upload`);
-  try {
-    await pipeline(req, fs.createWriteStream(part));
-    fs.renameSync(part, dest);
-  } catch (e) {
-    fs.rmSync(part, { force: true });
-    throw e;
-  }
-  res.json({ ok: true, name });
+  await runnerStream('PUT', `/api/isos/upload?name=${encodeURIComponent(name)}`, req, res);
 }));
 
 app.delete('/api/isos/:name', wrap(async (req, res) => {
   const name = cleanName(req.params.name);
   const users = db.vms.filter((v) => v.iso === name || v.extraIso === name || (v.pending && v.sourceImage === name));
   if (users.length) throw bad(`In use by: ${users.map((v) => v.name).join(', ')}`, 409);
-  fs.rmSync(path.join(ISO_DIR, name), { force: true });
-  res.json({ ok: true });
+  res.json(await runner('DELETE', `/api/isos/${encodeURIComponent(name)}`));
 }));
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
@@ -1242,7 +1585,8 @@ server.on('upgrade', (req, socket, head) => {
     return socket.destroy();
   }
   wss.handleUpgrade(req, socket, head, (client) => {
-    const upstreamUrl = RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${m[1] === 'audio' ? 'audio' : 'vnc'}?engine=${vm.engine}&token=${encodeURIComponent(RUNNER_TOKEN)}`;
+    const head = Math.max(0, Math.min(3, parseInt(new URL(req.url, 'http://x').searchParams.get('head'), 10) || 0));
+    const upstreamUrl = RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${m[1] === 'audio' ? 'audio' : 'vnc'}?engine=${vm.engine}&head=${head}&token=${encodeURIComponent(RUNNER_TOKEN)}`;
     const upstream = new WebSocket(upstreamUrl);
     const pending = [];
     upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });

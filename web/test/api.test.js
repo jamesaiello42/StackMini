@@ -55,7 +55,43 @@ before(async () => {
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify(out));
       }
-      if (req.url.startsWith('/api/info')) out = { hostArch: 'aarch64', platform: 'darwin', engines: {}, accel: {}, dataDir };
+      // image library, kept by the runner
+      if (req.url.startsWith('/api/isos')) {
+        const lib = path.join(dataDir, 'isos');
+        const u = new URL(req.url, 'http://x');
+        if (req.method === 'GET' && u.pathname === '/api/isos') {
+          out = { dir: lib, available: true, downloads: [], isos: fs.readdirSync(lib).filter((n) => !n.startsWith('.')).map((n) => ({ name: n, size: fs.statSync(path.join(lib, n)).size, kind: /\.iso$/.test(n) ? 'iso' : /\.ova$/.test(n) ? 'appliance' : 'disk' })) };
+        } else if (req.method === 'PUT' && u.pathname === '/api/isos/upload') {
+          const name = u.searchParams.get('name');
+          if (fs.existsSync(path.join(lib, name))) { res.writeHead(409, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: `${name} already exists` })); }
+          fs.writeFileSync(path.join(lib, name), body);
+          out = { ok: true, name };
+        } else if (req.method === 'POST' && u.pathname === '/api/isos/download') {
+          out = { id: 'd1', ...JSON.parse(body), state: 'downloading', received: 0, total: 0 };
+        } else if (req.method === 'DELETE' && /^\/api\/isos\/[\w.\-]+$/.test(u.pathname)) {
+          fs.rmSync(path.join(lib, decodeURIComponent(u.pathname.split('/').pop())), { force: true });
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify(out));
+      }
+      if (req.url.startsWith('/api/storage')) {
+        out = req.method === 'GET' ? { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false } } : { ok: true, ...(body ? JSON.parse(body) : {}) };
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify(out));
+      }
+      if (req.url.startsWith('/api/appliances/inspect')) {
+        out = { name: 'From VirtualBox', os: 'windows', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify(out));
+      }
+      if (/\/import-appliance$/.test(req.url)) out = { ok: true, bootSizeGB: 40, disks: [{ id: 'd1', sizeGB: 10 }] };
+      else if (/\/export$/.test(req.url)) out = { ok: true, name: JSON.parse(body).fileName, size: 999 };
+      else if (/\/move$/.test(req.url)) out = { ok: true, path: '/Volumes/X/vm', moved: true };
+      else if (/\/compact$/.test(req.url)) out = { ok: true, savedBytes: 5, disks: [] };
+      else if (/\/migration-info$/.test(req.url)) out = { disks: [{ drive: 'hd0', sizeBytes: 1024 }], uefi: true, qemuVersion: '10.1.0', hostArch: 'aarch64' };
+      else if (/\/incoming$/.test(req.url)) out = { ok: true, nbdPort: 5000, migPort: 5001, key: 'ab'.repeat(32), exports: ['hd0'] };
+      else if (/\/unlock$/.test(req.url) && JSON.parse(body).password !== 'right password') { res.writeHead(403, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'Wrong password' })); }
+      else if (req.url.startsWith('/api/info')) out = { hostArch: 'aarch64', platform: 'darwin', engines: {}, accel: {}, dataDir };
       else if (req.url.startsWith('/api/usb/devices')) out = { available: true, devices: [{ vendorId: '2341', productId: '0043', name: 'Arduino Uno', vendor: 'Arduino', bus: 2, addr: 3 }] };
       else if (req.url.startsWith('/api/jobs/')) out = { id: 'j1', state: 'done', result: { path: 'ci-vm-x/2026-01-01T00-00-00', sizeBytes: 1234, live: false } };
       else if (req.url.startsWith('/api/backups/manifest')) out = { vm: { name: 'ci-vm', os: 'linux', engine: 'qemu', arch: 'aarch64', cpus: 1, memoryMB: 1024, diskGB: 8 } };
@@ -489,4 +525,200 @@ test('sandbox: a run that kept its VM puts it on the Machines page', async () =>
   assert.equal(kept.baseTemplate, tpl.id, 'linked to the template, which then stays locked');
   await api('GET', '/api/sandbox/runs');
   assert.equal((await (await api('GET', '/api/vms')).json()).filter((v) => v.id === 'sbxkept0001').length, 1, 'added once');
+});
+
+// ---------- 4.0: storage locations, appliances, move, export, networking ----------
+const waitFor = async (fn, ms = 5000) => {
+  for (let i = 0; i < ms / 50; i++) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 50)); }
+  return false;
+};
+
+test('storage locations are kept by the runner; paths are checked', async () => {
+  let r = await api('PUT', '/api/storage', { vmsDir: '/Volumes/External/VMs', isoDir: '/Volumes/External/ISOs', moveIsos: true });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(bodies['PUT /api/storage']), { vmsDir: '/Volumes/External/VMs', isoDir: '/Volumes/External/ISOs', moveIsos: true });
+  for (const bad of ['relative/path', '/a/../b']) assert.equal((await api('PUT', '/api/storage', { vmsDir: bad })).status, 400, bad);
+  r = await api('PUT', '/api/storage', { vmsDir: '' });
+  assert.deepEqual(JSON.parse(bodies['PUT /api/storage']), { vmsDir: null }, 'empty means the default');
+  assert.equal((await api('GET', '/api/storage')).status, 200);
+});
+
+test('a new VM can be created in its own folder', async () => {
+  const r = await api('POST', '/api/vms', { name: 'located', os: 'linux', arch: 'aarch64', location: '/Volumes/Fast/VMs' });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  assert.equal(JSON.parse(bodies[`POST /api/vms/${vm.id}/prepare`]).location, '/Volumes/Fast/VMs');
+  assert.equal((await api('POST', '/api/vms', { name: 'bad', os: 'linux', location: 'nope' })).status, 400);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('network modes: internal network and no network; macOS VMs only NAT/bridged', async () => {
+  let r = await api('POST', '/api/vms', { name: 'lab1', os: 'linux', arch: 'aarch64', network: { mode: 'internal', name: 'lab' }, bootMenu: true });
+  const vm = await r.json();
+  assert.deepEqual(vm.network, { mode: 'internal', iface: null, name: 'lab' });
+  assert.equal(vm.bootMenu, true);
+  assert.equal(JSON.parse(bodies[`POST /api/vms/${vm.id}/prepare`]).bootMenu, true);
+  r = await api('PATCH', `/api/vms/${vm.id}`, { network: { mode: 'none' } });
+  assert.deepEqual((await r.json()).network, { mode: 'none', iface: null });
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { network: { mode: 'internal', name: 'bad name!' } })).status, 400);
+  assert.equal((await api('POST', '/api/vms', { name: 'mac', os: 'macos', network: { mode: 'internal' } })).status, 400);
+  // cable: live, QEMU only
+  await api('POST', `/api/vms/${vm.id}/start`);
+  r = await api('POST', `/api/vms/${vm.id}/cable`, { connected: false });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/link`]), { up: false });
+  await api('POST', `/api/vms/${vm.id}/stop`);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('import an appliance (.ova) from the library', async () => {
+  fs.writeFileSync(path.join(dataDir, 'isos', 'vbox.ova'), 'x');
+  const lib = await (await api('GET', '/api/isos')).json();
+  assert.equal(lib.isos.find((i) => i.name === 'vbox.ova').kind, 'appliance');
+  assert.equal((await api('POST', '/api/appliances/import', { name: 'test.iso' })).status, 400);
+  const r = await api('POST', '/api/appliances/import', { name: 'vbox.ova', location: '/Volumes/X' });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  assert.equal(vm.name, 'From VirtualBox');
+  assert.ok(await waitFor(async () => !(await (await api('GET', `/api/vms/${vm.id}`)).json()).pending));
+  const done = await (await api('GET', `/api/vms/${vm.id}`)).json();
+  assert.deepEqual([done.os, done.arch, done.firmware, done.cpus, done.memoryMB, done.diskGB, done.diskBus, done.nic], ['windows', 'x86_64', 'uefi', 2, 4096, 40, 'nvme', 'e1000e']);
+  assert.deepEqual(done.disks.map((d) => [d.id, d.sizeGB]), [['d1', 10]]);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/import-appliance`]), { name: 'vbox.ova', location: '/Volumes/X', vmName: 'From VirtualBox' });
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('export, move and compact a VM', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'Exp Me', os: 'linux', arch: 'aarch64' })).json();
+  let r = await api('POST', `/api/vms/${vm.id}/export`, {});
+  assert.equal(r.status, 200);
+  assert.ok(await waitFor(async () => (await (await api('GET', `/api/vms/${vm.id}`)).json()).exportJob?.state === 'done'));
+  assert.equal(JSON.parse(bodies[`POST /api/vms/${vm.id}/export`]).fileName, 'Exp-Me.ova');
+  assert.equal(JSON.parse(bodies[`POST /api/vms/${vm.id}/export`]).spec.id, vm.id);
+  r = await api('POST', `/api/vms/${vm.id}/move`, { location: '/Volumes/Big/VMs' });
+  assert.equal((await r.json()).status.pending.stage, 'moving');
+  assert.ok(await waitFor(async () => (await (await api('GET', `/api/vms/${vm.id}`)).json()).lastMove?.ok));
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/move`]), { location: '/Volumes/Big/VMs', name: 'Exp Me' });
+  r = await api('POST', `/api/vms/${vm.id}/compact`);
+  assert.equal((await r.json()).compact.savedBytes, 5);
+  await api('POST', `/api/vms/${vm.id}/start`);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/move`, { location: '/x' })).status, 409, 'running VMs are not moved');
+  await api('POST', `/api/vms/${vm.id}/stop`);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('a live snapshot restore sends the spec, so a stopped VM can start from it', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'snappy', os: 'linux', arch: 'aarch64' })).json();
+  const r = await api('POST', `/api/vms/${vm.id}/snapshots/s1/restore`);
+  assert.equal(r.status, 200);
+  assert.equal(JSON.parse(bodies[`POST /api/vms/${vm.id}/snapshots/s1/restore`]).spec.id, vm.id);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('library files download through the runner', async () => {
+  const r = await api('GET', '/api/isos/test.iso/download');
+  assert.equal(r.status, 200);
+  assert.ok(calls.includes('GET /api/isos/test.iso/download'));
+  assert.equal((await api('GET', '/api/isos/..%2Fx.iso/download')).status, 400);
+});
+
+test('hardware: CPU limit, priority, extra network cards and monitors are validated; the CPU limit changes live', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'hw', os: 'linux', arch: 'aarch64' })).json();
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { cpuCap: 5 })).status, 400);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { cpuPriority: 'realtime' })).status, 400);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { monitors: 5 })).status, 400);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { nics: [{ mode: 'nat' }, { mode: 'nat' }, { mode: 'nat' }, { mode: 'nat' }] })).status, 400);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { nics: [{ mode: 'nat', model: 'evil' }] })).status, 400);
+  let r = await (await api('PATCH', `/api/vms/${vm.id}`, { nics: [{ mode: 'internal', name: 'lab' }, { mode: 'nat', model: 'e1000' }], monitors: 2 })).json();
+  assert.equal(r.nics.length, 2);
+  assert.equal(r.monitors, 2);
+  await api('POST', `/api/vms/${vm.id}/start`);
+  const spec = JSON.parse(bodies[`POST /api/vms/${vm.id}/start`]);
+  assert.equal(spec.nics.length, 2);
+  assert.equal(spec.monitors, 2);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { monitors: 1 })).status, 409, 'hardware needs a stop');
+  r = await api('PATCH', `/api/vms/${vm.id}`, { cpuCap: 50, cpuPriority: 'low' });
+  assert.equal(r.status, 200, 'the CPU limit changes while running');
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/cpu-limit`]), { cap: 50, priority: 'low' });
+  await api('POST', `/api/vms/${vm.id}/stop`);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('encryption: passwords must match, wrong unlock is refused, state is kept', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'secret', os: 'linux', arch: 'aarch64' })).json();
+  assert.equal((await api('POST', `/api/vms/${vm.id}/encrypt`, { password: 'short', confirm: 'short' })).status, 400);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/encrypt`, { password: 'right password', confirm: 'other password' })).status, 400);
+  let r = await api('POST', `/api/vms/${vm.id}/encrypt`, { password: 'right password', confirm: 'right password' });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).encrypted, true);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/encrypt`]), { password: 'right password' });
+  assert.equal((await api('POST', `/api/vms/${vm.id}/unlock`, { password: 'nope nope' })).status, 403);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/unlock`, { password: 'right password' })).status, 200);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/password`, { oldPassword: 'right password', newPassword: 'new password', confirm: 'typo password' })).status, 400);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/password`, { oldPassword: 'right password', newPassword: 'new password', confirm: 'new password' })).status, 200);
+  r = await api('POST', `/api/vms/${vm.id}/decrypt`, {});
+  assert.equal((await r.json()).encrypted, false);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('live migration: source drives the other Mac; destination accepts with an API token', async () => {
+  // a fake "other Mac" that records what it's asked
+  const seen = [];
+  const other = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      seen.push({ url: req.url, auth: req.headers.authorization, body: body ? JSON.parse(body) : null });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.url === '/api/host') return res.end(JSON.stringify({ connected: true, hostname: 'other-mac', hostArch: 'aarch64' }));
+      if (req.url === '/api/migrations/incoming') return res.end(JSON.stringify({ ok: true, nbdPort: 6000, migPort: 6001, key: 'cd'.repeat(32), exports: ['hd0'] }));
+      res.end('{"ok":true}');
+    });
+  }).listen(0);
+  await new Promise((r) => other.on('listening', r));
+  try {
+    const vm = await (await api('POST', '/api/vms', { name: 'mover', os: 'linux', arch: 'aarch64', cpus: 2 })).json();
+    const url = `http://127.0.0.1:${other.address().port}`;
+    assert.equal((await api('POST', `/api/vms/${vm.id}/migrate`, { url, token: 'vmm_abc' })).status, 409, 'must be running');
+    await api('POST', `/api/vms/${vm.id}/start`);
+    assert.equal((await api('POST', `/api/vms/${vm.id}/migrate`, { url: 'ftp://x', token: 'vmm_abc' })).status, 400);
+    assert.equal((await api('POST', `/api/vms/${vm.id}/migrate`, { url, token: 'nope' })).status, 400);
+    const r = await api('POST', `/api/vms/${vm.id}/migrate`, { url, token: 'vmm_abc' });
+    assert.equal(r.status, 200);
+    assert.ok(await waitFor(async () => (await (await api('GET', `/api/vms/${vm.id}`)).json()).migration?.state === 'done'));
+    const inc = seen.find((x) => x.url === '/api/migrations/incoming');
+    assert.equal(inc.auth, 'Bearer vmm_abc');
+    assert.equal(inc.body.id, vm.id);
+    assert.equal(inc.body.vm.cpus, 2);
+    assert.equal(inc.body.info.disks[0].drive, 'hd0');
+    assert.ok(seen.some((x) => x.url === `/api/migrations/${vm.id}/finish`));
+    const out = JSON.parse(bodies[`POST /api/vms/${vm.id}/migrate-out`]);
+    assert.deepEqual(out.target, { ok: true, nbdPort: 6000, migPort: 6001, key: 'cd'.repeat(32), exports: ['hd0'], host: '127.0.0.1' });
+    const after = await (await api('GET', `/api/vms/${vm.id}`)).json();
+    assert.equal(after.autostart, false, 'the old copy never starts by itself');
+    await api('POST', `/api/vms/${vm.id}/stop`);
+    await api('DELETE', `/api/vms/${vm.id}`);
+
+    // destination side, with an API token
+    const t = await (await api('POST', '/api/tokens', { name: 'mig' })).json();
+    const bearer = { authorization: `Bearer ${t.token}` };
+    const call = (u, b) => fetch(BASE + u, { method: 'POST', headers: { 'content-type': 'application/json', ...bearer }, body: JSON.stringify(b) });
+    let d = await call('/api/migrations/incoming', { id: 'abcd0001', vm: { name: 'arrived', os: 'linux', arch: 'aarch64', cpus: 3, memoryMB: 2048, diskGB: 8, disks: [{ id: 'd1', sizeGB: 2 }] }, info: { hostArch: 'aarch64', disks: [{ drive: 'hd0', sizeBytes: 8 << 30 }] } });
+    assert.equal(d.status, 200);
+    assert.equal((await d.json()).migPort, 5001);
+    let v = await (await api('GET', '/api/vms/abcd0001')).json();
+    assert.equal(v.status.pending.stage, 'migrating');
+    assert.equal(v.cpus, 3);
+    assert.equal((await call('/api/migrations/incoming', { id: 'abcd0001', vm: { name: 'again' } })).status, 409, 'ids are unique');
+    assert.equal((await call('/api/migrations/incoming', { id: 'abcd0002', vm: { name: 'x86' }, info: { hostArch: 'x86_64' } })).status, 409, 'same kind of Mac only');
+    d = await call('/api/migrations/abcd0001/finish', {});
+    assert.equal(d.status, 200);
+    v = await (await api('GET', '/api/vms/abcd0001')).json();
+    assert.equal(v.pending, undefined);
+    assert.equal((await call('/api/migrations/abcd0001/abort', {})).status, 404, 'an arrived VM is not aborted');
+    await api('DELETE', '/api/vms/abcd0001');
+    await api('DELETE', `/api/tokens/${t.id}`);
+  } finally {
+    other.close();
+  }
 });

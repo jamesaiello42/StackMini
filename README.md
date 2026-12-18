@@ -34,7 +34,15 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 - **💿 Change discs while the VM runs:** insert, swap or eject the disc in either CD drive, like opening the tray. Handy for driver discs during a Windows install.
 - **🗄️ Extra disks:** give a VM up to 8 more disks, empty or copied from an image. Snapshots, clones, templates and backups include them.
 - **🏷️ Tags, notes and search:** label VMs (`dev`, `games`, `lab`…), keep notes on each one, and filter the dashboard by tag or by searching names, notes and IPs.
-- **📸 Snapshots and 🧬 clones:** roll back with one click. Each clone gets its own SSH port, hostname and SSH host keys.
+- **📸 Snapshots and 🧬 clones:** roll back with one click. Take a **live snapshot** while the VM runs, memory included, and restoring it puts the VM back exactly where it was. Each clone gets its own SSH port, hostname and SSH host keys.
+- **📂 Choose where things are stored:** pick the default folder for VMs and the folder ISOs are downloaded to (an external drive works), give any VM its own folder when you create it, and **move** a VM to another folder or drive later.
+- **📦 Import and export appliances (.ova):** bring in VMs exported from VirtualBox or VMware, and export any VM as an `.ova` they can open.
+- **🔀 More network modes:** an **internal network** that only VMs on it can reach (like VirtualBox's internal network or VMware's LAN segments), no network at all, and **unplug the network cable** of a running VM.
+- **🔐 Encryption:** encrypt a VM's disks and TPM with a password (AES-256), like VMware and VirtualBox. It asks for the password when the VM starts.
+- **🚚 Live migration:** move a running VM to another Mac running VM Manager without shutting it down, like vMotion. Disks and memory travel encrypted.
+- **🖥️🖥️ Multiple monitors** (up to 4, each in its own console window), **up to 4 network cards** per VM, each with its own mode, and a **CPU limit** (like VirtualBox's execution cap) with a low-priority option.
+- **📸 Snapshots for macOS VMs too:** instant APFS copies that take no space at first.
+- **🧹 Compact disks** to give back the space of deleted files, a **boot menu** at start, and **screenshots and screen recording** from the browser console.
 - **📊 Live dashboard:** screen thumbnails for each VM, CPU/RAM sparklines and host stats.
 - **📦 Bring your own disks:** import `qcow2`, `vmdk`, `vdi`, `vhdx` or `raw` disks from UTM, VirtualBox or Parallels.
 - **🤖 REST API with tokens:** script it from CI, cron or Home Assistant.
@@ -88,11 +96,57 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 **Windows 11**
 - Download the ISO from Microsoft ([ARM64](https://www.microsoft.com/software-download/windows11arm64) / [x64](https://www.microsoft.com/software-download/windows11)) and upload it. Also download the **VirtIO drivers** ISO from the catalog and attach it as the *Drivers ISO*.
 - If setup says the PC doesn't meet the requirements, press **Shift+F10** and run `reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1` (repeat with `BypassSecureBootCheck` and `BypassRAMCheck`).
+- You don't need to press a key for "Press any key to boot from CD or DVD": while the VM's disk is still empty, VM Manager presses it. If a VM still ends up in the UEFI shell (`Shell>`), type `exit`, pick **Boot Manager** and the CD drive, or just Reset the VM.
 - To skip the Microsoft account, press Shift+F10 at the network screen and run `OOBE\BYPASSNRO`.
 
 **macOS guests:** choose a fresh install from Apple's restore image (about 15 GB, 20 to 40 minutes) or a prebuilt Cirrus Labs image (`admin`/`admin`). Apple's license allows at most two macOS VMs running at once. Tart is free for personal use; check its license for other uses.
 
-**Snapshots** are offline: shut the VM down, then take or restore one. They're stored inside each qcow2 disk, with the UEFI variables saved next to them. A disk added after a snapshot keeps its contents when you restore it.
+**Snapshots of macOS VMs** are APFS copy-on-write clones in Tart's storage (`~/.tart/vms/vmm-<id>.snap.<name>`): instant, and they take no space until the VM changes. Take, restore and delete them while the VM is shut down. Restoring keeps the VM's MAC address, so it gets the same IP.
+
+**Snapshots** are stored inside each qcow2 disk, with the UEFI variables saved next to them. A disk added after a snapshot keeps its contents when you restore it.
+- Taken while the VM is **shut down**, a snapshot holds the disks. Restore it while the VM is shut down.
+- Taken while the VM **runs** (QEMU VMs), it's a **live snapshot** that also holds the VM's memory, marked *with memory*. Restoring it on a running VM jumps back to that moment; restoring it on a shut-down VM starts the VM from that moment. Live snapshots need the same limits as Suspend: QEMU 10.1+ with the shared clipboard on, no 3D, no mounted shared folder, no USB device from the Mac attached. If the hardware settings changed since, the memory can't be loaded (the disks stay untouched).
+- Snapshots can be deleted while the VM runs.
+
+**Storage locations** (**Settings → Storage locations**)
+- Every folder field (storage locations, backup folder, a VM's folder, shared folders, the sandbox's project folder, **Move…**) has a **📁 Browse** button that opens a folder picker for the Mac's disks and drives, with **New folder**. You can still type or paste a path.
+- **Default folder for new machines:** new, cloned, imported, deployed and restored VMs go here, for example `/Volumes/External/VMs`. Each VM gets its own subfolder (`<name>-<id>`). Existing VMs stay where they are.
+- **Image library folder:** where ISO downloads, uploads and exported appliances go. When you change it, the files already in the library can move along (tick the box).
+- **One VM somewhere else:** open **Storage location** when creating a VM (or the field in Quick create, Clone, Deploy and Import), and type a folder.
+- **Move a VM:** on its page, **Storage & export → Move…** (shut it down first). Leave the folder empty to move it back to the default. Linked clones keep working when either they or their template move.
+- How it works: VM Manager keeps an entry for every VM in `<data>/vms/<id>`. For VMs stored elsewhere it's a link to their real folder, so if a drive isn't connected the VM shows *not available* until it is. Don't rename VM folders by hand.
+- On a Mac, the runner may need permission for external drives or protected folders: System Settings → Privacy & Security → Files and Folders (or Full Disk Access) for `node`. On Linux with the Docker runner, mount the folders into the runner container as well (same path inside and out).
+- macOS guests are stored by Tart in `~/.tart` and don't use these folders.
+
+**Appliances (.ova)**
+- **Import:** put the `.ova` in the image library (upload it or download it from a URL), then **Import appliance…** on the Machines page, or **Import…** next to it in the library. VM Manager reads the name, OS, CPUs, memory, firmware and disks, and converts the disks to qcow2 straight out of the `.ova`. Windows VMs get NVMe and Intel e1000e so they boot without VirtIO drivers.
+- Most `.ova` files from VirtualBox and VMware on Intel PCs are x86-64 VMs, which an Apple Silicon Mac can only emulate (slowly). VMware Fusion on Apple Silicon exports ARM64 VMs, which run natively.
+- **Export:** on the VM's page, **Storage & export → Export…** (shut it down first). The `.ova` (OVF 1.0 with streamOptimized VMDK disks) lands in the image library, where you can download it with ⬇. In VirtualBox, turn on **Enable EFI** under System after importing a VM that used UEFI.
+
+**Encryption** (QEMU VMs, **Storage & export → Encrypt…**)
+- Every disk is encrypted with LUKS (AES-256-XTS) and the TPM's state with AES-256, using a password you choose (at least 8 characters). **If you forget the password, the VM can't be recovered.** Delete the VM's snapshots first, and shut it down. Encrypting rewrites the disks, so a big VM takes a while.
+- The password is never stored on disk. When you start a locked VM, VM Manager asks for it; the VM then stays **unlocked** until you press **Lock** or the runner restarts (a running VM keeps running when locked). Autostart can't start a locked VM.
+- Snapshots (taken while shut down), backups, full clones, extra disks, resizing and compacting all work while it's unlocked, and backups and clones stay encrypted with the same password. Exported `.ova` files are **not** encrypted.
+- Encrypted VMs can't be suspended, take live snapshots, be templates, or have linked clones, because the memory or the template's disk would be readable without the password. **Change password…** and **Remove encryption…** are on the same card. The UEFI variables (boot entries) aren't encrypted. macOS VMs can't be encrypted this way; use FileVault inside them.
+
+**Live migration** (QEMU VMs, **Storage & export → Migrate…**)
+- On the other Mac, make an API token (**Settings → API tokens**). On this Mac, open the running VM, click **Migrate…**, enter the other Mac's VM Manager address (for example `http://mac-mini-2.local:8080`) and the token.
+- The other Mac creates the VM with the same id and hardware, the disks are copied while the VM keeps running, then its memory follows and it continues there after a pause of well under a second. Both streams use TLS with a one-time key. If anything fails, the VM keeps running here and the half-made copy on the other Mac is removed.
+- The old copy stays on this Mac (stopped, autostart off) unless you tick **Delete the copy on this Mac**. Delete it once you've checked the VM on the other Mac; never start both.
+- Requirements: both Macs run VM Manager 4.1+, the same kind of chip (Apple Silicon to Apple Silicon; the same chip generation is safest, because the VM sees the real CPU) and preferably the same QEMU version. They must reach each other on the network: the other Mac's QEMU listens on two random ports during the move, so if its firewall asks whether `qemu-system-aarch64` may accept incoming connections, allow it. Detach USB devices and shared folders first. VMs with 3D acceleration, encrypted VMs and macOS VMs can't be live-migrated; shut those down and use a backup.
+- Port forwards move with the VM; if a port is taken on the other Mac, the move fails before anything changes.
+
+**More than one network card:** under **Advanced hardware → + Add network card** (up to 3 more, so 4 in all). Each card has its own mode (NAT, Bridged or Internal network), model and MAC address. On a Mac, only one card per VM can be bridged.
+
+**Multiple monitors:** set **Monitors** (Advanced hardware) to 2-4. This needs the VirtIO GPU display and no 3D. Each extra monitor opens in its own console window from the 🖥 buttons on the console. The guest needs a VirtIO GPU driver (built into Linux; for Windows, the VirtIO drivers ISO); then arrange the monitors in the guest's display settings.
+
+**CPU limit and priority** (Advanced hardware, QEMU VMs): **CPU limit** caps how much of each CPU the VM may use (90% to 10%), like VirtualBox's execution cap; it changes right away, even while the VM runs. **Low** priority lets your Mac's own apps go first when both want the CPU (normal priority comes back at the next start). A VM using USB capture runs QEMU as root, so the limit can't be applied to it.
+
+**Networking modes:** NAT (default), Bridged, **Internal network** (VMs with the same network name reach each other and nothing else; there's no DHCP, so give them fixed addresses such as `10.10.0.1/24` and `10.10.0.2/24`), and **Not connected**. While a QEMU VM runs, **✂️ Unplug cable** on its page disconnects its network the way pulling the cable would, and **🔌 Plug in cable** connects it again.
+
+**Compact disks:** run `sudo fstrim -av` (Linux) or Optimize Drives (Windows) in the VM, shut it down, then **Storage & export → Compact**. Disks with snapshots are skipped, because rewriting them would drop the snapshots.
+
+**Console extras:** 📷 saves a screenshot and ⏺ **Record** records the screen (with sound when it's on) to a video file in your browser's downloads. **Boot menu at start** (Advanced hardware) shows the firmware's boot menu for 5 seconds; press Esc or F12 in the console.
 
 **Pause, resume and suspend** (QEMU VMs)
 - **Pause** freezes the VM in memory; **Resume** carries on. The Mac keeps the VM's memory in use while it's paused.

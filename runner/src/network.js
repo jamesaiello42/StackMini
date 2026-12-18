@@ -78,19 +78,42 @@ function physicalInterfaces() {
  * is a command prefix that hands QEMU a connected socket as fd 3.
  */
 export function qemuNetwork(spec, forwards) {
-  const mode = spec.network?.mode === 'bridged' ? 'bridged' : 'nat';
+  return netdevFor(spec.network, 'net0', forwards);
+}
+
+/** The netdev for one network card (net0 is the first; forwards only apply to NAT). */
+export function netdevFor(net, id, forwards = '') {
+  const want = net?.mode;
+  if (want === 'none') return { netdev: null, wrap: null };
+  if (want === 'internal') return { netdev: internalNetdev(net?.name, id), wrap: null };
+  const mode = want === 'bridged' ? 'bridged' : 'nat';
   // restrict=on: the VM can't reach the host or the internet (sandbox runs without internet)
-  if (mode === 'nat') return { netdev: `user,id=net0${spec.network?.restrict ? ',restrict=on' : ''}${forwards}`, wrap: null };
+  if (mode === 'nat') return { netdev: `user,id=${id}${net?.restrict ? ',restrict=on' : ''}${forwards}`, wrap: null };
   const info = bridgedInfo();
-  const iface = spec.network.iface || info.interfaces[0];
+  const iface = net.iface || info.interfaces[0];
   if (!info.available || !info.interfaces.includes(iface)) {
     throw new Error(`Bridged networking on "${iface || '?'}" is not set up on this host. ${info.hint || ''}`.trim());
   }
   if (process.platform === 'darwin') {
+    // socket_vmnet hands QEMU one connected socket as fd 3, so a VM has at most one bridged card
     const client = VMNET_CLIENTS.find((p) => fs.existsSync(p));
-    return { netdev: 'socket,id=net0,fd=3', wrap: [client, vmnetSockets()[iface]] };
+    return { netdev: `socket,id=${id},fd=3`, wrap: [client, vmnetSockets()[iface]] };
   }
-  return { netdev: `bridge,id=net0,br=${iface}`, wrap: null };
+  return { netdev: `bridge,id=${id},br=${iface}`, wrap: null };
+}
+
+/**
+ * Internal network (VirtualBox "Internal network", VMware "LAN segment"): VMs that use the same
+ * network name can reach each other and nothing else. Each name gets its own multicast group on
+ * the host's loopback, so no root and no host interface are needed. There's no DHCP server:
+ * give the VMs static addresses (e.g. 10.10.0.1/24, 10.10.0.2/24…), or run one in a VM.
+ */
+export function internalNetdev(name, id = 'net0') {
+  const n = String(name || 'intnet');
+  const h = crypto.createHash('sha1').update(`vmm-intnet:${n}`).digest();
+  const group = `239.255.${h[0]}.${Math.max(1, h[1] % 255)}`;
+  const port = 20000 + (h.readUInt16BE(2) % 20000);
+  return `socket,id=${id},mcast=${group}:${port},localaddr=127.0.0.1`;
 }
 
 // ---------- IP discovery ----------

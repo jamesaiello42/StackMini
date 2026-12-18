@@ -7,6 +7,8 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { streamVncAudio, AUDIO_FORMAT } from './audio.js';
+import * as migrate from './migrate.js';
+import * as fsbrowse from './fsbrowse.js';
 import * as qemu from './qemu.js';
 import * as tart from './tart.js';
 import { DATA_DIR, hostArch } from './util.js';
@@ -17,6 +19,9 @@ import * as ga from './guestagent.js';
 import * as usb from './usb.js';
 import * as gpu3d from './gpu3d.js';
 import * as sandbox from './sandbox.js';
+import * as storage from './storage.js';
+import * as isos from './isos.js';
+import * as appliance from './appliance.js';
 
 const PORT = parseInt(process.env.RUNNER_PORT || '7070', 10);
 const BIND = process.env.RUNNER_BIND || '127.0.0.1';
@@ -70,6 +75,7 @@ function info() {
     accel: { aarch64: qemu.accelFor('aarch64'), x86_64: qemu.accelFor('x86_64') },
     engines: { qemu: qemu.qemuInfo(), tart: tart.tartInfo() },
     network: { bridged: bridgedInfo() },
+    storage: storage.storageInfo(),
   };
 }
 
@@ -106,14 +112,18 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/resume$/, (m) => qemu.resume(m[1])],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, (m) => qemu.suspend(m[1])],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, (m) => qemu.discardSuspend(m[1])],
-  ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => ({ ...engineOf(url.searchParams.get('engine')).status(m[1]), backup: backup.activeJob(m[1]) })],
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => ({ ...engineOf(url.searchParams.get('engine')).status(m[1]), backup: backup.activeJob(m[1]), migration: migrate.progressOf(m[1]) })],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/log$/, (m, req, url) => engineOf(url.searchParams.get('engine')).log(m[1])],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, (m, req, url) => engineOf(url.searchParams.get('engine')).listSnapshots(m[1])],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, async (m, req, url) => {
     const body = await readJson(req);
     return engineOf(url.searchParams.get('engine')).createSnapshot(m[1], body.name);
   }],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)\/restore$/, (m, req, url) => engineOf(url.searchParams.get('engine')).restoreSnapshot(m[1], m[2])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)\/restore$/, async (m, req, url) => {
+    const body = await readJson(req);
+    if (body.spec && body.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
+    return engineOf(url.searchParams.get('engine')).restoreSnapshot(m[1], m[2], { spec: body.spec || null });
+  }],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)$/, (m, req, url) => engineOf(url.searchParams.get('engine')).deleteSnapshot(m[1], m[2])],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/clone$/, async (m, req, url) => {
     const spec = await readJson(req);
@@ -123,6 +133,64 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/template$/, async (m, req, url) => {
     const body = await readJson(req);
     return engineOf(url.searchParams.get('engine')).setTemplate(m[1], !!body.on);
+  }],
+  // ---- storage locations, moving VMs ----
+  ['GET', /^\/api\/storage$/, () => storage.storageInfo()],
+  ['PUT', /^\/api\/storage$/, async (m, req) => storage.setStorage(await readJson(req), { busy: isos.busy })],
+  ['POST', /^\/api\/storage\/check$/, async (m, req) => storage.checkFolder((await readJson(req)).path)],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/move$/, async (m, req, url) => {
+    const body = await readJson(req);
+    if ((url.searchParams.get('engine') || 'qemu') !== 'qemu') throw httpError(400, 'macOS VMs are stored by Tart and can\'t be moved');
+    const st = qemu.status(m[1]);
+    if (st.running) throw httpError(409, 'Shut the VM down before you move it');
+    if (backup.activeJob(m[1]) || appliance.exportActive(m[1])) throw httpError(409, 'Wait for the backup or export of this VM to finish');
+    return storage.moveVm(m[1], body.location || null, { name: body.name });
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/compact$/, (m) => qemu.compact(m[1])],
+  // ---- folder browser (📁 Browse buttons) ----
+  ['GET', /^\/api\/fs\/list$/, (m, req, url) => fsbrowse.list(url.searchParams.get('path'), { files: url.searchParams.get('files') === '1', hidden: url.searchParams.get('hidden') === '1', ext: url.searchParams.get('ext') })],
+  ['POST', /^\/api\/fs\/mkdir$/, async (m, req) => { const b = await readJson(req); return fsbrowse.mkdir(b.parent, b.name); }],
+  // ---- live migration ----
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/migration-info$/, (m) => migrate.info(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming$/, async (m, req) => {
+    const b = await readJson(req);
+    if (!b.spec || b.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
+    return migrate.incoming(b.spec, { disks: b.disks || [], qemuVersion: b.qemuVersion || null });
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming\/finish$/, (m) => migrate.finishIncoming(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming\/abort$/, (m) => migrate.abortIncoming(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/migrate-out$/, async (m, req) => migrate.migrateOut(m[1], (await readJson(req)).target)],
+  // ---- encryption ----
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/unlock$/, async (m, req) => qemu.unlock(m[1], (await readJson(req)).password)],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/lock$/, (m) => qemu.lock(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/encrypt$/, async (m, req) => qemu.encrypt(m[1], (await readJson(req)).password)],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/decrypt$/, async (m, req) => qemu.decrypt(m[1], (await readJson(req)).password || null)],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/password$/, async (m, req) => {
+    const b = await readJson(req);
+    return qemu.changePassword(m[1], b.oldPassword, b.newPassword);
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/cpu-limit$/, async (m, req) => qemu.setCpuLimit(m[1], await readJson(req))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/link$/, async (m, req) => qemu.setLink(m[1], !!(await readJson(req)).up)],
+  // ---- image library ----
+  ['GET', /^\/api\/isos$/, () => isos.listLibrary()],
+  ['POST', /^\/api\/isos\/download$/, async (m, req) => {
+    const body = await readJson(req);
+    return isos.startDownload(body.url, body.name);
+  }],
+  ['DELETE', /^\/api\/isos\/downloads\/([a-f0-9]+)$/, (m) => isos.cancelDownload(m[1])],
+  ['PUT', /^\/api\/isos\/upload$/, (m, req, url) => isos.upload(url.searchParams.get('name'), req)],
+  ['DELETE', /^\/api\/isos\/([\w.\-]+)$/, (m) => isos.removeImage(m[1])],
+  // ---- appliances (.ova) ----
+  ['GET', /^\/api\/appliances\/inspect$/, (m, req, url) => appliance.inspect(url.searchParams.get('name'))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/import-appliance$/, async (m, req) => {
+    const body = await readJson(req);
+    return appliance.importDisks(m[1], body.name, { location: body.location || null, vmName: body.vmName || null });
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/export$/, async (m, req) => {
+    const body = await readJson(req);
+    if (!body.spec || body.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
+    if (body.spec.engine === 'tart') throw httpError(400, 'macOS VMs can\'t be exported as appliances');
+    return appliance.exportOva(m[1], body.spec, body.fileName);
   }],
   // ---- sandbox runs ----
   ['POST', /^\/api\/sandbox\/runs$/, async (m, req) => sandbox.createRun(await readJson(req))],
@@ -240,6 +308,23 @@ const server = http.createServer(async (req, res) => {
       return send(500, { error: e.message });
     }
   }
+  // download a file from the image library (e.g. an exported .ova)
+  const libDl = url.pathname.match(/^\/api\/isos\/([\w.\-]+)\/download$/);
+  if (libDl && req.method === 'GET') {
+    try {
+      const { file, size } = isos.openImage(libDl[1]);
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream', 'content-length': size, 'cache-control': 'no-store',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(libDl[1])}`,
+      });
+      const rs = fs.createReadStream(file);
+      rs.pipe(res);
+      res.on('close', () => rs.destroy());
+    } catch (e) {
+      send(e.status || 500, { error: e.message });
+    }
+    return;
+  }
   // file download from the guest: streamed, so it can't go through the JSON routes
   const dl = url.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/files\/download$/);
   if (dl && req.method === 'GET') {
@@ -289,7 +374,7 @@ server.on('upgrade', (req, socket, head) => {
   }
   let target;
   try {
-    target = engineOf(url.searchParams.get('engine')).consoleTarget(m[1]);
+    target = engineOf(url.searchParams.get('engine')).consoleTarget(m[1], { head: m[2] === 'vnc' ? url.searchParams.get('head') : 0 });
   } catch (e) {
     socket.write('HTTP/1.1 409 Conflict\r\n\r\n');
     return socket.destroy();
@@ -328,5 +413,6 @@ server.listen(PORT, BIND, () => {
   console.log(`  data dir: ${DATA_DIR}`);
   console.log(`  host: ${i.platform}/${i.hostArch}, accel: aarch64=${i.accel.aarch64} x86_64=${i.accel.x86_64}`);
   console.log(`  qemu: ${i.engines.qemu.available ? Object.keys(i.engines.qemu.binaries).join(', ') : 'NOT FOUND'}; tart: ${i.engines.tart.available ? 'yes' : 'no'}; swtpm: ${i.engines.qemu.swtpm ? 'yes' : 'no'}`);
+  try { qemu.restoreCpuLimits(); } catch (e) { console.error('cpu limits:', e.message); }
   sandbox.recover().catch((e) => console.error('sandbox recovery:', e.message));
 });

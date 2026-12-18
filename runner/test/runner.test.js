@@ -365,3 +365,186 @@ test('TPM device can be overridden (CRB on Apple Silicon)', () => {
   const a = args({ os: 'windows', arch: 'aarch64', tpm: true }, { tpm: true, tpmDevice: 'tpm-crb-device' });
   assert.match(a, /-device tpm-crb-device,tpmdev=tpm0/);
 });
+
+// ---------- 4.0: networking, boot menu, appliances, storage ----------
+test('internal network, no network card, boot menu', async () => {
+  const { internalNetdev } = await import('../src/network.js');
+  const a = args({ os: 'linux', arch: 'aarch64', network: { mode: 'internal', name: 'lab' } });
+  assert.ok(a.includes(`-netdev ${internalNetdev('lab')} `));
+  assert.match(internalNetdev('lab'), /^socket,id=net0,mcast=239\.255\.\d+\.\d+:\d+,localaddr=127\.0\.0\.1$/);
+  assert.notEqual(internalNetdev('lab'), internalNetdev('other'));
+  const none = args({ os: 'linux', arch: 'aarch64', network: { mode: 'none' } });
+  assert.match(none, /-nic none/);
+  assert.ok(!none.includes('-netdev'));
+  assert.match(args({ bootMenu: true }), /-boot menu=on,splash-time=5000/);
+  assert.ok(!args({}).includes('-boot'));
+});
+
+test('OVF: export descriptor reads back; VirtualBox and VMware descriptors parse', async () => {
+  const { buildOvf, parseOvf } = await import('../src/appliance.js');
+  const xml = buildOvf({ id: 'x', name: 'Dev <box> & co', os: 'windows', arch: 'aarch64', cpus: 4, memoryMB: 8192, firmware: 'uefi', tpm: true, notes: 'hi' },
+    [{ href: 'a-disk1.vmdk', size: 10, capacity: 64 * 1024 ** 3 }, { href: 'a-disk2.vmdk', size: 10, capacity: 8 * 1024 ** 3 }]);
+  const r = parseOvf(xml);
+  assert.deepEqual({ ...r, disks: r.disks.map((d) => [d.href, d.capacity]) }, {
+    name: 'Dev <box> & co', os: 'windows', arch: 'aarch64', firmware: 'uefi', tpm: true, cpus: 4, memoryMB: 8192, notes: 'hi',
+    disks: [['a-disk1.vmdk', 64 * 1024 ** 3], ['a-disk2.vmdk', 8 * 1024 ** 3]],
+  });
+  // shaped like VirtualBox 7's File → Export Appliance
+  const vbox = `<?xml version="1.0"?><Envelope ovf:version="1.0" xmlns="http://schemas.dmtf.org/ovf/envelope/1" xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1" xmlns:rasd="x" xmlns:vbox="http://www.virtualbox.org/ovf/machine">
+  <References><File ovf:id="file1" ovf:href="Ubuntu-disk001.vmdk"/></References>
+  <DiskSection><Info>x</Info><Disk ovf:capacity="26843545600" ovf:diskId="vmdisk1" ovf:fileRef="file1" ovf:format="http://www.vmware.com/interfaces/specifications/vmdk.html#streamOptimized"/></DiskSection>
+  <VirtualSystem ovf:id="Ubuntu Server"><Info>A virtual machine</Info>
+    <OperatingSystemSection ovf:id="94"><Info>x</Info><Description>Ubuntu</Description><vbox:OSType ovf:required="false">Ubuntu_64</vbox:OSType></OperatingSystemSection>
+    <VirtualHardwareSection><Info>x</Info>
+      <Item><rasd:Caption>2 virtual CPU</rasd:Caption><rasd:InstanceID>1</rasd:InstanceID><rasd:ResourceType>3</rasd:ResourceType><rasd:VirtualQuantity>2</rasd:VirtualQuantity></Item>
+      <Item><rasd:AllocationUnits>MegaBytes</rasd:AllocationUnits><rasd:InstanceID>2</rasd:InstanceID><rasd:ResourceType>4</rasd:ResourceType><rasd:VirtualQuantity>4096</rasd:VirtualQuantity></Item>
+      <Item><rasd:HostResource>/disk/vmdisk1</rasd:HostResource><rasd:InstanceID>9</rasd:InstanceID><rasd:Parent>3</rasd:Parent><rasd:ResourceType>17</rasd:ResourceType></Item>
+    </VirtualHardwareSection>
+    <vbox:Machine ovf:required="false" version="1.19-macosx" uuid="{x}" name="Ubuntu Server"><Hardware><Firmware type="EFI"/></Hardware></vbox:Machine>
+  </VirtualSystem></Envelope>`;
+  const v = parseOvf(vbox);
+  assert.equal(v.name, 'Ubuntu Server');
+  assert.deepEqual([v.os, v.arch, v.firmware, v.cpus, v.memoryMB, v.disks[0].href, v.disks[0].capacity], ['linux', 'x86_64', 'uefi', 2, 4096, 'Ubuntu-disk001.vmdk', 26843545600]);
+  // VMware Fusion on Apple Silicon: ARM guest, GB capacity units
+  const vmw = vbox.replace('ovf:capacity="26843545600"', 'ovf:capacity="40" ovf:capacityAllocationUnits="byte * 2^30"')
+    .replace('<Description>Ubuntu</Description><vbox:OSType ovf:required="false">Ubuntu_64</vbox:OSType>', '').replace('ovf:id="94">', 'ovf:id="101" vmw:osType="arm-windows11-64">')
+    .replace(/<vbox:Machine[\s\S]*<\/vbox:Machine>/, '');
+  const w = parseOvf(vmw);
+  assert.deepEqual([w.os, w.arch, w.firmware, w.disks[0].capacity], ['windows', 'aarch64', 'uefi', 40 * 1024 ** 3]);
+  assert.throws(() => parseOvf('<Envelope/>'), /no virtual machine/);
+});
+
+test('tar index reads what VM Manager writes (and long names)', async () => {
+  const { readTarIndex } = await import('../src/appliance.js');
+  const dir = fs.mkdtempSync('/tmp/vmm-tar-');
+  fs.mkdirSync(`${dir}/in`);
+  fs.writeFileSync(`${dir}/in/a.ovf`, '<x/>');
+  fs.writeFileSync(`${dir}/in/${'d'.repeat(120)}.vmdk`, Buffer.alloc(1500, 7));
+  const { execFileSync } = await import('node:child_process');
+  execFileSync('tar', ['-cf', `${dir}/x.ova`, '-C', `${dir}/in`, 'a.ovf', `${'d'.repeat(120)}.vmdk`]);
+  const idx = readTarIndex(`${dir}/x.ova`);
+  assert.deepEqual(idx.map((e) => [e.name, e.size]), [['a.ovf', 4], [`${'d'.repeat(120)}.vmdk`, 1500]]);
+  const buf = fs.readFileSync(`${dir}/x.ova`);
+  assert.equal(buf.subarray(idx[1].offset, idx[1].offset + 1500).every((b) => b === 7), true);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('storage: folder checks, VM folder names, library paths', async () => {
+  const { checkFolder, folderName } = await import('../src/storage.js');
+  const { dataPath, libraryPath, isoDir } = await import('../src/util.js');
+  assert.equal(folderName('Win 11: Pro/x', 'ab12'), 'Win 11_ Pro_x-ab12');
+  assert.equal(folderName('', 'ab12'), 'ab12');
+  for (const p of ['relative/x', '/usr/local/vms', '/', '/tmp/../etc', '/nonexistent-parent-xyz/child']) {
+    assert.throws(() => checkFolder(p), (e) => e.status === 400, p);
+  }
+  const dir = fs.mkdtempSync('/tmp/vmm-folder-');
+  assert.equal(checkFolder(`${dir}/new`).path, fs.realpathSync(`${dir}/new`)); // created
+  assert.equal(dataPath('isos/a.iso'), `${isoDir()}/a.iso`);
+  assert.throws(() => libraryPath('../x.iso'));
+  assert.throws(() => dataPath('isos/../../x.iso'));
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('extra network cards: own netdev, MAC and model each; no -nic none when there are some', async () => {
+  const { extraNetworks } = await import('../src/qemu.js');
+  const spec = { os: 'linux', arch: 'aarch64', network: { mode: 'none' }, nics: [{ mode: 'internal', name: 'lab' }, { mode: 'nat', model: 'e1000' }] };
+  const a = args(spec, { extraNets: extraNetworks(spec) });
+  assert.ok(!a.includes('-nic none'));
+  assert.match(a, /-netdev socket,id=net1,mcast=239\.255\.[\d.]+:\d+,localaddr=127\.0\.0\.1/);
+  assert.match(a, /-netdev user,id=net2/);
+  assert.match(a, /virtio-net-pci,netdev=net1,mac=52:54:00:/);
+  assert.match(a, /e1000,netdev=net2,mac=52:54:00:/);
+  const macs = a.match(/mac=([\da-f:]+)/g);
+  assert.equal(new Set(macs).size, macs.length);
+  assert.ok(args({ os: 'linux', arch: 'aarch64', network: { mode: 'none' } }).includes('-nic none'));
+});
+
+test('several monitors: one VirtIO GPU with N outputs and a VNC server for each extra one', () => {
+  const a = args({ os: 'linux', arch: 'aarch64', monitors: 3 });
+  assert.match(a, /virtio-gpu-pci,id=video0,max_outputs=3/);
+  assert.match(a, /-vnc unix:\/d\/vnc-1\.sock,id=vnc1,display=video0,head=1/);
+  assert.match(a, /-vnc unix:\/d\/vnc-2\.sock,id=vnc2,display=video0,head=2/);
+  assert.ok(!a.includes('head=3'));
+  // ramfb / VGA can't have more than one
+  assert.ok(!args({ os: 'windows', arch: 'aarch64', monitors: 2 }).includes('max_outputs'));
+});
+
+test('encrypted VM: secret object and key-secret on every disk', () => {
+  const a = args({ os: 'linux', arch: 'aarch64', disks: [{ id: 'd1', sizeGB: 1 }] }, { keyFile: '/d/.unlock-key' });
+  assert.match(a, /-object secret,id=vmmkey,file=\/d\/\.unlock-key/);
+  assert.equal((a.match(/encrypt\.key-secret=vmmkey/g) || []).length, 2);
+  assert.ok(!args({ os: 'linux', arch: 'aarch64' }).includes('encrypt.'));
+});
+
+test('encryption helpers: password rules, qemu-img key arguments', async () => {
+  const crypt = await import('../src/crypt.js');
+  assert.throws(() => crypt.checkPassword('short'), /8 to 256/);
+  assert.throws(() => crypt.checkPassword('line\nbreak!'), /line breaks/);
+  assert.equal(crypt.checkPassword('long enough'), 'long enough');
+  const k = crypt.imgKey('/tmp/a,b');
+  assert.deepEqual(k.objects, ['--object', 'secret,id=vmmkey,file=/tmp/a,,b']);
+  assert.deepEqual(k.open('/v/disk,1.qcow2'), ['--image-opts', 'driver=qcow2,file.filename=/v/disk,,1.qcow2,encrypt.key-secret=vmmkey']);
+  assert.deepEqual(crypt.imgArgs(null, '/x'), ['/x']);
+  const s = crypt.secretFile('pw-123456');
+  assert.equal(fs.statSync(s.file).mode & 0o777, 0o600);
+  assert.equal(fs.readFileSync(s.file, 'utf8'), 'pw-123456');
+  s.remove();
+  assert.ok(!fs.existsSync(s.file));
+});
+
+test('CPU limit: a capped process gets about its share, and is never left stopped', async () => {
+  const { spawn } = await import('node:child_process');
+  const cl = await import('../src/cpulimit.js');
+  const child = spawn(process.execPath, ['-e', 'for(;;){}']);
+  try {
+    await new Promise((r) => setTimeout(r, 200));
+    const r = cl.setCap('cputest1', child.pid, 30);
+    assert.equal(r.active, true);
+    assert.equal(cl.capOf('cputest1'), 30);
+    const cpu = () => { try { return parseFloat(fs.readFileSync(`/proc/${child.pid}/stat`, 'utf8').split(' ').slice(13, 15).reduce((a, b) => a + +b, 0)); } catch { return null; } };
+    const a = cpu();
+    await new Promise((res) => setTimeout(res, 1500));
+    const b = cpu();
+    if (a !== null) assert.ok((b - a) / 100 / 1.5 < 0.5, `capped at 30% but used ${((b - a) / 1.5).toFixed(0)}%`);
+    cl.release('cputest1');
+    assert.equal(cl.capOf('cputest1'), 100);
+    assert.notEqual(fs.existsSync(`/proc/${child.pid}/stat`) ? fs.readFileSync(`/proc/${child.pid}/stat`, 'utf8').split(' ')[2] : 'R', 'T');
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+test('migration target arguments are left out of the suspend check', async () => {
+  const { argsHash } = await import('../src/qemu.js');
+  const base = ['-m', '1024', '-drive', 'if=none,id=hd0'];
+  assert.equal(argsHash(base), argsHash(base.filter((x, i) => !(x === '-incoming' || base[i - 1] === '-incoming'))));
+});
+
+test('folder browser: lists folders (and files on request), falls back to the nearest existing folder', async () => {
+  const fsb = await import('../src/fsbrowse.js');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-fsb-'));
+  fs.mkdirSync(path.join(d, 'b'));
+  fs.mkdirSync(path.join(d, 'a'));
+  fs.mkdirSync(path.join(d, '.hidden'));
+  fs.writeFileSync(path.join(d, 'x.iso'), 'x');
+  fs.writeFileSync(path.join(d, 'y.txt'), 'y');
+  try {
+    let r = fsb.list(d);
+    assert.deepEqual(r.dirs, ['a', 'b']);
+    assert.equal(r.files, undefined);
+    r = fsb.list(d, { files: true, ext: 'iso' });
+    assert.deepEqual(r.files.map((f) => f.name), ['x.iso']);
+    assert.ok(fsb.list(d, { hidden: true }).dirs.includes('.hidden'));
+    r = fsb.list(path.join(d, 'new', 'deeper'));
+    assert.equal(r.path, d);
+    assert.equal(r.missing, path.join(d, 'new', 'deeper'));
+    assert.throws(() => fsb.list('relative/path'), /full path/);
+    assert.equal(fsb.mkdir(d, 'made').path, path.join(d, 'made'));
+    assert.throws(() => fsb.mkdir(d, '../escape'), /can't contain/);
+    assert.throws(() => fsb.mkdir(d, 'made'), /already exists/);
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});

@@ -44,9 +44,53 @@ export function run(cmd, args, opts = {}) {
   });
 }
 
-/** Resolve a data-relative path and refuse anything that escapes DATA_DIR. */
+// ---------- storage locations (storage.json in the data folder) ----------
+// vmsDir: where new VMs are created (null = <data>/vms). isoDir: the image library, where ISOs
+// are downloaded and uploaded (null = <data>/isos). Every VM keeps an entry in <data>/vms/<id>:
+// the folder itself, or a symlink to the folder it lives in elsewhere.
+export const DEFAULT_VMS_DIR = path.join(DATA_DIR, 'vms');
+export const DEFAULT_ISO_DIR = path.join(DATA_DIR, 'isos');
+const STORAGE_FILE = path.join(DATA_DIR, 'storage.json');
+let storageCache = null;
+
+export function readStorage() {
+  if (!storageCache) {
+    let s = {};
+    try { s = JSON.parse(fs.readFileSync(STORAGE_FILE, 'utf8')); } catch {}
+    storageCache = { vmsDir: typeof s.vmsDir === 'string' && s.vmsDir ? s.vmsDir : null, isoDir: typeof s.isoDir === 'string' && s.isoDir ? s.isoDir : null };
+  }
+  return { ...storageCache };
+}
+
+export function writeStorage(next) {
+  const s = { ...readStorage(), ...next };
+  fs.writeFileSync(STORAGE_FILE + '.tmp', JSON.stringify(s, null, 2));
+  fs.renameSync(STORAGE_FILE + '.tmp', STORAGE_FILE);
+  storageCache = s;
+  return readStorage();
+}
+
+/** The image library folder (ISOs, cloud images, disk images, appliances). */
+export const isoDir = () => readStorage().isoDir || DEFAULT_ISO_DIR;
+/** Where new VMs go unless one is given its own location. */
+export const vmsDir = () => readStorage().vmsDir || DEFAULT_VMS_DIR;
+
+export const LIBRARY_RE = /^[\w.\-]+\.(iso|img|qcow2|vmdk|vdi|vhdx|raw|ova)$/i;
+
+/** A file in the image library, by name. */
+export function libraryPath(name) {
+  if (typeof name !== 'string' || !LIBRARY_RE.test(name) || name.startsWith('.')) throw Object.assign(new Error('bad image name'), { status: 400 });
+  return path.join(isoDir(), name);
+}
+
+/**
+ * Resolve a data-relative path and refuse anything that escapes DATA_DIR.
+ * "isos/<name>" means a file in the image library, wherever that folder is.
+ */
 export function dataPath(rel) {
   if (typeof rel !== 'string' || !rel) throw new Error('missing path');
+  const lib = rel.match(/^isos\/([^/\\]+)$/);
+  if (lib) return libraryPath(lib[1]);
   const p = path.resolve(DATA_DIR, rel);
   if (p !== DATA_DIR && !p.startsWith(DATA_DIR + path.sep)) throw new Error('path escapes data dir');
   return p;

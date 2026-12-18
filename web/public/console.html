@@ -48,6 +48,7 @@
       background: var(--panel); border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
     #keys::-webkit-scrollbar { display: none; }
     #keys button { flex: 0 0 auto; min-width: 42px; justify-content: center; padding: 8px 10px; touch-action: manipulation; }
+    #rec.on { background: #c62828; border-color: #c62828; color: #fff; }
     #keys button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
     #keys .sep { flex: 0 0 1px; background: var(--border); margin: 4px 2px; }
     #screen { touch-action: none; }
@@ -68,6 +69,7 @@
     <button class="btn small" id="kbd" title="Show the on-screen keyboard">⌨️ Keyboard</button>
     <span class="title" id="title">Console</span>
     <span class="pill" id="conn">Connecting…</span>
+    <span id="monitors" style="display:inline-flex;gap:6px"></span>
     <span style="flex:1"></span>
     <span id="sound-box" class="hidden" style="display:inline-flex;align-items:center;gap:6px">
       <button class="btn small" id="sound" title="Play the VM's sound in this browser">🔇 Sound off</button>
@@ -79,6 +81,8 @@
       <option value="low">Low bandwidth</option>
     </select>
     <button class="btn small" id="cad" title="Send Ctrl+Alt+Delete">Ctrl+Alt+Del</button>
+    <button class="btn small" id="shot" title="Save a screenshot of the VM's screen">📷</button>
+    <button class="btn small" id="rec" title="Record the VM's screen (and its sound, if on) to a video file">⏺ Record</button>
     <button class="btn small" id="paste" title="Type the clipboard text into the VM">Type clipboard</button>
     <label class="check" style="font-size:13px"><input type="checkbox" id="scale" checked> Fit to window</label>
     <button class="btn small" id="fs">Fullscreen</button>
@@ -115,6 +119,8 @@
     import { initConsoleTools } from '/console-tools.js';
 
     const id = new URLSearchParams(location.search).get('id');
+    // extra monitors open in their own window: console.html?id=…&head=1
+    const head = Math.max(0, Math.min(3, parseInt(new URLSearchParams(location.search).get('head'), 10) || 0));
     const $ = (s) => document.querySelector(s);
     let rfb = null;
     let tools = null;
@@ -140,7 +146,22 @@
       if (!c) return;
       if (!tools) tools = initConsoleTools({ id, getRfb: () => rfb, info: { ...c } });
       else tools.update(c);
-      if (c.name) { document.title = `${c.name} · Console`; $('#title').textContent = c.name; }
+      if (c.name) {
+        const label = head ? `${c.name} · Monitor ${head + 1}` : c.name;
+        document.title = `${label} · Console`;
+        $('#title').textContent = label;
+      }
+      // buttons for the other monitors
+      $('#monitors').innerHTML = '';
+      for (let h = 0; h < (c.monitors || 1) && c.monitors > 1; h++) {
+        if (h === head) continue;
+        const b = document.createElement('button');
+        b.className = 'btn small';
+        b.textContent = `🖥 ${h + 1}`;
+        b.title = `Open monitor ${h + 1} in a new window`;
+        b.onclick = () => window.open(`/console.html?id=${encodeURIComponent(id)}${h ? `&head=${h}` : ''}`, `vmm-${id}-${h}`);
+        $('#monitors').append(b);
+      }
       if (c.window) {
         setConn(c.running ? 'In a window on the Mac' : 'Not running');
         overlay(c.running
@@ -157,12 +178,12 @@
       }
       overlay('');
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      rfb = new RFB($('#screen'), `${proto}://${location.host}/ws/console/${id}`,
+      rfb = new RFB($('#screen'), `${proto}://${location.host}/ws/console/${id}${head ? `?head=${head}` : ''}`,
         c.password ? { credentials: { password: c.password } } : {});
       rfb.scaleViewport = $('#scale').checked;
       tools.attach(rfb);
       applyQuality();
-      $('#sound-box').classList.toggle('hidden', !c.audio);
+      $('#sound-box').classList.toggle('hidden', !c.audio || head > 0);
       rfb.resizeSession = false;
       rfb.focusOnClick = true;
       rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); rfb.focus(); });
@@ -257,6 +278,53 @@
     $('#volume').oninput = (e) => { if (sound.gain) sound.gain.gain.value = parseFloat(e.target.value); };
 
     $('#cad').onclick = () => rfb?.sendCtrlAltDel();
+
+    // Screenshot and screen recording (like VirtualBox's video capture), saved by this browser
+    const stamp = () => new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+    const fileBase = () => `${($('#title').textContent || 'vm').replace(/[^\w.-]+/g, '-')}-${stamp()}`;
+    const saveBlob = (blob, name) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    };
+    const screenCanvas = () => $('#screen canvas');
+    $('#shot').onclick = () => {
+      const c = screenCanvas();
+      if (!c) return;
+      c.toBlob((b) => b && saveBlob(b, `${fileBase()}.png`), 'image/png');
+    };
+    const rec = { recorder: null, chunks: [], dest: null };
+    if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) $('#rec').classList.add('hidden');
+    $('#rec').onclick = () => {
+      if (rec.recorder) { rec.recorder.stop(); return; }
+      const c = screenCanvas();
+      if (!c) return;
+      const stream = c.captureStream(30);
+      if (sound.ctx && sound.gain) {
+        rec.dest ||= sound.ctx.createMediaStreamDestination();
+        sound.gain.connect(rec.dest);
+        rec.dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+      }
+      const type = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+      rec.chunks = [];
+      rec.recorder = new MediaRecorder(stream, type ? { mimeType: type, videoBitsPerSecond: 8e6 } : undefined);
+      rec.recorder.ondataavailable = (e) => e.data.size && rec.chunks.push(e.data);
+      rec.recorder.onstop = () => {
+        const mime = rec.recorder.mimeType || type || 'video/webm';
+        saveBlob(new Blob(rec.chunks, { type: mime }), `${fileBase()}.${/mp4/.test(mime) ? 'mp4' : 'webm'}`);
+        try { sound.gain?.disconnect(rec.dest); } catch {}
+        rec.recorder = null;
+        $('#rec').textContent = '⏺ Record';
+        $('#rec').classList.remove('on');
+      };
+      rec.recorder.start(1000);
+      $('#rec').textContent = '⏹ Stop recording';
+      $('#rec').classList.add('on');
+    };
     $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked; };
     // iPhone Safari has no fullscreen for pages: hide the button (Add to Home Screen gives full screen)
     if (!document.documentElement.requestFullscreen) $('#fs').classList.add('hidden');
