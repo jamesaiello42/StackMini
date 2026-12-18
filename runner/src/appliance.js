@@ -88,7 +88,9 @@ export function readTarIndex(file) {
         const m = b.toString('utf8').match(/\d+ path=([^\n]*)\n/);
         if (m) longName = m[1];
       } else if (type === '0' || type === '\0' || type === '7') {
-        out.push({ name: longName || name, offset: data, size });
+        const entry = longName || name;
+        // macOS tar adds AppleDouble "._name" entries holding file metadata: not part of the OVA
+        if (!/(^|\/)\._[^/]*$/.test(entry)) out.push({ name: entry, offset: data, size });
         longName = null;
       } else longName = null;
       off = data + Math.ceil(size / 512) * 512;
