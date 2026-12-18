@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - name: Code rules (scripts/guard.mjs)
+        run: node scripts/guard.mjs files
       - name: Runner tests
         working-directory: runner
         run: npm ci && npm test
