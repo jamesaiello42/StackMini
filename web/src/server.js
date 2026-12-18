@@ -277,6 +277,24 @@ async function refreshLibrary({ strict = false } = {}) {
   return library;
 }
 const inLibrary = (name) => library.isos.some((i) => i.name === name);
+
+// Windows needs the VirtIO drivers to get network (and VirtIO disks) during Setup: the runner puts
+// them on a disc Setup reads by itself, taken from virtio-win.iso. Fetch that ISO for the first
+// Windows VM, so it's there without anyone having to know about it.
+async function ensureVirtioDrivers(vm) {
+  if (vm.os !== 'windows' || !library.known) return false;
+  if (library.isos.some((i) => /^virtio-win.*\.iso$/i.test(i.name))) return false;
+  if (library.downloads.some((d) => /^virtio-win/i.test(d.name) && d.state === 'downloading')) return true;
+  const entry = CATALOG.find((c) => c.id === 'virtio-win');
+  try {
+    await runner('POST', '/api/isos/download', { url: entry.url, name: 'virtio-win.iso' });
+    return true;
+  } catch (e) {
+    console.error('virtio-win download:', e.message);
+    return false;
+  }
+}
+const VIRTIO_WAIT = 'The VirtIO drivers for Windows are downloading to the Image library. Windows Setup needs them for its network: once the download finishes, shut the VM down and start it again (before installing) so Setup picks them up.';
 const DISK_RE = /\.(img|qcow2|vmdk|vdi|vhdx|raw)$/i;
 
 const TAG_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._+#-]{0,23}$/u;
@@ -558,10 +576,11 @@ app.post('/api/vms', wrap(async (req, res) => {
   await runner('POST', `/api/vms/${vm.id}/prepare`, { ...specFor(vm), location });
   db.vms.push(vm);
   saveDb();
+  const fetchingDrivers = await ensureVirtioDrivers(vm);
   if (req.body.start) {
     await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm)).catch((e) => { vm.startError = e.message; saveDb(); });
   }
-  res.json(await withStatus(vm));
+  res.json({ ...(await withStatus(vm)), ...(fetchingDrivers ? { warning: VIRTIO_WAIT } : {}) });
 }));
 
 // Quick Create: cloud image + cloud-init => a ready-to-SSH Linux VM
@@ -1061,6 +1080,7 @@ app.post('/api/vms/:id/:action(start|stop|kill|reset)', wrap(async (req, res) =>
     if (vm.exportJob?.state === 'running') throw bad('The VM is being exported. Wait for the export to finish before starting it.', 409);
     await refreshLibrary();
     if (vm.iso && library.known && !inLibrary(vm.iso)) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
+    const fetchingDrivers = vm.iso && vm.bootFromCd !== false ? await ensureVirtioDrivers(vm) : false;
     let started;
     try {
       started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
@@ -1070,7 +1090,7 @@ app.post('/api/vms/:id/:action(start|stop|kill|reset)', wrap(async (req, res) =>
       throw e;
     }
     delete vm.startError;
-    res.locals.startInfo = { usbCapture: !!started?.usbCapture, warning: started?.warning || null };
+    res.locals.startInfo = { usbCapture: !!started?.usbCapture, warning: (fetchingDrivers ? VIRTIO_WAIT : started?.warning) || null };
   } else if (a === 'stop' || a === 'kill') {
     await runner('POST', `/api/vms/${vm.id}/stop?engine=${vm.engine}`, { force: a === 'kill' });
   } else {

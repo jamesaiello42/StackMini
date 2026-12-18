@@ -560,3 +560,11 @@ test('Secure Boot: on by default for ARM Windows, off elsewhere; bundled firmwar
   assert.equal(fs.statSync(fw.code).size, 64 * 1024 * 1024);
   assert.equal(fs.statSync(fw.vars).size, 64 * 1024 * 1024);
 });
+
+test('Windows drivers disc: picks each VirtIO driver for the right CPU, newest Windows first', async () => {
+  const { pickDriverDirs } = await import('../src/windrivers.js');
+  const listing = ['NetKVM/w10/ARM64/netkvm.inf', 'NetKVM/w11/ARM64/netkvm.inf', 'NetKVM/w11/amd64/netkvm.inf', './viostor/w10/ARM64/viostor.sys',
+    'Balloon/2k22/amd64/balloon.inf', 'guest-agent/qemu-ga-x86_64.msi', 'NetKVM/xp/x86/netkvm.inf'];
+  assert.deepEqual(pickDriverDirs(listing, 'aarch64'), ['NetKVM/w11/ARM64', 'viostor/w10/ARM64']);
+  assert.deepEqual(pickDriverDirs(listing, 'x86_64'), ['Balloon/2k22/amd64', 'NetKVM/w11/amd64']);
+});

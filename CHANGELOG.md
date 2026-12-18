@@ -2,6 +2,7 @@
 
 ## 4.2.0
 
+- Fix: **Windows has network during setup.** Windows has no driver for QEMU's VirtIO network card, so OOBE stopped at "Let's connect you to a network". The first Windows VM now downloads the VirtIO drivers ISO into the library, and while a Windows VM boots its installer VM Manager attaches a `VMM-DRIVERS` disc with that CPU's drivers in a `$WinPEDriver$` folder, which Windows Setup loads and installs by itself (built with `hdiutil` on a Mac, `xorriso` or `genisoimage` on Linux). If the drivers ISO is missing, starting the VM says so.
 - **Phone experience**, modelled on mobile apps for Proxmox and on mobile VNC viewers:
   - Installable to the home screen (web app manifest and icons). In the installed app, pull down to refresh.
   - Bottom tab bar on phones, with icons; the top bar shows the runner status and Sign out.

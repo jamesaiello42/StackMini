@@ -455,6 +455,21 @@ function matchesFilter(vm) {
   return words.every((w) => hay.includes(w));
 }
 
+/** Waits (up to 20 minutes) for the VirtIO drivers ISO to finish downloading into the library. */
+async function waitForVirtioDrivers() {
+  toast('Downloading the VirtIO drivers Windows Setup needs for its network. The VM starts when they are ready.');
+  const until = Date.now() + 20 * 60 * 1000;
+  while (Date.now() < until) {
+    const lib = await api('GET', '/api/isos').catch(() => null);
+    if (lib?.isos?.some((i) => /^virtio-win.*\.iso$/i.test(i.name))) return true;
+    const d = lib?.downloads?.filter((x) => /^virtio-win/i.test(x.name)).pop();
+    if (d && d.state !== 'downloading') break;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  toast('The VirtIO drivers didn\'t download, so Windows Setup will have no network. Download "VirtIO drivers for Windows" in the Image library and restart the VM before installing.', 'err');
+  return false;
+}
+
 function openConsole(id) {
   const url = `/console.html?id=${encodeURIComponent(id)}`;
   // Added to the iPhone home screen, a new window would open in Safari: stay in the app instead
@@ -956,6 +971,7 @@ async function newVmModal(presetOs = 'linux') {
       if (body.sourceImage) {
         toast('Converting the disk image in the background…');
       } else if (startNow && os !== 'macos') {
+        if (vm.warning) await waitForVirtioDrivers(); // Windows: Setup needs them for its network
         await api('POST', `/api/vms/${vm.id}/start`).then((r) => { if (r?.start?.warning) toast(r.start.warning, 'err'); openConsole(vm.id); }).catch((err) => toast(err.message, 'err'));
       } else if (os === 'macos') {
         toast('macOS is installing in the background. This can take 20–40 minutes.');

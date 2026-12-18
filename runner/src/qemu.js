@@ -13,6 +13,7 @@ import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
 import { gpu3dInfo, gpu3dOf, gpuDevice, gpuDisplay, gpuEnv } from './gpu3d.js';
 import { macFor, qemuNetwork, netdevFor, bridgedIp, forgetIp } from './network.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
+import { windowsDriversDisc } from './windrivers.js';
 
 const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
 const SIXTY_FOUR_MB = 64 * 1024 * 1024;
@@ -415,6 +416,7 @@ export function buildArgs(spec, ctx) {
     { file: spec.extraIso ? dataPath(spec.extraIso) : null, boot: null },
   ];
   if (fs.existsSync(p.seed)) cds.push({ file: p.seed, boot: null });
+  if (ctx.driversIso) cds.push({ file: ctx.driversIso, boot: null }); // VirtIO drivers for Windows Setup
   if (cdBus === 'scsi') a.push('-device', 'virtio-scsi-pci,id=scsi0');
   cds.forEach((cd, i) => {
     if (cd.file && !fs.existsSync(cd.file)) throw new Error(`ISO not found: ${path.basename(cd.file)}`);
@@ -536,7 +538,11 @@ export async function start(spec, { paused = false, incoming = null } = {}) {
   if (!netw.wrap && wraps.length) netw.wrap = wraps[0].wrap;
   for (const sh of spec.shares || []) checkSharePath(sh.path);
   const keyFile = path.join(p.dir, '.unlock-key');
-  const args = buildArgs(spec, { p, accel, fwCode, tpm, tpmDevice, net: netw, extraNets, vdagent: vdagentSupported(bin), gpu3d: g3d, platform: process.platform, keyFile: encrypted ? keyFile : null });
+  // Windows installer: a disc with the VirtIO drivers where Setup finds them by itself
+  let drivers = {};
+  if (!fs.existsSync(p.state) && !incoming) drivers = await windowsDriversDisc(spec, p.dir).catch((e) => ({ warning: `Couldn't prepare the VirtIO drivers for Windows Setup: ${e.message}` }));
+  else if (spec.os === 'windows' && spec.iso && spec.bootFromCd !== false && fs.existsSync(path.join(p.dir, 'win-drivers.iso'))) drivers = { file: path.join(p.dir, 'win-drivers.iso') }; // same devices as when it was saved
+  const args = buildArgs(spec, { p, accel, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent: vdagentSupported(bin), gpu3d: g3d, platform: process.platform, keyFile: encrypted ? keyFile : null });
   // Suspended earlier: load the saved memory instead of booting. The hardware must be exactly
   // what it was when the VM was suspended, or QEMU can't load the state.
   const resuming = fs.existsSync(p.state);
@@ -563,7 +569,7 @@ export async function start(spec, { paused = false, incoming = null } = {}) {
   // Saved USB devices + USB capture enabled: start through the root wrapper so QEMU can take
   // the devices from macOS, then run as this user (see scripts/vmm-qemu-capture).
   let usbCapture = false;
-  let warning = tpmWarning;
+  let warning = [tpmWarning, drivers.warning].filter(Boolean).join(' ') || null;
   if ((spec.usb || []).length && usbCaptureInfo().enabled) {
     if (netw.wrap) warning = "USB capture doesn't work together with bridged networking yet, so devices macOS is using stay with the Mac.";
     else if (inWindow) warning = "USB capture doesn't work with the window display yet (use the browser display), so devices macOS is using stay with the Mac.";
