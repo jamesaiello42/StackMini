@@ -174,6 +174,7 @@ textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-siz
 .status.template { color: #c7a6ff; } .status.template .dot { background: #c7a6ff; }
 .tpl-card { border-style: dashed; }
 .backup-policy { align-items: end; }
+.url-form { display: grid; grid-template-columns: 1fr 240px auto; gap: 10px; align-items: end; }
 
 @media (max-width: 760px) {
   .image-picker { grid-template-columns: 1fr 1fr; }
@@ -220,3 +221,59 @@ table.runs { width: 100%; }
 table.runs td.run-main { width: 100%; max-width: 0; }
 .run-src, .run-cmd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
 .run-src { color: var(--muted); }
+
+/* phones (iPhone and similar) */
+@media (max-width: 760px) {
+  html, body { -webkit-text-size-adjust: 100%; }
+  /* iOS zooms into any field with text under 16px; keep it at 16 */
+  input, select, textarea { font-size: 16px; }
+  .sidebar { flex-wrap: wrap; padding: 10px max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+    padding-top: max(10px, env(safe-area-inset-top)); z-index: 20; }
+  .sidebar-foot { margin-left: auto; }
+  nav { order: 3; width: 100%; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    margin: 0 -10px; padding: 6px 10px 8px; gap: 4px; }
+  nav::-webkit-scrollbar { display: none; }
+  nav a { white-space: nowrap; padding: 8px 12px; }
+  main { padding: 16px max(14px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+  .page-head { flex-wrap: wrap; margin-bottom: 16px; }
+  .page-head h1 { font-size: 20px; }
+  .page-head > .btn-row, .page-head > div:last-child:not(:first-child) { flex-wrap: wrap; }
+  .vm-grid { grid-template-columns: 1fr; gap: 12px; }
+  .catalog { grid-template-columns: 1fr; }
+  .grid3 { grid-template-columns: 1fr 1fr; }
+  .btn { padding: 9px 14px; }
+  .btn.small { padding: 7px 11px; }
+  .card { padding: 14px; }
+  .thumb { margin: -14px -14px 0; }
+  /* wide tables scroll sideways inside their card instead of stretching the page */
+  .card:has(table), .section:has(> table), div:has(> table) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  td, th { padding: 8px; }
+  table.runs { min-width: 560px; }
+  .ssh-card .ssh-line { min-width: 0; width: 100%; }
+  .url-form { grid-template-columns: 1fr; }
+  .gh-import input { width: 100%; flex: 1 1 160px; }
+  .vm-filter input[type=search] { flex: 1 1 100%; min-width: 0; }
+  .drive-row select { max-width: 100%; }
+  .pf-row { grid-template-columns: 70px 1fr 1fr 36px; gap: 6px; }
+  .host-strip { grid-template-columns: 1fr 1fr; gap: 8px; }
+  /* dialogs fill the screen */
+  .modal-backdrop { padding: 0; place-items: end stretch; }
+  .modal { width: 100%; max-height: 100dvh; height: 100dvh; border-radius: 0; border: 0; }
+  .modal-head { padding: max(14px, env(safe-area-inset-top)) 16px 14px; }
+  .modal-body { padding: 16px; flex: 1; -webkit-overflow-scrolling: touch; }
+  .modal-foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); flex-wrap: wrap; }
+  .modal-foot .btn { flex: 1 1 auto; justify-content: center; }
+  #toasts { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .toast { max-width: none; }
+  .login-card { width: min(340px, calc(100vw - 32px)); }
+}
+@media (max-width: 420px) {
+  .grid2, .grid3, .image-picker { grid-template-columns: 1fr; }
+  .os-picker { grid-template-columns: 1fr 1fr; }
+  .brand { font-size: 15px; }
+}
+/* touch screens: no hover, bigger hit areas */
+@media (hover: none) and (pointer: coarse) {
+  .tag-chip { padding: 6px 12px; }
+  input[type=checkbox] { width: 20px; height: 20px; }
+}

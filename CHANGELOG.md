@@ -7,6 +7,7 @@
 - **Fix: Windows on ARM VMs with a TPM failed to start under Apple's hypervisor** (`tpm-tis-device`: `HV_BAD_ARGUMENT`). They use `tpm-crb-device` where QEMU has it; otherwise they start without a TPM and say how to bypass Windows setup's TPM check.
 - **Fix: suspending an ARM VM on a Mac crashed QEMU** (Objective-C fork-safety abort in Hypervisor.framework after `-daemonize`), and the runner then waited forever. QEMU now runs with `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`, and QMP commands fail at once when QEMU exits. If you use USB capture, run `./runner/scripts/enable-usb-capture-macos.sh` again to update the root helper.
 - A clearer message for names with characters that aren't allowed.
+- **Works on iPhone.** The dashboard fits phone screens (swipeable tabs, full-screen dialogs, no zoom when typing), and the console has a **⌨️ Keyboard** button with a row of keys phones lack (Esc, Tab, Ctrl, Alt, Win, arrows, F1–F12). Add it to the Home Screen from Safari to run it full screen.
 
 ## 3.8.0
 

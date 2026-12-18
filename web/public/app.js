@@ -278,7 +278,11 @@ function matchesFilter(vm) {
 }
 
 function openConsole(id) {
-  window.open(`/console.html?id=${encodeURIComponent(id)}`, `console-${id}`);
+  const url = `/console.html?id=${encodeURIComponent(id)}`;
+  // Added to the iPhone home screen, a new window would open in Safari: stay in the app instead
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  if (standalone) location.href = url;
+  else window.open(url, `console-${id}`);
 }
 
 async function viewMachines() {
@@ -1537,7 +1541,7 @@ async function viewIsos() {
     <div class="card" id="upload-box" class="hidden" style="display:none;margin-bottom:16px"></div>
     <div class="card"><table><thead><tr><th>Name</th><th>Size</th><th>Used by</th><th></th></tr></thead><tbody id="iso-rows"></tbody></table></div>
     <div class="section"><h2>Download from a URL</h2>
-      <form class="card" id="url-form" style="display:grid;grid-template-columns:1fr 240px auto;gap:10px;align-items:end">
+      <form class="card url-form" id="url-form">
         <label>ISO URL<input name="url" type="url" placeholder="https://…/installer.iso" required></label>
         <label>Save as (optional)<input name="filename" placeholder="name.iso"></label>
         <button class="btn primary" type="submit">Download</button>

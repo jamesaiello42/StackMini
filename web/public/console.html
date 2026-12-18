@@ -2,16 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="VM Manager">
+  <meta name="theme-color" content="#161b22">
   <title>Console</title>
   <link rel="stylesheet" href="/styles.css">
   <style>
     html, body { height: 100%; overflow: hidden; }
-    body { display: flex; flex-direction: column; }
+    body { display: flex; flex-direction: column; height: var(--vh, 100dvh); }
+    .bar { padding-top: max(8px, env(safe-area-inset-top)) !important; padding-left: max(12px, env(safe-area-inset-left)) !important; padding-right: max(12px, env(safe-area-inset-right)) !important; }
     .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
     .bar .title { font-weight: 650; margin-right: 8px; }
     #screen { flex: 1; min-height: 0; background: #000; }
-    #drawer { position: absolute; top: 53px; right: 0; bottom: 0; width: min(380px, 100vw); background: var(--panel); border-left: 1px solid var(--border);
+    #drawer { position: absolute; top: var(--bar-h, 53px); right: 0; bottom: 0; width: min(380px, 100vw); background: var(--panel); border-left: 1px solid var(--border);
       padding: 14px; overflow: auto; z-index: 5; display: flex; flex-direction: column; gap: 8px; box-shadow: -8px 0 24px rgba(0,0,0,.3); }
     #drawer.hidden, #drop-zone.hidden, .hidden { display: none !important; }
     #drawer label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
@@ -26,7 +32,7 @@
     .file-row:hover { background: rgba(127,127,127,.12); }
     .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #paste-catcher { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
-    #drop-zone { position: fixed; inset: 53px 0 0 0; background: rgba(20,30,50,.75); border: 3px dashed var(--accent, #5b8cff); z-index: 10;
+    #drop-zone { position: fixed; inset: var(--bar-h, 53px) 0 0 0; background: rgba(20,30,50,.75); border: 3px dashed var(--accent, #5b8cff); z-index: 10;
       display: grid; place-items: center; text-align: center; color: #fff; font-size: 18px; pointer-events: none; }
     #transfers { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 11; max-width: 380px; }
     .xfer { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.35); word-break: break-word; }
@@ -35,11 +41,31 @@
     .bar-fill { height: 100%; width: 0; background: var(--accent, #5b8cff); transition: width .2s; }
     kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; font-size: 12px; }
     #quality { width: auto; padding: 4px 8px; font-size: 13px; }
-    #overlay { position: absolute; inset: 52px 0 0 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; text-align: center; padding: 20px; }
+    #overlay { position: absolute; inset: var(--bar-h, 52px) 0 0 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; text-align: center; padding: 20px; }
+    /* touch keyboard: a hidden field that brings up the phone's keyboard, plus keys phones lack */
+    #kbd-input { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; font-size: 16px; border: 0; padding: 0; resize: none; }
+    #keys { display: flex; gap: 6px; padding: 6px max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
+      background: var(--panel); border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+    #keys::-webkit-scrollbar { display: none; }
+    #keys button { flex: 0 0 auto; min-width: 42px; justify-content: center; padding: 8px 10px; touch-action: manipulation; }
+    #keys button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+    #keys .sep { flex: 0 0 1px; background: var(--border); margin: 4px 2px; }
+    #screen { touch-action: none; }
+    @media (max-width: 760px) {
+      .bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 6px; padding-bottom: 8px; }
+      .bar::-webkit-scrollbar { display: none; }
+      .bar > * { flex-shrink: 0; }
+      .bar .title { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 0; }
+      .bar .btn.small { padding: 8px 11px; }
+      #quality { font-size: 16px; }
+      #transfers { left: 12px; right: 12px; max-width: none; bottom: calc(12px + env(safe-area-inset-bottom)); }
+    }
   </style>
 </head>
 <body>
   <div class="bar">
+    <a class="btn small hidden" id="back" href="/" title="Back to the dashboard">‹ Back</a>
+    <button class="btn small" id="kbd" title="Show the on-screen keyboard">⌨️ Keyboard</button>
     <span class="title" id="title">Console</span>
     <span class="pill" id="conn">Connecting…</span>
     <span style="flex:1"></span>
@@ -58,6 +84,30 @@
     <button class="btn small" id="fs">Fullscreen</button>
     <button class="btn small" id="reconnect">Reconnect</button>
   </div>
+  <div id="keys" class="hidden" aria-label="Special keys">
+    <button class="btn small" data-key="esc">Esc</button>
+    <button class="btn small" data-key="tab">Tab</button>
+    <button class="btn small" data-mod="ctrl">Ctrl</button>
+    <button class="btn small" data-mod="alt">Alt</button>
+    <button class="btn small" data-mod="win" title="Windows / Super key (⌘ in macOS VMs)">Win</button>
+    <span class="sep"></span>
+    <button class="btn small" data-key="left">←</button>
+    <button class="btn small" data-key="up">↑</button>
+    <button class="btn small" data-key="down">↓</button>
+    <button class="btn small" data-key="right">→</button>
+    <span class="sep"></span>
+    <button class="btn small" data-key="del">Del</button>
+    <button class="btn small" data-key="home">Home</button>
+    <button class="btn small" data-key="end">End</button>
+    <button class="btn small" data-key="pgup">PgUp</button>
+    <button class="btn small" data-key="pgdn">PgDn</button>
+    <span class="sep"></span>
+    <button class="btn small" data-key="f1">F1</button><button class="btn small" data-key="f2">F2</button><button class="btn small" data-key="f3">F3</button>
+    <button class="btn small" data-key="f4">F4</button><button class="btn small" data-key="f5">F5</button><button class="btn small" data-key="f6">F6</button>
+    <button class="btn small" data-key="f7">F7</button><button class="btn small" data-key="f8">F8</button><button class="btn small" data-key="f9">F9</button>
+    <button class="btn small" data-key="f10">F10</button><button class="btn small" data-key="f11">F11</button><button class="btn small" data-key="f12">F12</button>
+  </div>
+  <textarea id="kbd-input" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Keyboard input for the VM"></textarea>
   <div id="screen"></div>
   <div id="overlay"></div>
   <script type="module">
@@ -208,7 +258,85 @@
 
     $('#cad').onclick = () => rfb?.sendCtrlAltDel();
     $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked; };
+    // iPhone Safari has no fullscreen for pages: hide the button (Add to Home Screen gives full screen)
+    if (!document.documentElement.requestFullscreen) $('#fs').classList.add('hidden');
     $('#fs').onclick = () => document.documentElement.requestFullscreen?.();
+    // opened in the same tab (home-screen app): offer a way back to the dashboard
+    if (!window.opener) $('#back').classList.remove('hidden');
+
+    // Layout follows the bar's height (it changes on phones) and the visible area (the iOS keyboard shrinks it)
+    const setBarH = () => document.documentElement.style.setProperty('--bar-h', `${$('.bar').offsetHeight + ($('#keys').classList.contains('hidden') ? 0 : $('#keys').offsetHeight)}px`);
+    new ResizeObserver(setBarH).observe($('.bar'));
+    new ResizeObserver(setBarH).observe($('#keys'));
+    if (window.visualViewport) {
+      const fit = () => {
+        document.documentElement.style.setProperty('--vh', `${visualViewport.height}px`);
+        window.scrollTo(0, 0);
+      };
+      visualViewport.addEventListener('resize', fit);
+      fit();
+    }
+
+    // ---------- touch keyboard ----------
+    const KEYSYM = {
+      esc: [0xff1b, 'Escape'], tab: [0xff09, 'Tab'], enter: [0xff0d, 'Enter'], back: [0xff08, 'Backspace'],
+      left: [0xff51, 'ArrowLeft'], up: [0xff52, 'ArrowUp'], right: [0xff53, 'ArrowRight'], down: [0xff54, 'ArrowDown'],
+      del: [0xffff, 'Delete'], home: [0xff50, 'Home'], end: [0xff57, 'End'], pgup: [0xff55, 'PageUp'], pgdn: [0xff56, 'PageDown'],
+      ctrl: [0xffe3, 'ControlLeft'], alt: [0xffe9, 'AltLeft'], win: [0xffeb, 'MetaLeft'],
+    };
+    for (let i = 1; i <= 12; i++) KEYSYM[`f${i}`] = [0xffbd + i, `F${i}`];
+    const kbd = $('#kbd-input');
+    const SENTINEL = '__'; // keeps something to delete, so Backspace on an "empty" field still fires
+    const mods = new Set(); // Ctrl / Alt / Win latched for the next key
+    function setMod(m, on) {
+      on ? mods.add(m) : mods.delete(m);
+      document.querySelector(`#keys [data-mod="${m}"]`).classList.toggle('on', on);
+    }
+    function press(keysym, code = null) {
+      if (!rfb) return;
+      for (const m of mods) rfb.sendKey(...KEYSYM[m], true);
+      rfb.sendKey(keysym, code);
+      for (const m of mods) { rfb.sendKey(...KEYSYM[m], false); setMod(m, false); }
+    }
+    const charSym = (ch) => (ch === '\n' ? KEYSYM.enter[0] : ch.codePointAt(0) < 256 ? ch.codePointAt(0) : 0x01000000 + ch.codePointAt(0));
+    function resetKbd() { kbd.value = SENTINEL; kbd.setSelectionRange(SENTINEL.length, SENTINEL.length); }
+    kbd.addEventListener('beforeinput', (e) => {
+      e.preventDefault();
+      const t = e.inputType;
+      if (t === 'deleteContentBackward' || t === 'deleteWordBackward') press(...KEYSYM.back);
+      else if (t === 'deleteContentForward') press(...KEYSYM.del);
+      else if (t === 'insertLineBreak' || t === 'insertParagraph') press(...KEYSYM.enter);
+      else if (e.data) for (const ch of e.data) press(charSym(ch));
+      resetKbd();
+    });
+    // iOS sometimes skips beforeinput for these; a hardware keyboard sends them as keydown
+    kbd.addEventListener('keydown', (e) => {
+      const named = { Escape: 'esc', Tab: 'tab', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key];
+      if (named) { e.preventDefault(); press(...KEYSYM[named]); }
+    });
+    kbd.addEventListener('input', resetKbd); // in case something slipped past beforeinput
+    function showKeys(on) {
+      $('#keys').classList.toggle('hidden', !on);
+      $('#kbd').classList.toggle('primary', on);
+      setBarH();
+    }
+    $('#kbd').addEventListener('pointerdown', (e) => e.preventDefault()); // keep focus where it is
+    $('#kbd').onclick = () => {
+      if (document.activeElement === kbd) { kbd.blur(); showKeys(false); return; }
+      resetKbd();
+      kbd.focus({ preventScroll: true });
+      showKeys(true);
+    };
+    // the key row must not take focus, or the phone keyboard closes on every tap
+    $('#keys').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+    $('#keys').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.mod) setMod(b.dataset.mod, !mods.has(b.dataset.mod));
+      else press(...KEYSYM[b.dataset.key]);
+    });
+    // a touch device gets the key row up front; a mouse-and-keyboard computer doesn't need it
+    if (!matchMedia('(pointer: coarse)').matches) $('#kbd').classList.add('hidden');
     $('#reconnect').onclick = () => { retries = 0; connect(); };
     $('#paste').onclick = async () => {
       let text;
