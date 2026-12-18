@@ -11,5 +11,6 @@ ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
+COPY firmware ./firmware
 ENV VMM_DATA_DIR=/data RUNNER_PORT=7070
 CMD ["node", "src/server.js"]

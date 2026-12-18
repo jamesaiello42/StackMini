@@ -29,7 +29,7 @@ export function initConsoleTools({ id, getRfb, info }) {
     b.id = idAttr;
     b.textContent = label;
     b.title = title;
-    bar.insertBefore(b, anchor);
+    anchor.before(b);
     return b;
   };
   const clipBtn = mkBtn('clip-btn', '📋 Clipboard', 'Shared clipboard between this computer and the VM');

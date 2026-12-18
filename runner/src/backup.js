@@ -143,7 +143,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
           fs.rmSync(tmp);
         }
       }
-      for (const f of ['efi-vars.fd', 'efi-code.fd', 'cidata.iso', 'encryption.json']) {
+      for (const f of ['efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json']) {
         if (fs.existsSync(path.join(src, f))) fs.copyFileSync(path.join(src, f), path.join(partial, f));
       }
       if (fs.existsSync(p.tpmDir)) fs.cpSync(p.tpmDir, path.join(partial, 'tpm'), { recursive: true, filter: (f) => !/\.(sock|pid)$/.test(f) });
@@ -230,7 +230,7 @@ export async function restoreBackup(dest, rel, spec) {
       if (f === 'disk.qcow2' || /^disk-d[1-8]\.qcow2$/.test(f)) fs.copyFileSync(path.join(set, f), path.join(dir, f));
     }
     if (!fs.existsSync(path.join(dir, 'disk.qcow2'))) throw new Error('This backup has no disk.qcow2');
-    for (const f of ['efi-vars.fd', 'efi-code.fd', 'cidata.iso', 'encryption.json']) {
+    for (const f of ['efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json']) {
       if (fs.existsSync(path.join(set, f))) fs.copyFileSync(path.join(set, f), path.join(dir, f));
     }
     if (fs.existsSync(path.join(set, 'tpm'))) fs.cpSync(path.join(set, 'tpm'), path.join(dir, 'tpm'), { recursive: true });

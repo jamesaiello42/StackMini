@@ -83,9 +83,9 @@ async function runner(method, p, body, timeoutMs) {
 }
 
 function specFor(vm) {
-  const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, nic, display,
+  const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
     diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority } = vm;
-  return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
+  return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
     gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
     disks: (disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })),
@@ -358,6 +358,7 @@ function validateVm(input, existing = {}) {
     });
   }
   if (input.tpm !== undefined) vm.tpm = !!input.tpm;
+  if (input.secureBoot !== undefined) vm.secureBoot = input.secureBoot === null || input.secureBoot === 'auto' ? undefined : !!input.secureBoot;
   if (input.autostart !== undefined) vm.autostart = !!input.autostart;
   if (input.network !== undefined) vm.network = cleanNetwork(input.network);
   if (input.nics !== undefined) {
@@ -935,7 +936,7 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   const { engine, arch, os, sourceImage, cloudInit, ...changes } = req.body || {};
   if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
   const next = validateVm(changes, vm);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors']
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors']
     .some((k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]));
   // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
   for (const sh of next.shares || []) {
@@ -1220,7 +1221,7 @@ app.post('/api/fs/mkdir', wrap(async (req, res) => {
 // The source's web app drives it: it asks the destination's web app (with an API token made
 // there) to get ready, has its runner copy disks + memory straight to the destination's QEMU
 // (TLS with a one-time key), then tells the destination it's done.
-const MIGRATE_FIELDS = ['name', 'os', 'arch', 'cpus', 'memoryMB', 'diskGB', 'firmware', 'tpm', 'nic', 'display', 'diskBus', 'cdBus', 'bootMenu',
+const MIGRATE_FIELDS = ['name', 'os', 'arch', 'cpus', 'memoryMB', 'diskGB', 'firmware', 'tpm', 'secureBoot', 'nic', 'display', 'diskBus', 'cdBus', 'bootMenu',
   'nics', 'monitors', 'cpuCap', 'cpuPriority', 'network', 'audio', 'clipboard', 'portForwards', 'notes'];
 
 function migrationBlocker(vm) {

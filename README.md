@@ -2,6 +2,8 @@
 
 # 🖥️ VM Manager
 
+### Like Proxmox, but for Mac minis
+
 **A self-hosted web dashboard for running Linux, Windows and macOS virtual machines on your Mac mini, or on any Linux box with KVM.**
 
 Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · REST API
@@ -16,11 +18,25 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 
 </div>
 
+## 💡 Why VM Manager
+
+Most VM apps for the Mac (UTM, Parallels, VMware Fusion) are desktop apps for one person sitting at that Mac. VM Manager treats the Mac as a **server**, the way Proxmox treats a Linux box:
+
+- **Run it from any device.** Everything happens in the browser, with a REST API and tokens for scripts and CI. Nothing needs to be installed on the computer you manage it from.
+- **macOS, Linux and Windows guests in one place.** macOS VMs through Apple's Virtualization framework (via Tart), and Linux and Windows through QEMU with Apple's hypervisor, all in one interface.
+- **Infrastructure features.** Live migration between Macs, encrypted VMs, scheduled live backups, templates with linked clones, and a choice of which drive each VM lives on.
+- **Built for Apple Silicon.** ARM64 guests run at near-native speed, and VM Manager catches Apple Silicon mistakes such as an x64 installer disc on an ARM VM.
+
+That makes it a fit for Mac build farms, CI runners and home labs built on Mac minis.
+
+> **Status: beta.** VM Manager is young, and some newer features (live migration between two real Macs, encryption, macOS-guest snapshots) have been tested on QEMU and Linux but not widely on Macs yet. Keep backups of VMs you care about, and please [report issues](../../issues).
+
 ## ✨ Features
 
 - **⚡ Quick create:** pick Ubuntu, Debian, Fedora or AlmaLinux and get a VM you can SSH into in about a minute. Cloud-init sets up your user and keys, so there's no installer to click through.
 - **🔑 Import your SSH keys from GitHub:** type your GitHub username and your public keys are added (`github.com/<you>.keys`).
 - **💿 Install anything from an ISO:** a one-click catalog for popular distros, any URL, or your own upload. Windows 11 comes ready with UEFI and a TPM 2.0 chip.
+- **📱 Works like an app on your phone:** add it to your iPhone or Android home screen and it opens full screen with its own icon. Phones get a bottom tab bar, a **⋯ More** sheet for extra actions, tables as cards, and pull to refresh. The console works like a mobile VNC viewer: a mouse mode (the screen is a trackpad) and a touch mode, two-finger scroll and right-click, pinch to zoom, and a key row with Esc, Tab, Ctrl, Alt, Win, arrows and F-keys.
 - **🍎 macOS guests** on Apple Silicon through [Tart](https://tart.run) and Apple's Virtualization framework.
 - **🖥️ Console in the browser** (noVNC): Ctrl+Alt+Del, type your clipboard into the VM, full screen, and a quality setting (sharp on your home network, or low bandwidth).
 - **📋 Shared clipboard:** copy in the VM and paste on your computer, and the other way round. Press ⌘V or Ctrl+V on the console to paste your clipboard into the VM.
@@ -95,7 +111,8 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 **Windows 11**
 - Download the ISO from Microsoft ([ARM64](https://www.microsoft.com/software-download/windows11arm64) / [x64](https://www.microsoft.com/software-download/windows11)) and upload it. Also download the **VirtIO drivers** ISO from the catalog and attach it as the *Drivers ISO*.
-- If setup says the PC doesn't meet the requirements, press **Shift+F10** and run `reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1` (repeat with `BypassSecureBootCheck` and `BypassRAMCheck`).
+- ARM64 Windows VMs get a TPM 2.0 and Secure Boot (with Microsoft's keys) automatically, so Setup's checks pass. Secure Boot is a checkbox under Hardware for any ARM VM; turn it off for Linux installers that aren't signed. The Secure Boot firmware is edk2 from Ubuntu's `qemu-efi-aarch64` package, in `runner/firmware/` (license in `COPYRIGHT-edk2`).
+- If setup still says the PC doesn't meet the requirements (for example less than 4 GB of memory), press **Shift+F10** and run `reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1` (repeat with `BypassSecureBootCheck` and `BypassRAMCheck`).
 - You don't need to press a key for "Press any key to boot from CD or DVD": while the VM's disk is still empty, VM Manager presses it. If a VM still ends up in the UEFI shell (`Shell>`), type `exit`, pick **Boot Manager** and the CD drive, or just Reset the VM.
 - To skip the Microsoft account, press Shift+F10 at the network screen and run `OOBE\BYPASSNRO`.
 
@@ -274,6 +291,15 @@ aider --auto-test --test-cmd "node ~/vm-manager/scripts/vmm-sandbox.mjs --quiet 
 
 - **Limits:** Linux templates only. Up to 2 runs at once (`VMM_SANDBOX_PARALLEL` for the runner). Projects up to 2 GB. A sandbox is a VM, not a security boundary against a determined attacker who can break out of QEMU, but it keeps ordinary mistakes off your Mac.
 
+### On your phone
+
+- **Add to Home Screen:** in Safari, tap Share → **Add to Home Screen** (on Android, Chrome's menu → **Install app**). VM Manager then opens full screen like an app, and you can **pull down** on a page to refresh it.
+- **Tab bar:** Machines, Images, Sandbox, Host and Settings sit at the bottom. Rows with lots of buttons keep the main two; the rest are under **⋯ More**.
+- **Console:** the top bar keeps Back, the VM's name, ⌨️ (keyboard plus a row of special keys) and the mode button. **⋯** shows the rest (quality, clipboard, files, USB, Ctrl+Alt+Del, screenshot, record).
+  - **🖱 Mouse mode** (default), like RealVNC Viewer: drag to move the pointer, tap to click, double-tap and drag to drag, two-finger tap to right-click, two-finger drag to scroll, three-finger tap to middle-click.
+  - **👆 Touch mode:** tap to click where you touch, hold to right-click, drag to drag, two-finger drag to scroll.
+  - **Pinch to zoom** in either mode to read small text. The zoom button (for example **2.5× ✕**) zooms back out.
+
 ## 🤖 REST API
 
 Create a token under **Settings & API**, then:
@@ -382,7 +408,9 @@ git pull && docker compose up -d --build        # update
 
 ## 🆚 VM Manager vs. Proxmox
 
-VM Manager is a lightweight manager for **one** Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots and an API. Proxmox still does much more: clusters with live migration and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough (VM Manager's 3D is virtualized, not passthrough). Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps VM Manager fills.
+VM Manager is a lightweight manager for a Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots, encryption, live migration from one Mac to another, and an API. Proxmox still does much more: real clusters with shared storage and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough (VM Manager's 3D is virtualized, not passthrough). Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps VM Manager fills.
+
+*Proxmox is a trademark of Proxmox Server Solutions GmbH. VM Manager is an independent project and is not affiliated with or endorsed by Proxmox.*
 
 ## 🔒 Security
 

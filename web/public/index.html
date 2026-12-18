@@ -10,6 +10,8 @@
   <meta name="theme-color" content="#161b22">
   <title>VM Manager</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='3' y='5' width='26' height='18' rx='3' fill='%235b8cff'/><rect x='11' y='25' width='10' height='3' rx='1' fill='%235b8cff'/></svg>">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -27,11 +29,11 @@
     <aside class="sidebar">
       <div class="brand"><span class="logo"></span>VM Manager</div>
       <nav>
-        <a href="#/" data-route="machines">Machines</a>
-        <a href="#/isos" data-route="isos">Image library</a>
-        <a href="#/sandbox" data-route="sandbox">Sandbox</a>
-        <a href="#/host" data-route="host">Host</a>
-        <a href="#/settings" data-route="settings">Settings, Backups &amp; API</a>
+        <a href="#/" data-route="machines"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>Machines</span></a>
+        <a href="#/isos" data-route="isos"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg><span class="long">Image library</span><span class="short">Images</span></a>
+        <a href="#/sandbox" data-route="sandbox"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/></svg><span>Sandbox</span></a>
+        <a href="#/host" data-route="host"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/><path d="M8 6.5h.01M8 17.5h.01"/></svg><span>Host</span></a>
+        <a href="#/settings" data-route="settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="long">Settings, Backups &amp; API</span><span class="short">Settings</span></a>
       </nav>
       <div class="sidebar-foot">
         <div id="runner-pill" class="pill">Checking runner…</div>
@@ -43,6 +45,7 @@
 
   <div id="modal-root"></div>
   <div id="toasts"></div>
+  <div id="ptr" aria-hidden="true"><span>↓</span></div>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

@@ -252,7 +252,7 @@ table.runs td.run-main { width: 100%; max-width: 0; }
   /* wide tables scroll sideways inside their card instead of stretching the page */
   .card:has(table), .section:has(> table), div:has(> table) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   td, th { padding: 8px; }
-  table.runs { min-width: 560px; }
+  table.runs:not(.stack) { min-width: 560px; }
   .ssh-card .ssh-line { min-width: 0; width: 100%; }
   .url-form { grid-template-columns: 1fr; }
   .gh-import input { width: 100%; flex: 1 1 160px; }
@@ -296,3 +296,67 @@ table.runs td.run-main { width: 100%; max-width: 0; }
 .pk-root.on, .pk-row.on { background: rgba(90,140,255,.22); }
 .pk-root { display: block; }
 @media (max-width: 700px) { .picker-main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: 60vh; } .picker-roots { max-height: 110px; } }
+
+/* ---------- 4.2: phone layout like a native app ---------- */
+nav a { display: flex; align-items: center; gap: 10px; }
+nav .ico { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+nav .short { display: none; }
+.btn, nav a, .tag-chip, .pk-row, .pk-root { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.more-btn { display: none; }
+.sheet-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 80; display: flex; align-items: flex-end; justify-content: center;
+  animation: fade-in .15s ease-out; }
+.sheet { width: min(520px, 100%); padding: 8px max(10px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  display: flex; flex-direction: column; gap: 8px; animation: sheet-up .2s ease-out; }
+.sheet-group { background: var(--panel-2); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.sheet-title { padding: 12px 16px; text-align: center; color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--border); }
+.sheet-item { display: block; width: 100%; text-align: center; padding: 15px 16px; font: inherit; font-size: 17px; color: var(--accent); background: none; border: 0;
+  border-top: 1px solid var(--border); cursor: pointer; touch-action: manipulation; }
+.sheet-title + .sheet-item, .sheet-item:first-child { border-top: 0; }
+.sheet-item:active { background: rgba(127,127,127,.18); }
+.sheet-item.danger { color: var(--red); }
+.sheet-item:disabled { color: var(--muted); }
+.sheet-item.cancel { font-weight: 650; }
+@keyframes sheet-up { from { transform: translateY(40px); opacity: .4; } to { transform: none; opacity: 1; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+#ptr { position: fixed; left: 50%; top: 0; z-index: 30; width: 36px; height: 36px; margin-left: -18px; border-radius: 50%; display: none; place-items: center;
+  background: var(--panel-2); border: 1px solid var(--border); color: var(--text); box-shadow: 0 4px 14px rgba(0,0,0,.35); pointer-events: none; }
+#ptr.on { display: grid; }
+#ptr.ready span { transform: rotate(180deg); }
+#ptr.spin span { animation: spin .8s linear infinite; }
+#ptr span { transition: transform .15s; display: inline-block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 760px) {
+  /* top: app name, runner status, sign out */
+  .sidebar { position: sticky; top: 0; flex-wrap: nowrap; padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+    border-bottom: 1px solid var(--border); background: var(--panel); } /* no backdrop-filter here: it would trap the fixed tab bar */
+  #runner-pill { display: inline-flex; font-size: 12px; padding: 3px 9px; max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sidebar-foot { gap: 8px; align-items: center; }
+  /* bottom tab bar, like the iOS and Android apps */
+  nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; order: 0; width: auto; margin: 0; overflow: visible;
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; padding: 4px max(4px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+    background: rgba(22,27,34,.94); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top: 1px solid var(--border); }
+  nav a { flex-direction: column; gap: 3px; padding: 6px 2px 4px; font-size: 10.5px; font-weight: 550; border-radius: 10px; text-align: center; }
+  nav a.active { background: none; color: var(--accent); }
+  nav .ico { width: 24px; height: 24px; }
+  nav .long { display: none; }
+  nav .short { display: inline; }
+  main { padding-bottom: calc(86px + env(safe-area-inset-bottom)); }
+  #toasts { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  /* action rows: the main buttons stay, the rest go in the ⋯ sheet */
+  .btn-row .ovf { display: none !important; }
+  .more-btn { display: inline-flex; }
+  .btn { min-height: 40px; }
+  .btn.small { min-height: 36px; }
+  /* tables turn into stacked cards */
+  table.stack, table.stack tbody { display: block; }
+  table.stack thead { display: none; }
+  table.stack tr { display: grid; grid-template-columns: 1fr; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  table.stack tr:last-child { border-bottom: 0; }
+  table.stack td { display: flex; gap: 10px; justify-content: space-between; align-items: center; padding: 3px 0; border: 0; min-width: 0; word-break: break-word; }
+  table.stack td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 12.5px; flex: 0 0 auto; }
+  table.stack td:first-child { font-weight: 600; }
+  table.stack td:first-child::before { display: none; }
+  table.stack td:empty { display: none; }
+  .card:has(table.stack) { overflow-x: visible; }
+}

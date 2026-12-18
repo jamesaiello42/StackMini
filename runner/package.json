@@ -1,6 +1,6 @@
 {
   "name": "vm-manager-runner",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "VM Manager native runner (starts QEMU/Tart VMs)",
   "main": "src/server.js",
   "scripts": {

@@ -9,6 +9,8 @@
   <meta name="apple-mobile-web-app-title" content="VM Manager">
   <meta name="theme-color" content="#161b22">
   <title>Console</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles.css">
   <style>
     html, body { height: 100%; overflow: hidden; }
@@ -51,12 +53,29 @@
     #rec.on { background: #c62828; border-color: #c62828; color: #fff; }
     #keys button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
     #keys .sep { flex: 0 0 1px; background: var(--border); margin: 4px 2px; }
-    #screen { touch-action: none; }
+    #screen { touch-action: none; overflow: hidden; position: relative; }
+    #touch-cursor { position: fixed; left: 0; top: 0; z-index: 4; pointer-events: none; display: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
+    .bar .spacer { display: none; }
+    .more-only { display: none; }
+    #gesture-tip { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 12; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px 14px; font-size: 13.5px; line-height: 1.5; box-shadow: 0 8px 28px rgba(0,0,0,.45); }
+    #gesture-tip b { color: var(--text); }
+    #gesture-tip .btn { margin-top: 8px; }
     @media (max-width: 760px) {
-      .bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 6px; padding-bottom: 8px; }
-      .bar::-webkit-scrollbar { display: none; }
+      /* phones: one tidy row (back, name, status, keyboard, mouse/touch, ⋯); ⋯ opens the rest below it */
+      .bar { flex-wrap: nowrap; gap: 6px; padding-bottom: 8px; }
+      .bar:not(.open) > :not(.keep) { display: none !important; }
+      .bar.open { flex-wrap: wrap; }
+      .bar.open > :not(.keep) { flex: 1 1 auto; justify-content: center; }
+      .bar .spacer { display: block; flex: 1 1 auto !important; }
+      .bar.open .spacer { flex-basis: 0 !important; }
+      .more-only { display: inline-flex; }
+      #more[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+      #kbd .lbl { display: none; }
       .bar > * { flex-shrink: 0; }
-      .bar .title { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 0; }
+      .bar .pill { font-size: 12px; padding: 3px 8px; }
+      #conn.ok { font-size: 0; padding: 0; width: 10px; height: 10px; border-radius: 50%; background: #3fb950; border: 0; }
+      .bar .title { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 0; }
       .bar .btn.small { padding: 8px 11px; }
       #quality { font-size: 16px; }
       #transfers { left: 12px; right: 12px; max-width: none; bottom: calc(12px + env(safe-area-inset-bottom)); }
@@ -65,10 +84,14 @@
 </head>
 <body>
   <div class="bar">
-    <a class="btn small hidden" id="back" href="/" title="Back to the dashboard">‹ Back</a>
-    <button class="btn small" id="kbd" title="Show the on-screen keyboard">⌨️ Keyboard</button>
-    <span class="title" id="title">Console</span>
-    <span class="pill" id="conn">Connecting…</span>
+    <a class="btn small hidden keep" id="back" href="/" title="Back to the dashboard">‹ Back</a>
+    <span class="title keep" id="title">Console</span>
+    <span class="pill keep" id="conn">Connecting…</span>
+    <span class="spacer keep"></span>
+    <button class="btn small keep" id="kbd" title="Show the on-screen keyboard" aria-label="Keyboard">⌨️<span class="lbl"> Keyboard</span></button>
+    <button class="btn small keep hidden" id="mode" title="Mouse: the screen is a trackpad. Touch: tap what you want."></button>
+    <button class="btn small keep hidden" id="zoom-reset" title="Zoom back out">1×</button>
+    <button class="btn small keep more-only" id="more" aria-expanded="false" aria-label="More controls">⋯</button>
     <span id="monitors" style="display:inline-flex;gap:6px"></span>
     <span style="flex:1"></span>
     <span id="sound-box" class="hidden" style="display:inline-flex;align-items:center;gap:6px">
@@ -117,6 +140,7 @@
   <script type="module">
     import RFB from '/vendor/novnc/core/rfb.js';
     import { initConsoleTools } from '/console-tools.js';
+    import { initTouch } from '/console-touch.js';
 
     const id = new URLSearchParams(location.search).get('id');
     // extra monitors open in their own window: console.html?id=…&head=1
@@ -186,7 +210,7 @@
       $('#sound-box').classList.toggle('hidden', !c.audio || head > 0);
       rfb.resizeSession = false;
       rfb.focusOnClick = true;
-      rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); rfb.focus(); });
+      rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); if (!touch) rfb.focus(); touch?.refresh(); showTip(); });
       rfb.addEventListener('disconnect', (e) => {
         setConn(e.detail.clean ? 'Disconnected' : 'Connection lost', 'bad');
         overlay('Disconnected. If the VM was shut down, start it again from the dashboard.');
@@ -212,6 +236,7 @@
     // Sound: PCM streamed from the runner (QEMU VNC audio) and played with Web Audio
     const sound = { on: false, ctx: null, gain: null, ws: null, fmt: { rate: 44100, channels: 2 }, next: 0, chunks: 0 };
     window.vmmSound = sound; // for debugging: chunks played
+    window.vmmConsole = { rfb: () => rfb, touch: () => touch }; // for debugging and tests
     function setSoundButton(text) { $('#sound').textContent = text; }
     function openAudio() {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -416,6 +441,51 @@
         await new Promise((r) => setTimeout(r, 8));
       }
     };
+    // ---------- phones and tablets: mouse/touch modes, gestures, zoom ----------
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const touch = coarse ? initTouch({ screen: $('#screen'), getRfb: () => rfb, onZoom: (z) => {
+      $('#zoom-reset').classList.toggle('hidden', z <= 1.01);
+      $('#zoom-reset').textContent = `${z.toFixed(1).replace(/\.0$/, '')}× ✕`;
+    } }) : null;
+    function showMode() {
+      $('#mode').textContent = touch.mode === 'mouse' ? '🖱' : '👆';
+      $('#mode').setAttribute('aria-label', touch.mode === 'mouse' ? 'Mouse mode (tap for touch mode)' : 'Touch mode (tap for mouse mode)');
+    }
+    if (touch) {
+      $('#mode').classList.remove('hidden');
+      showMode();
+      $('#mode').onclick = () => { touch.setMode(touch.mode === 'mouse' ? 'touch' : 'mouse'); showMode(); showTip(true); };
+      $('#zoom-reset').onclick = () => touch.resetZoom();
+    }
+    const TIPS = {
+      mouse: '<b>Mouse mode</b>: drag to move the pointer · tap to click · double-tap and drag to drag · <b>two fingers</b>: tap to right-click, drag to scroll · pinch to zoom.',
+      touch: '<b>Touch mode</b>: tap to click there · hold to right-click · drag to drag · <b>two fingers</b>: drag to scroll (or move around while zoomed) · pinch to zoom.',
+    };
+    function showTip(force = false) {
+      if (!touch) return;
+      const key = `vmm-tip-${touch.mode}`;
+      if (!force && localStorage.getItem(key)) return;
+      $('#gesture-tip')?.remove();
+      const t = document.createElement('div');
+      t.id = 'gesture-tip';
+      t.innerHTML = `${TIPS[touch.mode]} Switch with the ${touch.mode === 'mouse' ? '🖱' : '👆'} button.<br><button class="btn small">Got it</button>`;
+      t.querySelector('button').onclick = () => { localStorage.setItem(key, '1'); t.remove(); };
+      document.body.append(t);
+      setTimeout(() => t.isConnected && t.remove(), 12000);
+    }
+    $('#more').onclick = () => {
+      const open = !$('.bar').classList.contains('open');
+      $('.bar').classList.toggle('open', open);
+      $('#more').setAttribute('aria-expanded', String(open));
+    };
+    // a button in the opened ⋯ area closes it again (except toggles that stay useful open)
+    $('.bar').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (b && $('.bar').classList.contains('open') && !b.classList.contains('keep') && !['sound', 'rec'].includes(b.id)) {
+        $('.bar').classList.remove('open');
+        $('#more').setAttribute('aria-expanded', 'false');
+      }
+    });
     connect();
   </script>
 </body>

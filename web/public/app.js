@@ -1,4 +1,5 @@
 // VM Manager frontend: plain ES modules, no build step.
+import { initMobile } from '/mobile.js';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -335,6 +336,7 @@ async function boot() {
   state.catalog = await api('GET', '/api/catalog');
   await refreshHost();
   route();
+  state.mobile ||= initMobile({ refresh: async () => { await refreshHost(); route(); } });
 }
 
 async function refreshHost() {
@@ -676,6 +678,7 @@ function hardwareFields(vm, { isNew }) {
           <label title="Sound plays in the browser console (🔊 button)">Sound<select name="audio">${opt(['off', 'Off'], ['auto', 'On (auto)'], ['hda', 'Intel HD Audio'], ['usb', 'USB audio'], vm.audio || 'off')}</select></label>
           ${gpu3dField(vm)}
           <label class="check" style="margin-top:22px"><input type="checkbox" name="tpm" ${vm.tpm ? 'checked' : ''}> TPM 2.0</label>
+          ${vm.arch === 'aarch64' ? `<label class="check" style="margin-top:22px" title="UEFI Secure Boot with Microsoft's keys. Windows 11 needs it; turn it off for Linux installers that aren't signed."><input type="checkbox" name="secureBoot" ${vm.secureBoot === true || (vm.secureBoot === undefined && vm.os === 'windows') ? 'checked' : ''}> Secure Boot</label>` : ''}
           <label class="check" style="margin-top:22px" title="Copy and paste between your computer and the VM (needs the SPICE agent in the guest)"><input type="checkbox" name="clipboard" ${vm.clipboard !== false ? 'checked' : ''}> Shared clipboard</label>
           <label class="check" style="margin-top:22px" title="Show the firmware's boot menu for 5 seconds at start (press Esc or F12 in the console) to pick a boot device"><input type="checkbox" name="bootMenu" ${vm.bootMenu ? 'checked' : ''}> Boot menu at start</label>
         </div>
@@ -814,7 +817,7 @@ function readHardware(root) {
     const el = val(k);
     if (el && !el.disabled) out[k] = el.value || null;
   }
-  for (const k of ['bootFromCd', 'tpm', 'clipboard', 'bootMenu']) if (val(k)) out[k] = val(k).checked;
+  for (const k of ['bootFromCd', 'tpm', 'secureBoot', 'clipboard', 'bootMenu']) if (val(k)) out[k] = val(k).checked;
   if (val('audio')) out.audio = val('audio').value;
   if (val('cpuCap')) out.cpuCap = parseInt(val('cpuCap').value, 10) || 100;
   if (val('cpuPriority')) out.cpuPriority = val('cpuPriority').value;

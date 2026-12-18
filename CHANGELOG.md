@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.2.0
+
+- **Phone experience**, modelled on mobile apps for Proxmox and on mobile VNC viewers:
+  - Installable to the home screen (web app manifest and icons). In the installed app, pull down to refresh.
+  - Bottom tab bar on phones, with icons; the top bar shows the runner status and Sign out.
+  - Button rows with four or more actions keep the main two and put the rest in an iOS-style **⋯ More** action sheet.
+  - Tables (API tokens, backups, images, sandbox runs) turn into one card per row, each value labelled.
+  - Console: a compact top bar with **⋯** for the rest of the controls; **mouse mode** (trackpad: drag moves the pointer, tap clicks, double-tap-drag drags, two-finger tap right-clicks, two-finger drag scrolls) and **touch mode** (tap where you touch, hold to right-click); **pinch to zoom** and pan with a one-tap zoom reset; a gesture tip the first time.
+
 ## 4.1.0
 
 - **Encryption:** encrypt a QEMU VM's disks (LUKS, AES-256-XTS) and TPM state (AES-256) with a password. Locked VMs ask for it when they start; the runner keeps it in memory only until **Lock** or a restart. Change the password or remove the encryption later. Backups and full clones stay encrypted. Encrypted VMs can't be suspended, take live snapshots, be templates or have linked clones.
@@ -9,7 +18,10 @@
 - **CPU limit** (execution cap, changes live) and **low CPU priority**.
 - **Snapshots for macOS VMs:** instant APFS clones in Tart's storage.
 - **📁 Browse buttons:** every field that takes a folder on the Mac opens a folder picker (drives, home folders, new folder), and **Move…** uses it too.
+- Fix: **Windows 11 on ARM passes Setup's TPM 2.0 and Secure Boot checks.** QEMU on Apple Silicon aborted when given a TPM (HV_BAD_ARGUMENT from the TPM's PPI memory region, qemu-project/qemu#4663), so ARM VMs started without one; the TPM now starts with PPI turned off. ARM Windows VMs also boot Secure Boot firmware with Microsoft's keys enrolled (edk2 from Ubuntu's `qemu-efi-aarch64`, bundled in `runner/firmware/`), because the firmware QEMU ships for ARM has no Secure Boot. A **Secure Boot** checkbox in Hardware turns it on or off for any ARM VM; switching keeps the old UEFI settings aside and restores them if you switch back.
 - Fix: **Windows setup no longer drops to the UEFI shell.** Windows install discs wait a few seconds for "Press any key to boot from CD or DVD" and otherwise skip to the empty disk and then the shell. While a new Windows VM (empty disk) boots from its installer disc, VM Manager now presses the key for you, and stops as soon as Setup starts loading.
+- **Wrong-CPU installer discs are caught:** starting a new VM from an ISO made for the other kind of CPU (for example an x64 Windows ISO on an Apple Silicon VM) now explains the problem instead of ending in the UEFI shell. VM Manager reads the disc's UEFI boot image to tell.
+- README: "Like Proxmox, but for Mac minis" tagline and a **Why VM Manager** section.
 - Fix: Tart moved to the `openai/tools` Homebrew tap, so the installer's `brew install cirruslabs/cli/tart` failed. The installer and the app's hints now use `brew install openai/tools/tart`.
 
 ## 4.0.0

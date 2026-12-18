@@ -548,3 +548,15 @@ test('folder browser: lists folders (and files on request), falls back to the ne
     fs.rmSync(d, { recursive: true, force: true });
   }
 });
+
+test('Secure Boot: on by default for ARM Windows, off elsewhere; bundled firmware unpacks', async () => {
+  const q = await import('../src/qemu.js');
+  assert.equal(q.secureBootOf({ os: 'windows', arch: 'aarch64' }), true);
+  assert.equal(q.secureBootOf({ os: 'linux', arch: 'aarch64' }), false);
+  assert.equal(q.secureBootOf({ os: 'linux', arch: 'aarch64', secureBoot: true }), true);
+  assert.equal(q.secureBootOf({ os: 'windows', arch: 'aarch64', secureBoot: false }), false);
+  assert.equal(q.secureBootOf({ os: 'windows', arch: 'x86_64' }), false);
+  const fw = q.secureFirmware('aarch64');
+  assert.equal(fs.statSync(fw.code).size, 64 * 1024 * 1024);
+  assert.equal(fs.statSync(fw.vars).size, 64 * 1024 * 1024);
+});

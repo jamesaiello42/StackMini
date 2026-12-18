@@ -5,6 +5,8 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { DATA_DIR, which, hostArch, run, dataPath, vmDir, vmsDir, pidAlive, readPid, tailFile, sleep } from './util.js';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
 import { qmp, QmpSession } from './qmp.js';
 import { buildSeed } from './cloudinit.js';
 import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
@@ -69,6 +71,40 @@ const FIRMWARE = {
     ['OVMF_CODE.fd', 'OVMF_VARS.fd'],
   ],
 };
+
+// Secure Boot firmware for ARM VMs (edk2 from Ubuntu's qemu-efi-aarch64 2024.02-2ubuntu0.10,
+// AAVMF_CODE.secboot.fd + AAVMF_VARS.ms.fd: Secure Boot on, Microsoft keys enrolled). The
+// firmware QEMU ships for aarch64 is built without Secure Boot, which Windows 11 Setup requires.
+const BUNDLED_FW_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../firmware');
+const SECURE_FW = { aarch64: { code: 'aarch64-secboot-code.fd', vars: 'aarch64-ms-vars.fd' } };
+
+/** Whether the VM boots with Secure Boot (on by default for ARM Windows VMs). */
+export function secureBootOf(spec) {
+  if (!SECURE_FW[spec.arch]) return false;
+  if (spec.secureBoot === true || spec.secureBoot === false) return spec.secureBoot;
+  return spec.os === 'windows';
+}
+
+/** Unpacks the bundled Secure Boot firmware into the data folder (once) and returns its paths. */
+export function secureFirmware(arch) {
+  const f = SECURE_FW[arch];
+  if (!f) return null;
+  const outDir = path.join(DATA_DIR, 'cache', 'firmware');
+  const out = {};
+  for (const kind of ['code', 'vars']) {
+    const dst = path.join(outDir, f[kind]);
+    const src = path.join(BUNDLED_FW_DIR, `${f[kind]}.gz`);
+    if (!fs.existsSync(dst) || fs.statSync(dst).mtimeMs < fs.statSync(src).mtimeMs) {
+      if (!fs.existsSync(src)) return null;
+      fs.mkdirSync(outDir, { recursive: true });
+      const tmp = `${dst}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, zlib.gunzipSync(fs.readFileSync(src)));
+      fs.renameSync(tmp, dst);
+    }
+    out[kind] = dst;
+  }
+  return out;
+}
 
 export function findFirmware(arch, bin) {
   for (const dir of shareDirs(bin)) {
@@ -213,8 +249,23 @@ export async function removeDisk(id, diskId) {
   return { ok: true };
 }
 
-function ensureVars(p, fw) {
-  if (fs.existsSync(p.vars)) return;
+const fwKindFile = (p) => path.join(p.dir, 'efi-firmware.txt');
+/** Which firmware the VM's UEFI variables belong to: 'secure' or 'standard'. */
+export function varsKind(p) {
+  try { return fs.readFileSync(fwKindFile(p), 'utf8').trim() || 'standard'; } catch { return 'standard'; }
+}
+
+function ensureVars(p, fw, kind = 'standard') {
+  const have = varsKind(p);
+  if (fs.existsSync(p.vars) && have !== kind) {
+    // switching firmware: the old variables don't fit the new firmware. Keep them aside so
+    // switching back restores them, then start from the new firmware's template.
+    fs.renameSync(p.vars, path.join(p.dir, `efi-vars.${have}.fd`));
+    const back = path.join(p.dir, `efi-vars.${kind}.fd`);
+    if (fs.existsSync(back)) fs.renameSync(back, p.vars);
+  }
+  if (fs.existsSync(p.vars)) { if (have !== kind) fs.writeFileSync(fwKindFile(p), kind); return; }
+  fs.writeFileSync(fwKindFile(p), kind);
   if (fw.vars) fs.copyFileSync(fw.vars, p.vars);
   else fs.writeFileSync(p.vars, '');
   const codeSize = fs.statSync(fw.code).size;
@@ -431,28 +482,48 @@ export async function start(spec, { paused = false, incoming = null } = {}) {
     bin = info.bin;
   }
   if (!bin) throw new Error(`${BIN[spec.arch]} not found. Install QEMU (brew install qemu).`);
+  // installing from a disc made for the other kind of CPU ends in the UEFI shell: say so
+  if (spec.iso && spec.bootFromCd && !spec.sourceImage) {
+    const isoArch = isoEfiArch(dataPath(spec.iso));
+    if (isoArch && isoArch !== 'both' && isoArch !== spec.arch) {
+      const fresh = await (async () => { try { return JSON.parse((await run(which('qemu-img'), ['info', '-U', '--output=json', paths(spec.id).disk])).stdout)['actual-size'] < 200 * 1024 * 1024; } catch { return true; } })();
+      if (fresh) {
+        const name = path.basename(spec.iso);
+        const want = spec.arch === 'aarch64' ? 'ARM64' : 'x64 (Intel/AMD)';
+        throw Object.assign(new Error(`${name} is an installer for ${isoArch === 'aarch64' ? 'ARM64' : 'x64 (Intel/AMD)'} PCs, but this VM is ${want}, so its firmware can't start it and you'd end up in the UEFI shell. Choose an ${want} ISO as the installer in Settings${spec.os === 'windows' && spec.arch === 'aarch64' ? ' (Windows 11 for ARM64 is at microsoft.com/software-download/windows11arm64)' : ''}, or untick "Boot from the installer ISO".`), { status: 409 });
+      }
+    }
+  }
   const encrypted = crypt.isEncrypted(spec.id);
   const password = encrypted ? crypt.passwordFor(spec.id) : null; // 423 when locked
   await prepare(spec);
 
   let fwCode = null;
   if (spec.arch === 'aarch64' || spec.firmware === 'uefi') {
-    const fw = findFirmware(spec.arch, bin);
-    if (!fw) throw new Error(`UEFI firmware for ${spec.arch} not found (set VMM_FIRMWARE_DIR)`);
-    ensureVars(p, fw);
-    const padded = path.join(p.dir, 'efi-code.fd');
-    fwCode = fs.existsSync(padded) ? padded : fw.code;
+    const secure = secureBootOf(spec) ? secureFirmware(spec.arch) : null;
+    if (secure) {
+      ensureVars(p, secure, 'secure');
+      fwCode = secure.code;
+    } else {
+      const fw = findFirmware(spec.arch, bin);
+      if (!fw) throw new Error(`UEFI firmware for ${spec.arch} not found (set VMM_FIRMWARE_DIR)`);
+      ensureVars(p, fw, 'standard');
+      const padded = path.join(p.dir, 'efi-code.fd');
+      fwCode = fs.existsSync(padded) ? padded : fw.code;
+    }
   }
   const accel = accelFor(spec.arch);
   let tpm = false;
   let tpmDevice = null;
   let tpmWarning = null;
   if (spec.tpm) {
-    // Apple's hypervisor can't map the ARM TIS TPM's registers (QEMU fails with
-    // HV_BAD_ARGUMENT); the CRB one works where QEMU has it. Otherwise start without a TPM.
+    // Apple's hypervisor rejects the ARM TIS TPM's 1 KiB PPI memory region (QEMU aborts with
+    // HV_BAD_ARGUMENT, qemu-project/qemu#4663). Turning PPI off avoids it; the TPM itself works.
     if (spec.arch === 'aarch64' && accel === 'hvf') {
       if (deviceSupported(bin, 'tpm-crb-device')) tpmDevice = 'tpm-crb-device';
-      else tpmWarning = "This QEMU can't give ARM VMs a TPM on a Mac, so the VM started without one. Windows setup: press Shift+F10 and run reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1.";
+      else if (!deviceHasProp(bin, 'tpm-tis-device', 'ppi')) tpmDevice = 'tpm-tis-device';
+      else if (deviceSupported(bin, 'tpm-tis-device')) tpmDevice = 'tpm-tis-device,ppi=off';
+      else tpmWarning = "This QEMU can't give ARM VMs a TPM on a Mac (update QEMU with brew upgrade qemu), so the VM started without one. Windows setup: press Shift+F10 and run reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1.";
     }
     if (!tpmWarning) tpm = await startTpm(p, password);
   }
@@ -987,6 +1058,49 @@ export async function setLink(id, up) {
 const BOOT_KEY_WINDOW_MS = 90_000;
 const SETUP_LOADING_BYTES = 24 * 1024 * 1024;
 
+/**
+ * Which CPU a bootable installer ISO's UEFI loader is for: reads the El Torito boot catalog,
+ * finds the UEFI boot image and looks for \EFI\BOOT\BOOTAA64.EFI or BOOTX64.EFI in it.
+ * Returns 'aarch64', 'x86_64', 'both' or null (unknown / not UEFI-bootable).
+ */
+export function isoEfiArch(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const read = (pos, len) => { const b = Buffer.alloc(len); const n = fs.readSync(fd, b, 0, len, pos); return b.subarray(0, n); };
+    const brvd = read(17 * 2048, 2048);
+    if (brvd[0] !== 0 || brvd.toString('latin1', 1, 6) !== 'CD001' || !brvd.toString('latin1', 7, 30).startsWith('EL TORITO')) return null;
+    const cat = read(brvd.readUInt32LE(0x47) * 2048, 2048);
+    let found = null;
+    const look = (e) => {
+      const sectors = cat.readUInt16LE(e + 6);
+      const lba = cat.readUInt32LE(e + 8);
+      const img = read(lba * 2048, Math.min(Math.max(sectors * 512, 8 * 1024 * 1024), 64 * 1024 * 1024)).toString('latin1');
+      const arm = img.includes('BOOTAA64EFI');
+      const x86 = img.includes('BOOTX64 EFI');
+      found = arm && x86 ? 'both' : arm ? 'aarch64' : x86 ? 'x86_64' : found;
+    };
+    // the default entry belongs to the platform named in the validation entry (UEFI-only discs)
+    if (cat[0] === 0x01 && cat[1] === 0xef && cat[32] === 0x88) look(32);
+    for (let off = 64; off + 32 <= cat.length; off += 32) {
+      const t = cat[off];
+      if (t !== 0x90 && t !== 0x91) continue;
+      if (cat[off + 1] !== 0xef) continue; // only UEFI sections
+      const count = cat.readUInt16LE(off + 2);
+      for (let i = 1; i <= count && off + i * 32 + 32 <= cat.length; i++) {
+        const e = off + i * 32;
+        if (cat[e] === 0x88) look(e);
+      }
+      if (t === 0x91) break;
+    }
+    return found;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 async function pressBootKey(spec) {
   if (spec.os !== 'windows' || !spec.iso || !spec.bootFromCd || spec.sourceImage) return;
   const p = paths(spec.id);
@@ -1188,6 +1302,9 @@ export async function clone(id, spec, { linked = false } = {}) {
       }
     }
     if (fs.existsSync(src.vars)) fs.copyFileSync(src.vars, dst.vars);
+    for (const f of ['efi-firmware.txt', 'efi-vars.standard.fd', 'efi-vars.secure.fd']) {
+      if (fs.existsSync(path.join(src.dir, f))) fs.copyFileSync(path.join(src.dir, f), path.join(dst.dir, f));
+    }
     const padded = path.join(src.dir, 'efi-code.fd');
     if (fs.existsSync(padded)) fs.copyFileSync(padded, path.join(dst.dir, 'efi-code.fd'));
     // new cloud-init instance-id => the clone regenerates SSH host keys, machine-id, hostname
@@ -1250,6 +1367,17 @@ export function deviceSupported(bin, name) {
     deviceCache.set(bin, new Set([...`${r.stdout}${r.stderr}`.matchAll(/name "([^"]+)"/g)].map((m) => m[1])));
   }
   return deviceCache.get(bin).has(name);
+}
+
+const propCache = new Map();
+/** Whether a -device has a property of that name (e.g. tpm-tis-device's "ppi", added in QEMU 10). */
+export function deviceHasProp(bin, dev, prop) {
+  const k = `${bin}\0${dev}`;
+  if (!propCache.has(k)) {
+    const r = spawnSync(bin, ['-machine', 'none', '-device', `${dev},help`], { encoding: 'utf8', timeout: 10000 });
+    propCache.set(k, new Set([...`${r.stdout}${r.stderr}`.matchAll(/^\s*([\w-]+)=/gm)].map((m) => m[1])));
+  }
+  return propCache.get(k).has(prop);
 }
 
 export function vdagentSupported(bin) {
