@@ -29,6 +29,10 @@ test('cloud-config quotes user input safely', () => {
   const ud = buildUserData({ username: 'dev', password: 'p"w: x', sshKeys: ['ssh-ed25519 AAAA a@b'] }, 'host');
   assert.match(ud, /^#cloud-config\n/);
   assert.ok(ud.includes('plain_text_passwd: "p\\"w: x"'));
+  const hashed = buildUserData({ username: 'dev', passwordHash: '$6$salt$abc', password: 'ignored' }, 'host');
+  assert.ok(hashed.includes('passwd: "$6$salt$abc"'), 'a hash is written as passwd');
+  assert.ok(!hashed.includes('plain_text_passwd') && !hashed.includes('ignored'));
+  assert.ok(hashed.includes('lock_passwd: false') && hashed.includes('ssh_pwauth: true'));
   assert.ok(ud.includes('ssh_pwauth: true'));
   assert.ok(ud.includes('- "ssh-ed25519 AAAA a@b"'));
   const keyOnly = buildUserData({ username: 'dev', sshKeys: ['ssh-ed25519 AAAA'] }, 'h');

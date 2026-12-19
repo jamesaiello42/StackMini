@@ -128,13 +128,15 @@ export function buildUserData(ci, hostname, shares = []) {
     `  - name: ${q(ci.username || 'dev')}`,
     '    sudo: "ALL=(ALL) NOPASSWD:ALL"',
     '    shell: /bin/bash',
-    `    lock_passwd: ${ci.password ? 'false' : 'true'}`];
-  if (ci.password) lines.push(`    plain_text_passwd: ${q(ci.password)}`);
+    `    lock_passwd: ${ci.passwordHash || ci.password ? 'false' : 'true'}`];
+  // the web app sends a SHA-512 crypt hash; a plain password only comes from older callers
+  if (ci.passwordHash) lines.push(`    passwd: ${q(ci.passwordHash)}`);
+  else if (ci.password) lines.push(`    plain_text_passwd: ${q(ci.password)}`);
   if (keys.length) {
     lines.push('    ssh_authorized_keys:');
     for (const k of keys) lines.push(`      - ${q(k)}`);
   }
-  lines.push(`ssh_pwauth: ${ci.password ? 'true' : 'false'}`);
+  lines.push(`ssh_pwauth: ${ci.passwordHash || ci.password ? 'true' : 'false'}`);
   if (ci.packages?.length) {
     lines.push('package_update: true', 'packages:');
     for (const p of ci.packages) lines.push(`  - ${q(p)}`);
