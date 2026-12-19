@@ -44,6 +44,6 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | Recently deleted | Deleted a VM on another drive, it went to that drive's .trash, restored, booted | ✅ | | |
 | Encryption | Encrypt (refused while it had snapshots, with a clear message), lock, start refused, wrong password refused, unlock, boot | ✅ | | Password never in any log |
 | API tokens | Create, list (no secret), use (list, pause), a token can't make tokens, bad token 401, revoke → 401 | ✅ | | |
-| Audit log | Deletes, restores, snapshot deletes, share opens logged with source and IP | 🔧 | AUDITFIX | Token create/revoke and encrypt/decrypt/password changes weren't logged; now they are (never the secret) |
+| Audit log | Deletes, restores, snapshot deletes, share opens logged with source and IP | 🔧 | 502dab0 | Token create/revoke and encrypt/decrypt/password changes weren't logged; now they are (never the secret) |
 | Live migration | | 🙋 | | Needs a second Mac |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
