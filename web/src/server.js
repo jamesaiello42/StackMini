@@ -146,6 +146,10 @@ app.use((req, res, next) => {
   next();
 });
 app.use('/api', express.json({ limit: '1mb' }));
+// Express 5 leaves req.body undefined when a request has no JSON body; handlers expect an object.
+app.use('/api', (req, _res, next) => { if (req.body === undefined) req.body = {}; next(); });
+// Express 5 routes can't list allowed values in the path (":action(a|b)"); check them here instead.
+const actionOf = (...names) => (req, _res, next) => (names.includes(req.params.action) ? next() : next('route'));
 
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
   console.error(req.method, req.path, e.message);
@@ -1078,7 +1082,7 @@ app.delete('/api/vms/:id/disks/:diskId', wrap(async (req, res) => {
 }));
 
 // ---------- pause / resume / suspend ----------
-app.post('/api/vms/:id/:action(pause|resume|suspend)', wrap(async (req, res) => {
+app.post('/api/vms/:id/:action', actionOf('pause', 'resume', 'suspend'), wrap(async (req, res) => {
   const vm = qemuVmFor(req);
   const a = req.params.action;
   const r = await runner('POST', `/api/vms/${vm.id}/${a}`, {}, a === 'suspend' ? 6 * 60e3 : undefined);
@@ -1161,7 +1165,7 @@ app.delete('/api/trash', wrap(async (req, res) => {
   res.json({ ok: !errors.length, erased, errors });
 }));
 
-app.post('/api/vms/:id/:action(start|stop|kill|reset)', wrap(async (req, res) => {
+app.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'), wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
   const a = req.params.action;
@@ -1649,7 +1653,7 @@ app.get('/api/vms/:id/usb', wrap(async (req, res) => {
   const vm = qemuVm(req);
   res.json(await runner('GET', `/api/vms/${vm.id}/usb`));
 }));
-app.post('/api/vms/:id/usb/:action(attach|detach)', wrap(async (req, res) => {
+app.post('/api/vms/:id/usb/:action', actionOf('attach', 'detach'), wrap(async (req, res) => {
   const vm = qemuVm(req);
   const b = req.body || {};
   const body = req.params.action === 'attach'
