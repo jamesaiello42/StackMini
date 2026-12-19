@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LoginLimiter, minutesText, certNames, tlsOptions } from '../src/security.js';
 import { inlineScriptHashes, contentSecurityPolicy } from '../src/csp.js';
+import { sha512crypt, isSha512Crypt } from '../src/sha512crypt.js';
 import net from 'node:net';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -237,6 +238,36 @@ test('web server: changing ADMIN_PASSWORD signs out existing sessions', async ()
   s = await startWeb({ PORT: String(port), ADMIN_PASSWORD: 'changed' }, base, dataDir);
   try {
     assert.equal(await me(cookie), 401, 'new password: the old session no longer works');
+  } finally {
+    s.stop();
+  }
+});
+
+test('sha512crypt: matches the reference vector and makes random salts', () => {
+  assert.equal(sha512crypt('Hello world!', 'saltstring'),
+    '$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1');
+  const a = sha512crypt('pw'), b = sha512crypt('pw');
+  assert.ok(isSha512Crypt(a) && isSha512Crypt(b));
+  assert.notEqual(a, b, 'a new salt each time');
+  assert.equal(sha512crypt('pw', a.split('$')[2]), a);
+});
+
+test('web server: a plain guest password saved by an older version is replaced by its hash at start', async () => {
+  const port = 19000 + Math.floor(Math.random() * 500);
+  const base = `http://127.0.0.1:${port}`;
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-sec-'));
+  fs.writeFileSync(path.join(dataDir, 'vms.json'), JSON.stringify({ vms: [
+    { id: 'old00001', name: 'old', engine: 'qemu', os: 'linux', cloudInit: { username: 'dev', password: 'old plain pw', sshKeys: [] } },
+    { id: 'old00002', name: 'keys', engine: 'qemu', os: 'linux', cloudInit: { username: 'dev', sshKeys: ['ssh-ed25519 AAAA x'] } },
+  ] }));
+  const s = await startWeb({ PORT: String(port) }, base, dataDir);
+  try {
+    const text = fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8');
+    assert.doesNotMatch(text, /old plain pw/);
+    const [old, keys] = JSON.parse(text).vms;
+    assert.ok(isSha512Crypt(old.cloudInit.passwordHash));
+    assert.equal(sha512crypt('old plain pw', old.cloudInit.passwordHash.split('$')[2]), old.cloudInit.passwordHash, 'the same password still works');
+    assert.equal(keys.cloudInit.passwordHash, undefined);
   } finally {
     s.stop();
   }
