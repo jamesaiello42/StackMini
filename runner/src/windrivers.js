@@ -101,7 +101,9 @@ const xmlEsc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<':
 /**
  * An answer file that only answers the first-run (OOBE) questions about the account: it creates
  * a local administrator and hides the Microsoft account and Wi-Fi screens. Language, edition,
- * license and disk stay interactive, because there is no windowsPE pass.
+ * license and disk stay interactive. Setup ignores an autounattend.xml on a disc that has no
+ * windowsPE pass ("does not meet criteria to be used for this unattend pass" in setupact.log),
+ * so it has one that only turns off sending diagnostics to Microsoft.
  */
 export function unattendXml(arch, { name, password = '' }) {
   const problem = localAccountProblem(name);
@@ -111,6 +113,13 @@ export function unattendXml(arch, { name, password = '' }) {
   return `<?xml version="1.0" encoding="utf-8"?>
 <!-- Made by VM Manager: creates the local account "${xmlEsc(name).replace(/--/g, '- -')}" and skips the Microsoft account in OOBE. -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="windowsPE">
+    ${comp('Microsoft-Windows-Setup')}
+      <Diagnostics>
+        <OptIn>false</OptIn>
+      </Diagnostics>
+    </component>
+  </settings>
   <settings pass="specialize">
     ${comp('Microsoft-Windows-Deployment')}
       <RunSynchronous>

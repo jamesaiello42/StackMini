@@ -576,7 +576,9 @@ test('Windows local account: answer file for OOBE only, per CPU, escaped, part o
   assert.doesNotMatch(arm, /amd64/);
   assert.match(unattendXml('x86_64', { name: 'vmtest' }), /processorArchitecture="amd64"/);
   // only the account questions: language, edition, license and disk stay interactive
-  assert.doesNotMatch(arm, /windowsPE|DiskConfiguration|AcceptEula|HideEULAPage|ProductKey/);
+  assert.doesNotMatch(arm, /DiskConfiguration|ImageInstall|AcceptEula|HideEULAPage|ProductKey|SetupUILanguage|UILanguage/);
+  // Setup only uses an autounattend.xml from a disc when it has a windowsPE pass
+  assert.match(arm, /<settings pass="windowsPE">[\s\S]*<OptIn>false<\/OptIn>[\s\S]*<\/settings>\s*<settings pass="specialize">/);
   assert.match(arm, /<settings pass="oobeSystem">/);
   assert.match(arm, /<HideOnlineAccountScreens>true<\/HideOnlineAccountScreens>/);
   assert.match(arm, /<HideWirelessSetupInOOBE>true<\/HideWirelessSetupInOOBE>/);
