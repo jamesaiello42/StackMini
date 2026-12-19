@@ -512,6 +512,27 @@ test('pause, resume, suspend, discard; a suspended VM keeps its hardware', async
   assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { cpus: 3 })).status, 200);
 });
 
+test('guest passwords: only a SHA-512 crypt hash is kept and sent to the runner; the API never shows it', async () => {
+  const r = await api('POST', '/api/vms', { name: 'pw-vm', os: 'linux', cloudInit: { username: 'dev', password: 'hunter2 secret' } });
+  assert.equal(r.status, 200);
+  const vm = await r.json();
+  assert.equal(vm.cloudInit.hasPassword, true);
+  assert.equal(vm.cloudInit.password, undefined);
+  assert.equal(vm.cloudInit.passwordHash, undefined);
+  const listed = (await (await api('GET', '/api/vms')).json()).find((v) => v.id === vm.id);
+  assert.equal(listed.cloudInit.passwordHash, undefined);
+  assert.doesNotMatch(JSON.stringify(listed), /hunter2/);
+  const stored = JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms.find((v) => v.id === vm.id);
+  assert.match(stored.cloudInit.passwordHash, /^\$6\$[^$]+\$[./0-9A-Za-z]{86}$/);
+  assert.equal(stored.cloudInit.password, undefined);
+  assert.doesNotMatch(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8'), /hunter2/);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/start`)).status, 200);
+  const spec = JSON.parse(bodies[`POST /api/vms/${vm.id}/start`]);
+  assert.equal(spec.cloudInit.passwordHash, stored.cloudInit.passwordHash);
+  assert.equal(spec.cloudInit.password, undefined);
+  await api('POST', `/api/vms/${vm.id}/stop`, { force: true });
+});
+
 test('sandbox: needs a Linux template, resolves it by name, sends a locked-down spec, protects the template', async () => {
   let r = await api('POST', '/api/sandbox/runs', { command: 'npm test', source: { type: 'folder', path: '/tmp' }, template: 'nope' });
   assert.equal(r.status, 400);

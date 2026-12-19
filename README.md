@@ -416,6 +416,7 @@ After you change `.env`, run `docker compose up -d` and `./runner/scripts/instal
 docker compose logs -f                          # web app logs
 tail -f ~/Library/Logs/vm-manager-runner.log    # runner logs
 git pull && docker compose up -d --build        # update
+launchctl kickstart -k gui/$(id -u)/com.vmmanager.runner   # after an update: restart the runner (running VMs keep running)
 ./runner/scripts/uninstall-macos.sh             # remove the runner (keeps your VMs)
 ```
 

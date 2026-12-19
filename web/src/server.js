@@ -11,6 +11,7 @@ import { backupDue } from './schedule.js';
 import { LoginLimiter, minutesText, tlsOptions } from './security.js';
 import { ShareStore, RfbInputFilter, RateLimiter } from './shares.js';
 import { contentSecurityPolicy } from './csp.js';
+import { sha512crypt, isSha512Crypt } from './sha512crypt.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '8080', 10);
@@ -54,11 +55,19 @@ function loadDb() {
 }
 let db = loadDb();
 db.settings ||= {};
+/** Older versions kept the guest password in plain text: keep only its hash. */
+function hashStoredPassword(ci) {
+  if (!ci || typeof ci !== 'object' || !ci.password) return false;
+  ci.passwordHash = sha512crypt(String(ci.password));
+  delete ci.password;
+  return true;
+}
 function saveDb() {
   fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db, null, 2));
   fs.renameSync(DB_FILE + '.tmp', DB_FILE);
 }
 const findVm = (id) => db.vms.find((v) => v.id === id);
+if (db.vms.map((v) => hashStoredPassword(v.cloudInit)).some(Boolean)) saveDb();
 
 // ---------- runner client ----------
 async function runner(method, p, body, timeoutMs) {
@@ -700,12 +709,13 @@ function validateCloudInit(ci) {
   const sshKeys = (Array.isArray(ci.sshKeys) ? ci.sshKeys : String(ci.sshKeys || '').split('\n'))
     .map((k) => String(k).trim()).filter(Boolean);
   for (const k of sshKeys) if (!/^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-\S+|sk-\S+) [A-Za-z0-9+/=]+( .*)?$/.test(k)) throw bad(`That doesn't look like an SSH public key: ${k.slice(0, 40)}…`);
-  const password = ci.password ? String(ci.password) : '';
-  if (!sshKeys.length && !password) throw bad('Add an SSH key or a password so you can log in');
+  // the guest password is kept only as a SHA-512 crypt hash, which cloud-init writes to /etc/shadow
+  const passwordHash = ci.password ? sha512crypt(String(ci.password)) : isSha512Crypt(ci.passwordHash) ? ci.passwordHash : '';
+  if (!sshKeys.length && !passwordHash) throw bad('Add an SSH key or a password so you can log in');
   const packages = (Array.isArray(ci.packages) ? ci.packages : String(ci.packages || '').split(/[\s,]+/)).filter((x) => /^[\w.+\-]{1,64}$/.test(x));
   const customUserData = ci.customUserData ? String(ci.customUserData).slice(0, 64000) : '';
   if (customUserData && !customUserData.startsWith('#cloud-config')) throw bad('Custom user-data must start with #cloud-config');
-  return { username, sshKeys, password, packages, customUserData };
+  return { username, sshKeys, ...(passwordHash ? { passwordHash } : {}), packages, customUserData };
 }
 
 function usedHostPorts(exceptId) {
@@ -770,7 +780,14 @@ async function provision(vm, { start = false, cloneFrom = null, linked = false, 
   }
 }
 
+/** A VM as the API shows it: the guest password hash stays on the server. */
+function publicVm(vm) {
+  if (!vm.cloudInit) return vm;
+  const { passwordHash, password, ...ci } = vm.cloudInit;
+  return { ...vm, cloudInit: { ...ci, hasPassword: !!(passwordHash || password) } };
+}
 async function withStatus(vm) {
+  vm = publicVm(vm);
   if (vm.pending) return { ...vm, status: { running: false, pending: vm.pending } };
   try {
     const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
@@ -1641,7 +1658,10 @@ app.post('/api/migrations/incoming', wrap(async (req, res) => {
   vm.arch = ['aarch64', 'x86_64'].includes(input.arch) ? input.arch : host.hostArch;
   vm.id = id;
   vm.disks = (Array.isArray(input.disks) ? input.disks : []).filter((d) => /^d[1-8]$/.test(d?.id)).map((d) => ({ id: d.id, sizeGB: parseInt(d.sizeGB, 10) || 1 }));
-  if (input.cloudInit && typeof input.cloudInit === 'object') vm.cloudInit = input.cloudInit;
+  if (input.cloudInit && typeof input.cloudInit === 'object') {
+    vm.cloudInit = input.cloudInit;
+    hashStoredPassword(vm.cloudInit);
+  }
   vm.createdAt = new Date().toISOString();
   vm.migratedIn = { at: vm.createdAt };
   vm.pending = { stage: 'migrating' };
