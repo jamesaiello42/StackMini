@@ -78,14 +78,17 @@ function physicalInterfaces() {
  * is a command prefix that hands QEMU a connected socket as fd 3.
  */
 export function qemuNetwork(spec, forwards) {
-  return netdevFor(spec.network, 'net0', forwards);
+  return netdevFor(spec.network, 'net0', forwards, spec.id);
 }
 
 /** The netdev for one network card (net0 is the first; forwards only apply to NAT). */
-export function netdevFor(net, id, forwards = '') {
+export function netdevFor(net, id, forwards = '', vmId = '') {
   const want = net?.mode;
   if (want === 'none') return { netdev: null, wrap: null };
-  if (want === 'internal') return { netdev: internalNetdev(net?.name, id), wrap: null };
+  if (want === 'internal') {
+    const hub = internalPorts(net?.name, vmId, id);
+    return { netdev: internalNetdev(net?.name, id, vmId), wrap: null, hub };
+  }
   const mode = want === 'bridged' ? 'bridged' : 'nat';
   // restrict=on: the VM can't reach the host or the internet (sandbox runs without internet)
   if (mode === 'nat') return { netdev: `user,id=${id}${net?.restrict ? ',restrict=on' : ''}${forwards}`, wrap: null };
@@ -104,16 +107,55 @@ export function netdevFor(net, id, forwards = '') {
 
 /**
  * Internal network (VirtualBox "Internal network", VMware "LAN segment"): VMs that use the same
- * network name can reach each other and nothing else. Each name gets its own multicast group on
- * the host's loopback, so no root and no host interface are needed. There's no DHCP server:
- * give the VMs static addresses (e.g. 10.10.0.1/24, 10.10.0.2/24…), or run one in a VM.
+ * network name can reach each other and nothing else. There's no DHCP server: give the VMs static
+ * addresses (e.g. 10.10.0.1/24, 10.10.0.2/24…), or run one in a VM.
+ *
+ * Each network card sends its Ethernet frames as UDP datagrams on the host's loopback to a small
+ * hub in the runner (one per network name), which passes them on to the other cards on that
+ * network. QEMU's multicast mode can't be used: on macOS a socket bound to a multicast group
+ * can't send (EADDRNOTAVAIL), so VMs never heard each other. No root and no host interface needed.
  */
-export function internalNetdev(name, id = 'net0') {
-  const n = String(name || 'intnet');
-  const h = crypto.createHash('sha1').update(`vmm-intnet:${n}`).digest();
-  const group = `239.255.${h[0]}.${Math.max(1, h[1] % 255)}`;
-  const port = 20000 + (h.readUInt16BE(2) % 20000);
-  return `socket,id=${id},mcast=${group}:${port},localaddr=127.0.0.1`;
+const portOf = (text, base) => base + (crypto.createHash('sha1').update(text).digest().readUInt16BE(0) % 20000);
+/** { port: the network's hub, peer: this card's own port } */
+export function internalPorts(name, vmId = '', id = 'net0') {
+  return { port: portOf(`vmm-intnet:${String(name || 'intnet')}`, 20000), peer: portOf(`vmm-intnet-card:${vmId}:${id}`, 40000) };
+}
+export function internalNetdev(name, id = 'net0', vmId = '') {
+  const { port, peer } = internalPorts(name, vmId, id);
+  return `dgram,id=${id},local.type=inet,local.host=127.0.0.1,local.port=${peer},remote.type=inet,remote.host=127.0.0.1,remote.port=${port}`;
+}
+
+const hubs = new Map(); // hub port -> { sock, peers: Set<port> }
+/** Start the hub for an internal network (if it isn't running) and add a card to it. */
+export function internalHub({ port, peer }) {
+  let hub = hubs.get(port);
+  if (!hub) {
+    const sock = dgram.createSocket('udp4');
+    hub = { sock, peers: new Set(), ready: null };
+    hubs.set(port, hub);
+    // a frame from one card goes to every other card on the network (a hub, not a switch)
+    sock.on('message', (msg, from) => {
+      if (from.address !== '127.0.0.1') return;
+      hub.peers.add(from.port);
+      for (const p of hub.peers) if (p !== from.port) sock.send(msg, p, '127.0.0.1', () => {});
+    });
+    sock.on('error', (e) => { console.error(`internal network hub on port ${port}:`, e.message); hubs.delete(port); try { sock.close(); } catch {} });
+    hub.ready = new Promise((resolve) => sock.bind(port, '127.0.0.1', resolve));
+    sock.unref(); // the runner's HTTP server keeps it running
+  }
+  if (peer) hub.peers.add(peer);
+  return hub.ready;
+}
+export function internalHubs() {
+  return [...hubs].map(([port, h]) => ({ port, peers: [...h.peers] }));
+}
+/** Runner restarted: start the hubs again for running VMs' internal network cards (read from their QEMU command lines). */
+export function restoreInternalHubs(commandLines) {
+  for (const cmd of commandLines) {
+    for (const m of String(cmd).matchAll(/local\.port=(\d+),remote\.type=inet,remote\.host=127\.0\.0\.1,remote\.port=(\d+)/g)) {
+      internalHub({ port: Number(m[2]), peer: Number(m[1]) });
+    }
+  }
 }
 
 // ---------- IP discovery ----------

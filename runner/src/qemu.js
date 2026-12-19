@@ -11,7 +11,7 @@ import { qmp, QmpSession } from './qmp.js';
 import { buildSeed } from './cloudinit.js';
 import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
 import { gpu3dInfo, gpu3dOf, gpuDevice, gpuDisplay, gpuEnv } from './gpu3d.js';
-import { macFor, qemuNetwork, netdevFor, bridgedIp, forgetIp } from './network.js';
+import { macFor, qemuNetwork, netdevFor, bridgedIp, forgetIp, internalHub, restoreInternalHubs } from './network.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
 import { windowsDriversDisc, saveUnattend } from './windrivers.js';
 import { moveToTrash } from './trash.js';
@@ -323,7 +323,7 @@ const monitorSock = (p, head) => path.join(p.dir, `vnc-${head}.sock`);
 const NIC_MODELS = ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'usb-net'];
 /** Netdevs for the extra network cards (net1…net3). */
 export function extraNetworks(spec) {
-  return (spec.nics || []).slice(0, 3).map((n, i) => netdevFor(n, `net${i + 1}`));
+  return (spec.nics || []).slice(0, 3).map((n, i) => netdevFor(n, `net${i + 1}`, '', spec.id));
 }
 
 export function buildArgs(spec, ctx) {
@@ -538,6 +538,7 @@ export async function start(spec, { paused = false, incoming = null } = {}) {
   const wraps = [netw, ...extraNets].filter((n) => n.wrap);
   if (wraps.length > 1) throw Object.assign(new Error('On a Mac, only one network card per VM can be bridged'), { status: 400 });
   if (!netw.wrap && wraps.length) netw.wrap = wraps[0].wrap;
+  for (const n of [netw, ...extraNets]) if (n.hub) await internalHub(n.hub);
   for (const sh of spec.shares || []) checkSharePath(sh.path);
   const keyFile = path.join(p.dir, '.unlock-key');
   // Windows installer: a disc with the VirtIO drivers where Setup finds them by itself
@@ -1160,6 +1161,13 @@ export function restoreCpuLimits() {
   let ids = [];
   try { ids = fs.readdirSync(dataPath('vms')); } catch {}
   cpulimit.restore(ids.map((id) => ({ id, pid: status(id).pid })).filter((x) => x.pid));
+  // internal networks: their hubs live in the runner
+  const cmds = [];
+  for (const id of ids) {
+    if (!status(id).running) continue;
+    try { cmds.push(fs.readFileSync(path.join(paths(id).dir, 'last-command.txt'), 'utf8')); } catch {}
+  }
+  restoreInternalHubs(cmds);
 }
 
 // ---------- encryption ----------

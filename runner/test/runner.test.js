@@ -379,9 +379,11 @@ test('TPM device can be overridden (CRB on Apple Silicon)', () => {
 test('internal network, no network card, boot menu', async () => {
   const { internalNetdev } = await import('../src/network.js');
   const a = args({ os: 'linux', arch: 'aarch64', network: { mode: 'internal', name: 'lab' } });
-  assert.ok(a.includes(`-netdev ${internalNetdev('lab')} `));
-  assert.match(internalNetdev('lab'), /^socket,id=net0,mcast=239\.255\.\d+\.\d+:\d+,localaddr=127\.0\.0\.1$/);
+  assert.ok(a.includes(`-netdev ${internalNetdev('lab', 'net0', 'abcd1234')} `));
+  // no multicast: on macOS a socket bound to a multicast group can't send, so VMs never heard each other
+  assert.match(internalNetdev('lab', 'net0', 'abcd1234'), /^dgram,id=net0,local\.type=inet,local\.host=127\.0\.0\.1,local\.port=\d+,remote\.type=inet,remote\.host=127\.0\.0\.1,remote\.port=\d+$/);
   assert.notEqual(internalNetdev('lab'), internalNetdev('other'));
+  assert.ok(!internalNetdev('lab').includes('mcast'));
   const none = args({ os: 'linux', arch: 'aarch64', network: { mode: 'none' } });
   assert.match(none, /-nic none/);
   assert.ok(!none.includes('-netdev'));
@@ -459,7 +461,7 @@ test('extra network cards: own netdev, MAC and model each; no -nic none when the
   const spec = { os: 'linux', arch: 'aarch64', network: { mode: 'none' }, nics: [{ mode: 'internal', name: 'lab' }, { mode: 'nat', model: 'e1000' }] };
   const a = args(spec, { extraNets: extraNetworks(spec) });
   assert.ok(!a.includes('-nic none'));
-  assert.match(a, /-netdev socket,id=net1,mcast=239\.255\.[\d.]+:\d+,localaddr=127\.0\.0\.1/);
+  assert.match(a, /-netdev dgram,id=net1,local\.type=inet,local\.host=127\.0\.0\.1,local\.port=\d+,remote\.type=inet,remote\.host=127\.0\.0\.1,remote\.port=\d+ /);
   assert.match(a, /-netdev user,id=net2/);
   assert.match(a, /virtio-net-pci,netdev=net1,mac=52:54:00:/);
   assert.match(a, /e1000,netdev=net2,mac=52:54:00:/);
@@ -841,4 +843,39 @@ Pages occupied by compressor:                 117497.
   const l = parseMeminfo('MemTotal:       16384000 kB\nMemFree:          512000 kB\nMemAvailable:   12288000 kB\nBuffers:          100000 kB\nCached:          8000000 kB\n');
   assert.equal(l.usedMB, 4000);
   assert.equal(l.cachedMB, 7910);
+});
+
+test('internal network: cards on the same name hear each other through the runner hub, other names do not', async () => {
+  const dgram = await import('node:dgram');
+  const { internalPorts, internalHub, restoreInternalHubs, internalHubs, internalNetdev } = await import('../src/network.js');
+  const a = internalPorts('hubtest-lab', 'vm1', 'net1');
+  const b = internalPorts('hubtest-lab', 'vm2', 'net1');
+  const c = internalPorts('hubtest-other', 'vm3', 'net1');
+  assert.equal(a.port, b.port, 'one hub per network name');
+  assert.notEqual(a.port, c.port);
+  assert.notEqual(a.peer, b.peer, 'each card has its own port');
+  assert.ok(internalNetdev('hubtest-lab', 'net1', 'vm1').includes(`local.port=${a.peer},`) && internalNetdev('hubtest-lab', 'net1', 'vm1').endsWith(`remote.port=${a.port}`));
+  // stand-ins for three QEMU cards
+  const card = (port) => new Promise((resolve) => {
+    const s = dgram.createSocket('udp4');
+    s.got = [];
+    s.on('message', (m) => s.got.push(m.toString()));
+    s.bind(port, '127.0.0.1', () => resolve(s));
+  });
+  const [sa, sb, sc] = await Promise.all([card(a.peer), card(b.peer), card(c.peer)]);
+  await internalHub(a);
+  await internalHub(c);
+  // the runner restarted while vm2 ran: its hub comes back from the QEMU command line
+  restoreInternalHubs([`qemu -netdev ${internalNetdev('hubtest-lab', 'net1', 'vm2')} -device virtio-net-pci`]);
+  await internalHub({ port: b.port });
+  assert.ok(internalHubs().find((h) => h.port === a.port).peers.includes(b.peer));
+  sa.send('frame-from-a', a.port, '127.0.0.1');
+  sc.send('frame-from-c', c.port, '127.0.0.1');
+  await new Promise((r) => setTimeout(r, 200));
+  sb.send('frame-from-b', b.port, '127.0.0.1');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(sb.got, ['frame-from-a']);
+  assert.deepEqual(sa.got, ['frame-from-b'], 'a hears b, not its own frame');
+  assert.deepEqual(sc.got, [], 'another network hears nothing');
+  for (const s of [sa, sb, sc]) s.close();
 });
