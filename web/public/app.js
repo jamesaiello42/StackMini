@@ -838,7 +838,7 @@ function screenField(vm) {
   const hint = isMac
     ? 'Applies the next time the VM starts. Retina shows the same size at double sharpness (best on a Retina screen).'
     : vm.os === 'windows'
-      ? 'Used by the VirtIO GPU display. With the default Windows on ARM display (ramfb), set the resolution inside Windows.'
+      ? 'Used by the VirtIO GPU display. Windows on ARM keeps its default display (ramfb): its size is set in the VM firmware (up to 1024 × 768).'
       : 'The size the VM starts with. In the console, "VM follows the window" changes it to fit.';
   return `<div class="grid3">
       <label title="${esc(hint)}">Screen size at start<select name="screen">${opt(['', isMac ? 'Default (as installed)' : 'Default'], ...sizes.map((s) => [s, s.replace('x', ' × ')]), size || '')}</select></label>
