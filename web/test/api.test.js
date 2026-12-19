@@ -1177,3 +1177,10 @@ test('console: the VM follows the window (VirtIO GPU), or says where its size is
   assert.match(html, /initResize\(/);
   assert.match(html, /canSend: \(\) => !viewOnly\(\) && !head/, 'view-only links and extra monitors never resize the VM');
 });
+
+test('the generated admin password is never printed to the log', () => {
+  const src = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  for (const line of src.split('\n').filter((l) => /console\.(log|error|warn)\(/.test(l))) {
+    assert.ok(!/\$\{\s*ADMIN_PASSWORD\s*\}/.test(line), `logs the password: ${line.trim()}`);
+  }
+});

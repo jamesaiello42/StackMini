@@ -39,7 +39,8 @@ const SESSION_SECRET = persistentSecret('.session-secret', () => crypto.randomBy
 let ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 if (!ADMIN_PASSWORD) {
   ADMIN_PASSWORD = persistentSecret('.admin-password', () => crypto.randomBytes(9).toString('base64url'));
-  console.log(`No ADMIN_PASSWORD set. Log in as "${ADMIN_USER}" with: ${ADMIN_PASSWORD}  (stored in ${DATA_DIR}/.admin-password)`);
+  // never print the password itself: container logs are kept and can be read by anyone with Docker access
+  console.log(`No ADMIN_PASSWORD set. Log in as "${ADMIN_USER}" with the password in .admin-password in your StackMini data folder (on the Mac: cat "$VMM_DATA_DIR/.admin-password").`);
 }
 
 // ---------- tiny JSON "database" ----------
