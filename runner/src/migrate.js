@@ -17,6 +17,8 @@ import * as crypt from './crypt.js';
 import { createVmDir, removeVmDir } from './storage.js';
 
 const TLS_ID = 'vmmtls';
+// the source's client credentials: a VM that arrived here still holds the server ones (TLS_ID)
+const TLS_OUT = 'vmmtlsout';
 const PSK_USER = 'vmm';
 const jobs = new Map(); // vm id -> { phase, pct, error, startedAt }
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
@@ -124,7 +126,9 @@ export async function finishIncoming(id) {
     }
     if (st === 'inmigrate') throw bad('The VM has not arrived', 409);
     await s.cmd('nbd-server-stop').catch(() => {});
-    if (st === 'paused') fs.writeFileSync(p.paused, '');
+    // the source pauses the guest for the memory copy (a paused VM can't be migrated in the
+    // first place), so it arrives paused: let it carry on
+    if (st === 'paused' || st === 'postmigrate') await s.cmd('cont');
   } finally {
     s.close();
   }
@@ -181,22 +185,33 @@ export async function migrateOut(id, target) {
   const s = await QmpSession.open(p.qmp);
   const mirrors = [];
   let migrated = false;
+  let paused = false;
   const addr = host.includes(':') ? `[${host}]` : host;
   try {
-    await s.cmd('object-add', { 'qom-type': 'tls-creds-psk', id: TLS_ID, endpoint: 'client', dir: pskDir(id), username: PSK_USER });
+    await s.cmd('object-add', { 'qom-type': 'tls-creds-psk', id: TLS_OUT, endpoint: 'client', dir: pskDir(id), username: PSK_USER });
     const blocks = await s.cmd('query-block');
     for (const b of blocks) {
       if (!exports.includes(b.device) || !b.inserted?.['node-name']) continue;
       const node = `mig-${b.device}`;
-      await s.cmd('blockdev-add', { driver: 'nbd', 'node-name': node, server: { type: 'inet', host, port: String(nbdPort) }, export: b.device, 'tls-creds': TLS_ID });
+      await s.cmd('blockdev-add', { driver: 'nbd', 'node-name': node, server: { type: 'inet', host, port: String(nbdPort) }, export: b.device, 'tls-creds': TLS_OUT });
       await s.cmd('blockdev-mirror', { 'job-id': node, device: b.inserted['node-name'], target: node, sync: 'full' });
       mirrors.push(node);
     }
     if (!mirrors.some((m) => m === 'mig-hd0')) throw new Error("The destination didn't offer the boot disk");
     for (const d of exports) if (!mirrors.includes(`mig-${d}`)) throw new Error(`This VM has no ${d} to copy; its hardware differs from the destination's`);
     await waitJobsReady(s, mirrors, job);
+    // Pause the guest for the last step. Tested Mac to Mac (Apple's hypervisor): when the guest
+    // kept running while its memory was copied, it arrived with stale memory and its kernel
+    // crashed seconds later (corrupted lists in the timer and slab code). Paused, nothing changes
+    // during the copy. Then finish the disk copies (a mirror cancelled while ready first writes
+    // what is still outstanding), so the destination's disks match exactly.
     job.phase = 'moving memory';
-    await s.cmd('migrate-set-parameters', { 'tls-creds': TLS_ID, 'max-bandwidth': 10 * 1024 ** 3 });
+    await s.cmd('stop');
+    paused = true;
+    for (const m of mirrors) await s.cmd('block-job-cancel', { device: m });
+    for (let i = 0; i < 600 && (await s.cmd('query-block-jobs')).some((j) => mirrors.includes(j.device)); i++) await sleep(100);
+    if ((await s.cmd('query-block-jobs')).some((j) => mirrors.includes(j.device))) throw new Error("The disk copy didn't finish");
+    await s.cmd('migrate-set-parameters', { 'tls-creds': TLS_OUT, 'max-bandwidth': 10 * 1024 ** 3 });
     await s.cmd('migrate', { uri: `tcp:${addr}:${migPort}` });
     for (;;) {
       const m = await s.cmd('query-migrate');
@@ -209,6 +224,7 @@ export async function migrateOut(id, target) {
     job.phase = 'finishing';
   } catch (e) {
     await s.cmd('migrate_cancel').catch(() => {});
+    if (paused) await s.cmd('cont').catch(() => {}); // the VM carries on here
     job.phase = 'failed';
     job.error = e.message;
     throw bad(`Live migration failed, the VM keeps running here: ${e.message}`, 409);
@@ -217,7 +233,7 @@ export async function migrateOut(id, target) {
     for (const m of mirrors) await s.cmd('block-job-cancel', { device: m, force: true }).catch(() => {});
     for (let i = 0; i < 50 && (await s.cmd('query-block-jobs').catch(() => [])).some((j) => mirrors.includes(j.device)); i++) await sleep(100);
     for (const m of mirrors) await s.cmd('blockdev-del', { 'node-name': m }).catch(() => {});
-    await s.cmd('object-del', { id: TLS_ID }).catch(() => {});
+    await s.cmd('object-del', { id: TLS_OUT }).catch(() => {});
     if (migrated) await s.cmd('quit').catch(() => {});
     s.close();
     fs.rmSync(pskDir(id), { recursive: true, force: true });

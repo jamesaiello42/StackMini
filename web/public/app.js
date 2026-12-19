@@ -1734,7 +1734,7 @@ async function viewVm(id) {
           : `${enc.locked ? '<button class="btn small" id="vm-unlock">Unlock…</button>' : '<button class="btn small" id="vm-lock">Lock</button>'}
              <button class="btn small" id="vm-pw" ${busy ? 'disabled' : ''}>Change password…</button>
              <button class="btn small" id="vm-decrypt" ${busy ? 'disabled' : ''}>Remove encryption…</button>`}</div></div>
-      <div class="drive-row"><div><b>Live migration</b> <span class="tag warn-tag">Experimental</span><div class="hint">Not yet tested between two real Macs: keep a backup first. Moves the running VM to another Mac running StackMini without shutting it down (like vMotion). The other Mac needs the same kind of chip and QEMU version.</div>
+      <div class="drive-row"><div><b>Live migration</b> <span class="tag warn-tag">Experimental</span><div class="hint">Tested between two StackMinis on one Mac, not yet between two real Macs: keep a backup first. Moves the running VM to another Mac running StackMini (like vMotion), with a short pause while its memory is copied. The other Mac needs the same kind of chip and QEMU version.</div>
         ${mig?.state === 'running' ? `<div class="hint">Migrating to ${esc(mig.to)}: ${esc(st.migration?.phase || mig.phase || 'starting')}${st.migration?.pct ? ` (${st.migration.pct}%)` : ''}…</div>` : ''}
         ${mig?.state === 'done' ? `<div class="hint">Moved to <a href="${esc(mig.to)}" target="_blank" rel="noopener">${esc(mig.to)}</a> on ${new Date(mig.at).toLocaleString()}. This copy is out of date: don't start it, delete it when you've checked the VM there.</div>` : ''}
         ${mig?.state === 'error' ? `<div class="error">Migration failed: ${esc(mig.error)}</div>` : ''}</div>
