@@ -9,10 +9,10 @@ Things to try for real on a Mac, through VM Manager, and fix when they break. Ti
 - [x] Windows local account without a Microsoft account, computer named after the VM (37846d5, a9d7a30, c14f4dd, 587333f)
 - [x] Console "Type clipboard" / Paste with Shift characters (a71afcb)
 - [x] Recently deleted (7-day trash), permanent delete, audit log (93ead32)
+- [x] Backup & restore on the Mac: live and shut-down backups, default and custom backup folder, restore as a new VM that boots (see the commit that ticks this)
 
 ## To test
 
-- [ ] Backup & restore on the Mac: back up a small VM, delete it, restore it from the backup, boot it
 - [ ] Linux install from an Ubuntu ARM64 ISO: network and the browser console
 - [ ] macOS VM through Tart: create, start, console, snapshots
 - [ ] Encrypted VMs: encrypt, lock and unlock, and unlock again after a runner restart

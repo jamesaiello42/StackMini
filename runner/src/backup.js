@@ -210,7 +210,10 @@ export function readManifest(dest, rel) {
 }
 
 export function deleteBackup(dest, rel) {
-  fs.rmSync(resolveSet(dest, rel), { recursive: true, force: true });
+  const set = resolveSet(dest, rel);
+  fs.rmSync(set, { recursive: true, force: true });
+  // the VM's backup folder goes too once its last backup is deleted (only if it's really empty)
+  try { fs.rmdirSync(path.dirname(set)); } catch {}
   return { ok: true };
 }
 

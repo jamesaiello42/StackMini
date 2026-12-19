@@ -119,6 +119,14 @@ test('backup paths cannot escape the backup folder', async () => {
     assert.throws(() => deleteBackup(dest, bad), /bad backup path/, bad);
   }
   assert.ok(fs.existsSync(path.join(root, 'victim', 'vm.json')));
+  // deleting the last backup of a VM removes its now-empty folder; one with backups left stays
+  fs.mkdirSync(path.join(dest, 'web-ab12', '2026-01-02T00-00-00'), { recursive: true });
+  fs.writeFileSync(path.join(dest, 'web-ab12', '2026-01-02T00-00-00', 'vm.json'), '{}');
+  deleteBackup(dest, 'web-ab12/2026-01-01T00-00-00');
+  assert.ok(fs.existsSync(path.join(dest, 'web-ab12', '2026-01-02T00-00-00', 'vm.json')));
+  deleteBackup(dest, 'web-ab12/2026-01-02T00-00-00');
+  assert.equal(fs.existsSync(path.join(dest, 'web-ab12')), false);
+  assert.ok(fs.existsSync(dest), 'the backup folder itself stays');
   fs.rmSync(root, { recursive: true, force: true });
 });
 
