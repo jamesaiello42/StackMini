@@ -120,23 +120,38 @@ export function findFirmware(arch, bin) {
   return null;
 }
 
+/**
+ * Where a VM's Unix sockets go. Normally its own folder; for a VM kept on another drive, a run
+ * folder under the data folder, because some drives' file systems (ExFAT, FAT, network shares)
+ * can't hold sockets ("Failed to bind socket… Operation not supported"). A VM that is already
+ * running with sockets in its folder keeps them there.
+ */
+export function sockDir(id, dir = vmDir(id)) {
+  let external = false;
+  try { external = fs.lstatSync(dir).isSymbolicLink(); } catch { return dir; }
+  if (!external || fs.existsSync(path.join(dir, 'qmp.sock'))) return dir;
+  return path.join(DATA_DIR, 'run', id);
+}
+
 export function paths(id) {
   const dir = vmDir(id);
+  const sock = sockDir(id, dir);
   return {
+    sockDir: sock,
     dir,
     disk: path.join(dir, 'disk.qcow2'),
     vars: path.join(dir, 'efi-vars.fd'),
     pid: path.join(dir, 'qemu.pid'),
-    qmp: path.join(dir, 'qmp.sock'),
-    vnc: path.join(dir, 'vnc.sock'),
+    qmp: path.join(sock, 'qmp.sock'),
+    vnc: path.join(sock, 'vnc.sock'),
     serial: path.join(dir, 'serial.log'),
     tpmDir: path.join(dir, 'tpm'),
-    tpmSock: path.join(dir, 'tpm', 'swtpm.sock'),
+    tpmSock: sock === dir ? path.join(dir, 'tpm', 'swtpm.sock') : path.join(sock, 'swtpm.sock'),
     tpmPid: path.join(dir, 'tpm', 'swtpm.pid'),
     seed: path.join(dir, 'cidata.iso'),
     snapDir: path.join(dir, 'snapshots'),
     screen: path.join(dir, 'screen.png'),
-    qga: path.join(dir, 'qga.sock'),
+    qga: path.join(sock, 'qga.sock'),
     net: path.join(dir, 'net.json'),
     state: path.join(dir, 'suspend-state.bin'),
     stateInfo: path.join(dir, 'suspend.json'),
@@ -318,7 +333,7 @@ export function monitorsOf(spec) {
   const display = spec.display || (spec.os === 'windows' ? (spec.arch === 'aarch64' ? 'ramfb' : 'std') : 'virtio');
   return display === 'virtio' && !gpu3dOf(spec) ? n : 1;
 }
-const monitorSock = (p, head) => path.join(p.dir, `vnc-${head}.sock`);
+const monitorSock = (p, head) => path.join(p.sockDir || p.dir, `vnc-${head}.sock`);
 
 /** The VirtIO GPU's size at start ("1920x1080" -> ",xres=1920,yres=1080"); the console can change it later. */
 export function screenProps(spec) {
@@ -507,6 +522,7 @@ export async function start(spec, { paused = false, incoming = null } = {}) {
   const encrypted = crypt.isEncrypted(spec.id);
   const password = encrypted ? crypt.passwordFor(spec.id) : null; // 423 when locked
   await prepare(spec);
+  if (p.sockDir !== p.dir) fs.mkdirSync(p.sockDir, { recursive: true, mode: 0o700 });
 
   let fwCode = null;
   if (spec.arch === 'aarch64' || spec.firmware === 'uefi') {
@@ -582,6 +598,8 @@ export async function start(spec, { paused = false, incoming = null } = {}) {
   if ((spec.usb || []).length && usbCaptureInfo().enabled) {
     if (netw.wrap) warning = "USB capture doesn't work together with bridged networking yet, so devices macOS is using stay with the Mac.";
     else if (inWindow) warning = "USB capture doesn't work with the window display yet (use the browser display), so devices macOS is using stay with the Mac.";
+    // the wrapper only accepts a real folder (not the link to another drive) and gives back only its files
+    else if (fs.lstatSync(p.dir).isSymbolicLink()) warning = "USB capture doesn't work for VMs kept on another drive or folder yet, so devices macOS is using stay with the Mac.";
     else {
       // sudo drops the environment, so the Vulkan driver path goes to the wrapper explicitly
       const icd = env.VK_DRIVER_FILES ? ['--vk-icd', env.VK_DRIVER_FILES] : [];
