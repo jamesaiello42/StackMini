@@ -3,8 +3,9 @@
 // Scripts only come from this server. The console page (console.html, also the share-link page)
 // has one inline module script; it is allowed by its SHA-256 hash, worked out from the file when
 // the server starts, so editing the page needs no change here.
-// Styles allow 'unsafe-inline' because the page builds markup with style="…" attributes; inline
-// styles can't run code. data:/blob: images are noVNC's cursor and saved screen pictures.
+// Styles only come from this server too: no style="…" attributes or <style> blocks (layout helpers are
+// the u-* classes in styles.css; widths that change are set from script through element.style, which
+// the CSP allows). data:/blob: images are noVNC's cursor and saved screen pictures.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 
@@ -24,7 +25,7 @@ export function contentSecurityPolicy(htmlFiles = []) {
   return [
     "default-src 'self'",
     `script-src 'self' ${hashes.join(' ')}`.trim(),
-    "style-src 'self' 'unsafe-inline'",
+    "style-src 'self'",
     "img-src 'self' data: blob:",
     "connect-src 'self'",
     "media-src 'self' blob:",
