@@ -797,3 +797,20 @@ test('VNC screenshot client: DES, the VNC password answer and PNG output', async
   assert.deepEqual([...rows], [0, 255, 0, 0, 0, 0, 255], 'red then blue');
   await assert.rejects(vncScreenshot({ host: '127.0.0.1', port, password: 'wrong' }), /password rejected/);
 });
+
+test('macOS (Tart): a running NAT VM with no address is flagged only after 3 minutes', async () => {
+  const tart = await import('../src/tart.js');
+  const { vmDir } = await import('../src/util.js');
+  const path = await import('node:path');
+  const dir = vmDir('tartnoip1');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'tart.pid'), String(process.pid)); // a live pid stands in for tart run
+  fs.writeFileSync(path.join(dir, 'net.json'), JSON.stringify({ mode: 'nat' }));
+  assert.equal(tart.status('tartnoip1').noAddress, false, 'just started: give DHCP time');
+  const old = new Date(Date.now() - 4 * 60_000);
+  fs.utimesSync(path.join(dir, 'tart.pid'), old, old);
+  assert.equal(tart.status('tartnoip1').noAddress, true);
+  fs.writeFileSync(path.join(dir, 'net.json'), JSON.stringify({ mode: 'bridged' }));
+  assert.equal(tart.status('tartnoip1').noAddress, false, 'bridged VMs get their address from the router');
+  fs.rmSync(dir, { recursive: true });
+});

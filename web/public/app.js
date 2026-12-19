@@ -10,6 +10,7 @@ const fmtBytes = (n) => {
   return `${(n / 1024 ** i).toFixed(i >= 3 ? 1 : 0)} ${u[i]}`;
 };
 const OS_LABEL = { linux: 'Linux', windows: 'Windows', macos: 'macOS', other: 'Other' };
+const NO_ADDRESS_HINT = 'This macOS VM has no network address. A VPN app on the Mac (NordVPN and others) can block the address the Mac hands to VMs: allow local network traffic in it, or pause it; the VM retries within a few minutes. Bridged network avoids this.';
 const OS_ICON = { linux: 'L', windows: 'W', macos: '⌘', other: '?' };
 const ARCH_LABEL = { aarch64: 'ARM64', x86_64: 'x86-64' };
 
@@ -532,7 +533,7 @@ async function viewMachines() {
           <div class="vm-meta">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch] || vm.arch}${vm.iso && vm.bootFromCd ? ' · boots from ISO' : ''}</div></div>
           <span class="status ${st.cls}"><span class="dot"></span>${st.label}</span>
         </div>
-        <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span>${vm.autostart ? '<span class="tag">autostart</span>' : ''}${vm.network?.mode === 'bridged' ? `<span class="tag accent">${vm.status?.ip ? esc(vm.status.ip) : 'bridged'}</span>` : ''}${vm.baseTemplate ? '<span class="tag">linked</span>' : ''}${(vm.disks || []).length ? `<span class="tag">+${vm.disks.length} disk${vm.disks.length > 1 ? 's' : ''}</span>` : ''}${vm.status?.backup ? `<span class="tag warn-tag">backing up ${Math.round(vm.status.backup.progress)}%</span>` : ''}${vm.lastBackup && !vm.lastBackup.ok ? '<span class="tag err-tag" title="Last backup failed">backup failed</span>' : ''}</div>
+        <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span>${vm.autostart ? '<span class="tag">autostart</span>' : ''}${vm.network?.mode === 'bridged' ? `<span class="tag accent">${vm.status?.ip ? esc(vm.status.ip) : 'bridged'}</span>` : ''}${vm.status?.noAddress ? `<span class="tag warn-tag" title="${esc(NO_ADDRESS_HINT)}">no network</span>` : ''}${vm.baseTemplate ? '<span class="tag">linked</span>' : ''}${(vm.disks || []).length ? `<span class="tag">+${vm.disks.length} disk${vm.disks.length > 1 ? 's' : ''}</span>` : ''}${vm.status?.backup ? `<span class="tag warn-tag">backing up ${Math.round(vm.status.backup.progress)}%</span>` : ''}${vm.lastBackup && !vm.lastBackup.ok ? '<span class="tag err-tag" title="Last backup failed">backup failed</span>' : ''}</div>
         ${userTags(vm)}
         ${vm.notes ? `<div class="vm-notes" title="${esc(vm.notes)}">${esc(vm.notes.split('\n')[0])}</div>` : ''}
         ${vm.status?.pending?.stage === 'error' ? `<div class="error">${esc(vm.status.pending.error)}</div>` : ''}
@@ -1452,6 +1453,7 @@ async function viewVm(id) {
   v.innerHTML = `
     <div class="page-head" id="vm-head"></div>
     ${vm.os === 'macos' && vm.status?.install === 'creating' ? `<div class="info" style="margin-bottom:16px">macOS is being installed. Progress is shown in the log below.</div>` : ''}
+    ${vm.status?.noAddress ? `<div class="warn" style="margin-bottom:16px">${esc(NO_ADDRESS_HINT)}</div>` : ''}
     ${vm.os === 'macos' && vm.status?.install === 'error' ? `<div class="warn" style="margin-bottom:16px">Install failed: ${esc(vm.status.installError)}. Delete this VM and try again.</div>` : ''}
     ${vm.status?.pending && vm.status.pending.stage !== 'error' ? `<div class="info" style="margin-bottom:16px">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
     ${vm.status?.pending?.stage === 'error' ? `<div class="warn" style="margin-bottom:16px">Setup failed: ${esc(vm.status.pending.error)}</div>` : ''}

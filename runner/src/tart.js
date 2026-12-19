@@ -151,6 +151,8 @@ export function vncInfo(id) {
   return { host: m[2] === 'localhost' ? '127.0.0.1' : m[2], port: parseInt(m[3], 10), password };
 }
 
+const NO_ADDRESS_AFTER_MS = 3 * 60_000;
+
 export function status(id) {
   const p = paths(id);
   const pid = readPid(p.pid);
@@ -158,10 +160,16 @@ export function status(id) {
   const st = readState(p) || { state: 'missing' };
   let network = 'nat';
   try { network = JSON.parse(fs.readFileSync(path.join(p.dir, 'net.json'), 'utf8')).mode; } catch {}
+  const ip = running ? tartIp(id, network) : null;
+  let upMs = 0;
+  try { if (running) upMs = Date.now() - fs.statSync(p.pid).mtimeMs; } catch {}
   return {
     running,
     network,
-    ip: running ? tartIp(id, network) : null,
+    ip,
+    // NAT VMs get their address from macOS's own DHCP server. A VPN app that filters local
+    // traffic (NordVPN, for one) can block it, and the VM then has no network at all.
+    noAddress: running && network === 'nat' && !ip && upMs > NO_ADDRESS_AFTER_MS,
     pid: running ? pid : null,
     consoleReady: running && !!vncInfo(id),
     install: interrupted(id, st) ? 'error' : st.state,
