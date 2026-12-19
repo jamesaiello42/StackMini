@@ -9,6 +9,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { CATALOG, PROFILES, CLOUD_IMAGES, resolveEntry, resolveCloudImage } from './catalog.js';
 import { backupDue } from './schedule.js';
 import { LoginLimiter, minutesText, tlsOptions } from './security.js';
+import { ShareStore, RfbInputFilter, RateLimiter } from './shares.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '8080', 10);
@@ -152,7 +153,7 @@ app.use('/api', (req, _res, next) => { if (req.body === undefined) req.body = {}
 const actionOf = (...names) => (req, _res, next) => (names.includes(req.params.action) ? next() : next('route'));
 
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
-  console.error(req.method, req.path, e.message);
+  console.error(req.method, req.path.replace(/\/share\/[\w-]+/, '/share/…'), e.message); // never log a share token
   res.status(e.status || 500).json({ error: e.message });
 });
 function bad(msg, status = 400) {
@@ -166,7 +167,7 @@ function bad(msg, status = 400) {
 // object per line): when, what, which VM, and who (the signed-in user or an API token) from where.
 const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
 function audit(req, action, vm, extra = {}) {
-  const who = req?.viaToken ? `API token "${req.tokenName}"` : req ? `web session (${ADMIN_USER})` : 'web app';
+  const who = req?.share ? `share link${req.share.label ? ` "${req.share.label}"` : ''}` : req?.viaToken ? `API token "${req.tokenName}"` : req ? `web session (${ADMIN_USER})` : 'web app';
   const entry = { at: new Date().toISOString(), action, vmId: vm?.id ?? null, vmName: vm?.name ?? null, ...extra, source: who, ip: req ? (req.ip || req.socket?.remoteAddress || null) : null };
   const line = JSON.stringify(entry);
   console.log(`audit: ${line}`);
@@ -204,6 +205,110 @@ app.post('/api/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- share links (guest side: no login, one VM, until the link ends) ----------
+const shares = new ShareStore(path.join(DATA_DIR, 'shares.json'));
+const shareLimiter = new RateLimiter({ limit: 120, windowMs: 60_000 });
+const shareVisits = new Map(); // share id -> Set of visit ids (one per counted open)
+const shareSockets = new Map(); // share id -> Set of console WebSockets
+const visitCookie = (s) => `vmm_share_${s.id}`;
+const clientIp = (req) => req.ip || req.socket?.remoteAddress || '?';
+
+/** The share a guest request belongs to, checked again on every call; or { status, error }. */
+function shareFor(req, token) {
+  if (!shareLimiter.allow(clientIp(req))) return { status: 429, error: 'Too many requests. Wait a minute and try again.' };
+  const { share, error } = shares.check(token);
+  if (error) return { status: share ? 410 : 404, error };
+  const visit = parseCookies(req.headers.cookie)[visitCookie(share)];
+  if (!visit || !shareVisits.get(share.id)?.has(visit)) return { status: 403, error: 'Open the link again to continue.' };
+  const vm = findVm(share.vmId);
+  if (!vm) return { status: 410, error: 'The machine behind this link no longer exists.' };
+  return { share, vm };
+}
+const shareRoute = (fn) => wrap(async (req, res) => {
+  const r = shareFor(req, req.params.token);
+  if (r.error) return res.status(r.status).json({ error: r.error });
+  req.share = r.share;
+  if (req.method !== 'GET' && req.headers['x-vmm'] !== '1') return res.status(403).json({ error: 'missing x-vmm header' });
+  return fn(req, res, r.vm, r.share);
+});
+const sharePage = (status, text) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StackMini</title><link rel="stylesheet" href="/styles.css"><body class="share-msg"><main><h1>StackMini</h1><p>${String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</p></main></body>`;
+
+app.get('/share/:token', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('Referrer-Policy', 'no-referrer');
+  if (!shareLimiter.allow(clientIp(req))) return res.status(429).type('html').send(sharePage(429, 'Too many requests. Wait a minute and try again.'));
+  const known = shares.check(req.params.token);
+  if (known.error) return res.status(known.share ? 410 : 404).type('html').send(sharePage(410, known.error));
+  // a page reload with a live visit doesn't use up another open
+  const old = parseCookies(req.headers.cookie)[visitCookie(known.share)];
+  if (!(old && shareVisits.get(known.share.id)?.has(old))) {
+    const { share, error } = shares.check(req.params.token, { open: true });
+    if (error) return res.status(410).type('html').send(sharePage(410, error));
+    const visit = crypto.randomBytes(16).toString('base64url');
+    if (!shareVisits.has(share.id)) shareVisits.set(share.id, new Set());
+    shareVisits.get(share.id).add(visit);
+    res.cookie(visitCookie(share), visit, { httpOnly: true, sameSite: 'lax', path: '/', expires: new Date(share.expiresAt),
+      secure: req.secure || req.headers['x-forwarded-proto'] === 'https' });
+    req.share = share;
+    audit(req, 'share-open', findVm(share.vmId), { shareId: share.id, opens: share.opens, maxOpens: share.maxOpens });
+  }
+  res.sendFile(path.join(__dirname, '..', 'public', 'share.html'));
+});
+
+app.get('/api/share/:token', shareRoute(async (req, res, vm, share) => {
+  let st = {};
+  try { st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`); } catch (e) { st = { error: e.message }; }
+  let password = null; // Tart's VNC password; its VNC server only listens on the Mac itself
+  if (vm.engine === 'tart' && st.running) {
+    try {
+      const m = ((await runner('GET', `/api/vms/${vm.id}/log?engine=tart`)).run || '').match(/vnc:\/\/([^@\s]*)@/);
+      if (m) { const c = decodeURIComponent(m[1]); password = c.includes(':') ? c.slice(c.indexOf(':') + 1) : c; }
+    } catch { /* no console yet */ }
+  }
+  res.json({
+    name: vm.name, os: vm.os, perm: share.perm, label: share.label, expiresAt: share.expiresAt, now: new Date().toISOString(),
+    running: !!st.running, ready: !!st.consoleReady, locked: !!st.encryption?.locked, password,
+    unavailable: st.error ? 'The Mac running this machine is not answering.' : null,
+  });
+}));
+
+app.post('/api/share/:token/:action', actionOf('start', 'stop', 'reset'), shareRoute(async (req, res, vm, share) => {
+  if (share.perm !== 'power') return res.status(403).json({ error: 'This link can\'t start or stop the machine.' });
+  const a = req.params.action;
+  if (vm.pending || vm.template) throw bad('This machine can\'t be started right now.', 409);
+  const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+  if (a === 'start') {
+    if (st.encryption?.locked) throw bad('This machine is locked. Ask its owner to unlock it.', 423);
+    if (!st.running) await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+  } else if (a === 'stop') {
+    if (st.running) await runner('POST', `/api/vms/${vm.id}/stop?engine=${vm.engine}`, { force: false });
+  } else {
+    if (!st.running) throw bad('The machine is not running.', 409);
+    await runner('POST', `/api/vms/${vm.id}/reset?engine=${vm.engine}`, {});
+  }
+  audit(req, `share-${a}`, vm, { shareId: share.id });
+  res.json({ ok: true });
+}));
+
+function closeShareSockets(id, reason) {
+  for (const ws of shareSockets.get(id) || []) ws.close(4000, reason);
+  shareSockets.delete(id);
+  shareVisits.delete(id);
+}
+// links end on time even while someone is connected
+setInterval(() => {
+  for (const s of shares.newlyExpired()) {
+    closeShareSockets(s.id, 'link expired');
+    audit(null, 'share-expire', findVm(s.vmId), { shareId: s.id, label: s.label });
+  }
+  for (const id of shareSockets.keys()) {
+    const s = shares.list.find((x) => x.id === id);
+    const why = shares.problem(s);
+    if (why) closeShareSockets(id, why);
+  }
+}, 5000).unref();
+setInterval(() => shares.prune(), 3600_000).unref();
+
 // everything below requires a session; state-changing calls also need a custom header (CSRF guard)
 app.use('/api', (req, res, next) => {
   if (req.headers.authorization) {
@@ -220,6 +325,38 @@ app.use('/api', (req, res, next) => {
 });
 
 app.get('/api/me', (req, res) => res.json({ user: ADMIN_USER }));
+
+// ---------- share links (owner side) ----------
+app.get('/api/shares', (req, res) => {
+  const vmId = req.query.vm ? String(req.query.vm) : null;
+  res.json(shares.active(vmId).map((s) => ({ ...s, vmName: findVm(s.vmId)?.name ?? null, live: shareSockets.get(s.id)?.size || 0 })));
+});
+app.post('/api/vms/:id/shares', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.template) throw bad('Templates can\'t be shared. Deploy a VM from it first.', 409);
+  let made;
+  try { made = shares.create(vm.id, req.body || {}); } catch (e) { throw bad(e.message); }
+  audit(req, 'share-create', vm, { shareId: made.share.id, perm: made.share.perm, label: made.share.label, expiresAt: made.share.expiresAt, maxOpens: made.share.maxOpens });
+  res.json({ ...made.share, path: `/share/${made.token}` });
+}));
+app.delete('/api/shares/:sid', wrap(async (req, res) => {
+  const s = shares.revoke(req.params.sid);
+  if (!s) throw bad('No such active link', 404);
+  closeShareSockets(s.id, 'link turned off');
+  audit(req, 'share-revoke', findVm(s.vmId), { shareId: s.id, label: s.label });
+  res.json({ ok: true });
+}));
+app.post('/api/shares/revoke-all', wrap(async (req, res) => {
+  const vmId = req.body?.vmId ? String(req.body.vmId) : null;
+  const ids = shares.active(vmId).map((s) => s.id);
+  for (const id of ids) {
+    const s = shares.revoke(id);
+    closeShareSockets(id, 'link turned off');
+    audit(req, 'share-revoke', findVm(s.vmId), { shareId: id, label: s.label });
+  }
+  res.json({ ok: true, revoked: ids.length });
+}));
 
 app.get('/api/host', wrap(async (req, res) => {
   try {
@@ -1693,6 +1830,8 @@ const TLS = tlsOptions({ dataDir: DATA_DIR });
 const server = TLS ? https.createServer({ cert: TLS.cert, key: TLS.key }, app) : http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
+  const sm = req.url.match(/^\/ws\/share\/([\w-]{43})(?:\?|$)/);
+  if (sm) return shareUpgrade(req, socket, head, sm[1]);
   const m = req.url.match(/^\/ws\/(console|audio)\/([a-z0-9]+)/);
   const vm = m && findVm(m[2]);
   const origin = req.headers.origin;
@@ -1714,6 +1853,37 @@ server.on('upgrade', (req, socket, head) => {
     client.on('close', () => upstream.close());
   });
 });
+
+// A share guest's console: checked like every share request, filtered (view-only drops input
+// here, not just in the page), and closed when the link ends or is turned off.
+function shareUpgrade(req, socket, head, token) {
+  const origin = req.headers.origin;
+  const originOk = !origin || new URL(origin).host === req.headers.host;
+  const r = shareFor(req, token);
+  if (r.error || !originOk) {
+    socket.write(`HTTP/1.1 ${r.status === 429 ? '429 Too Many Requests' : '401 Unauthorized'}\r\n\r\n`);
+    return socket.destroy();
+  }
+  const { share, vm } = r;
+  wss.handleUpgrade(req, socket, head, (client) => {
+    if (!shareSockets.has(share.id)) shareSockets.set(share.id, new Set());
+    shareSockets.get(share.id).add(client);
+    const filter = new RfbInputFilter({ viewOnly: share.perm === 'view' });
+    const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/vnc?engine=${vm.engine}&head=0&token=${encodeURIComponent(RUNNER_TOKEN)}`);
+    const pending = [];
+    upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
+    upstream.on('message', (d, isBinary) => client.readyState === 1 && client.send(d, { binary: isBinary }));
+    upstream.on('close', () => client.close());
+    upstream.on('error', () => client.close(1011, 'console unavailable'));
+    client.on('message', (d) => {
+      if (shares.problem(share)) return client.close(4000, 'link ended');
+      const out = filter.push(d);
+      for (const b of out.pass) (upstream.readyState === 1 ? upstream.send(b) : pending.push(b));
+      if (out.error) client.close(4001, 'unsupported console message');
+    });
+    client.on('close', () => { upstream.close(); shareSockets.get(share.id)?.delete(client); });
+  });
+}
 
 // On boot: finish interrupted provisioning and start VMs marked "autostart"
 async function onBoot() {

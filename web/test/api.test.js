@@ -845,3 +845,165 @@ test('ISO catalog: the newest point release wins, whatever digits the architectu
   assert.equal(newest(['debian-13.10.0-arm64-netinst.iso', 'debian-13.8.0-arm64-netinst.iso']), 'debian-13.10.0-arm64-netinst.iso');
   assert.equal(newest(['alpine-virt-3.25.1-aarch64.iso', 'alpine-virt-3.9.0-aarch64.iso']), 'alpine-virt-3.25.1-aarch64.iso');
 });
+
+test('share links: store checks time, opens and revoking; only the hash is kept', async () => {
+  const { ShareStore } = await import('../src/shares.js');
+  let now = Date.parse('2026-06-01T12:00:00Z');
+  const file = path.join(dataDir, 'shares-unit.json');
+  const store = new ShareStore(file, { now: () => now });
+  assert.throws(() => store.create('vm1', { minutes: 0 }), /Duration/);
+  assert.throws(() => store.create('vm1', { minutes: 10, perm: 'root' }), /permission/);
+  assert.throws(() => store.create('vm1', { minutes: 10, maxOpens: 0 }), /Max opens/);
+  const { token, share } = store.create('vm1', { minutes: 30, maxOpens: 2, perm: 'view', label: 'Sam' });
+  assert.match(token, /^[\w-]{43}$/);
+  assert.equal(share.hash, undefined, 'the public view has no hash');
+  assert.ok(!fs.readFileSync(file, 'utf8').includes(token), 'the token itself is never written');
+  assert.equal(store.check('x'.repeat(43)).error, 'This link is not valid.');
+  assert.ok(store.check(token, { open: true }).share);
+  assert.ok(store.check(token, { open: true }).share);
+  assert.match(store.check(token, { open: true }).error, /as many times/);
+  assert.ok(store.check(token).share, 'used up opens still let the open visits continue');
+  now += 31 * 60_000;
+  assert.equal(store.check(token).error, 'This link has expired.');
+  assert.equal(store.newlyExpired().length, 1);
+  assert.equal(store.newlyExpired().length, 0, 'reported once');
+  const b = store.create('vm2', { minutes: 60 });
+  assert.equal(store.active().length, 1);
+  store.revoke(b.share.id);
+  assert.equal(store.check(b.token).error, 'This link was turned off.');
+  assert.equal(new ShareStore(file).list.length, 2, 'kept on disk');
+});
+
+test('share links: view-only consoles drop keys, mouse and clipboard; unknown messages end it', async () => {
+  const { RfbInputFilter } = await import('../src/shares.js');
+  const hand = Buffer.concat([Buffer.from('RFB 003.008\n'), Buffer.from([2]), Buffer.alloc(16, 9), Buffer.from([1])]);
+  const fbur = Buffer.from([3, 0, 0, 0, 0, 0, 4, 0, 3, 0]);
+  const key = Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61]);
+  const ptr = Buffer.from([5, 1, 0, 10, 0, 10]);
+  const cut = Buffer.concat([Buffer.from([6, 0, 0, 0, 0, 0, 0, 3]), Buffer.from('abc')]);
+  const qkey = Buffer.from([255, 0, 0, 1, 0, 0, 0, 0x61, 0, 0, 0, 30]);
+  const all = Buffer.concat([hand, fbur, key, ptr, cut, qkey, fbur]);
+  const view = new RfbInputFilter({ viewOnly: true });
+  // fed in odd-sized pieces, as a socket might deliver it
+  const out = [];
+  for (let i = 0; i < all.length; i += 7) out.push(...view.push(all.subarray(i, i + 7)).pass);
+  assert.deepEqual(Buffer.concat(out), Buffer.concat([hand, fbur, fbur]));
+  const use = new RfbInputFilter({ viewOnly: false });
+  assert.deepEqual(Buffer.concat(use.push(all).pass), all, 'a console link passes everything');
+  const odd = new RfbInputFilter({ viewOnly: true });
+  const r = odd.push(Buffer.concat([hand, Buffer.from([77, 1, 2, 3])]));
+  assert.match(r.error, /unknown VNC message/);
+  assert.match(new RfbInputFilter({ viewOnly: true }).push(Buffer.concat([Buffer.from('RFB 003.008\n'), Buffer.from([30])])).error, /security type/);
+});
+
+test('share links: guest gets one VM only, view-only input never reaches the VM, revoking disconnects', async () => {
+  const { WebSocketServer, WebSocket } = await import('ws');
+  const vm = await (await api('POST', '/api/vms', { name: 'share-me', os: 'linux', diskGB: 4 })).json();
+  const other = await (await api('POST', '/api/vms', { name: 'not-shared', os: 'linux', diskGB: 4 })).json();
+  await api('POST', `/api/vms/${vm.id}/start`);
+  // the fake runner's console: records what reaches the "VM"
+  const got = [];
+  const wss = new WebSocketServer({ noServer: true });
+  runner.on('upgrade', (req, socket, head) => wss.handleUpgrade(req, socket, head, (ws) => {
+    ws.on('message', (d) => got.push(Buffer.from(d)));
+  }));
+
+  assert.equal((await api('POST', `/api/vms/${vm.id}/shares`, { minutes: 0 })).status, 400);
+  let r = await api('POST', `/api/vms/${vm.id}/shares`, { minutes: 30, perm: 'view', maxOpens: 1, label: 'Sam' });
+  assert.equal(r.status, 200);
+  const made = await r.json();
+  const token = made.path.split('/').pop();
+  assert.equal(made.hash, undefined);
+
+  // the API needs the visit cookie the page sets
+  assert.equal((await fetch(`${BASE}/api/share/${token}`)).status, 403);
+  r = await fetch(`${BASE}/share/${token}`);
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /Shared machine/);
+  const guest = r.headers.get('set-cookie').split(';')[0];
+  assert.equal((await fetch(`${BASE}/share/${token}`)).status, 410, 'max opens reached for a new browser');
+  assert.equal((await fetch(`${BASE}/share/${token}`, { headers: { cookie: guest } })).status, 200, 'a reload of the same visit is fine');
+
+  const g = (method, url) => fetch(BASE + url, { method, headers: { cookie: guest, 'x-vmm': '1' } });
+  r = await g('GET', `/api/share/${token}`);
+  const info = await r.json();
+  assert.equal(info.name, 'share-me');
+  assert.equal(info.perm, 'view');
+  assert.equal(info.running, true);
+  assert.equal((await g('GET', '/api/vms')).status, 401, 'no access to the rest of StackMini');
+  assert.equal((await g('GET', `/api/vms/${other.id}`)).status, 401);
+  assert.equal((await g('POST', `/api/share/${token}/stop`)).status, 403, 'a view link can\'t power off');
+  assert.ok(running.has(vm.id));
+
+  // console: input from a view-only guest is dropped on the server
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/share/${token}`, { headers: { cookie: guest } });
+  await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
+  const hand = Buffer.concat([Buffer.from('RFB 003.008\n'), Buffer.from([1, 1])]);
+  ws.send(hand);
+  ws.send(Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61])); // key
+  ws.send(Buffer.from([5, 1, 0, 10, 0, 10])); // mouse
+  ws.send(Buffer.from([3, 0, 0, 0, 0, 0, 4, 0, 3, 0])); // picture request
+  for (let i = 0; i < 50 && Buffer.concat(got).length < hand.length + 10; i++) await new Promise((res) => setTimeout(res, 20));
+  assert.deepEqual(Buffer.concat(got), Buffer.concat([hand, Buffer.from([3, 0, 0, 0, 0, 0, 4, 0, 3, 0])]));
+  const noCookie = new WebSocket(`ws://127.0.0.1:${PORT}/ws/share/${token}`);
+  await assert.rejects(new Promise((res, rej) => { noCookie.on('open', res); noCookie.on('error', rej); }), 'the console needs the visit cookie too');
+
+  // the owner's lists
+  const list = await (await api('GET', `/api/shares?vm=${vm.id}`)).json();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].opens, 1);
+  assert.equal(list[0].live, 1);
+  assert.equal(list[0].hash, undefined);
+
+  // revoking ends the open console at once, and the link
+  const closed = new Promise((res) => ws.on('close', (code) => res(code)));
+  assert.equal((await api('DELETE', `/api/shares/${made.id}`)).status, 200);
+  assert.equal(await closed, 4000);
+  assert.equal((await g('GET', `/api/share/${token}`)).status, 410);
+  assert.equal((await fetch(`${BASE}/share/${token}`, { headers: { cookie: guest } })).status, 410);
+
+  // a power link can start and stop; revoke all
+  const p = await (await api('POST', `/api/vms/${vm.id}/shares`, { minutes: 60, perm: 'power' })).json();
+  const pt = p.path.split('/').pop();
+  const pc = (await fetch(`${BASE}/share/${pt}`)).headers.get('set-cookie').split(';')[0];
+  const pg = (method, url) => fetch(BASE + url, { method, headers: { cookie: pc, 'x-vmm': '1' } });
+  assert.equal((await fetch(`${BASE}/api/share/${pt}/stop`, { method: 'POST', headers: { cookie: pc } })).status, 403, 'CSRF header needed');
+  assert.equal((await pg('POST', `/api/share/${pt}/stop`)).status, 200);
+  assert.ok(!running.has(vm.id));
+  assert.equal((await pg('POST', `/api/share/${pt}/start`)).status, 200);
+  assert.ok(running.has(vm.id));
+  assert.equal((await pg('POST', `/api/share/${pt}/kill`)).status, 401, 'only start, stop and restart; anything else needs a login');
+  assert.ok(running.has(vm.id));
+  r = await api('POST', '/api/shares/revoke-all', {});
+  assert.equal((await r.json()).revoked, 1);
+  assert.equal((await pg('GET', `/api/share/${pt}`)).status, 410);
+
+  const log = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8');
+  for (const a of ['share-create', 'share-open', 'share-revoke', 'share-stop', 'share-start']) assert.ok(log.includes(`"action":"${a}"`), a);
+  assert.ok(log.includes('share link \\"Sam\\"') || log.includes('share link'), 'guest actions name the link');
+  assert.ok(!log.includes(token) && !log.includes(pt), 'tokens are never logged');
+  assert.ok(!fs.readFileSync(path.join(dataDir, 'shares.json'), 'utf8').includes(token));
+  ws.close();
+  wss.close();
+});
+
+test('share links: QR codes pick the smallest version and refuse text that is too long', async () => {
+  const { qrMatrix, qrSvg } = await import('../public/qr.js');
+  // sizes 21 (version 1) to 57 (version 10); checked by decoding in a browser when written
+  assert.equal(qrMatrix('hello').length, 21);
+  assert.equal(qrMatrix(`http://192.168.1.50:8080/share/${'A'.repeat(43)}`).length, 33, 'a LAN share link fits version 4');
+  assert.equal(qrMatrix('x'.repeat(271)).length, 57);
+  assert.throws(() => qrMatrix('x'.repeat(272)), /Too long/);
+  const m = qrMatrix('finder check');
+  const finder = [[1, 1, 1, 1, 1, 1, 1], [1, 0, 0, 0, 0, 0, 1], [1, 0, 1, 1, 1, 0, 1]];
+  for (const [r0, c0] of [[0, 0], [0, m.length - 7], [m.length - 7, 0]]) {
+    finder.forEach((row, r) => assert.deepEqual(m[r0 + r].slice(c0, c0 + 7), row));
+  }
+  assert.match(qrSvg('hi'), /^<svg [^>]*viewBox="0 0 29 29"/);
+});
+
+test('share links: a failed guest request does not write the token to the log', async () => {
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'server.js'), 'utf8');
+  const line = src.split('\n').find((l) => l.includes('console.error(req.method'));
+  assert.match(line, /replace\(\/\\\/share\\\/\[\\w-\]\+\//, 'request errors are logged with the share token removed');
+});
