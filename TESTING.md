@@ -34,5 +34,9 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | Guest agent and file copy | 3 MB upload and download, checksums match | ✅ | | |
 | USB pass-through | Host device list only | 🙋 | | Needs a spare USB stick: the only devices are James's SSD, mouse and keyboard |
 | Scheduled backup | Daily schedule set a minute in the past; ran by itself as a live backup | ✅ | | Uses the TZ in .env (America/Chicago) |
+| USB passthrough, live attach of a device macOS holds | Switch Pro Controller: listed as Nintendo 057e:2009 "used by macOS"; attach now fails with a clear message and the Mac keeps the controller | 🔧 | 6d870dc | Before: "attached" while the VM got "can't set config #1, error -32" |
+| USB capture (At every start) | Pro Controller saved, VM restarted | 🔧 | 6d870dc | Wrapper always fell back to `-runas`, which QEMU 10+ removed. Fixed in the repo; **needs James to run `./runner/scripts/enable-usb-capture-macos.sh` again** (sudo) before it can be retested |
+| Console: VM follows the window (Linux, VirtIO GPU) | Window size → VM size; fixed sizes; HiDPI mode turns on scaling | ✅ | 6d870dc | A Linux text console can't grow past its boot size (asked 1920 × 1080, got 1280 × 768): set **Screen size at start** |
+| Console size on Windows on ARM (ramfb) | Picker greyed out with the firmware path; ramfb via OVMF Platform Configuration on a test VM → 1024 × 768 | 🔧 | 12a5d94, d13b300 | Before: "follows the window" was offered but did nothing. Bigger sizes need the VirtIO GPU display + viogpudo driver: **needs James's OK to try on his Windows VM** |
 | Live migration | | 🙋 | | Needs a second Mac |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
