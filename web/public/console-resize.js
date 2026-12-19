@@ -1,7 +1,7 @@
 // VM screen size in the console: the VM can follow the window (it changes its own resolution,
 // like a remote desktop app), take a fixed size, or keep whatever it has.
 //
-// QEMU VMs with the VirtIO GPU (Linux, and Windows with the VirtIO GPU driver) change size
+// QEMU VMs with the VirtIO GPU (Linux; Windows on ARM doesn't boot with it yet) change size
 // through the VNC "SetDesktopSize" message. Displays that can't (macOS VMs through Tart,
 // Windows on ARM's ramfb, standard VGA) say so and point to where the size is set instead.
 
@@ -43,7 +43,7 @@ export function targetSize(mode, box, dpr = 1, keepShape = true) {
 export function cannotResize(info, supported) {
   if (supported) return null;
   if (info?.engine === 'tart') return "macOS VMs keep the size set in the VM's settings (Screen size, applied at the next start).";
-  if (info?.os === 'windows') return "Windows on ARM's standard display (ramfb) has one size, set in the VM's firmware: turn on Boot menu at start, press Esc when the VM starts, then Device Manager › OVMF Platform Configuration › Change Preferred Resolution (up to 1024 × 768). For bigger sizes and a screen that follows the window, install the VirtIO GPU driver (viogpudo, on the VMM-DRIVERS disc) and choose the VirtIO GPU display.";
+  if (info?.os === 'windows') return "Windows on ARM's standard display (ramfb) has one size, set in the VM's firmware: turn on Boot menu at start, press Esc when the VM starts, then Device Manager › OVMF Platform Configuration › Change Preferred Resolution (up to 1024 × 768). The VirtIO GPU display isn't an option yet: Windows 11 on ARM (build 26300) with its viogpudo driver stopped at the firmware screen.";
   return "This VM's display can't change size from the console. Choose the VirtIO GPU display in its settings.";
 }
 
