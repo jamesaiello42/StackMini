@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { removeVmDir } from './storage.js';
+import { vncScreenshot } from './vncshot.js';
 import { which, run, vmDir, pidAlive, readPid, tailFile, sleep, hostArch } from './util.js';
 
 const jobs = new Map(); // id -> { state, error }
@@ -294,5 +295,19 @@ export async function deleteSnapshot(id, name) {
   writeSnaps(id, readSnaps(id).filter((x) => x.name !== name));
   return { ok: true };
 }
-export const screenshot = async () => null;
+// The card's screen picture, taken through the VM's VNC server (see vncshot.js). Pictures are
+// reused for 2 s and only one is taken at a time per VM, so a page polling it doesn't pile up
+// connections.
+const shots = new Map(); // id -> { at, png, busy }
+export async function screenshot(id) {
+  if (!status(id).running) return null;
+  const vnc = vncInfo(id);
+  if (!vnc) return null;
+  const c = shots.get(id) || {};
+  if (c.png && Date.now() - c.at < 2000) return c.png;
+  if (c.busy) return c.busy;
+  c.busy = vncScreenshot(vnc).then((png) => Object.assign(c, { png, at: Date.now() }).png).finally(() => { c.busy = null; });
+  shots.set(id, c);
+  return c.busy;
+}
 export function diskUsage() { return 0; }

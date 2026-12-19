@@ -737,3 +737,63 @@ test('macOS (Tart): an install cut off by a runner restart shows as failed, not 
   assert.equal(tart.status(id).install, 'ready');
   fs.rmSync(vmDir(id), { recursive: true, force: true });
 });
+
+test('VNC screenshot client: DES, the VNC password answer and PNG output', async (t) => {
+  const { desEncryptBlock, vncAuthResponse, encodePng, vncScreenshot } = await import('../src/vncshot.js');
+  // FIPS 46 worked example
+  assert.equal(desEncryptBlock(Buffer.from('133457799BBCDFF1', 'hex'), Buffer.from('0123456789ABCDEF', 'hex')).toString('hex'), '85e813540f0ab405');
+  // same answer as `openssl enc -des-ecb` with the bit-reversed password as key
+  assert.equal(vncAuthResponse('secret12', Buffer.from('00112233445566778899aabbccddeeff', 'hex')).toString('hex'), '817402416b165d7ade9c46b5faa42370');
+  const png = encodePng(2, 1, Buffer.from([255, 0, 0, 0, 0, 255]));
+  assert.equal(png.subarray(1, 4).toString(), 'PNG');
+
+  // a fake Apple-style VNC server: password auth, 2x1 frame, and it hangs up unless the
+  // client announces the ExtendedDesktopSize pseudo-encoding
+  const net = await import('node:net');
+  const password = 'pw-123';
+  const server = net.createServer((sock) => {
+    let buf = Buffer.alloc(0); let stage = 0; const challenge = Buffer.alloc(16, 7);
+    sock.write('RFB 003.008\n');
+    sock.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      for (;;) {
+        if (stage === 0 && buf.length >= 12) { buf = buf.subarray(12); sock.write(Buffer.from([1, 2])); stage = 1; continue; }
+        if (stage === 1 && buf.length >= 1) { buf = buf.subarray(1); sock.write(challenge); stage = 2; continue; }
+        if (stage === 2 && buf.length >= 16) {
+          const ok = buf.subarray(0, 16).equals(vncAuthResponse(password, challenge)); buf = buf.subarray(16);
+          sock.write(Buffer.from([0, 0, 0, ok ? 0 : 1])); if (!ok) return sock.end(); stage = 3; continue;
+        }
+        if (stage === 3 && buf.length >= 1) {
+          buf = buf.subarray(1);
+          const init = Buffer.alloc(24); init.writeUInt16BE(2, 0); init.writeUInt16BE(1, 2);
+          Buffer.from('2018000100ff00ff00ff100800000000', 'hex').copy(init, 4); init.writeUInt32BE(0, 20);
+          sock.write(init); stage = 4; continue;
+        }
+        if (stage === 4 && buf.length >= 4 && buf.length >= 4 + buf.readUInt16BE(2) * 4) {
+          const n = buf.readUInt16BE(2); const encs = []; for (let i = 0; i < n; i++) encs.push(buf.readInt32BE(4 + i * 4));
+          buf = buf.subarray(4 + n * 4);
+          if (!encs.includes(-308)) return sock.destroy();
+          stage = 5; continue;
+        }
+        if (stage === 5 && buf.length >= 10) {
+          buf = buf.subarray(10);
+          const head = Buffer.from([0, 0, 0, 1]); const rect = Buffer.alloc(12); rect.writeUInt16BE(2, 4); rect.writeUInt16BE(1, 6);
+          sock.write(Buffer.concat([head, rect, Buffer.from([0, 0, 255, 0, 255, 0, 0, 0])])); // red, blue (BGRX little-endian)
+          stage = 6; continue;
+        }
+        break;
+      }
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  t.after(() => server.close());
+  const shot = await vncScreenshot({ host: '127.0.0.1', port, password });
+  assert.equal(shot.subarray(1, 4).toString(), 'PNG');
+  assert.equal(shot.readUInt32BE(16), 2); assert.equal(shot.readUInt32BE(20), 1);
+  const zlib = await import('node:zlib');
+  const idat = shot.indexOf('IDAT');
+  const rows = zlib.inflateSync(shot.subarray(idat + 4, idat + 4 + shot.readUInt32BE(idat - 4)));
+  assert.deepEqual([...rows], [0, 255, 0, 0, 0, 0, 255], 'red then blue');
+  await assert.rejects(vncScreenshot({ host: '127.0.0.1', port, password: 'wrong' }), /password rejected/);
+});
