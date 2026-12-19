@@ -40,6 +40,6 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | Console size on Windows on ARM (ramfb) | Picker greyed out with the firmware path; ramfb via OVMF Platform Configuration on a test VM → 1024 × 768 | 🔧 | 12a5d94, d13b300 | Before: "follows the window" was offered but did nothing. Bigger sizes need the VirtIO GPU display + viogpudo driver: **needs James's OK to try on his Windows VM** |
 | Autostart | Web app restarted with t-clone stopped and autostart on | ✅ | | "autostart: started t-clone" |
 | OVA export → import | Linked clone exported (990 MB OVA), imported as a new VM, booted, marker file there | ✅ | | The linked clone came out as one full disk |
-| Move a VM to another drive | Moved to /Volumes/Mac (ExFAT), started, console, live snapshot, shutdown | 🔧 | SOCKFIX | Before: wouldn't start ("Failed to bind socket… Operation not supported"): ExFAT can't hold sockets. They now go in the data folder's run/ for VMs on other drives |
+| Move a VM to another drive | Moved to /Volumes/Mac (ExFAT), started, console, live snapshot, shutdown | 🔧 | 8ecfa2e | Before: wouldn't start ("Failed to bind socket… Operation not supported"): ExFAT can't hold sockets. They now go in the data folder's run/ for VMs on other drives |
 | Live migration | | 🙋 | | Needs a second Mac |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
