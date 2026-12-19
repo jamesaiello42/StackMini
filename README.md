@@ -16,6 +16,10 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
+**[▶ Demo](docs/demo.gif):** Quick create an Ubuntu VM, sign in on the browser console, share it with a link, and the phone layout.
+
+![Demo: quick create, console, share link, phone layout](docs/demo.gif)
+
 </div>
 
 ## 💡 Why StackMini

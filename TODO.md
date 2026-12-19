@@ -5,6 +5,7 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 
 ## Done
 
+- [x] Demo GIF of the main flows in the README (docs/demo.gif), launch post drafts in LAUNCH-POST.md (not posted)
 - [x] Windows 11 ARM64 install: VirtIO network driver during Setup, Secure Boot, TPM (777c2d1, f9132b6)
 - [x] Windows local account without a Microsoft account, computer named after the VM (3da397a, f5599dd, 59686fd, 29a68ab)
 - [x] Console "Type clipboard" / Paste with Shift characters (d62e278)
@@ -24,7 +25,6 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 ## Planned (in this order)
 
 - [ ] Windows Remote Desktop in the browser console: plan in [RDP-PLAN.md](RDP-PLAN.md), waiting on James's decisions there
-- [ ] Demo GIF of the main flows in the README, launch post drafts (not posted)
 - [ ] Lowest priority: x86 programs without slow full emulation, the way Parallels does it. James's pick: Rosetta for Linux (Linux ARM VMs run x86_64 Linux binaries and `linux/amd64` containers through Apple's Rosetta, via Tart/Virtualization.framework), plus a note in the Windows flow that Windows on ARM runs x64 apps itself (Prism). Full x86_64 VMs (QEMU TCG) stay, labelled "Emulated (slow)"
 
 ## Future (not now)
