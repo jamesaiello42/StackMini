@@ -37,7 +37,7 @@ export function targetSize(mode, box, dpr = 1) {
 export function cannotResize(info, supported) {
   if (supported) return null;
   if (info?.engine === 'tart') return "macOS VMs keep the size set in the VM's settings (Screen size, applied at the next start).";
-  if (info?.os === 'windows') return 'Change the resolution inside Windows (Settings › System › Display), or install the VirtIO GPU driver from the VMM-DRIVERS disc and choose the VirtIO GPU display in the VM\'s settings.';
+  if (info?.os === 'windows') return "Windows on ARM's standard display (ramfb) has one size, set in the VM's firmware: turn on Boot menu at start, press Esc when the VM starts, then Device Manager › OVMF Platform Configuration › Change Preferred Resolution.";
   return "This VM's display can't change size from the console. Choose the VirtIO GPU display in its settings.";
 }
 
@@ -100,7 +100,8 @@ export function initResize({ select, hint, RFB, getRfb, screen, info, isZoomed =
         setTimeout(() => {
           const rfb = getRfb();
           if (!rfb || supported) return;
-          supported = !!rfb._supportsSetDesktopSize;
+          // the server says whether the display follows (QEMU offers SetDesktopSize to every display)
+          supported = !!rfb._supportsSetDesktopSize && info()?.resize !== false;
           showSupport();
           if (supported) apply();
         }, ms);
