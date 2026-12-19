@@ -1,0 +1,99 @@
+// Remote Desktop (RDP) for Windows VMs: the runner side (see RDP-PLAN.md).
+//
+// A Windows VM with RDP on gets a QEMU forward from 127.0.0.1:<port> on the Mac to the guest's
+// port 3389. It listens on the Mac's loopback only, never on the network, so nobody on the LAN
+// can reach it; programs on this Mac (Microsoft's Windows App, or later the browser console's
+// RDP gateway) connect to it. The runner only ever checks or connects to that forward, never to
+// an address a request names.
+import fs from 'node:fs';
+import net from 'node:net';
+
+export const RDP_GUEST_PORT = 3389;
+const validPort = (p) => Number.isInteger(p) && p > 1023 && p < 65536;
+
+/** The forward's host port, when this VM should get one (Windows, RDP on, NAT network). */
+export function rdpPort(spec) {
+  if (spec.os !== 'windows' || !spec.rdp?.enabled) return null;
+  if ((spec.network?.mode || 'nat') !== 'nat' || spec.network?.restrict) return null;
+  const port = parseInt(spec.rdp.port, 10);
+  return validPort(port) ? port : null;
+}
+
+/** The hostfwd part of the NAT netdev: loopback only. */
+export function rdpForward(spec) {
+  const port = rdpPort(spec);
+  return port ? `,hostfwd=tcp:127.0.0.1:${port}-:${RDP_GUEST_PORT}` : '';
+}
+
+/** The forward a running VM was started with (written to net.json at start), or null. */
+export function rdpTarget(netFile) {
+  try {
+    const port = JSON.parse(fs.readFileSync(netFile, 'utf8')).rdp;
+    return validPort(port) ? { host: '127.0.0.1', port } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Does something answer on host:port? (Windows' RDP service, once it's on and booted) */
+export function probe({ host, port }, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const s = net.connect({ host, port });
+    const done = (ok) => { s.destroy(); resolve(ok); };
+    s.setTimeout(timeoutMs, () => done(false));
+    s.once('connect', () => done(true));
+    s.once('error', () => done(false));
+  });
+}
+
+/**
+ * PowerShell run through the guest agent: turns on Remote Desktop with Network Level
+ * Authentication and opens its firewall rules, then reports the Windows edition (Home can't host
+ * RDP). The firewall group is named by its resource id, so it works in every Windows language.
+ */
+export const ENABLE_SCRIPT = [
+  "$ts = 'HKLM:\\System\\CurrentControlSet\\Control\\Terminal Server'",
+  '$ed = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion").EditionID',
+  'Write-Output "EDITION:$ed"',
+  "if ($ed -match '^Core') { Write-Output 'RDP:home'; exit 0 }",
+  "Set-ItemProperty -Path $ts -Name fDenyTSConnections -Value 0 -Type DWord",
+  "Set-ItemProperty -Path \"$ts\\WinStations\\RDP-Tcp\" -Name UserAuthentication -Value 1 -Type DWord",
+  "netsh advfirewall firewall set rule group='@FirewallAPI.dll,-28752' new enable=Yes | Out-Null",
+  "Write-Output 'RDP:on'",
+].join('; ');
+
+export const STATUS_SCRIPT = [
+  "$ts = 'HKLM:\\System\\CurrentControlSet\\Control\\Terminal Server'",
+  '$ed = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion").EditionID',
+  'Write-Output "EDITION:$ed"',
+  '$d = (Get-ItemProperty -Path $ts -Name fDenyTSConnections).fDenyTSConnections',
+  'Write-Output "DENY:$d"',
+].join('; ');
+
+/** { edition, home, on } from either script's output. */
+export function parseRdpOutput(out = '') {
+  const edition = (out.match(/EDITION:(\S*)/) || [])[1] || null;
+  const home = /RDP:home/.test(out) || /^Core/.test(edition || '');
+  const deny = (out.match(/DENY:(\d)/) || [])[1];
+  const on = /RDP:on/.test(out) || deny === '0';
+  return { edition, home, on: on && !home };
+}
+
+/**
+ * A .rdp file for Microsoft's Windows App (or mstsc) on this Mac. It only names the forward on
+ * the Mac's loopback and the user name: no password is ever written into it.
+ */
+export function rdpFile({ port, user = '' }) {
+  if (!validPort(port)) throw new Error('bad RDP port');
+  const clean = (s) => String(s).replace(/[\r\n]/g, '').slice(0, 100);
+  return [
+    `full address:s:127.0.0.1:${port}`,
+    ...(user ? [`username:s:${clean(user)}`] : []),
+    'prompt for credentials:i:1',
+    'authentication level:i:2',
+    'dynamic resolution:i:1',
+    'redirectclipboard:i:1',
+    'session bpp:i:32',
+    '',
+  ].join('\r\n');
+}

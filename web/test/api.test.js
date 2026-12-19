@@ -266,6 +266,33 @@ test('x86 apps (Rosetta): a Linux VM on Tart, with its limits', async () => {
   await api('DELETE', `/api/vms/${vm.id}`);
 });
 
+test('Remote Desktop: Windows on NAT only, a free loopback port, kept across edits', async () => {
+  let r = await api('POST', '/api/vms', { name: 'rdp-win', os: 'windows', arch: 'aarch64', rdp: { enabled: true }, portForwards: [{ proto: 'tcp', host: 33890, guest: 80 }] });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  assert.equal(vm.rdp.enabled, true);
+  assert.ok(vm.rdp.port > 33890, 'skips the port another forward uses');
+  r = await api('POST', '/api/vms', { name: 'rdp-win2', os: 'windows', arch: 'aarch64', rdp: true });
+  const vm2 = await r.json();
+  assert.notEqual(vm2.rdp.port, vm.rdp.port, 'two VMs never share a port');
+  // an edit that doesn't touch it keeps the port
+  await api('PATCH', `/api/vms/${vm.id}`, { cpus: 3 });
+  let after = (await (await api('GET', '/api/vms')).json()).find((v) => v.id === vm.id);
+  assert.equal(after.rdp.port, vm.rdp.port);
+  for (const bad of [
+    { name: 'rdp-lx', os: 'linux', arch: 'aarch64', rdp: true },
+    { name: 'rdp-br', os: 'windows', arch: 'aarch64', rdp: true, network: { mode: 'bridged', iface: 'en0' } },
+  ]) assert.equal((await api('POST', '/api/vms', bad)).status, 400, bad.name);
+  await api('PATCH', `/api/vms/${vm.id}`, { rdp: { enabled: false } });
+  after = (await (await api('GET', '/api/vms')).json()).find((v) => v.id === vm.id);
+  assert.equal(after.rdp.enabled, false);
+  assert.equal(after.rdp.port, undefined);
+  r = await api('GET', `/api/vms/${vm.id}/rdp/file`);
+  assert.equal(r.status, 400, 'no .rdp file while it is off');
+  await api('DELETE', `/api/vms/${vm.id}`);
+  await api('DELETE', `/api/vms/${vm2.id}`);
+});
+
 test('importing a disk image provisions in the background', async () => {
   const r = await api('POST', '/api/vms', { name: 'imported', os: 'linux', arch: 'aarch64', sourceImage: 'disk.qcow2' });
   const vm = await r.json();

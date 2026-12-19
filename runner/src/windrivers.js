@@ -118,7 +118,7 @@ export function computerName(vmName) {
  * windowsPE pass ("does not meet criteria to be used for this unattend pass" in setupact.log),
  * so it has one that only turns off sending diagnostics to Microsoft.
  */
-export function unattendXml(arch, { name, password = '' }, vmName = null) {
+export function unattendXml(arch, { name, password = '' }, vmName = null, { rdp = false } = {}) {
   const problem = localAccountProblem(name);
   if (problem) throw new Error(problem);
   const pa = arch === 'x86_64' ? 'amd64' : 'arm64';
@@ -140,9 +140,16 @@ export function unattendXml(arch, { name, password = '' }, vmName = null) {
         <RunSynchronousCommand wcm:action="add">
           <Order>1</Order>
           <Path>reg.exe add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\OOBE" /v BypassNRO /t REG_DWORD /d 1 /f</Path>
-        </RunSynchronousCommand>
+        </RunSynchronousCommand>${rdp ? `
+        <RunSynchronousCommand wcm:action="add">
+          <Order>2</Order>
+          <Path>netsh.exe advfirewall firewall set rule group="@FirewallAPI.dll,-28752" new enable=Yes</Path>
+        </RunSynchronousCommand>` : ''}
       </RunSynchronous>
-    </component>${host ? `
+    </component>${rdp ? `
+    ${comp('Microsoft-Windows-TerminalServices-LocalSessionManager')}
+      <fDenyTSConnections>false</fDenyTSConnections>
+    </component>` : ''}${host ? `
     ${comp('Microsoft-Windows-Shell-Setup')}
       <ComputerName>${host}</ComputerName>
     </component>` : ''}
@@ -182,7 +189,7 @@ export function saveUnattend(spec, vmDirPath) {
   if (spec.os !== 'windows' || !acct?.name) return null;
   const file = path.join(vmDirPath, UNATTEND);
   if (fs.existsSync(file)) return file;
-  fs.writeFileSync(file, unattendXml(spec.arch, acct, spec.name), { mode: 0o600 });
+  fs.writeFileSync(file, unattendXml(spec.arch, acct, spec.name, { rdp: !!spec.rdp?.enabled }), { mode: 0o600 });
   return file;
 }
 

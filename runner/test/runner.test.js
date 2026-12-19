@@ -1002,3 +1002,37 @@ test('lanAddresses: the /24 around the Mac, never more, without the Mac itself',
   assert.deepEqual(lanAddresses('en1', ifs('172.16.0.1', '255.255.255.252')), ['172.16.0.2']);
   assert.deepEqual(lanAddresses('en9', ifs('192.168.1.111', '255.255.255.0')), []);
 });
+
+test('Remote Desktop: a forward on the Mac\'s loopback only, for Windows VMs on NAT', async () => {
+  const { rdpForward, rdpFile, parseRdpOutput, ENABLE_SCRIPT } = await import('../src/rdp.js');
+  const win = { os: 'windows', arch: 'aarch64', rdp: { enabled: true, port: 33890 } };
+  const a = args({ ...win, portForwards: [{ host: 2222, guest: 22 }] });
+  assert.match(a, /user,id=net0,hostfwd=tcp::2222-:22,hostfwd=tcp:127\.0\.0\.1:33890-:3389 /);
+  // off, not Windows, no port, a port below 1024, bridged or no-internet: no forward
+  for (const s of [{ ...win, rdp: { enabled: false, port: 33890 } }, { ...win, os: 'linux' }, { ...win, rdp: { enabled: true } },
+    { ...win, rdp: { enabled: true, port: 80 } }, { ...win, network: { mode: 'bridged' } }, { ...win, network: { mode: 'nat', restrict: true } }]) {
+    assert.equal(rdpForward(s), '', JSON.stringify(s));
+  }
+  assert.doesNotMatch(args({ os: 'windows', arch: 'aarch64' }), /3389/);
+  // the .rdp file names only the loopback forward and the user; never a password
+  const f = rdpFile({ port: 33890, user: 'vmtest\r\npassword 51:b:x' });
+  assert.match(f, /^full address:s:127\.0\.0\.1:33890\r\n/);
+  assert.match(f, /\r\nusername:s:vmtestpassword 51:b:x\r\n/, 'line breaks in the user name are dropped');
+  assert.doesNotMatch(f, /^password/m);
+  assert.throws(() => rdpFile({ port: 22 }), /bad RDP port/);
+  assert.deepEqual(parseRdpOutput('EDITION:Professional\r\nRDP:on\r\n'), { edition: 'Professional', home: false, on: true });
+  assert.deepEqual(parseRdpOutput('EDITION:Core\r\nRDP:home\r\n'), { edition: 'Core', home: true, on: false });
+  assert.deepEqual(parseRdpOutput('EDITION:Enterprise\r\nDENY:1\r\n'), { edition: 'Enterprise', home: false, on: false });
+  assert.deepEqual(parseRdpOutput('EDITION:Enterprise\r\nDENY:0\r\n'), { edition: 'Enterprise', home: false, on: true });
+  assert.match(ENABLE_SCRIPT, /fDenyTSConnections -Value 0/);
+  assert.match(ENABLE_SCRIPT, /UserAuthentication -Value 1/, 'Network Level Authentication stays on');
+});
+
+test('unattended Setup turns on Remote Desktop only when asked', async () => {
+  const { unattendXml } = await import('../src/windrivers.js');
+  const on = unattendXml('aarch64', { name: 'vmtest' }, 'win', { rdp: true });
+  assert.match(on, /Microsoft-Windows-TerminalServices-LocalSessionManager[^>]*>\s*<fDenyTSConnections>false<\/fDenyTSConnections>/);
+  assert.match(on, /<Order>2<\/Order>\s*<Path>netsh\.exe advfirewall firewall set rule group="@FirewallAPI\.dll,-28752" new enable=Yes<\/Path>/);
+  const off = unattendXml('aarch64', { name: 'vmtest' }, 'win');
+  assert.doesNotMatch(off, /TerminalServices|netsh/);
+});

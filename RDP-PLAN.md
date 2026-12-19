@@ -1,6 +1,8 @@
 # Plan: Windows Remote Desktop in the browser console
 
-Status: plan only, no code yet. Written 2026-12-19.
+Status: steps 1 and 2 built, plus option C on the Mac itself (2026-12-19). The browser tab (steps
+3 and 4) waits for James: it needs locked files. See **Built so far** and **What's needed from
+James** at the end.
 
 ## Why
 
@@ -164,3 +166,47 @@ Decisions James needs to make before code:
 1. Approve the new dependencies (guacd on the Mac, `guacamole-common-js` in `web/`); both are
    in locked files.
 2. Whether "Remember password for this VM" is wanted at all (the default plan works without it).
+
+## Built so far
+
+- **Step 1, the forward.** A Windows VM gets **Remote Desktop** on its page (QEMU, NAT network,
+  turned on while shut down). StackMini picks a free port from 33890 and starts the VM with
+  `hostfwd=tcp:127.0.0.1:<port>-:3389`: QEMU listens on the Mac's loopback only (checked with
+  `lsof`: `127.0.0.1:<port> (LISTEN)`), so nothing on the LAN can reach it. Off by default, so
+  existing VMs' QEMU arguments don't change. Bridged and no-internet VMs get no forward yet.
+  Runner: `runner/src/rdp.js`; the port is recorded in the VM's `net.json` at start, and the
+  status check only probes that port.
+- **Step 2, Windows side.** New Windows VMs with a local account and Remote Desktop on get it
+  turned on by unattended Setup (`fDenyTSConnections=false`, firewall group
+  `@FirewallAPI.dll,-28752`, which works in every Windows language). For installed VMs,
+  **Turn on in Windows** does the same through the guest agent, keeps Network Level
+  Authentication on, and refuses Windows Home (EditionID `Core...`) with a clear message.
+  Logged in the audit log (`rdp-enable`).
+- **Option C, on this Mac.** **Download .rdp file** gives a file for Microsoft's Windows App
+  pointing at `127.0.0.1:<port>`, with the user name only (never a password). It works when you
+  use StackMini on the Mac mini itself, or over Screen Sharing.
+- API: `GET /api/vms/:id/rdp` (forward, answers or not, Windows edition and setting),
+  `POST /api/vms/:id/rdp/enable`, `GET /api/vms/:id/rdp/file`. Tests for the QEMU arguments,
+  the .rdp file, the unattend XML and the API rules.
+- **Not tested on a real Windows VM yet:** the only Windows VM is James's, which stays off
+  limits. To test: make a throwaway Windows 11 Pro VM with Remote Desktop on, install, then
+  open the .rdp file.
+
+## What's needed from James (locked files) for the browser tab
+
+1. **guacd on the Mac** (`runner/scripts/install-macos.sh`, locked). Add the Homebrew formula
+   `guacamole-server` to the `for pkg in qemu node swtpm` loop, and after the runner's plist a
+   second LaunchAgent, `com.vmmanager.guacd`, with `ProgramArguments` =
+   `$BREW_PREFIX/sbin/guacd -f -b 127.0.0.1 -l 4822` (loopback only), `RunAtLoad` and
+   `KeepAlive` true, logging to `~/Library/Logs/vm-manager-guacd.log`, bootstrapped the same
+   way as the runner.
+2. **The JavaScript client** (`web/package.json` and `web/package-lock.json`, locked): add
+   `"guacamole-common-js": "^1.5.0"` to `dependencies` (between `express` and `ws`) and
+   regenerate the lock file in `web/`. No Dockerfile, compose or CSP change is needed: it is
+   served from `node_modules` like noVNC.
+3. A yes or no on **"Remember password for this VM"** (the plan works without it).
+
+With those, the rest is unlocked code: the runner's `/api/vms/:id/rdp/tunnel` WebSocket that
+speaks the Guacamole handshake to guacd with fixed parameters (the VM's own forward only,
+certificate pinned on first use), the web app's proxy for it (owner and console/power share
+links), and an **RDP** tab in `console.html`.
