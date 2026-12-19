@@ -18,6 +18,34 @@
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-size: 14px; }
 a { color: var(--accent); text-decoration: none; }
 .hidden { display: none !important; }
+/* Small layout helpers used in the page's markup instead of style="…" attributes (the CSP forbids
+   those). !important keeps the precedence the inline styles had. */
+.u-h2 { margin: 0 !important; font-size: 15px !important; }
+.u-h3 { margin: 6px 0 !important; font-size: 14px !important; }
+.u-m0 { margin: 0 !important; }
+.u-mt4 { margin-top: 4px !important; } .u-mt6 { margin-top: 6px !important; } .u-mt8 { margin-top: 8px !important; }
+.u-mt10 { margin-top: 10px !important; } .u-mt12 { margin-top: 12px !important; } .u-mt14 { margin-top: 14px !important; }
+.u-mt16 { margin-top: 16px !important; } .u-mt22 { margin-top: 22px !important; }
+.u-mb8 { margin-bottom: 8px !important; } .u-mb16 { margin-bottom: 16px !important; } .u-my8 { margin-top: 8px !important; margin-bottom: 8px !important; }
+.u-ml8 { margin-left: 8px !important; } .u-ml-auto { margin-left: auto !important; } .u-mr-auto { margin-right: auto !important; }
+.u-linked { margin: -6px 0 14px !important; }
+.u-ol { margin: 8px 0 0 18px !important; padding: 0 !important; }
+.u-p8 { padding: 8px !important; } .u-p10 { padding: 10px !important; } .u-p30 { padding: 30px !important; }
+.u-gap6 { gap: 6px !important; } .u-gap8 { gap: 8px !important; } .u-gap10 { gap: 10px !important; } .u-gap14 { gap: 14px !important; }
+.u-flex { display: flex !important; } .u-iflex { display: inline-flex !important; } .u-row { flex-direction: row !important; }
+.u-between { display: flex !important; justify-content: space-between !important; align-items: center !important; }
+.u-wrap { flex-wrap: wrap !important; } .u-nowrap-flex { flex-wrap: nowrap !important; }
+.u-items-center { align-items: center !important; } .u-items-start { align-items: start !important; }
+.u-center { justify-content: center !important; }
+.u-flex1 { flex: 1 !important; } .u-basis-full { flex-basis: 100% !important; } .u-minw0 { min-width: 0 !important; }
+.u-span-all { grid-column: 1 / -1 !important; }
+.u-usb-row { grid-template-columns: 22px 1fr auto !important; cursor: default !important; }
+.u-right { text-align: right !important; } .u-nowrap { white-space: nowrap !important; }
+.u-break-all { word-break: break-all !important; } .u-break-word { word-break: break-word !important; }
+.u-fs13 { font-size: 13px !important; } .u-fs40 { font-size: 40px !important; }
+.u-amber { color: var(--amber) !important; } .u-inherit { color: inherit !important; } .u-text { color: var(--text) !important; }
+.u-w0 { width: 0 !important; } .u-w80 { width: 80px !important; } .u-w240 { width: 240px !important; }
+.u-mh480 { max-height: 480px !important; } .u-log-full { max-height: none !important; white-space: pre-wrap !important; }
 code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; }
 
 /* layout */
