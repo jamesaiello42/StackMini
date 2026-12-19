@@ -46,5 +46,10 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | API tokens | Create, list (no secret), use (list, pause), a token can't make tokens, bad token 401, revoke → 401 | ✅ | | |
 | Audit log | Deletes, restores, snapshot deletes, share opens logged with source and IP | 🔧 | 502dab0 | Token create/revoke and encrypt/decrypt/password changes weren't logged; now they are (never the secret) |
 | Console at phone width (375 px) | Bar, ⋯ More menu, keyboard/mouse buttons, VM follows the window in portrait | 🔧 | 097b52f | Portrait asked for 640 × 756, a wide picture with empty space below; now asks for the window's shape (640 × 1290), falling back to 640 × 756 when the guest can't grow (Linux text console) |
+| Backup restore | Scheduled backup of t-clone restored as a new VM: extra disk, 3 NICs, new free port; booted | ✅ | | |
+| Share link at phone width | Console link: full bar, no USB or settings; revoke → page says "This link was turned off" within seconds | ✅ | | |
+| Folder picker | Lists /Volumes and the shortcuts (Home, Desktop, drives), marks unwritable folders | ✅ | | |
+| HTTPS mode | | 🙋 | | Changes .env and restarts the web app: James's call |
+| Clean-up after deleting a VM on another drive | Its socket folder stayed in the data folder | 🔧 | RUNFIX | Now removed with the VM |
 | Live migration | | 🙋 | | Needs a second Mac |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
