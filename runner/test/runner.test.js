@@ -583,6 +583,7 @@ test('Windows local account: answer file for OOBE only, per CPU, escaped, part o
   assert.match(arm, /<HideOnlineAccountScreens>true<\/HideOnlineAccountScreens>/);
   assert.match(arm, /<HideWirelessSetupInOOBE>true<\/HideWirelessSetupInOOBE>/);
   assert.match(arm, /<settings pass="specialize">[\s\S]*BypassNRO \/t REG_DWORD \/d 1/);
+  assert.ok(arm.includes('reg.exe add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\OOBE" /v BypassNRO'), 'registry path keeps its backslashes');
   assert.match(arm, /<Name>vmtest<\/Name>[\s\S]*<Group>Administrators<\/Group>[\s\S]*<Value><\/Value>/);
   const esc = unattendXml('aarch64', { name: "Jo & 'Al'", password: '<p&"w">' });
   assert.match(esc, /<Name>Jo &amp; &apos;Al&apos;<\/Name>/);
