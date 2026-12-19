@@ -3,6 +3,9 @@
 // Clipboard: QEMU relays the guest clipboard (spice-vdagent in the guest) over VNC; noVNC
 // surfaces it as "clipboard" events and clipboardPasteFrom(). Files go through the QEMU
 // guest agent via the web app (PUT/GET /api/vms/:id/files).
+//
+// apiBase is /api/vms/<id> for the owner and /api/share/<token> on a share link's page, where
+// the server only allows what the link permits (info.clipboard / info.files say what's on).
 import { typeInto } from '/typekeys.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -14,7 +17,7 @@ const GUEST_TOOLS = {
   linux: 'In the VM run <code>sudo apt install qemu-guest-agent spice-vdagent</code> (Fedora: <code>sudo dnf install qemu-guest-agent spice-vdagent</code>), then restart the VM. The clipboard needs a desktop session; files work on servers too.',
 };
 
-export function initConsoleTools({ id, getRfb, info }) {
+export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info }) {
   const state = {
     guest: null, // { agent, os, user, downloads } once loaded
     dir: null,
@@ -105,7 +108,7 @@ export function initConsoleTools({ id, getRfb, info }) {
     $('#usb-refresh', drawer).onclick = renderUsb;
     const list = $('#usb-list', drawer);
     try {
-      const [host, attached] = await Promise.all([api('GET', '/api/usb/devices'), api('GET', `/api/vms/${id}/usb`)]);
+      const [host, attached] = await Promise.all([api('GET', '/api/usb/devices'), api('GET', `${apiBase}/usb`)]);
       if (state.panel !== 'usb') return;
       const isOn = (d) => attached.find((a) => a.attached && a.vendorId === d.vendorId && a.productId === d.productId);
       list.innerHTML = host.devices.length ? host.devices.map((d, i) => {
@@ -121,8 +124,8 @@ export function initConsoleTools({ id, getRfb, info }) {
         b.disabled = true;
         b.textContent = on ? 'Detaching…' : 'Attaching…';
         try {
-          if (on) await post(`/api/vms/${id}/usb/detach`, { id: on.id });
-          else await post(`/api/vms/${id}/usb/attach`, { vendorId: d.vendorId, productId: d.productId, bus: d.bus, addr: d.addr });
+          if (on) await post(`${apiBase}/usb/detach`, { id: on.id });
+          else await post(`${apiBase}/usb/attach`, { vendorId: d.vendorId, productId: d.productId, bus: d.bus, addr: d.addr });
           toast(on ? `🔌 ${esc(d.name)} detached` : `🔌 ${esc(d.name)} is now in the VM`, 'ok', 3000);
         } catch (e) {
           toast(`❌ ${esc(d.name)}: ${esc(e.message)}`, 'err', 10000);
@@ -150,7 +153,7 @@ export function initConsoleTools({ id, getRfb, info }) {
 
   async function loadGuest(force = false) {
     if (state.guest && !force) return state.guest;
-    state.guest = await api('GET', `/api/vms/${id}/guest`).catch((e) => ({ agent: false, reason: e.message }));
+    state.guest = await api('GET', `${apiBase}/guest`).catch((e) => ({ agent: false, reason: e.message }));
     if (state.guest.agent && !state.dir) state.dir = state.guest.downloads;
     return state.guest;
   }
@@ -236,7 +239,7 @@ export function initConsoleTools({ id, getRfb, info }) {
   window.addEventListener('keydown', (e) => {
     if (!(e.metaKey || e.ctrlKey) || e.altKey || e.code !== 'KeyV') return;
     if (e.target.closest?.('#drawer, input, textarea, select')) return;
-    if (!getRfb()) return;
+    if (!getRfb() || getRfb().viewOnly) return;
     e.stopPropagation(); // noVNC listens on the canvas; keep the key from reaching the VM
     pasteShift = e.shiftKey;
     pasteMeta = e.metaKey;
@@ -250,7 +253,7 @@ export function initConsoleTools({ id, getRfb, info }) {
     const files = [...(e.clipboardData?.files || [])];
     const text = e.clipboardData?.getData('text/plain') || '';
     rfb?.focus();
-    if (files.length) return uploadFiles(files);
+    if (files.length) return info.files ? uploadFiles(files) : toast('Copying files into this machine isn\'t allowed here.', 'err');
     if (!text || !rfb) return;
     if (state.pasteMode === 'type' || !info.clipboard) return typeText(text);
     rfb.clipboardPasteFrom(text);
@@ -320,7 +323,7 @@ export function initConsoleTools({ id, getRfb, info }) {
     $('#files-path', drawer).value = dir;
     list.innerHTML = '<p class="hint">Loading…</p>';
     try {
-      const r = await api('GET', `/api/vms/${id}/files?path=${encodeURIComponent(dir)}`);
+      const r = await api('GET', `${apiBase}/files?path=${encodeURIComponent(dir)}`);
       state.dir = r.dir;
       const join = (name) => `${r.dir.replace(/[\\/]+$/, '')}${r.sep}${name}`;
       list.innerHTML = r.entries.length ? r.entries.map((x, i) => `
@@ -334,7 +337,7 @@ export function initConsoleTools({ id, getRfb, info }) {
         row.onclick = () => {
           if (x.type === 'dir' || x.type === 'link') return listDir(join(x.name));
           const a = document.createElement('a');
-          a.href = `/api/vms/${id}/files/download?path=${encodeURIComponent(join(x.name))}`;
+          a.href = `${apiBase}/files/download?path=${encodeURIComponent(join(x.name))}`;
           a.download = x.name;
           document.body.append(a);
           a.click();
@@ -371,7 +374,7 @@ export function initConsoleTools({ id, getRfb, info }) {
     try {
       const res = await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        xhr.open('PUT', `/api/vms/${id}/files?dir=${encodeURIComponent(job.dir)}&name=${encodeURIComponent(job.f.name)}`);
+        xhr.open('PUT', `${apiBase}/files?dir=${encodeURIComponent(job.dir)}&name=${encodeURIComponent(job.f.name)}`);
         xhr.setRequestHeader('x-vmm', '1');
         xhr.setRequestHeader('content-type', 'application/octet-stream');
         xhr.upload.onprogress = (e) => {
@@ -428,7 +431,7 @@ export function initConsoleTools({ id, getRfb, info }) {
 
   return {
     attach(rfb) {
-      rfb.addEventListener('clipboard', onRfbClipboard);
+      if (!rfb.viewOnly) rfb.addEventListener('clipboard', onRfbClipboard);
     },
     update(c) {
       Object.assign(info, c);

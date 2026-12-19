@@ -15,8 +15,9 @@
 const TAP_MS = 250, TAP_SLOP = 10, HOLD_MS = 550, DOUBLE_MS = 300;
 const LEFT = 1, MIDDLE = 2, RIGHT = 4, WHEEL_UP = 8, WHEEL_DOWN = 16, WHEEL_LEFT = 32, WHEEL_RIGHT = 64;
 
-export function initTouch({ screen, getRfb, onZoom = () => {} }) {
-  let mode = localStorage.getItem('vmm-touch-mode') || 'mouse';
+// viewOnly (a view-only share link): pinch zoom and panning only; nothing is sent to the VM.
+export function initTouch({ screen, getRfb, onZoom = () => {}, viewOnly = false }) {
+  let mode = viewOnly ? 'touch' : localStorage.getItem('vmm-touch-mode') || 'mouse';
   let zoom = 1, tx = 0, ty = 0;      // view transform (screen px)
   let cx = null, cy = null;          // pointer, in canvas CSS px (unzoomed)
   let buttons = 0;
@@ -37,7 +38,7 @@ export function initTouch({ screen, getRfb, onZoom = () => {} }) {
 
   function send(x, y, mask) {
     const rfb = getRfb();
-    if (!rfb || !canvas()) return;
+    if (viewOnly || !rfb || !canvas()) return;
     const { w, h } = size();
     rfb._sendMouse(clamp(x, 0, w - 1), clamp(y, 0, h - 1), mask);
   }

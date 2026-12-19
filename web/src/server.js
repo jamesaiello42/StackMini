@@ -252,7 +252,7 @@ app.get('/share/:token', (req, res) => {
     req.share = share;
     audit(req, 'share-open', findVm(share.vmId), { shareId: share.id, opens: share.opens, maxOpens: share.maxOpens });
   }
-  res.sendFile(path.join(__dirname, '..', 'public', 'share.html'));
+  res.sendFile(path.join(__dirname, '..', 'public', 'console.html'));
 });
 
 app.get('/api/share/:token', shareRoute(async (req, res, vm, share) => {
@@ -265,11 +265,41 @@ app.get('/api/share/:token', shareRoute(async (req, res, vm, share) => {
       if (m) { const c = decodeURIComponent(m[1]); password = c.includes(':') ? c.slice(c.indexOf(':') + 1) : c; }
     } catch { /* no console yet */ }
   }
+  const qemu = vm.engine === 'qemu';
+  const inWindow = qemu && (vm.gpu3d || 'off') !== 'off' && vm.gpu3dDisplay === 'window';
+  const input = share.perm !== 'view';
   res.json({
-    name: vm.name, os: vm.os, perm: share.perm, label: share.label, expiresAt: share.expiresAt, now: new Date().toISOString(),
+    name: vm.name, os: vm.os, engine: vm.engine, perm: share.perm, label: share.label, expiresAt: share.expiresAt, now: new Date().toISOString(),
     running: !!st.running, ready: !!st.consoleReady, locked: !!st.encryption?.locked, password,
     unavailable: st.error ? 'The Mac running this machine is not answering.' : null,
+    // console tools: the same as the owner's console, limited by what the link allows
+    window: inWindow, monitors: 1, usb: false,
+    audio: qemu && (vm.audio || 'off') !== 'off' && !inWindow,
+    clipboard: input && qemu && vm.clipboard !== false,
+    files: input && qemu && !!share.files,
   });
+}));
+
+// file copy into and out of the VM, only for links made with "Allow file transfer"
+const shareFiles = (fn) => shareRoute(async (req, res, vm, share) => {
+  if (share.perm === 'view' || !share.files) return res.status(403).json({ error: 'This link can\'t copy files.' });
+  if (vm.engine !== 'qemu') return res.status(409).json({ error: 'File copy works with QEMU machines only.' });
+  return fn(req, res, vm, share);
+});
+app.get('/api/share/:token/guest', shareFiles(async (req, res, vm) => {
+  res.json(await runner('GET', `/api/vms/${vm.id}/guest`, null, 30000));
+}));
+app.get('/api/share/:token/files', shareFiles(async (req, res, vm) => {
+  res.json(await runner('GET', `/api/vms/${vm.id}/files?path=${encodeURIComponent(req.query.path || '')}`, null, 60000));
+}));
+app.put('/api/share/:token/files', shareFiles(async (req, res, vm, share) => {
+  const q = new URLSearchParams({ dir: String(req.query.dir || ''), name: String(req.query.name || 'file') });
+  audit(req, 'share-upload', vm, { shareId: share.id, dir: q.get('dir'), name: q.get('name') });
+  await runnerStream('PUT', `/api/vms/${vm.id}/files?${q}`, req, res);
+}));
+app.get('/api/share/:token/files/download', shareFiles(async (req, res, vm, share) => {
+  audit(req, 'share-download', vm, { shareId: share.id, path: String(req.query.path || '') });
+  await runnerStream('GET', `/api/vms/${vm.id}/files/download?path=${encodeURIComponent(req.query.path || '')}`, null, res);
 }));
 
 app.post('/api/share/:token/:action', actionOf('start', 'stop', 'reset'), shareRoute(async (req, res, vm, share) => {
@@ -329,7 +359,7 @@ app.get('/api/me', (req, res) => res.json({ user: ADMIN_USER }));
 // ---------- share links (owner side) ----------
 app.get('/api/shares', (req, res) => {
   const vmId = req.query.vm ? String(req.query.vm) : null;
-  res.json(shares.active(vmId).map((s) => ({ ...s, vmName: findVm(s.vmId)?.name ?? null, live: shareSockets.get(s.id)?.size || 0 })));
+  res.json(shares.active(vmId).map((s) => ({ ...s, vmName: findVm(s.vmId)?.name ?? null, live: [...(shareSockets.get(s.id) || [])].filter((ws) => !ws.vmmAudio).length })));
 });
 app.post('/api/vms/:id/shares', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
@@ -1830,8 +1860,8 @@ const TLS = tlsOptions({ dataDir: DATA_DIR });
 const server = TLS ? https.createServer({ cert: TLS.cert, key: TLS.key }, app) : http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
-  const sm = req.url.match(/^\/ws\/share\/([\w-]{43})(?:\?|$)/);
-  if (sm) return shareUpgrade(req, socket, head, sm[1]);
+  const sm = req.url.match(/^\/ws\/share\/([\w-]{43})(\/audio)?(?:\?|$)/);
+  if (sm) return shareUpgrade(req, socket, head, sm[1], sm[2] ? 'audio' : 'vnc');
   const m = req.url.match(/^\/ws\/(console|audio)\/([a-z0-9]+)/);
   const vm = m && findVm(m[2]);
   const origin = req.headers.origin;
@@ -1856,7 +1886,7 @@ server.on('upgrade', (req, socket, head) => {
 
 // A share guest's console: checked like every share request, filtered (view-only drops input
 // here, not just in the page), and closed when the link ends or is turned off.
-function shareUpgrade(req, socket, head, token) {
+function shareUpgrade(req, socket, head, token, kind = 'vnc') {
   const origin = req.headers.origin;
   const originOk = !origin || new URL(origin).host === req.headers.host;
   const r = shareFor(req, token);
@@ -1868,8 +1898,9 @@ function shareUpgrade(req, socket, head, token) {
   wss.handleUpgrade(req, socket, head, (client) => {
     if (!shareSockets.has(share.id)) shareSockets.set(share.id, new Set());
     shareSockets.get(share.id).add(client);
+    client.vmmAudio = kind === 'audio';
     const filter = new RfbInputFilter({ viewOnly: share.perm === 'view' });
-    const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/vnc?engine=${vm.engine}&head=0&token=${encodeURIComponent(RUNNER_TOKEN)}`);
+    const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${kind}?engine=${vm.engine}&head=0&token=${encodeURIComponent(RUNNER_TOKEN)}`);
     const pending = [];
     upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
     upstream.on('message', (d, isBinary) => client.readyState === 1 && client.send(d, { binary: isBinary }));
@@ -1877,6 +1908,7 @@ function shareUpgrade(req, socket, head, token) {
     upstream.on('error', () => client.close(1011, 'console unavailable'));
     client.on('message', (d) => {
       if (shares.problem(share)) return client.close(4000, 'link ended');
+      if (client.vmmAudio) return; // sound only flows to the guest
       const out = filter.push(d);
       for (const b of out.pass) (upstream.readyState === 1 ? upstream.send(b) : pending.push(b));
       if (out.error) client.close(4001, 'unsupported console message');

@@ -919,7 +919,7 @@ test('share links: guest gets one VM only, view-only input never reaches the VM,
   assert.equal((await fetch(`${BASE}/api/share/${token}`)).status, 403);
   r = await fetch(`${BASE}/share/${token}`);
   assert.equal(r.status, 200);
-  assert.match(await r.text(), /Shared machine/);
+  assert.match(await r.text(), /initConsoleTools/, 'the share page is the console page, limited by the link');
   const guest = r.headers.get('set-cookie').split(';')[0];
   assert.equal((await fetch(`${BASE}/share/${token}`)).status, 410, 'max opens reached for a new browser');
   assert.equal((await fetch(`${BASE}/share/${token}`, { headers: { cookie: guest } })).status, 200, 'a reload of the same visit is fine');
@@ -1006,4 +1006,105 @@ test('share links: a failed guest request does not write the token to the log', 
   const src = fs.readFileSync(path.join(ROOT, 'src', 'server.js'), 'utf8');
   const line = src.split('\n').find((l) => l.includes('console.error(req.method'));
   assert.match(line, /replace\(\/\\\/share\\\/\[\\w-\]\+\//, 'request errors are logged with the share token removed');
+});
+
+test('share links: a view-only console never asks for the VM\'s clipboard; a console link does', async () => {
+  const { RfbInputFilter } = await import('../src/shares.js');
+  const hand = Buffer.concat([Buffer.from('RFB 003.008\n'), Buffer.from([1, 1])]);
+  const encodings = (...list) => {
+    const b = Buffer.alloc(4 + list.length * 4);
+    b[0] = 2;
+    b.writeUInt16BE(list.length, 2);
+    list.forEach((e, i) => b.writeInt32BE(e, 4 + i * 4));
+    return b;
+  };
+  const CLIPBOARD = 0xc0a1e5ce | 0;
+  const view = new RfbInputFilter({ viewOnly: true });
+  assert.deepEqual(Buffer.concat(view.push(Buffer.concat([hand, encodings(7, CLIPBOARD, 0, -223)])).pass),
+    Buffer.concat([hand, encodings(7, 0, -223)]));
+  const use = new RfbInputFilter({ viewOnly: false });
+  assert.deepEqual(Buffer.concat(use.push(Buffer.concat([hand, encodings(7, CLIPBOARD)])).pass), Buffer.concat([hand, encodings(7, CLIPBOARD)]));
+});
+
+test('share links: console tools follow the link; file copy only with "Allow file transfer", never for view-only', async () => {
+  const { WebSocketServer, WebSocket } = await import('ws');
+  const vm = await (await api('POST', '/api/vms', { name: 'tools-share', os: 'linux', diskGB: 4 })).json();
+  const other = await (await api('POST', '/api/vms', { name: 'tools-other', os: 'linux', diskGB: 4 })).json();
+  await api('POST', `/api/vms/${vm.id}/start`);
+  runner.removeAllListeners('upgrade');
+  const wss = new WebSocketServer({ noServer: true });
+  const upstreams = [];
+  runner.on('upgrade', (req, socket, head) => wss.handleUpgrade(req, socket, head, (ws) => {
+    upstreams.push({ url: req.url, got: [] });
+    const u = upstreams.at(-1);
+    ws.on('message', (d) => u.got.push(Buffer.from(d)));
+  }));
+  assert.equal((await api('POST', `/api/vms/${vm.id}/shares`, { minutes: 30, perm: 'view', files: true })).status, 400, 'view-only links can\'t copy files');
+
+  const open = async (body) => {
+    const made = await (await api('POST', `/api/vms/${vm.id}/shares`, { minutes: 30, ...body })).json();
+    const t = made.path.split('/').pop();
+    const cookie = (await fetch(`${BASE}/share/${t}`)).headers.get('set-cookie').split(';')[0];
+    const g = (method, url, extra = {}) => fetch(BASE + url, { method, ...extra, headers: { cookie, 'x-vmm': '1', ...(extra.headers || {}) } });
+    return { made, t, cookie, g };
+  };
+  const view = await open({ perm: 'view' });
+  const plain = await open({ perm: 'use' });
+  const files = await open({ perm: 'power', files: true, label: 'files' });
+  assert.equal(files.made.files, true);
+
+  const info = async (l) => (await l.g('GET', `/api/share/${l.t}`)).json();
+  let i = await info(view);
+  assert.equal(i.clipboard, false);
+  assert.equal(i.files, false);
+  assert.equal(i.usb, false);
+  i = await info(plain);
+  assert.equal(i.clipboard, true);
+  assert.equal(i.files, false);
+  i = await info(files);
+  assert.equal(i.files, true);
+  assert.equal(i.usb, false, 'USB is never offered to a link');
+
+  // file copy: refused unless the link allows it, checked on the server
+  for (const l of [view, plain]) {
+    assert.equal((await l.g('GET', `/api/share/${l.t}/guest`)).status, 403);
+    assert.equal((await l.g('GET', `/api/share/${l.t}/files?path=/home`)).status, 403);
+    assert.equal((await l.g('GET', `/api/share/${l.t}/files/download?path=/tmp/a.txt`)).status, 403);
+    const before = uploads.length;
+    assert.equal((await l.g('PUT', `/api/share/${l.t}/files?dir=/tmp&name=x.txt`, { body: 'nope', headers: { 'content-type': 'application/octet-stream' } })).status, 403);
+    assert.equal(uploads.length, before, 'nothing reaches the VM');
+  }
+  let r = await files.g('GET', `/api/share/${files.t}/files?path=/home`);
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).dir, '/home');
+  r = await files.g('PUT', `/api/share/${files.t}/files?dir=/tmp&name=b.txt`, { body: 'from guest', headers: { 'content-type': 'application/octet-stream' } });
+  assert.equal(r.status, 200);
+  assert.equal(uploads.at(-1), 'from guest');
+  assert.equal((await fetch(`${BASE}/api/share/${files.t}/files?dir=/tmp&name=c.txt`, { method: 'PUT', headers: { cookie: files.cookie }, body: 'x' })).status, 403, 'CSRF header needed');
+  r = await files.g('GET', `/api/share/${files.t}/files/download?path=/tmp/a.txt`);
+  assert.equal(await r.text(), 'file-bytes');
+  // the link reaches its own machine only
+  assert.equal((await files.g('GET', `/api/vms/${other.id}/files?path=/home`)).status, 401);
+  assert.equal((await files.g('GET', `/api/vms/${vm.id}/files?path=/home`)).status, 401);
+  assert.equal((await files.g('GET', '/api/usb/devices')).status, 401);
+
+  // sound: plays for any link, carries nothing back to the VM, isn't counted as a viewer, and ends with the link
+  const audio = new WebSocket(`ws://127.0.0.1:${PORT}/ws/share/${view.t}/audio`, { headers: { cookie: view.cookie } });
+  await new Promise((res, rej) => { audio.on('open', res); audio.on('error', rej); });
+  for (let n = 0; n < 50 && !upstreams.length; n++) await new Promise((res) => setTimeout(res, 20));
+  assert.match(upstreams.at(-1).url, new RegExp(`/api/vms/${vm.id}/audio`));
+  audio.send(Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61]));
+  await new Promise((res) => setTimeout(res, 100));
+  assert.equal(upstreams.at(-1).got.length, 0);
+  const list = await (await api('GET', `/api/shares?vm=${vm.id}`)).json();
+  assert.equal(list.find((s) => s.id === view.made.id).live, 0);
+  const closed = new Promise((res) => audio.on('close', (code) => res(code)));
+  await api('DELETE', `/api/shares/${view.made.id}`);
+  assert.equal(await closed, 4000);
+
+  const log = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8');
+  assert.ok(log.includes('"action":"share-upload"') && log.includes('"action":"share-download"'));
+  for (const l of [view, plain, files]) assert.ok(!log.includes(l.t));
+  await api('POST', '/api/shares/revoke-all', { vmId: vm.id });
+  wss.close();
 });

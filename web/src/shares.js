@@ -20,7 +20,7 @@ export class ShareStore {
   save() { fs.writeFileSync(this.file, JSON.stringify(this.list, null, 2), { mode: 0o600 }); }
 
   /** New link for a VM. Returns the token once; it is never stored. */
-  create(vmId, { minutes, maxOpens = null, perm = 'use', label = '' } = {}) {
+  create(vmId, { minutes, maxOpens = null, perm = 'use', label = '', files = false } = {}) {
     minutes = Number(minutes);
     if (!Number.isFinite(minutes) || minutes < 1 || minutes > MAX_MINUTES) throw new Error(`Duration must be 1 minute to ${MAX_MINUTES / 1440} days`);
     if (!PERMS.includes(perm)) throw new Error('Unknown permission');
@@ -29,10 +29,12 @@ export class ShareStore {
       if (!Number.isInteger(maxOpens) || maxOpens < 1 || maxOpens > 1000) throw new Error('Max opens must be 1 to 1000');
     } else maxOpens = null;
     label = String(label || '').trim().slice(0, 60);
+    files = files === true;
+    if (files && perm === 'view') throw new Error('A view-only link can\'t copy files');
     const token = crypto.randomBytes(32).toString('base64url');
     const share = {
       id: crypto.randomBytes(6).toString('hex'),
-      hash: hash(token), vmId, perm, label, maxOpens, opens: 0,
+      hash: hash(token), vmId, perm, label, maxOpens, files, opens: 0,
       createdAt: new Date(this.now()).toISOString(),
       expiresAt: new Date(this.now() + Math.round(minutes * 60_000)).toISOString(),
       revokedAt: null,
@@ -123,7 +125,7 @@ export class RfbInputFilter {
       if (n == null) return { pass };
       const msg = this.buf.subarray(0, n.len);
       this.buf = this.buf.subarray(n.len);
-      if (!n.drop) pass.push(Buffer.from(msg));
+      if (!n.drop) pass.push(n.rewrite ? n.rewrite(msg) : Buffer.from(msg));
     }
   }
 
@@ -150,7 +152,11 @@ export class RfbInputFilter {
     const input = this.viewOnly;
     switch (b[0]) {
       case 0: return need(20); // SetPixelFormat
-      case 2: return b.length < 4 ? null : need(4 + b.readUInt16BE(2) * 4); // SetEncodings
+      case 2: { // SetEncodings; a view-only console doesn't ask for the VM's clipboard
+        const r = b.length < 4 ? null : need(4 + b.readUInt16BE(2) * 4);
+        if (r && input) r.rewrite = withoutClipboard;
+        return r;
+      }
       case 3: return need(10); // FramebufferUpdateRequest
       case 4: return need(8, input); // KeyEvent
       case 5: return need(6, input); // PointerEvent
@@ -173,6 +179,16 @@ export class RfbInputFilter {
       default: return this.fail(`unknown VNC message ${b[0]}`);
     }
   }
+}
+
+// The extended-clipboard pseudo-encoding: QEMU only sends the VM's clipboard to clients that ask for it.
+const CLIPBOARD_EXT = 0xc0a1e5ce | 0;
+function withoutClipboard(msg) {
+  const keep = [];
+  for (let i = 4; i < msg.length; i += 4) if (msg.readInt32BE(i) !== CLIPBOARD_EXT) keep.push(msg.subarray(i, i + 4));
+  const head = Buffer.from(msg.subarray(0, 4));
+  head.writeUInt16BE(keep.length, 2);
+  return Buffer.concat([head, ...keep]);
 }
 
 /** Fixed-window request limiter per key (IP). */

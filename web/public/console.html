@@ -87,12 +87,19 @@
     <a class="btn small hidden keep" id="back" href="/" title="Back to the dashboard">‹ Back</a>
     <span class="title keep" id="title">Console</span>
     <span class="pill keep" id="conn">Connecting…</span>
+    <span class="pill keep hidden" id="left" title="This link stops working when the time runs out"></span>
     <span class="spacer keep"></span>
     <button class="btn small keep" id="kbd" title="Show the on-screen keyboard" aria-label="Keyboard">⌨️<span class="lbl"> Keyboard</span></button>
     <button class="btn small keep hidden" id="mode" title="Mouse: the screen is a trackpad. Touch: tap what you want."></button>
     <button class="btn small keep hidden" id="zoom-reset" title="Zoom back out">1×</button>
     <button class="btn small keep more-only" id="more" aria-expanded="false" aria-label="More controls">⋯</button>
     <span id="monitors" style="display:inline-flex;gap:6px"></span>
+    <span class="pill hidden" id="perm"></span>
+    <span id="power" class="hidden" style="display:inline-flex;gap:6px">
+      <button class="btn small" data-act="start">▶ Start</button>
+      <button class="btn small" data-act="stop">⏻ Shut down</button>
+      <button class="btn small" data-act="reset">↻ Restart</button>
+    </span>
     <span style="flex:1"></span>
     <span id="sound-box" class="hidden" style="display:inline-flex;align-items:center;gap:6px">
       <button class="btn small" id="sound" title="Play the VM's sound in this browser">🔇 Sound off</button>
@@ -143,13 +150,26 @@
     import { initTouch } from '/console-touch.js';
     import { typeInto } from '/typekeys.js';
 
-    const id = new URLSearchParams(location.search).get('id');
+    // The same page is a share link's page (/share/<token>): one machine, no login, only what the
+    // link allows. The server checks every request and console message; the page just hides what
+    // the link can't do.
+    const shareToken = /^\/share\/[\w-]{43}$/.test(location.pathname) ? location.pathname.slice(7) : null;
+    const id = shareToken ? null : new URLSearchParams(location.search).get('id');
     // extra monitors open in their own window: console.html?id=…&head=1
-    const head = Math.max(0, Math.min(3, parseInt(new URLSearchParams(location.search).get('head'), 10) || 0));
+    const head = shareToken ? 0 : Math.max(0, Math.min(3, parseInt(new URLSearchParams(location.search).get('head'), 10) || 0));
+    const apiBase = shareToken ? `/api/share/${shareToken}` : `/api/vms/${id}`;
+    const wsPath = (kind) => (shareToken ? `/ws/share/${shareToken}${kind === 'audio' ? '/audio' : ''}` : `/ws/${kind}/${id}`);
     const $ = (s) => document.querySelector(s);
     let rfb = null;
     let tools = null;
     let retries = 0;
+    let retryTimer = null;
+    const later = (fn, ms) => { clearTimeout(retryTimer); retryTimer = setTimeout(fn, ms); };
+    // share links
+    let share = null; // the link's info: perm, label, expiresAt…
+    let ended = false;
+    let skew = 0; // server clock minus ours
+    const viewOnly = () => share?.perm === 'view';
 
     function setConn(text, cls = '') {
       $('#conn').textContent = text;
@@ -158,23 +178,84 @@
     function overlay(text) { $('#overlay').textContent = text || ''; }
 
     async function info() {
+      if (shareToken) {
+        const r = await fetch(apiBase, { cache: 'no-store' });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) { endShare(body.error || 'This link no longer works.'); return null; }
+        skew = Date.parse(body.now) - Date.now();
+        share = body;
+        showShare();
+        return body;
+      }
       const r = await fetch(`/api/vms/${id}/console`);
       if (r.status === 401) { location.href = '/'; return null; }
       return r.json();
     }
 
+    // ---------- share links: countdown, what the link allows, the end ----------
+    function endShare(text) {
+      ended = true;
+      clearTimeout(retryTimer);
+      if (rfb) { rfb.disconnect(); rfb = null; }
+      if (sound.on) $('#sound').click();
+      $('#screen').innerHTML = '';
+      $('#power').classList.add('hidden');
+      $('#left').classList.add('hidden');
+      setConn('Ended', 'bad');
+      overlay(text);
+    }
+    function tick() {
+      if (ended || !share) return;
+      const ms = Date.parse(share.expiresAt) - (Date.now() + skew);
+      if (ms <= 0) return endShare('This link has expired.');
+      const m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+      $('#left').textContent = d ? `${d} d ${h % 24} h left` : h ? `${h} h ${m % 60} min left` : m ? `${m} min left` : `${Math.ceil(ms / 1000)} s left`;
+      $('#left').className = `pill keep ${ms < 5 * 60000 ? 'warn' : ''}`;
+    }
+    function showShare() {
+      $('#perm').textContent = share.perm === 'view' ? 'View only' : share.perm === 'power' ? 'Full use' : 'Console';
+      $('#perm').classList.remove('hidden');
+      $('#power').classList.toggle('hidden', share.perm !== 'power');
+      $('[data-act=start]').disabled = share.running;
+      $('[data-act=stop]').disabled = $('[data-act=reset]').disabled = !share.running;
+      for (const s of ['#cad', '#paste', '#keys']) if (viewOnly()) $(s).classList.add('hidden');
+      if (viewOnly()) { $('#kbd').classList.add('hidden'); $('#mode').classList.add('hidden'); }
+      tick();
+    }
+    if (shareToken) {
+      $('#back').remove();
+      $('#left').classList.remove('hidden');
+      setInterval(tick, 1000);
+      for (const b of document.querySelectorAll('#power [data-act]')) {
+        b.onclick = async () => {
+          if (b.dataset.act !== 'start' && !confirm(b.dataset.act === 'stop' ? 'Shut the machine down?' : 'Restart the machine? Unsaved work in it is lost.')) return;
+          b.disabled = true;
+          const r = await fetch(`${apiBase}/${b.dataset.act}`, { method: 'POST', headers: { 'x-vmm': '1' } });
+          const body = await r.json().catch(() => ({}));
+          if (!r.ok) alert(body.error || 'That did not work.');
+          later(() => { retries = 0; connect(); }, 1500);
+        };
+      }
+    }
+
     async function connect() {
+      clearTimeout(retryTimer);
+      if (ended) return;
       if (rfb) { rfb.disconnect(); rfb = null; }
       $('#screen').innerHTML = '';
       setConn('Connecting…');
       const c = await info();
       if (!c) return;
-      if (!tools) tools = initConsoleTools({ id, getRfb: () => rfb, info: { ...c } });
+      if (!tools) tools = initConsoleTools({ id, apiBase, getRfb: () => rfb, info: { ...c } });
       else tools.update(c);
       if (c.name) {
-        const label = head ? `${c.name} · Monitor ${head + 1}` : c.name;
-        document.title = `${label} · Console`;
+        const label = head ? `${c.name} · Monitor ${head + 1}` : c.label ? `${c.name} · ${c.label}` : c.name;
+        document.title = `${label} · ${shareToken ? 'Shared machine' : 'Console'}`;
         $('#title').textContent = label;
+      }
+      if (shareToken) {
+        if (c.unavailable) { setConn('Offline', 'bad'); overlay(c.unavailable); return later(connect, 5000); }
+        if (c.locked && !c.running) { setConn('Locked', 'bad'); overlay('This machine is locked. Ask its owner to unlock it.'); return later(connect, 10000); }
       }
       // buttons for the other monitors
       $('#monitors').innerHTML = '';
@@ -192,30 +273,39 @@
         overlay(c.running
           ? "This VM uses 3D in a window on the Mac's own screen, so there's no browser console. Play on the Mac, or switch \"3D picture in\" to Browser console in the VM's settings (while it's shut down)."
           : "This VM shows in a window on the Mac's own screen once it starts.");
-        if (!c.running && retries++ < 60) setTimeout(connect, 3000);
+        if (!c.running && (shareToken || retries++ < 60)) later(connect, 3000);
         return;
       }
       if (!c.ready) {
+        if (shareToken) {
+          setConn(c.running ? 'Starting…' : 'Not running');
+          overlay(c.running ? 'The machine is starting…' : c.perm === 'power' ? 'The machine is off. Press ▶ Start.' : 'The machine is off. Ask its owner to start it.');
+          return later(connect, 3000);
+        }
         setConn('Waiting for VM…');
         overlay('The VM is not running yet (or its display is still starting). Retrying…');
-        if (retries++ < 60) setTimeout(connect, 2000);
+        if (retries++ < 60) later(connect, 2000);
         return;
       }
       overlay('');
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      rfb = new RFB($('#screen'), `${proto}://${location.host}/ws/console/${id}${head ? `?head=${head}` : ''}`,
+      rfb = new RFB($('#screen'), `${proto}://${location.host}${wsPath('console')}${head ? `?head=${head}` : ''}`,
         c.password ? { credentials: { password: c.password } } : {});
+      rfb.viewOnly = viewOnly();
       rfb.scaleViewport = $('#scale').checked;
       tools.attach(rfb);
       applyQuality();
       $('#sound-box').classList.toggle('hidden', !c.audio || head > 0);
       rfb.resizeSession = false;
-      rfb.focusOnClick = true;
-      rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); if (!touch) rfb.focus(); touch?.refresh(); showTip(); });
+      rfb.focusOnClick = !viewOnly();
+      rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); if (!touch && !viewOnly()) rfb.focus(); touch?.refresh(); showTip(); });
       rfb.addEventListener('disconnect', (e) => {
+        rfb = null;
+        if (ended) return;
         setConn(e.detail.clean ? 'Disconnected' : 'Connection lost', 'bad');
-        overlay('Disconnected. If the VM was shut down, start it again from the dashboard.');
-        if (retries++ < 30) setTimeout(connect, 3000);
+        // a share link checks the link again first: it ends the page if the link was turned off
+        overlay(shareToken ? 'Disconnected. Reconnecting…' : 'Disconnected. If the VM was shut down, start it again from the dashboard.');
+        if (shareToken || retries++ < 30) later(connect, shareToken ? 2000 : 3000);
       });
       rfb.addEventListener('credentialsrequired', () => {
         const pw = prompt('VNC password');
@@ -241,7 +331,7 @@
     function setSoundButton(text) { $('#sound').textContent = text; }
     function openAudio() {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      const ws = new WebSocket(`${proto}://${location.host}/ws/audio/${id}`);
+      const ws = new WebSocket(`${proto}://${location.host}${wsPath('audio')}`);
       ws.binaryType = 'arraybuffer';
       sound.ws = ws;
       ws.onopen = () => setSoundButton('🔊 Sound on');
@@ -356,7 +446,7 @@
     if (!document.documentElement.requestFullscreen) $('#fs').classList.add('hidden');
     $('#fs').onclick = () => document.documentElement.requestFullscreen?.();
     // opened in the same tab (home-screen app): offer a way back to the dashboard
-    if (!window.opener) $('#back').classList.remove('hidden');
+    if (!window.opener && !shareToken) $('#back').classList.remove('hidden');
 
     // Layout follows the bar's height (it changes on phones) and the visible area (the iOS keyboard shrinks it)
     const setBarH = () => document.documentElement.style.setProperty('--bar-h', `${$('.bar').offsetHeight + ($('#keys').classList.contains('hidden') ? 0 : $('#keys').offsetHeight)}px`);
@@ -433,6 +523,7 @@
     if (!matchMedia('(pointer: coarse)').matches) $('#kbd').classList.add('hidden');
     $('#reconnect').onclick = () => { retries = 0; connect(); };
     $('#paste').onclick = async () => {
+      if (viewOnly()) return;
       let text;
       try { text = await navigator.clipboard.readText(); } catch { text = prompt('Text to type into the VM:'); }
       if (!text || !rfb) return;
@@ -440,26 +531,31 @@
     };
     // ---------- phones and tablets: mouse/touch modes, gestures, zoom ----------
     const coarse = matchMedia('(pointer: coarse)').matches;
-    const touch = coarse ? initTouch({ screen: $('#screen'), getRfb: () => rfb, onZoom: (z) => {
+    // a view-only share link knows it's view only from its URL's first answer; touch waits for it
+    let touch = null;
+    const startTouch = () => initTouch({ screen: $('#screen'), getRfb: () => rfb, viewOnly: viewOnly(), onZoom: (z) => {
       $('#zoom-reset').classList.toggle('hidden', z <= 1.01);
       $('#zoom-reset').textContent = `${z.toFixed(1).replace(/\.0$/, '')}× ✕`;
-    } }) : null;
+    } });
     function showMode() {
       $('#mode').textContent = touch.mode === 'mouse' ? '🖱' : '👆';
       $('#mode').setAttribute('aria-label', touch.mode === 'mouse' ? 'Mouse mode (tap for touch mode)' : 'Touch mode (tap for mouse mode)');
     }
-    if (touch) {
+    function setupTouch() {
+      if (!coarse || touch) return;
+      touch = startTouch();
+      $('#zoom-reset').onclick = () => touch.resetZoom();
+      if (viewOnly()) return;
       $('#mode').classList.remove('hidden');
       showMode();
       $('#mode').onclick = () => { touch.setMode(touch.mode === 'mouse' ? 'touch' : 'mouse'); showMode(); showTip(true); };
-      $('#zoom-reset').onclick = () => touch.resetZoom();
     }
     const TIPS = {
       mouse: '<b>Mouse mode</b>: drag to move the pointer · tap to click · double-tap and drag to drag · <b>two fingers</b>: tap to right-click, drag to scroll · pinch to zoom.',
       touch: '<b>Touch mode</b>: tap to click there · hold to right-click · drag to drag · <b>two fingers</b>: drag to scroll (or move around while zoomed) · pinch to zoom.',
     };
     function showTip(force = false) {
-      if (!touch) return;
+      if (!touch || viewOnly()) return;
       const key = `vmm-tip-${touch.mode}`;
       if (!force && localStorage.getItem(key)) return;
       $('#gesture-tip')?.remove();
@@ -483,7 +579,13 @@
         $('#more').setAttribute('aria-expanded', 'false');
       }
     });
-    connect();
+    if (shareToken) {
+      // learn what the link allows before the touch controls are set up
+      info().then((c) => { if (c) setupTouch(); connect(); });
+    } else {
+      setupTouch();
+      connect();
+    }
   </script>
 </body>
 </html>
