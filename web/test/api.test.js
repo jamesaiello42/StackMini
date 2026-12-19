@@ -1150,6 +1150,8 @@ test('console: the VM follows the window (VirtIO GPU), or says where its size is
   assert.deepEqual(targetSize('fit', { w: 1023, h: 701 }), { w: 1022, h: 700 }, 'even sizes');
   assert.deepEqual(targetSize('fit-hidpi', { w: 800, h: 600 }, 2), { w: 1600, h: 1200 }, 'device pixels for HiDPI');
   assert.deepEqual(targetSize('fit', { w: 300, h: 200 }), { w: 640, h: 480 }, 'never tiny (a phone in portrait)');
+  assert.deepEqual(targetSize('fit', { w: 375, h: 756 }), { w: 640, h: 1290 }, 'a phone held upright: the window\'s shape, filled');
+  assert.deepEqual(targetSize('fit', { w: 375, h: 756 }, 1, false), { w: 640, h: 756 }, 'the fallback when the guest refuses to grow');
   assert.deepEqual(targetSize('fit-hidpi', { w: 3000, h: 2000 }, 3), { w: 5120, h: 2880 }, 'never huge');
   assert.deepEqual(targetSize('1920x1080', { w: 10, h: 10 }), { w: 1920, h: 1080 });
   assert.equal(targetSize('keep', { w: 800, h: 600 }), null);
