@@ -99,16 +99,30 @@ export function localAccountProblem(name) {
 const xmlEsc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
 
 /**
+ * The VM's name as a Windows computer name (NetBIOS rules): letters, digits and hyphens, at most
+ * 15 characters, not only digits. Anything else becomes a hyphen. Null when nothing usable is
+ * left, so Windows picks its own random name.
+ */
+export function computerName(vmName) {
+  const n = String(vmName || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '')
+    .slice(0, 15).replace(/-+$/, '');
+  return n && !/^[0-9]+$/.test(n) ? n : null;
+}
+
+/**
  * An answer file that only answers the first-run (OOBE) questions about the account: it creates
- * a local administrator and hides the Microsoft account and Wi-Fi screens. Language, edition,
+ * a local administrator, names the computer after the VM and hides the Microsoft account and
+ * Wi-Fi screens. Language, edition,
  * license and disk stay interactive. Setup ignores an autounattend.xml on a disc that has no
  * windowsPE pass ("does not meet criteria to be used for this unattend pass" in setupact.log),
  * so it has one that only turns off sending diagnostics to Microsoft.
  */
-export function unattendXml(arch, { name, password = '' }) {
+export function unattendXml(arch, { name, password = '' }, vmName = null) {
   const problem = localAccountProblem(name);
   if (problem) throw new Error(problem);
   const pa = arch === 'x86_64' ? 'amd64' : 'arm64';
+  const host = computerName(vmName);
   const comp = (n) => `<component name="${n}" processorArchitecture="${pa}" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">`;
   return `<?xml version="1.0" encoding="utf-8"?>
 <!-- Made by VM Manager: creates the local account "${xmlEsc(name).replace(/--/g, '- -')}" and skips the Microsoft account in OOBE. -->
@@ -128,7 +142,10 @@ export function unattendXml(arch, { name, password = '' }) {
           <Path>reg.exe add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\OOBE" /v BypassNRO /t REG_DWORD /d 1 /f</Path>
         </RunSynchronousCommand>
       </RunSynchronous>
-    </component>
+    </component>${host ? `
+    ${comp('Microsoft-Windows-Shell-Setup')}
+      <ComputerName>${host}</ComputerName>
+    </component>` : ''}
   </settings>
   <settings pass="oobeSystem">
     ${comp('Microsoft-Windows-Shell-Setup')}
@@ -165,7 +182,7 @@ export function saveUnattend(spec, vmDirPath) {
   if (spec.os !== 'windows' || !acct?.name) return null;
   const file = path.join(vmDirPath, UNATTEND);
   if (fs.existsSync(file)) return file;
-  fs.writeFileSync(file, unattendXml(spec.arch, acct), { mode: 0o600 });
+  fs.writeFileSync(file, unattendXml(spec.arch, acct, spec.name), { mode: 0o600 });
   return file;
 }
 

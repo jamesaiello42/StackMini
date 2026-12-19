@@ -612,6 +612,32 @@ test('Windows local account: answer file for OOBE only, per CPU, escaped, part o
   assert.deepEqual(none, { src: 'virtio-win.iso', size: 10, mtimeMs: 5, arch: 'aarch64' });
 });
 
+test('Windows local account: the computer is named after the VM (NetBIOS rules)', async () => {
+  const { computerName, unattendXml, saveUnattend, discStamp } = await import('../src/windrivers.js');
+  assert.equal(computerName('Win11 local account test 2'), 'Win11-local-acc');
+  assert.equal(computerName('Windows 11'), 'Windows-11');
+  assert.equal(computerName('dev_box.lab'), 'dev-box-lab');
+  assert.equal(computerName('Café Ünïcode'), 'Cafe-Unicode');
+  assert.equal(computerName('  --x--  '), 'x');
+  assert.equal(computerName('2024 11'), '2024-11'); // digits with a hyphen are allowed
+  assert.equal(computerName('abcdefghijklmn-opq'), 'abcdefghijklmn');
+  for (const none of ['', null, '12345', '!!!', '日本語']) assert.equal(computerName(none), null, String(none));
+  const xml = unattendXml('aarch64', { name: 'vmtest' }, 'Win11 install test');
+  assert.match(xml, /<settings pass="specialize">[\s\S]*<component name="Microsoft-Windows-Shell-Setup" processorArchitecture="arm64"[^>]*>\s*<ComputerName>Win11-install-t<\/ComputerName>[\s\S]*<settings pass="oobeSystem">/);
+  assert.match(unattendXml('x86_64', { name: 'vmtest' }, 'pc'), /processorArchitecture="amd64"[^>]*>\s*<ComputerName>pc<\/ComputerName>/);
+  // nothing usable: no ComputerName, Windows picks one
+  assert.doesNotMatch(unattendXml('aarch64', { name: 'vmtest' }, '123'), /ComputerName/);
+  assert.doesNotMatch(unattendXml('aarch64', { name: 'vmtest' }), /ComputerName/);
+  const dir = fs.mkdtempSync('/tmp/vmm-cn-');
+  const f = saveUnattend({ os: 'windows', arch: 'aarch64', name: 'Office PC', localAccount: { name: 'vmtest' } }, dir);
+  assert.match(fs.readFileSync(f, 'utf8'), /<ComputerName>Office-PC<\/ComputerName>/);
+  fs.rmSync(dir, { recursive: true });
+  // a different computer name is a different disc
+  const st = { size: 1, mtimeMs: 1 };
+  assert.notDeepEqual(discStamp('/x/virtio-win.iso', st, 'aarch64', unattendXml('aarch64', { name: 'u' }, 'pc-one')),
+    discStamp('/x/virtio-win.iso', st, 'aarch64', unattendXml('aarch64', { name: 'u' }, 'pc-two')));
+});
+
 test('Windows drivers disc: also extracts the files the picked folders hard-link to', async () => {
   const { linkTargets } = await import('../src/windrivers.js');
   const verbose = [
