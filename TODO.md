@@ -35,3 +35,4 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 
 - [ ] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes
 - [ ] Live migration: needs community testing (requires two Macs)
+- [ ] AI test sandbox (experimental): a run from a folder and a Git URL, pass and fail, no-internet, time limit, keep on failure, and the `vmm-sandbox.mjs` CLI's exit codes

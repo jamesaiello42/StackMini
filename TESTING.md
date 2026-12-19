@@ -53,5 +53,6 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | Clean-up after deleting a VM on another drive | Its socket folder stayed in the data folder | 🔧 | 687d29c | Now removed with the VM |
 | Windows on ARM with the VirtIO GPU display | James's Win11 (26300): viogpudo already installed (pnputil), display switched to VirtIO GPU | ❌ | ebcfad8 | Firmware picture at 1280 × 800, then stuck on "Start boot option" for 4+ minutes, no answer to shutdown. Switched back to ramfb: back at the desktop. Hints and README now say not to use it |
 | Live migration | | 🙋 | | Needs a second Mac |
+| AI test sandbox (experimental) | Not yet tested | ⏳ | | Needs a Linux template with `qemu-guest-agent`: a run from a folder and from a Git URL, pass and fail, no-internet mode, time limit, keep on failure, and `scripts/vmm-sandbox.mjs` exit codes |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
 | One-command installer (`install.sh`) on a fresh Mac | Throwaway macOS 26 VM from cirruslabs/macos-tahoe-base, repository copied in | 🔧 | | Mac checks pass; the missing executable bit was found and fixed; Homebrew downloads failed because HTTPS from the VM was blocked by the Mac's VPN app. Still to do: a full run with network, and Docker/QEMU need a real Mac (macOS VMs can't nest) |

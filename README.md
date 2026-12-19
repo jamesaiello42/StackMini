@@ -67,7 +67,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **🌐 Bridged networking:** a VM can get its own IP address on your home network, from your router, like a real computer. No port forwards needed.
 - **💾 Scheduled backups:** daily or weekly, to an external drive or a network share. Running VMs are backed up live without pausing. Old backups are pruned automatically, and you restore any backup as a new VM.
 - **🧩 Templates:** turn a configured VM into a locked template, then deploy new VMs from it in seconds. Linked clones only store their changes, so 10 copies of a 20 GB VM start out at a few MB each.
-- **🧪 AI test sandbox:** run your project's tests in a throwaway VM, so code written by an AI coding assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. Copies your folder or clones a repo, runs the command, reports pass or fail, and deletes the VM. Optional no-internet mode, a time limit, and a small CLI that exits with the test's exit code.
+- **🧪 AI test sandbox (experimental):** run your project's tests in a throwaway VM, so code written by an AI coding assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. Copies your folder or clones a repo, runs the command, reports pass or fail, and deletes the VM. Optional no-internet mode, a time limit, and a small CLI that exits with the test's exit code.
 - **🔁 Autostart:** chosen VMs come back up after the host reboots.
 - **🔗 Share links:** let someone use one machine's screen from a link for a set time (30 minutes to 30 days), view only or with keyboard and mouse, without your login.
 - **🪶 Tiny footprint:** no frameworks and no build step, three runtime dependencies in total.
@@ -291,6 +291,8 @@ Limits:
 - Click **Deploy** to create a VM from it. A **linked clone** is instant and only stores its changes. A **full copy** is fully independent. Linux templates made with Quick Create get a fresh hostname, SSH host keys and user on each deploy (cloud-init). For Windows, run `sysprep /generalize /oobe /shutdown` before converting.
 
 **AI test sandbox**
+
+> **Experimental: not yet tested end to end.** The runs, the CLI and the no-internet mode have unit tests but haven't been tried on a real project from start to finish yet. Please report how it goes.
 
 AI coding assistants often write code that looks right but isn't. The sandbox lets you, or the assistant itself, run the tests on that code without running it on your Mac.
 
