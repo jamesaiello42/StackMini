@@ -41,5 +41,9 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | Autostart | Web app restarted with t-clone stopped and autostart on | ✅ | | "autostart: started t-clone" |
 | OVA export → import | Linked clone exported (990 MB OVA), imported as a new VM, booted, marker file there | ✅ | | The linked clone came out as one full disk |
 | Move a VM to another drive | Moved to /Volumes/Mac (ExFAT), started, console, live snapshot, shutdown | 🔧 | 8ecfa2e | Before: wouldn't start ("Failed to bind socket… Operation not supported"): ExFAT can't hold sockets. They now go in the data folder's run/ for VMs on other drives |
+| Recently deleted | Deleted a VM on another drive, it went to that drive's .trash, restored, booted | ✅ | | |
+| Encryption | Encrypt (refused while it had snapshots, with a clear message), lock, start refused, wrong password refused, unlock, boot | ✅ | | Password never in any log |
+| API tokens | Create, list (no secret), use (list, pause), a token can't make tokens, bad token 401, revoke → 401 | ✅ | | |
+| Audit log | Deletes, restores, snapshot deletes, share opens logged with source and IP | 🔧 | AUDITFIX | Token create/revoke and encrypt/decrypt/password changes weren't logged; now they are (never the secret) |
 | Live migration | | 🙋 | | Needs a second Mac |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
