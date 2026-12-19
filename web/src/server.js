@@ -10,6 +10,7 @@ import { CATALOG, PROFILES, CLOUD_IMAGES, resolveEntry, resolveCloudImage } from
 import { backupDue } from './schedule.js';
 import { LoginLimiter, minutesText, tlsOptions } from './security.js';
 import { ShareStore, RfbInputFilter, RateLimiter } from './shares.js';
+import { contentSecurityPolicy } from './csp.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '8080', 10);
@@ -105,16 +106,27 @@ function specFor(vm) {
 }
 
 // ---------- auth ----------
+// The key includes the password, so changing ADMIN_PASSWORD signs out every existing session.
+const SESSION_KEY = crypto.createHmac('sha256', SESSION_SECRET).update(`password:${ADMIN_PASSWORD}`).digest();
 function sign(value) {
-  return crypto.createHmac('sha256', SESSION_SECRET).update(value).digest('base64url');
+  return crypto.createHmac('sha256', SESSION_KEY).update(value).digest('base64url');
 }
 function makeSession() {
   const exp = Date.now() + 7 * 24 * 3600 * 1000;
   const v = `${ADMIN_USER}.${exp}`;
   return `${v}.${sign(v)}`;
 }
+// A malformed value (a stray "%") must not throw: in the WebSocket upgrade handler that would
+// stop the whole server.
+const decodeCookie = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
 function parseCookies(header = '') {
-  return Object.fromEntries(header.split(';').map((c) => c.trim().split('=')).filter((x) => x[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
+  return Object.fromEntries(String(header).split(';').map((c) => c.trim().split('=')).filter((x) => x[0]).map(([k, ...v]) => [k, decodeCookie(v.join('='))]));
+}
+/** A browser's WebSocket must come from this site; a missing Origin (scripts) is fine, junk is not. */
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
 }
 function validSession(req) {
   const c = parseCookies(req.headers.cookie).vmm_session;
@@ -150,9 +162,11 @@ function safeEqual(a, b) {
 
 const app = express();
 app.disable('x-powered-by');
+const CSP = contentSecurityPolicy([path.join(__dirname, '..', 'public', 'console.html'), path.join(__dirname, '..', 'public', 'index.html')]);
 app.use((req, res, next) => {
   res.set('X-Frame-Options', 'DENY');
   res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', CSP);
   next();
 });
 app.use('/api', express.json({ limit: '1mb' }));
@@ -1890,9 +1904,7 @@ server.on('upgrade', (req, socket, head) => {
   if (sm) return shareUpgrade(req, socket, head, sm[1], sm[2] ? 'audio' : 'vnc');
   const m = req.url.match(/^\/ws\/(console|audio)\/([a-z0-9]+)/);
   const vm = m && findVm(m[2]);
-  const origin = req.headers.origin;
-  const originOk = !origin || new URL(origin).host === req.headers.host;
-  if (!vm || !validSession(req) || !originOk) {
+  if (!vm || !validSession(req) || !sameOrigin(req)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     return socket.destroy();
   }
@@ -1913,10 +1925,8 @@ server.on('upgrade', (req, socket, head) => {
 // A share guest's console: checked like every share request, filtered (view-only drops input
 // here, not just in the page), and closed when the link ends or is turned off.
 function shareUpgrade(req, socket, head, token, kind = 'vnc') {
-  const origin = req.headers.origin;
-  const originOk = !origin || new URL(origin).host === req.headers.host;
   const r = shareFor(req, token);
-  if (r.error || !originOk) {
+  if (r.error || !sameOrigin(req)) {
     socket.write(`HTTP/1.1 ${r.status === 429 ? '429 Too Many Requests' : '401 Unauthorized'}\r\n\r\n`);
     return socket.destroy();
   }

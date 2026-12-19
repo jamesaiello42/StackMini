@@ -28,6 +28,9 @@ services:
     image: vm-manager-web:latest
     container_name: vm-manager
     restart: unless-stopped
+    # The runner container writes the data folder as root, so the web app stays root here.
+    # (On macOS it runs as the unprivileged "node" user: see SECURITY-REVIEW.md.)
+    user: root
     network_mode: host
     depends_on: [runner]
     environment:

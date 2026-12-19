@@ -2422,7 +2422,8 @@ async function viewHost() {
       <div class="card stack"><div class="warn">Can't reach the runner at <code>${esc(h.runnerUrl)}</code>: ${esc(h.error)}</div>
       <div class="hint">The runner is the small native service on your Mac that actually starts VMs (Docker on macOS can't use Apple's hypervisor).
       On the Mac, run <code>./runner/scripts/install-macos.sh</code> from the project folder, and make sure <code>RUNNER_TOKEN</code> in <code>.env</code> matches.</div>
-      <div><button class="btn" onclick="location.reload()">Retry</button></div></div>`;
+      <div><button class="btn" id="host-retry">Retry</button></div></div>`;
+    $('#host-retry').addEventListener('click', () => location.reload());
     return;
   }
   const q = h.engines.qemu, t = h.engines.tart;

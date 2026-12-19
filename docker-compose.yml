@@ -7,6 +7,11 @@ services:
     image: vm-manager-web:latest
     container_name: vm-manager
     restart: unless-stopped
+    # runs as the image's "node" user; Docker Desktop maps the data folder to your Mac user
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports:
       # WEB_BIND=127.0.0.1 makes the UI reachable from this Mac only
       - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-8080}:8080"
