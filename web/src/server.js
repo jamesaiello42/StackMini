@@ -85,8 +85,9 @@ async function runner(method, p, body, timeoutMs) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount } = vm;
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen } = vm;
   return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
+    screen: screen || null,
     portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
     gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
     disks: (disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })),
@@ -544,6 +545,16 @@ function validateVm(input, existing = {}) {
   oneOf('firmware', ['uefi', 'bios']);
   oneOf('nic', ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'usb-net']);
   oneOf('display', ['virtio', 'ramfb', 'std']);
+  if (input.screen !== undefined) {
+    // the screen size at start: "1920x1080", or "1440x900@2x" (Retina, macOS VMs only)
+    if (input.screen === null || input.screen === '') vm.screen = null;
+    else {
+      const m = /^(\d{3,4})x(\d{3,4})(@2x)?$/.exec(String(input.screen));
+      if (!m || +m[1] < 640 || +m[1] > 5120 || +m[2] < 480 || +m[2] > 2880) throw bad('Screen size must look like 1920x1080 (640x480 to 5120x2880)');
+      if (m[3] && (input.os || vm.os) !== 'macos') throw bad('Retina (HiDPI) sizes are for macOS VMs');
+      vm.screen = m[0];
+    }
+  }
   oneOf('diskBus', ['virtio', 'nvme']);
   oneOf('cdBus', ['scsi', 'usb', 'ide']);
   oneOf('audio', ['off', 'auto', 'hda', 'usb']);
@@ -1163,7 +1174,7 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   const { engine, arch, os, sourceImage, cloudInit, ...changes } = req.body || {};
   if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
   const next = validateVm(changes, vm);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors']
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen']
     .some((k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]));
   // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
   for (const sh of next.shares || []) {
@@ -1504,7 +1515,7 @@ app.post('/api/fs/mkdir', wrap(async (req, res) => {
 // there) to get ready, has its runner copy disks + memory straight to the destination's QEMU
 // (TLS with a one-time key), then tells the destination it's done.
 const MIGRATE_FIELDS = ['name', 'os', 'arch', 'cpus', 'memoryMB', 'diskGB', 'firmware', 'tpm', 'secureBoot', 'nic', 'display', 'diskBus', 'cdBus', 'bootMenu',
-  'nics', 'monitors', 'cpuCap', 'cpuPriority', 'network', 'audio', 'clipboard', 'portForwards', 'notes'];
+  'nics', 'monitors', 'cpuCap', 'cpuPriority', 'network', 'audio', 'clipboard', 'portForwards', 'notes', 'screen'];
 
 function migrationBlocker(vm) {
   if (vm.engine !== 'qemu') return 'macOS VMs can\'t be live-migrated (Apple\'s framework doesn\'t allow it). Shut it down and use a backup or Tart to copy it.';

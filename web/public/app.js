@@ -679,6 +679,7 @@ function hardwareFields(vm, { isNew }) {
       <label>Memory (GB)<input type="number" name="memoryGB" min="0.5" step="0.5" max="${Math.floor((host.memoryMB || 262144) / 1024)}" value="${vm.memoryMB / 1024}"></label>
       <label>Disk (GB)<input type="number" name="diskGB" min="${isNew ? 1 : vm.diskGB}" max="4096" value="${vm.diskGB}"></label>
     </div>
+    ${screenField(vm)}
     ${networkFields(vm)}
     ${isMac ? '' : `
     <details ${isNew ? '' : 'open'}><summary>Advanced hardware</summary>
@@ -827,9 +828,29 @@ function bindGpu3d(root) {
   update();
 }
 
+// The screen size a VM starts with. Linux VMs (VirtIO GPU) can also follow the console window;
+// macOS VMs only change size when they start; Windows on ARM sets it inside Windows.
+const SCREEN_SIZES = ['1024x768', '1280x800', '1440x900', '1920x1080', '2560x1440'];
+function screenField(vm) {
+  const isMac = vm.os === 'macos';
+  const [size, retina] = String(vm.screen || '').split('@');
+  const sizes = SCREEN_SIZES.includes(size) || !size ? SCREEN_SIZES : [size, ...SCREEN_SIZES];
+  const hint = isMac
+    ? 'Applies the next time the VM starts. Retina shows the same size at double sharpness (best on a Retina screen).'
+    : vm.os === 'windows'
+      ? 'Used by the VirtIO GPU display. With the default Windows on ARM display (ramfb), set the resolution inside Windows.'
+      : 'The size the VM starts with. In the console, "VM follows the window" changes it to fit.';
+  return `<div class="grid3">
+      <label title="${esc(hint)}">Screen size at start<select name="screen">${opt(['', isMac ? 'Default (as installed)' : 'Default'], ...sizes.map((s) => [s, s.replace('x', ' × ')]), size || '')}</select></label>
+      ${isMac ? `<label class="check" style="margin-top:22px" title="${esc(hint)}"><input type="checkbox" name="screenRetina" ${retina ? 'checked' : ''}> Retina (HiDPI)</label>` : ''}
+    </div>
+    <div class="hint">${esc(hint)}</div>`;
+}
+
 function readHardware(root) {
   const val = (n) => $(`[name="${n}"]`, root);
   const out = {};
+  if (val('screen')) out.screen = val('screen').value ? `${val('screen').value}${val('screenRetina')?.checked ? '@2x' : ''}` : null;
   for (const k of ['iso', 'extraIso', 'firmware', 'diskBus', 'cdBus', 'nic', 'display', 'arch']) {
     const el = val(k);
     if (el && !el.disabled) out[k] = el.value || null;
@@ -1308,7 +1329,8 @@ async function bindUsb(v, vm, id) {
   const all = [...host.devices, ...missing];
   rows.innerHTML = all.length ? `<table><tbody>${all.map((d, i) => {
     const on = !d.missing && running && liveOf(d);
-    const state = d.missing ? '<span class="tag">not plugged in</span>' : on ? '<span class="tag accent">in this VM</span>' : '';
+    const state = d.missing ? '<span class="tag">not plugged in</span>' : on ? '<span class="tag accent">in this VM</span>'
+      : d.macosDriver ? `<span class="tag warn-tag" title="A macOS driver (${esc(d.macosDriver)}) is using it. A VM can only take it with USB capture turned on, at the VM's start.">used by macOS</span>` : '';
     const icon = d.kind ? '🎮 ' : '';
     const btn = d.missing || !running ? ''
       : `<button class="btn small ${on ? '' : 'primary'}" data-usb-live="${i}">${on ? 'Detach' : 'Attach now'}</button>`;

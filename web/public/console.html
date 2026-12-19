@@ -42,7 +42,8 @@
     .bar-track { height: 6px; background: rgba(127,127,127,.25); border-radius: 3px; margin: 6px 0 4px; overflow: hidden; }
     .bar-fill { height: 100%; width: 0; background: var(--accent, #5b8cff); transition: width .2s; }
     kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; font-size: 12px; }
-    #quality { width: auto; padding: 4px 8px; font-size: 13px; }
+    #quality, #vmsize { width: auto; padding: 4px 8px; font-size: 13px; }
+    #vmsize-hint { font-size: 12px; color: var(--muted, #9aa3b2); max-width: 340px; line-height: 1.3; }
     #overlay { position: absolute; inset: var(--bar-h, 52px) 0 0 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; text-align: center; padding: 20px; }
     /* touch keyboard: a hidden field that brings up the phone's keyboard, plus keys phones lack */
     #kbd-input { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; font-size: 16px; border: 0; padding: 0; resize: none; }
@@ -77,7 +78,7 @@
       #conn.ok { font-size: 0; padding: 0; width: 10px; height: 10px; border-radius: 50%; background: #3fb950; border: 0; }
       .bar .title { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 0; }
       .bar .btn.small { padding: 8px 11px; }
-      #quality { font-size: 16px; }
+      #quality, #vmsize { font-size: 16px; }
       #transfers { left: 12px; right: 12px; max-width: none; bottom: calc(12px + env(safe-area-inset-bottom)); }
     }
   </style>
@@ -114,7 +115,9 @@
     <button class="btn small" id="shot" title="Save a screenshot of the VM's screen">📷</button>
     <button class="btn small" id="rec" title="Record the VM's screen (and its sound, if on) to a video file">⏺ Record</button>
     <button class="btn small" id="paste" title="Type the clipboard text into the VM">Type clipboard</button>
-    <label class="check" style="font-size:13px"><input type="checkbox" id="scale" checked> Fit to window</label>
+    <label class="check" style="font-size:13px" title="Scale the picture to the window (or show it pixel for pixel)"><input type="checkbox" id="scale" checked> Scale to window</label>
+    <select id="vmsize" aria-label="VM screen size"></select>
+    <span id="vmsize-hint" class="hidden"></span>
     <button class="btn small" id="fs">Fullscreen</button>
     <button class="btn small" id="reconnect">Reconnect</button>
   </div>
@@ -149,6 +152,7 @@
     import { initConsoleTools } from '/console-tools.js';
     import { initTouch } from '/console-touch.js';
     import { typeInto } from '/typekeys.js';
+    import { initResize } from '/console-resize.js';
 
     // The same page is a share link's page (/share/<token>): one machine, no login, only what the
     // link allows. The server checks every request and console message; the page just hides what
@@ -216,6 +220,7 @@
       $('#perm').textContent = share.perm === 'view' ? 'View only' : share.perm === 'power' ? 'Full use' : 'Console';
       $('#perm').classList.remove('hidden');
       $('#power').classList.toggle('hidden', share.perm !== 'power');
+      $('#vmsize').classList.toggle('hidden', share.perm === 'view');
       $('[data-act=start]').disabled = share.running;
       $('[data-act=stop]').disabled = $('[data-act=reset]').disabled = !share.running;
       for (const s of ['#cad', '#paste', '#keys']) if (viewOnly()) $(s).classList.add('hidden');
@@ -246,6 +251,7 @@
       setConn('Connecting…');
       const c = await info();
       if (!c) return;
+      lastInfo = c;
       if (!tools) tools = initConsoleTools({ id, apiBase, getRfb: () => rfb, info: { ...c } });
       else tools.update(c);
       if (c.name) {
@@ -292,13 +298,13 @@
       rfb = new RFB($('#screen'), `${proto}://${location.host}${wsPath('console')}${head ? `?head=${head}` : ''}`,
         c.password ? { credentials: { password: c.password } } : {});
       rfb.viewOnly = viewOnly();
-      rfb.scaleViewport = $('#scale').checked;
+      rfb.scaleViewport = $('#scale').checked || sizer.mode === 'fit-hidpi';
       tools.attach(rfb);
       applyQuality();
       $('#sound-box').classList.toggle('hidden', !c.audio || head > 0);
       rfb.resizeSession = false;
       rfb.focusOnClick = !viewOnly();
-      rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); if (!touch && !viewOnly()) rfb.focus(); touch?.refresh(); showTip(); });
+      rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); if (!touch && !viewOnly()) rfb.focus(); touch?.refresh(); showTip(); sizer.connected(); });
       rfb.addEventListener('disconnect', (e) => {
         rfb = null;
         if (ended) return;
@@ -441,7 +447,7 @@
       $('#rec').textContent = '⏹ Stop recording';
       $('#rec').classList.add('on');
     };
-    $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked; };
+    $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked || sizer.mode === 'fit-hidpi'; };
     // iPhone Safari has no fullscreen for pages: hide the button (Add to Home Screen gives full screen)
     if (!document.documentElement.requestFullscreen) $('#fs').classList.add('hidden');
     $('#fs').onclick = () => document.documentElement.requestFullscreen?.();
@@ -529,6 +535,20 @@
       if (!text || !rfb) return;
       await typeInto(rfb, text);
     };
+    // ---------- VM screen size: follow the window, a fixed size, or keep it ----------
+    // (view-only links can't change it: it would change the owner's screen too)
+    var lastInfo = null;
+    if (head) $('#vmsize').classList.add('hidden'); // extra monitors follow the main one
+    const sizer = initResize({
+      select: $('#vmsize'), hint: $('#vmsize-hint'), RFB, getRfb: () => rfb, screen: $('#screen'),
+      info: () => lastInfo, isZoomed: () => (touch?.zoom || 1) > 1.01, canSend: () => !viewOnly() && !head,
+      key: shareToken ? `share-${shareToken.slice(0, 8)}` : `${id}-${head}`,
+      onHidpi: (on) => {
+        // a HiDPI size is bigger than the window: the picture has to be scaled down to fit
+        $('#scale').disabled = on;
+        if (rfb) rfb.scaleViewport = on || $('#scale').checked;
+      },
+    });
     // ---------- phones and tablets: mouse/touch modes, gestures, zoom ----------
     const coarse = matchMedia('(pointer: coarse)').matches;
     // a view-only share link knows it's view only from its URL's first answer; touch waits for it
@@ -536,6 +556,7 @@
     const startTouch = () => initTouch({ screen: $('#screen'), getRfb: () => rfb, viewOnly: viewOnly(), onZoom: (z) => {
       $('#zoom-reset').classList.toggle('hidden', z <= 1.01);
       $('#zoom-reset').textContent = `${z.toFixed(1).replace(/\.0$/, '')}× ✕`;
+      if (z <= 1.01) sizer.refresh(); // zoomed back out: catch up with the window
     } });
     function showMode() {
       $('#mode').textContent = touch.mode === 'mouse' ? '🖱' : '👆';

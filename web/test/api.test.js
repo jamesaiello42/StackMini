@@ -1108,3 +1108,48 @@ test('share links: console tools follow the link; file copy only with "Allow fil
   await api('POST', '/api/shares/revoke-all', { vmId: vm.id });
   wss.close();
 });
+
+test('VM screen size: start size is checked, sent to the runner, and needs a restart; Retina only for macOS', async () => {
+  let r = await api('POST', '/api/vms', { name: 'screen-vm', os: 'linux', arch: 'aarch64', diskGB: 8, screen: '1920x1080' });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  assert.equal(vm.screen, '1920x1080');
+  for (const screen of ['1920x1080@2x', '100x100', '9999x9999', '1920*1080', '1920x1080;rm', 1920]) {
+    r = await api('PATCH', `/api/vms/${vm.id}`, { screen });
+    assert.equal(r.status, 400, `refused: ${screen}`);
+  }
+  r = await api('PATCH', `/api/vms/${vm.id}`, { screen: '2560x1440' });
+  assert.equal((await r.json()).screen, '2560x1440');
+  await api('POST', `/api/vms/${vm.id}/start`);
+  assert.equal(JSON.parse(bodies[`POST /api/vms/${vm.id}/start`]).screen, '2560x1440');
+  r = await api('PATCH', `/api/vms/${vm.id}`, { screen: '1280x800' });
+  assert.equal(r.status, 409, 'a new start size needs the VM shut down');
+  await api('POST', `/api/vms/${vm.id}/stop`);
+  r = await api('PATCH', `/api/vms/${vm.id}`, { screen: null });
+  assert.equal((await r.json()).screen, null);
+  r = await api('POST', '/api/vms', { name: 'screen-mac', os: 'macos', engine: 'tart', screen: '1440x900@2x' });
+  const mac = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(mac));
+  assert.equal(mac.screen, '1440x900@2x');
+  for (const id of [vm.id, mac.id]) await api('DELETE', `/api/vms/${id}?permanent=1`);
+});
+
+test('console: the VM follows the window (VirtIO GPU), or says where its size is set', async () => {
+  const { targetSize, cannotResize, PRESETS } = await import('../public/console-resize.js');
+  assert.deepEqual(targetSize('fit', { w: 1023, h: 701 }), { w: 1022, h: 700 }, 'even sizes');
+  assert.deepEqual(targetSize('fit-hidpi', { w: 800, h: 600 }, 2), { w: 1600, h: 1200 }, 'device pixels for HiDPI');
+  assert.deepEqual(targetSize('fit', { w: 300, h: 200 }), { w: 640, h: 480 }, 'never tiny (a phone in portrait)');
+  assert.deepEqual(targetSize('fit-hidpi', { w: 3000, h: 2000 }, 3), { w: 5120, h: 2880 }, 'never huge');
+  assert.deepEqual(targetSize('1920x1080', { w: 10, h: 10 }), { w: 1920, h: 1080 });
+  assert.equal(targetSize('keep', { w: 800, h: 600 }), null);
+  assert.equal(targetSize('fit', { w: 0, h: 0 }), null, 'hidden console: leave the VM alone');
+  assert.equal(targetSize('1920x1080;x', {}), null);
+  assert.ok(PRESETS.some(([w, h]) => w === 1920 && h === 1080));
+  assert.equal(cannotResize({ engine: 'qemu', os: 'linux' }, true), null);
+  assert.match(cannotResize({ engine: 'tart', os: 'macos' }, false), /settings/);
+  assert.match(cannotResize({ engine: 'qemu', os: 'windows' }, false), /inside Windows/);
+  assert.match(cannotResize({ engine: 'qemu', os: 'linux' }, false), /VirtIO GPU/);
+  const html = await (await api('GET', '/console.html')).text();
+  assert.match(html, /initResize\(/);
+  assert.match(html, /canSend: \(\) => !viewOnly\(\) && !head/, 'view-only links and extra monitors never resize the VM');
+});

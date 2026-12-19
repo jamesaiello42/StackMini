@@ -115,7 +115,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
         const on = isOn(d);
         return `<div class="file-row" style="grid-template-columns:22px 1fr auto;cursor:default">
           <span>${on ? '🟢' : '⚪'}</span>
-          <span class="file-name" title="${esc(d.vendor || '')} ${esc(d.name)}">${d.kind ? '🎮 ' : ''}${esc(d.name)}<div class="hint">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}</div></span>
+          <span class="file-name" title="${esc(d.vendor || '')} ${esc(d.name)}">${d.kind ? '🎮 ' : ''}${esc(d.name)}<div class="hint">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}${d.macosDriver && !on ? ' · used by macOS' : ''}</div></span>
           <button class="btn small ${on ? '' : 'primary'}" data-usb="${i}">${on ? 'Detach' : 'Attach'}</button></div>`;
       }).join('') : `<p class="hint" style="padding:8px">${esc(host.hint || 'No USB devices found on the host.')}</p>`;
       list.querySelectorAll('[data-usb]').forEach((b) => (b.onclick = async () => {
