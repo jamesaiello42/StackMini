@@ -23,6 +23,10 @@ StackMini is designed for a trusted home or lab network. It starts processes on 
 - USB passthrough gives a VM full control of the device, the same as plugging it into that machine. Only attach devices you'd trust the VM with. Device IDs are validated before they reach QEMU.
 - Shared folders: `/` and any folder that contains, or sits inside, the StackMini data folder are refused, so a VM can't reach other VMs' disks.
 
+## Review
+
+The latest review, with what was fixed and what is left, is in [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
+
 ## Reporting a vulnerability
 
 Please report it privately with GitHub's **Report a vulnerability** button on the Security tab instead of opening a public issue.

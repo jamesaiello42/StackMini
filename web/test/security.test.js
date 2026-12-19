@@ -10,6 +10,8 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LoginLimiter, minutesText, certNames, tlsOptions } from '../src/security.js';
+import { inlineScriptHashes, contentSecurityPolicy } from '../src/csp.js';
+import net from 'node:net';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -76,8 +78,7 @@ test('tlsOptions: off by default; self-signed cert is made once, reused, and rem
 });
 
 /** Start the web server with extra env; resolves once it answers. */
-async function startWeb(env, base) {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-sec-'));
+async function startWeb(env, base, dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-sec-'))) {
   let log = '';
   const web = spawn(process.execPath, ['src/server.js'], {
     cwd: ROOT,
@@ -154,6 +155,88 @@ test('web server: HTTPS=on serves HTTPS with the generated certificate; LISTEN_H
     {
       await assert.rejects(get(`https://${other.address}:${port}/`, { ca: dataDirProbe.ca }), /ECONNREFUSED/);
     }
+  } finally {
+    s.stop();
+  }
+});
+
+test('CSP: inline scripts are allowed by hash, scripts with src= are not hashed', () => {
+  const body = "\n  console.log('hi');\n";
+  const want = `'sha256-${crypto.createHash('sha256').update(body).digest('base64')}'`;
+  assert.deepEqual(inlineScriptHashes(`<script type="module">${body}</script><script src="/app.js"></script>`), [want]);
+  const csp = contentSecurityPolicy([path.join(ROOT, 'public', 'console.html'), path.join(ROOT, 'public', 'index.html')]);
+  assert.match(csp, /script-src 'self' 'sha256-[A-Za-z0-9+/]{43}='(;|$)/, 'exactly the console page\'s inline script');
+  assert.doesNotMatch(csp, /script-src[^;]*unsafe-(inline|eval)/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /object-src 'none'/);
+});
+
+test('page markup has no inline event handlers (the CSP would block them)', () => {
+  for (const f of ['app.js', 'console-tools.js', 'console-touch.js', 'console-resize.js', 'mobile.js', 'console.html', 'index.html']) {
+    const text = fs.readFileSync(path.join(ROOT, 'public', f), 'utf8');
+    assert.doesNotMatch(text, /<[^>]*\son(click|load|error|change|input|submit)\s*=/i, f);
+  }
+});
+
+/** Send a raw WebSocket upgrade; resolves with the status line. */
+function rawUpgrade(port, url, headers) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(port, '127.0.0.1', () => {
+      sock.write(`GET ${url} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n`
+        + 'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
+        + Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n');
+    });
+    let data = '';
+    sock.on('data', (d) => (data += d));
+    sock.on('close', () => resolve(data.split('\r\n')[0]));
+    sock.on('error', reject);
+  });
+}
+
+test('web server: CSP header on pages; junk Origin or cookie on a WebSocket is refused without stopping the server', async () => {
+  const port = 19000 + Math.floor(Math.random() * 500);
+  const base = `http://127.0.0.1:${port}`;
+  const s = await startWeb({ PORT: String(port) }, base);
+  try {
+    for (const p of ['/', '/console.html', '/share/' + 'x'.repeat(43)]) {
+      const r = await get(base + p);
+      assert.match(String(r.headers['content-security-policy']), /script-src 'self' 'sha256-/, p);
+    }
+    assert.match((await rawUpgrade(port, '/ws/console/abc', { Origin: 'null' })), /401/);
+    assert.match((await rawUpgrade(port, '/ws/console/abc', { Cookie: 'vmm_session=%' })), /401/);
+    assert.match((await rawUpgrade(port, '/ws/share/' + 'a'.repeat(43), { Origin: '::bad::', Cookie: 'x=%E0' })), /40\d/);
+    assert.equal((await get(base + '/api/me')).status, 401, 'the server is still answering');
+    assert.equal(s.web.exitCode, null);
+  } finally {
+    s.stop();
+  }
+});
+
+test('web server: changing ADMIN_PASSWORD signs out existing sessions', async () => {
+  const port = 19000 + Math.floor(Math.random() * 500);
+  const base = `http://127.0.0.1:${port}`;
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-sec-'));
+  const me = (cookie) => fetch(base + '/api/me', { headers: { cookie } }).then((r) => r.status);
+  let s = await startWeb({ PORT: String(port) }, base, dataDir);
+  let cookie;
+  try {
+    const r = await fetch(base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'secret' }) });
+    cookie = r.headers.get('set-cookie').split(';')[0];
+    assert.equal(await me(cookie), 200);
+  } finally {
+    s.web.kill();
+    await new Promise((r) => s.web.once('exit', r));
+  }
+  s = await startWeb({ PORT: String(port) }, base, dataDir);
+  try {
+    assert.equal(await me(cookie), 200, 'same password: still signed in after a restart');
+  } finally {
+    s.web.kill();
+    await new Promise((r) => s.web.once('exit', r));
+  }
+  s = await startWeb({ PORT: String(port), ADMIN_PASSWORD: 'changed' }, base, dataDir);
+  try {
+    assert.equal(await me(cookie), 401, 'new password: the old session no longer works');
   } finally {
     s.stop();
   }
