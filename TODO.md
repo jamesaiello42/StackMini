@@ -27,6 +27,10 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 - [ ] Demo GIF of the main flows in the README, launch post drafts (not posted)
 - [ ] Lowest priority: x86 programs without slow full emulation, the way Parallels does it. James's pick: Rosetta for Linux (Linux ARM VMs run x86_64 Linux binaries and `linux/amd64` containers through Apple's Rosetta, via Tart/Virtualization.framework), plus a note in the Windows flow that Windows on ARM runs x64 apps itself (Prism). Full x86_64 VMs (QEMU TCG) stay, labelled "Emulated (slow)"
 
+## Future (not now)
+
+- [ ] Gaming VM support. The main blocker is GPU acceleration: Linux guests can get 3D through QEMU's virtio-gpu Venus (Vulkan), passed to the Mac's Metal by MoltenVK; macOS guests get Apple's paravirtualized Metal GPU; Windows on ARM has no 3D driver for any of these, so Windows games run without acceleration
+
 ## To test
 
 - [ ] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes
