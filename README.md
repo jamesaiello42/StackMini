@@ -57,7 +57,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **📦 Import and export appliances (.ova):** bring in VMs exported from VirtualBox or VMware, and export any VM as an `.ova` they can open.
 - **🔀 More network modes:** an **internal network** that only VMs on it can reach (like VirtualBox's internal network or VMware's LAN segments), no network at all, and **unplug the network cable** of a running VM.
 - **🔐 Encryption:** encrypt a VM's disks and TPM with a password (AES-256), like VMware and VirtualBox. It asks for the password when the VM starts.
-- **🚚 Live migration:** move a running VM to another Mac running StackMini without shutting it down, like vMotion. Disks and memory travel encrypted.
+- **🚚 Live migration (experimental):** move a running VM to another Mac running StackMini without shutting it down, like vMotion. Disks and memory travel encrypted.
 - **🖥️🖥️ Multiple monitors** (up to 4, each in its own console window), **up to 4 network cards** per VM, each with its own mode, and a **CPU limit** (like VirtualBox's execution cap) with a low-priority option.
 - **📸 Snapshots for macOS VMs too:** instant APFS copies that take no space at first.
 - **🧹 Compact disks** to give back the space of deleted files, a **boot menu** at start, and **screenshots and screen recording** from the browser console.
@@ -153,6 +153,9 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 - Encrypted VMs can't be suspended, take live snapshots, be templates, or have linked clones, because the memory or the template's disk would be readable without the password. **Change password…** and **Remove encryption…** are on the same card. The UEFI variables (boot entries) aren't encrypted. macOS VMs can't be encrypted this way; use FileVault inside them.
 
 **Live migration** (QEMU VMs, **Storage & export → Migrate…**)
+
+> **Experimental: untested on real hardware (needs two Macs).** It has not been tried between two real Macs yet. Keep a backup of the VM before you try it, and please report how it goes.
+
 - On the other Mac, make an API token (**Settings → API tokens**). On this Mac, open the running VM, click **Migrate…**, enter the other Mac's StackMini address (for example `http://mac-mini-2.local:8080`) and the token.
 - The other Mac creates the VM with the same id and hardware, the disks are copied while the VM keeps running, then its memory follows and it continues there after a pause of well under a second. Both streams use TLS with a one-time key. If anything fails, the VM keeps running here and the half-made copy on the other Mac is removed.
 - The old copy stays on this Mac (stopped, autostart off) unless you tick **Delete the copy on this Mac**. Delete it once you've checked the VM on the other Mac; never start both.

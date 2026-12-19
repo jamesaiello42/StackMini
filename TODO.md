@@ -22,4 +22,4 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 - [ ] macOS VM through Tart: create, start, console, snapshots (the macOS download and an 80 GB disk need most of the free space)
 - [ ] Console "Type clipboard" typed into Linux in the browser (needs a signed-in browser)
 - [ ] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes
-- [ ] Live migration to a second Mac
+- [ ] Live migration: needs community testing (requires two Macs)
