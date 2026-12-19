@@ -185,6 +185,12 @@ test('create, update, start and stop a VM', async () => {
   r = await api('PATCH', `/api/vms/${vmId}`, { cpus: 1 });
   assert.equal(r.status, 409, 'hardware changes are refused while running');
   await api('POST', `/api/vms/${vmId}/stop`);
+  assert.ok(calls.includes(`POST /api/vms/${vmId}/stop`));
+  for (const bad of ['explode', 'start;rm', 'START']) {
+    assert.equal((await api('POST', `/api/vms/${vmId}/${bad}`)).status, 404, `unknown action ${bad}`);
+    assert.ok(!calls.includes(`POST /api/vms/${vmId}/${bad}`), `${bad} never reaches the runner`);
+  }
+  assert.equal((await api('POST', `/api/vms/${vmId}/usb/explode`, {})).status, 404, 'unknown USB action');
 });
 
 test('input validation', async () => {

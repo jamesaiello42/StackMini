@@ -10,7 +10,7 @@
   "license": "MIT",
   "dependencies": {
     "@novnc/novnc": "^1.7.0",
-    "express": "^4.22.3",
+    "express": "^5.3.0",
     "ws": "^8.23.3"
   },
   "private": true,
