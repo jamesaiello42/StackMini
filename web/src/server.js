@@ -83,6 +83,13 @@ async function runner(method, p, body, timeoutMs) {
   return data;
 }
 
+/** Can the console change this VM's screen size? Only the VirtIO GPU follows VNC SetDesktopSize
+ * (QEMU's VNC server offers it for every display, but ramfb and VGA ignore it). */
+function canResize(vm) {
+  if (vm.engine !== 'qemu' || (vm.gpu3d || 'off') !== 'off') return false;
+  return (vm.display || (vm.os === 'windows' ? 'ramfb' : 'virtio')) === 'virtio';
+}
+
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
     diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen } = vm;
@@ -274,7 +281,7 @@ app.get('/api/share/:token', shareRoute(async (req, res, vm, share) => {
     running: !!st.running, ready: !!st.consoleReady, locked: !!st.encryption?.locked, password,
     unavailable: st.error ? 'The Mac running this machine is not answering.' : null,
     // console tools: the same as the owner's console, limited by what the link allows
-    window: inWindow, monitors: 1, usb: false,
+    window: inWindow, monitors: 1, usb: false, resize: input && canResize(vm),
     audio: qemu && (vm.audio || 'off') !== 'off' && !inWindow,
     clipboard: input && qemu && vm.clipboard !== false,
     files: input && qemu && !!share.files,
@@ -1403,6 +1410,7 @@ app.get('/api/vms/:id/console', wrap(async (req, res) => {
     clipboard: vm.engine === 'qemu' && vm.clipboard !== false,
     files: vm.engine === 'qemu',
     usb: vm.engine === 'qemu',
+    resize: canResize(vm),
   });
 }));
 

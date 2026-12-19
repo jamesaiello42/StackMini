@@ -1147,8 +1147,19 @@ test('console: the VM follows the window (VirtIO GPU), or says where its size is
   assert.ok(PRESETS.some(([w, h]) => w === 1920 && h === 1080));
   assert.equal(cannotResize({ engine: 'qemu', os: 'linux' }, true), null);
   assert.match(cannotResize({ engine: 'tart', os: 'macos' }, false), /settings/);
-  assert.match(cannotResize({ engine: 'qemu', os: 'windows' }, false), /inside Windows/);
+  assert.match(cannotResize({ engine: 'qemu', os: 'windows' }, false), /firmware/);
   assert.match(cannotResize({ engine: 'qemu', os: 'linux' }, false), /VirtIO GPU/);
+  // QEMU's VNC offers SetDesktopSize for every display: the server says which ones follow it
+  const mk = async (body) => (await (await api('POST', '/api/vms', { arch: 'aarch64', diskGB: 8, ...body })).json()).id;
+  const lin = await mk({ name: 'rs-linux', os: 'linux' });
+  const win = await mk({ name: 'rs-win', os: 'windows' });
+  const winVirtio = await mk({ name: 'rs-win-virtio', os: 'windows', display: 'virtio' });
+  assert.equal((await (await api('GET', `/api/vms/${lin}/console`)).json()).resize, true);
+  assert.equal((await (await api('GET', `/api/vms/${win}/console`)).json()).resize, false, 'ramfb has one size');
+  assert.equal((await (await api('GET', `/api/vms/${winVirtio}/console`)).json()).resize, true);
+  for (const x of [lin, win, winVirtio]) await api('DELETE', `/api/vms/${x}?permanent=1`);
+  const src = await (await api('GET', '/console-resize.js')).text();
+  assert.match(src, /info\(\)\?\.resize !== false/);
   const html = await (await api('GET', '/console.html')).text();
   assert.match(html, /initResize\(/);
   assert.match(html, /canSend: \(\) => !viewOnly\(\) && !head/, 'view-only links and extra monitors never resize the VM');
