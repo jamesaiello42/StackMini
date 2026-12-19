@@ -179,7 +179,11 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 - A locked encrypted machine shows as locked; the link never asks for its password. Creating, opening, revoking and expiry, and start/stop from a link, go to `audit.log`, without the link itself.
 - The link works only where StackMini can be reached: on your network, or from outside through HTTPS or Tailscale (see Security). Send it privately: anyone who has it can use the machine until it ends.
 
+![A share link opened in a browser that isn't signed in: the console with the power buttons the link allows and the time left](docs/screenshots/share-link.png)
+
 **Deleting machines:** **Delete machine…** moves a VM to **Settings → Recently deleted** for 7 days. Its folder is only renamed into a `.trash` folder (in the data folder, or next to the VM on another drive), so deleting is instant and **Restore** puts it back exactly as it was. After 7 days the runner erases it. Tick **Delete permanently** in the dialog, or use **Delete permanently** / **Empty Recently deleted** in Settings, to erase right away. macOS (Tart) VMs are always deleted permanently. Every delete, restore, snapshot rollback or delete, extra-disk removal and backup delete is written to `audit.log` in the data folder (one JSON line each: time, action, VM, and whether it came from the web page or which API token, from which IP).
+
+![Settings → Recently deleted: a deleted machine with Restore and Delete permanently](docs/screenshots/recently-deleted.png)
 
 **Compact disks:** run `sudo fstrim -av` (Linux) or Optimize Drives (Windows) in the VM, shut it down, then **Storage & export → Compact**. Disks with snapshots are skipped, because rewriting them would drop the snapshots.
 
@@ -314,6 +318,8 @@ aider --auto-test --test-cmd "node ~/vm-manager/scripts/vmm-sandbox.mjs --quiet 
 - **Limits:** Linux templates only. Up to 2 runs at once (`VMM_SANDBOX_PARALLEL` for the runner). Projects up to 2 GB. A sandbox is a VM, not a security boundary against a determined attacker who can break out of QEMU, but it keeps ordinary mistakes off your Mac.
 
 ### On your phone
+
+<img src="docs/screenshots/phone.png" alt="The dashboard on a phone, with the tab bar at the bottom" width="300">
 
 - **Add to Home Screen:** in Safari, tap Share → **Add to Home Screen** (on Android, Chrome's menu → **Install app**). StackMini then opens full screen like an app, and you can **pull down** on a page to refresh it.
 - **Tab bar:** Machines, Images, Sandbox, Host and Settings sit at the bottom. Rows with lots of buttons keep the main two; the rest are under **⋯ More**.
