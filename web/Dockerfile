@@ -1,4 +1,4 @@
-FROM node:22-alpine
+FROM node:25-alpine
 # openssl makes the self-signed certificate when HTTPS=on
 RUN apk add --no-cache openssl
 WORKDIR /app
