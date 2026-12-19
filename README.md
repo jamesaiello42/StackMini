@@ -69,6 +69,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **🧩 Templates:** turn a configured VM into a locked template, then deploy new VMs from it in seconds. Linked clones only store their changes, so 10 copies of a 20 GB VM start out at a few MB each.
 - **🧪 AI test sandbox:** run your project's tests in a throwaway VM, so code written by an AI coding assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. Copies your folder or clones a repo, runs the command, reports pass or fail, and deletes the VM. Optional no-internet mode, a time limit, and a small CLI that exits with the test's exit code.
 - **🔁 Autostart:** chosen VMs come back up after the host reboots.
+- **🔗 Share links:** let someone use one machine's screen from a link for a set time (30 minutes to 30 days), view only or with keyboard and mouse, without your login.
 - **🪶 Tiny footprint:** no frameworks and no build step, three runtime dependencies in total.
 
 | Quick create | VM details | Console |
@@ -169,6 +170,12 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 **CPU limit and priority** (Advanced hardware, QEMU VMs): **CPU limit** caps how much of each CPU the VM may use (90% to 10%), like VirtualBox's execution cap; it changes right away, even while the VM runs. **Low** priority lets your Mac's own apps go first when both want the CPU (normal priority comes back at the next start). A VM using USB capture runs QEMU as root, so the limit can't be applied to it.
 
 **Networking modes:** NAT (default), Bridged, **Internal network** (VMs with the same network name reach each other and nothing else; there's no DHCP, so give them fixed addresses such as `10.10.0.1/24` and `10.10.0.2/24`), and **Not connected**. While a QEMU VM runs, **✂️ Unplug cable** on its page disconnects its network the way pulling the cable would, and **🔌 Plug in cable** connects it again.
+
+**Share links** (a machine's page → **Share links → Share…**): make a link that lets someone use that one machine's screen in their browser without your login, until it ends.
+- Pick how long it works (30 minutes, 1 hour, 4 hours, 1 day or a custom number of minutes up to 30 days), what the person can do (**View only**, **Use the console**, or also **start, shut down and restart**), an optional maximum number of opens (each new browser counts; a reload doesn't) and a label. The link and a QR code are shown once; StackMini keeps only a hash of it.
+- The person sees only that machine's screen, a countdown and, if allowed, the power buttons: no other machines, settings or API. View-only links drop keyboard, mouse and clipboard on the server, not just in the page. Every request checks the link again, and when it ends or you press **Revoke** (on the machine's page, or **Revoke all** in **Settings → Share links**) an open screen is disconnected at once.
+- A locked encrypted machine shows as locked; the link never asks for its password. Creating, opening, revoking and expiry, and start/stop from a link, go to `audit.log`, without the link itself.
+- The link works only where StackMini can be reached: on your network, or from outside through HTTPS or Tailscale (see Security). Send it privately: anyone who has it can use the machine until it ends.
 
 **Deleting machines:** **Delete machine…** moves a VM to **Settings → Recently deleted** for 7 days. Its folder is only renamed into a `.trash` folder (in the data folder, or next to the VM on another drive), so deleting is instant and **Restore** puts it back exactly as it was. After 7 days the runner erases it. Tick **Delete permanently** in the dialog, or use **Delete permanently** / **Empty Recently deleted** in Settings, to erase right away. macOS (Tart) VMs are always deleted permanently. Every delete, restore, snapshot rollback or delete, extra-disk removal and backup delete is written to `audit.log` in the data folder (one JSON line each: time, action, VM, and whether it came from the web page or which API token, from which IP).
 

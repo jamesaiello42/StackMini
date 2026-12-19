@@ -17,6 +17,8 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 - [x] Runner tests can't run against the real VM folder (1e4d4cd)
 - [x] macOS install cut off by a runner restart shows as failed and can be retried (07c6827)
 
+- [x] Share links: a link to use one machine for a limited time (view only, console, or with power buttons), tested on the Ubuntu VM from a browser that wasn't signed in: locked VM, start from the link, typing, view-only input dropped, revoke and expiry disconnect
+
 ## To test
 
 - [ ] macOS VM through Tart: create, start, console, snapshots (the macOS download and an 80 GB disk need most of the free space)
