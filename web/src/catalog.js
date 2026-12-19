@@ -37,8 +37,11 @@ export const CATALOG = [
     note: 'Microsoft requires a manual download. Download the ISO, then upload it here.' },
 ];
 
-function versionKey(name) {
-  return (name.match(/\d+/g) || []).map((n) => n.padStart(6, '0')).join('.');
+// Compare by the version only ("26.04.1" in ubuntu-26.04.1-live-server-arm64.iso): the digits in
+// "arm64" would otherwise sort ubuntu-26.04-…-arm64 above ubuntu-26.04.1-…-arm64.
+export function versionKey(name) {
+  const v = name.match(/\d+(?:\.\d+)+/)?.[0] || (name.match(/\d+/g) || []).join('.');
+  return v.split('.').map((n) => n.padStart(6, '0')).join('.');
 }
 
 /** Turn a catalog entry into a concrete { url, filename }. */

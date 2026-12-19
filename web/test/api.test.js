@@ -836,3 +836,12 @@ test('delete: to Recently deleted by default, restore, permanent delete, empty, 
   assert.equal(mine[5].from, 'Recently deleted');
   assert.equal(mine[6].from, 'Empty Recently deleted');
 });
+
+test('ISO catalog: the newest point release wins, whatever digits the architecture has', async () => {
+  const { versionKey } = await import('../src/catalog.js');
+  const newest = (names) => [...names].sort((a, b) => versionKey(a).localeCompare(versionKey(b))).pop();
+  assert.equal(newest(['ubuntu-26.04.1-live-server-arm64.iso', 'ubuntu-26.04-live-server-arm64.iso']), 'ubuntu-26.04.1-live-server-arm64.iso');
+  assert.equal(newest(['ubuntu-24.04.10-live-server-amd64.iso', 'ubuntu-24.04.9-live-server-amd64.iso']), 'ubuntu-24.04.10-live-server-amd64.iso');
+  assert.equal(newest(['debian-13.10.0-arm64-netinst.iso', 'debian-13.8.0-arm64-netinst.iso']), 'debian-13.10.0-arm64-netinst.iso');
+  assert.equal(newest(['alpine-virt-3.25.1-aarch64.iso', 'alpine-virt-3.9.0-aarch64.iso']), 'alpine-virt-3.25.1-aarch64.iso');
+});
