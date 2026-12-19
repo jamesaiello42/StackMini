@@ -1,12 +1,17 @@
 // macOS guests via Tart (https://tart.run), which wraps Apple's Virtualization.framework.
 // QEMU cannot boot macOS on Apple Silicon, so this is the only practical engine for it.
+// Linux guests with "x86 apps (Rosetta)" also run here: only Virtualization.framework can give a
+// Linux VM Apple's Rosetta, which runs x86_64 Linux programs at close to native speed.
 import { checkSharePath } from './qemu.js';
+import { buildSeed } from './cloudinit.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import dgram from 'node:dgram';
+import os from 'node:os';
 import { removeVmDir } from './storage.js';
 import { vncScreenshot } from './vncshot.js';
-import { which, run, vmDir, pidAlive, readPid, tailFile, sleep, hostArch } from './util.js';
+import { which, run, vmDir, pidAlive, readPid, tailFile, sleep, hostArch, dataPath } from './util.js';
 
 const jobs = new Map(); // id -> { state, error }
 const INTERRUPTED = 'the download or install stopped when the StackMini runner restarted';
@@ -15,17 +20,53 @@ const interrupted = (id, st) => st?.state === 'creating' && !jobs.has(id);
 
 export function tartInfo() {
   const bin = which('tart');
-  return { available: !!bin && process.platform === 'darwin' && hostArch() === 'aarch64', path: bin };
+  const available = !!bin && process.platform === 'darwin' && hostArch() === 'aarch64';
+  // Rosetta for Linux VMs; installed with `softwareupdate --install-rosetta`
+  return { available, path: bin, rosetta: available && fs.existsSync('/Library/Apple/usr/libexec/oah/RosettaLinux') };
 }
 
 const vmName = (id) => `vmm-${id}`;
 const ipCache = new Map();
 
-function tartIp(id, network) {
+/** The /24 (or smaller) around the Mac's IPv4 address on a network interface, as host addresses. */
+export function lanAddresses(iface, ifaces = os.networkInterfaces()) {
+  const a = (ifaces[iface] || []).find((x) => x.family === 'IPv4' && !x.internal);
+  if (!a) return [];
+  const n = (ip) => ip.split('.').reduce((v, o) => v * 256 + Number(o), 0);
+  const mask = Math.max(n(a.netmask), n('255.255.255.0')); // never sweep more than 254 addresses
+  const net = n(a.address) & mask, size = 2 ** 32 - mask;
+  const out = [];
+  for (let h = (net >>> 0) + 1; h < (net >>> 0) + size - 1; h++) {
+    if (h !== n(a.address)) out.push([h >>> 24, (h >>> 16) & 255, (h >>> 8) & 255, h & 255].join('.'));
+  }
+  return out;
+}
+
+const arpNudged = new Map(); // iface -> last time
+/**
+ * A bridged Linux VM gets its address from the router, and `tart ip --resolver=arp` only finds it
+ * once the Mac's ARP table has it. macOS guests announce themselves (Bonjour); a Linux server stays
+ * quiet. Sending one tiny UDP packet to every address of the /24 makes the Mac ask (ARP) for each,
+ * which fills the table. At most every 30 seconds per interface, only while an address is missing.
+ */
+function nudgeArp(iface) {
+  if (Date.now() - (arpNudged.get(iface) || 0) < 30_000) return;
+  arpNudged.set(iface, Date.now());
+  const sock = dgram.createSocket('udp4');
+  sock.on('error', () => sock.close());
+  const msg = Buffer.alloc(1);
+  const list = lanAddresses(iface);
+  let left = list.length;
+  if (!left) return sock.close();
+  for (const ip of list) sock.send(msg, 9, ip, () => { if (--left === 0) sock.close(); }); // 9 = discard
+}
+
+function tartIp(id, network, { iface, linux } = {}) {
   const c = ipCache.get(id) || { ip: null, at: 0, busy: false };
   ipCache.set(id, c);
   if (!c.busy && Date.now() - c.at > (c.ip ? 30_000 : 5_000)) {
     c.busy = true;
+    if (network === 'bridged' && linux && !c.ip && iface) { try { nudgeArp(iface); } catch {} }
     run(which('tart'), ['ip', vmName(id), ...(network === 'bridged' ? ['--resolver=arp'] : [])], { timeout: 4000 })
       .then(({ stdout }) => Object.assign(c, { ip: stdout.trim().split('\n')[0] || null }))
       .catch(() => {})
@@ -42,7 +83,37 @@ function paths(id) {
     runLog: path.join(dir, 'tart-run.log'),
     createLog: path.join(dir, 'tart-create.log'),
     state: path.join(dir, 'tart-state.json'),
+    seed: path.join(dir, 'seed.iso'),
   };
+}
+
+const isLinux = (spec) => spec.os === 'linux';
+/** Whether Tart's VM is a Linux one, from its config.json (stop() only has the id). */
+function linuxVm(id) {
+  try { return JSON.parse(fs.readFileSync(path.join(tartVmDir(vmName(id)), 'config.json'), 'utf8')).os === 'linux'; } catch { return false; }
+}
+/** Tart's own folder for a VM (disk.img, config.json). */
+const tartVmDir = (name) => path.join(process.env.TART_HOME || path.join(process.env.HOME || '', '.tart'), 'vms', name);
+
+/** The cloud-init seed for a Linux VM: user, Rosetta setup, and DHCP by MAC address. */
+export function linuxSeed(spec) {
+  return buildSeed(spec.cloudInit || {}, { id: spec.id, hostname: spec.name, shares: [], rosetta: !!spec.rosetta, dhcpByMac: true });
+}
+
+/** A Linux VM from a cloud image: an empty Tart Linux VM whose disk is the image, made raw. */
+async function createLinux(bin, spec, name, diskGB, logFile) {
+  const img = which('qemu-img');
+  if (!img) throw new Error('qemu-img not found. Install QEMU (brew install qemu).');
+  if (!spec.sourceImage) throw new Error('Linux VMs with Rosetta start from a cloud image (Quick create)');
+  const src = dataPath(spec.sourceImage);
+  if (!fs.existsSync(src)) throw new Error(`Image not found: ${path.basename(src)}`);
+  await spawnLogged(bin, ['create', name, '--linux', '--disk-size', diskGB], logFile);
+  const disk = path.join(tartVmDir(name), 'disk.img');
+  // Virtualization.framework only reads raw disks
+  await run(img, ['convert', '-O', 'raw', src, disk + '.tmp']);
+  await run(img, ['resize', '-f', 'raw', disk + '.tmp', `${diskGB}G`]);
+  fs.renameSync(disk + '.tmp', disk);
+  fs.writeFileSync(paths(spec.id).seed, linuxSeed(spec));
 }
 
 function writeState(p, state) {
@@ -79,10 +150,12 @@ export async function prepare(spec) {
   const name = vmName(spec.id);
   // An earlier try that failed or was cut off may have left a half-made Tart VM of this name.
   if (existing) await run(bin, ['delete', name]).catch(() => {});
-  const diskGB = String(Math.max(30, parseInt(spec.diskGB, 10) || 80));
+  const diskGB = isLinux(spec) ? String(Math.max(4, parseInt(spec.diskGB, 10) || 20)) : String(Math.max(30, parseInt(spec.diskGB, 10) || 80));
   const job = (async () => {
     try {
-      if (spec.tart?.source === 'image') {
+      if (isLinux(spec)) {
+        await createLinux(bin, spec, name, diskGB, p.createLog);
+      } else if (spec.tart?.source === 'image') {
         const image = spec.tart.image || 'ghcr.io/cirruslabs/macos-sequoia-base:latest';
         if (!/^[\w.\-/:@]+$/.test(image)) throw new Error('bad image name');
         await spawnLogged(bin, ['clone', image, name], p.createLog);
@@ -98,6 +171,14 @@ export async function prepare(spec) {
     }
   })();
   jobs.set(spec.id, job);
+  if (isLinux(spec)) {
+    // a Linux VM is ready in a minute (copying the cloud image), so the caller waits for it and
+    // can start the VM right after, as with QEMU VMs
+    await job;
+    const done = readState(p);
+    if (done?.state !== 'ready') throw new Error(done?.error || 'The VM could not be set up');
+    return { ok: true, state: 'ready' };
+  }
   return { ok: true, state: 'creating' };
 }
 
@@ -115,8 +196,10 @@ export function tartDisplay(screen) {
 
 async function applySettings(spec) {
   const bin = which('tart');
-  const cpus = String(Math.max(2, parseInt(spec.cpus, 10) || 4));
-  const mem = String(Math.max(4096, parseInt(spec.memoryMB, 10) || 8192));
+  // macOS needs 2 CPUs and 4 GB; a Linux server is fine with less
+  const lx = isLinux(spec);
+  const cpus = String(Math.max(lx ? 1 : 2, parseInt(spec.cpus, 10) || (lx ? 2 : 4)));
+  const mem = String(Math.max(lx ? 512 : 4096, parseInt(spec.memoryMB, 10) || (lx ? 2048 : 8192)));
   const display = tartDisplay(spec.screen);
   await run(bin, ['set', vmName(spec.id), '--cpu', cpus, '--memory', mem, ...(display ? ['--display', display] : [])]);
 }
@@ -124,7 +207,7 @@ async function applySettings(spec) {
 export async function start(spec) {
   const p = paths(spec.id);
   const st = readState(p);
-  if (!st || st.state !== 'ready') throw new Error(st?.state === 'creating' ? 'macOS is still being installed' : 'VM is not ready');
+  if (!st || st.state !== 'ready') throw new Error(st?.state === 'creating' ? (isLinux(spec) ? 'The VM is still being set up' : 'macOS is still being installed') : 'VM is not ready');
   if (status(spec.id).running) return { ok: true, already: true };
   await applySettings(spec).catch(() => {});
   fs.writeFileSync(p.runLog, '');
@@ -132,12 +215,20 @@ export async function start(spec) {
   const runArgs = ['run', vmName(spec.id), '--no-graphics', '--vnc-experimental'];
   // Tart bridges natively through Virtualization.framework (no socket_vmnet needed)
   if (spec.network?.mode === 'bridged') runArgs.push(`--net-bridged=${spec.network.iface || 'en0'}`);
+  if (isLinux(spec)) {
+    if ((spec.shares || []).length) throw Object.assign(new Error('Shared folders are not available yet for Linux VMs with Rosetta'), { status: 400 });
+    // Rosetta appears in the guest as a virtiofs share tagged "rosetta"; cloud-init mounts it at
+    // /media/rosetta and registers it for x86_64 programs. Needs Rosetta on the Mac.
+    if (spec.rosetta) runArgs.push('--rosetta=rosetta');
+    if (fs.existsSync(p.seed)) runArgs.push(`--disk=${p.seed}:ro`);
+  }
   // shared folders: macOS guests see them under /Volumes/My Shared Files/<tag>
-  for (const sh of spec.shares || []) {
+  for (const sh of isLinux(spec) ? [] : spec.shares || []) {
     if (sh.path.includes(':')) throw Object.assign(new Error(`Tart can't share a folder whose path contains ":" (${sh.path})`), { status: 400 });
     runArgs.push(`--dir=${sh.tag}:${checkSharePath(sh.path)}${sh.readonly ? ':ro' : ''}`);
   }
-  fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: spec.network?.mode === 'bridged' ? 'bridged' : 'nat' }));
+  const bridged = spec.network?.mode === 'bridged';
+  fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: bridged ? 'bridged' : 'nat', ...(bridged ? { iface: spec.network.iface || 'en0' } : {}) }));
   ipCache.delete(spec.id);
   const child = spawn(which('tart'), runArgs, {
     stdio: ['ignore', out, out],
@@ -151,6 +242,10 @@ export async function start(spec) {
     if (!pidAlive(child.pid)) throw new Error('tart run exited: ' + tailFile(p.runLog, 2000));
     await sleep(200);
   }
+  // Virtualization.framework's VNC server only starts copying the screen when its first viewer
+  // connects. A Linux text console draws once at boot and then only changes where you type, so a
+  // console opened later would stay black. Connect once now, before the guest draws its login.
+  if (isLinux(spec) && vncInfo(spec.id)) screenshot(spec.id).catch(() => {});
   return { ok: true, accel: 'Virtualization.framework' };
 }
 
@@ -171,9 +266,9 @@ export function status(id) {
   const pid = readPid(p.pid);
   const running = pidAlive(pid);
   const st = readState(p) || { state: 'missing' };
-  let network = 'nat';
-  try { network = JSON.parse(fs.readFileSync(path.join(p.dir, 'net.json'), 'utf8')).mode; } catch {}
-  const ip = running ? tartIp(id, network) : null;
+  let network = 'nat', iface = null;
+  try { ({ mode: network, iface = null } = JSON.parse(fs.readFileSync(path.join(p.dir, 'net.json'), 'utf8'))); } catch {}
+  const ip = running ? tartIp(id, network, { iface, linux: linuxVm(id) }) : null;
   let upMs = 0;
   try { if (running) upMs = Date.now() - fs.statSync(p.pid).mtimeMs; } catch {}
   return {
@@ -195,6 +290,12 @@ export async function stop(id, { force = false } = {}) {
   if (!st.running) return { ok: true, already: true };
   if (force) {
     try { process.kill(st.pid, 'SIGKILL'); } catch {}
+  } else if (linuxVm(id)) {
+    // `tart stop` turns a Linux VM off at once, and writes not yet on disk are lost. SIGUSR2 makes
+    // `tart run` ask the guest to shut down (the power button), which syncs its disks first.
+    try { process.kill(st.pid, 'SIGUSR2'); } catch {}
+    for (let i = 0; i < 120 && pidAlive(st.pid); i++) await sleep(500);
+    if (pidAlive(st.pid)) await run(which('tart'), ['stop', vmName(id), '--timeout', '5']).catch(() => process.kill(st.pid, 'SIGTERM'));
   } else {
     await run(which('tart'), ['stop', vmName(id), '--timeout', '60']).catch(() => process.kill(st.pid, 'SIGTERM'));
   }
@@ -202,7 +303,7 @@ export async function stop(id, { force = false } = {}) {
 }
 
 export async function reset(id) {
-  throw new Error('Reset is not supported for macOS VMs; stop and start instead');
+  throw new Error('Reset is not supported for VMs run by Virtualization.framework; stop and start instead');
 }
 
 export async function remove(id) {

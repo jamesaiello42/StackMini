@@ -240,6 +240,32 @@ test('Quick create validates cloud-init input', async () => {
   assert.equal(r.status, 400);
 });
 
+test('x86 apps (Rosetta): a Linux VM on Tart, with its limits', async () => {
+  // the fake runner has no Tart, so Quick create says what's missing
+  let r = await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', rosetta: true, cloudInit: { username: 'dev', password: 'x' } });
+  assert.equal(r.status, 400);
+  assert.match((await r.json()).error, /Tart/);
+  r = await api('POST', '/api/vms', { name: 'rosetta-lx', os: 'linux', arch: 'aarch64', rosetta: true });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  assert.equal(vm.engine, 'tart');
+  assert.equal(vm.os, 'linux', 'stays Linux (Tart VMs are otherwise macOS)');
+  assert.equal(vm.rosetta, true);
+  for (const bad of [
+    { name: 'r-win', os: 'windows', rosetta: true },
+    { name: 'r-x86', os: 'linux', arch: 'x86_64', rosetta: true },
+    { name: 'r-pf', os: 'linux', rosetta: true, portForwards: [{ proto: 'tcp', host: 2299, guest: 22 }] },
+    { name: 'r-int', os: 'linux', rosetta: true, network: { mode: 'internal', name: 'lab' } },
+  ]) assert.equal((await api('POST', '/api/vms', bad)).status, 400, bad.name);
+  // Rosetta (and with it the engine) can't be switched off later
+  await api('PATCH', `/api/vms/${vm.id}`, { rosetta: false, cpus: 3 });
+  const after = (await (await api('GET', '/api/vms')).json()).find((v) => v.id === vm.id);
+  assert.equal(after.rosetta, true);
+  assert.equal(after.engine, 'tart');
+  assert.equal(after.cpus, 3);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
 test('importing a disk image provisions in the background', async () => {
   const r = await api('POST', '/api/vms', { name: 'imported', os: 'linux', arch: 'aarch64', sourceImage: 'disk.qcow2' });
   const vm = await r.json();

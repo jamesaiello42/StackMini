@@ -2,8 +2,9 @@ import './scratch-data.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { makeIso, buildUserData, buildSeed } from '../src/cloudinit.js';
+import { makeIso, buildUserData, buildSeed, ROSETTA_BINFMT } from '../src/cloudinit.js';
 import { buildArgs } from '../src/qemu.js';
+import { lanAddresses } from '../src/tart.js';
 import { parseCpuTime, parseVmStat, parseMeminfo } from '../src/stats.js';
 import { macFor, parseArpDarwin, qemuNetwork } from '../src/network.js';
 
@@ -38,6 +39,26 @@ test('cloud-config quotes user input safely', () => {
   const keyOnly = buildUserData({ username: 'dev', sshKeys: ['ssh-ed25519 AAAA'] }, 'h');
   assert.ok(keyOnly.includes('lock_passwd: true') && keyOnly.includes('ssh_pwauth: false'));
   assert.equal(buildUserData({ customUserData: '#cloud-config\nfoo: 1\n' }, 'h'), '#cloud-config\nfoo: 1\n');
+});
+
+test('Rosetta seed: mounts the rosetta share, registers x86_64 ELF, DHCP by MAC', () => {
+  const ud = buildUserData({ username: 'dev', packages: ['qemu-guest-agent'] }, 'h', [], { rosetta: true });
+  assert.match(ud, /path: "\/etc\/systemd\/system\/media-rosetta\.mount"/);
+  assert.match(ud, /What=rosetta\n\s+Where=\/media\/rosetta\n\s+Type=virtiofs/);
+  assert.match(ud, /Requires=media-rosetta\.mount/);
+  assert.match(ud, /path: "\/etc\/issue\.d\/stackmini-ip\.issue"\n    content: \|\n      IP address: \\4\n/);
+  // one runcmd list with both the Rosetta units and the guest agent
+  assert.equal(ud.match(/^runcmd:/gm).length, 1);
+  assert.match(ud, /enable, --now, media-rosetta\.mount, rosetta-binfmt\.service/);
+  assert.match(ud, /enable, --now, qemu-guest-agent/);
+  assert.equal(ROSETTA_BINFMT, ':rosetta:M::\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x3e\\x00:'
+    + '\\xff\\xff\\xff\\xff\\xff\\xfe\\xfe\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff:/media/rosetta/rosetta:CF');
+  assert.ok(ud.includes(ROSETTA_BINFMT));
+  // without Rosetta: nothing of it
+  assert.doesNotMatch(buildUserData({ username: 'dev' }, 'h'), /rosetta|write_files/);
+  const iso = buildSeed({ username: 'dev' }, { id: 'ab12', hostname: 'x', rosetta: true, dhcpByMac: true }).toString('latin1');
+  assert.ok(iso.includes('NETWORK-CONFIG;1') && iso.includes('dhcp-identifier: mac'));
+  assert.ok(!buildSeed({ username: 'dev' }, { id: 'ab12', hostname: 'x' }).toString('latin1').includes('NETWORK-CONFIG'));
 });
 
 test('seed hostname is sanitized', () => {
@@ -964,4 +985,20 @@ test('a VM on another drive keeps its sockets in the data folder (ExFAT and FAT 
   await remove('sockex2');
   assert.equal(fs.existsSync(`${DATA_DIR}/run/sockex2`), false);
   assert.equal(fs.existsSync(vmDir('sockex2')), false);
+});
+
+test('lanAddresses: the /24 around the Mac, never more, without the Mac itself', () => {
+  const ifs = (address, netmask) => ({ en1: [{ family: 'IPv6', address: 'fe80::1', internal: false }, { family: 'IPv4', address, netmask, internal: false }] });
+  const l = lanAddresses('en1', ifs('192.168.1.111', '255.255.255.0'));
+  assert.equal(l.length, 253);
+  assert.equal(l[0], '192.168.1.1');
+  assert.equal(l.at(-1), '192.168.1.254');
+  assert.ok(!l.includes('192.168.1.111'));
+  // a /16 is cut down to the Mac's /24
+  const big = lanAddresses('en1', ifs('10.5.7.9', '255.255.0.0'));
+  assert.equal(big.length, 253);
+  assert.ok(big.every((a) => a.startsWith('10.5.7.')));
+  // a /30: just the other host
+  assert.deepEqual(lanAddresses('en1', ifs('172.16.0.1', '255.255.255.252')), ['172.16.0.2']);
+  assert.deepEqual(lanAddresses('en9', ifs('192.168.1.111', '255.255.255.0')), []);
 });
