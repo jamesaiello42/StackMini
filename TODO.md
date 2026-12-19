@@ -21,7 +21,18 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 - [x] Console "Type clipboard" typed into an Ubuntu 26.04 console: a line with every Shift symbol, capitals and a backslash arrived identical (checked with cmp in the guest)
 - [x] macOS VM through Tart: install from Apple's latest restore image, Setup Assistant, console, screen picture (43f34f0), network with a VPN on the Mac (f1d0a8d), snapshot taken, restored (same MAC address, same IP) and booted
 
+## Planned (in this order)
+
+- [ ] Windows Remote Desktop in the browser console: plan in [RDP-PLAN.md](RDP-PLAN.md), waiting on James's decisions there
+- [ ] Demo GIF of the main flows in the README, launch post drafts (not posted)
+- [ ] Lowest priority: x86 programs without slow full emulation, the way Parallels does it. James's pick: Rosetta for Linux (Linux ARM VMs run x86_64 Linux binaries and `linux/amd64` containers through Apple's Rosetta, via Tart/Virtualization.framework), plus a note in the Windows flow that Windows on ARM runs x64 apps itself (Prism). Full x86_64 VMs (QEMU TCG) stay, labelled "Emulated (slow)"
+
+## Future (not now)
+
+- [ ] Gaming VM support. The main blocker is GPU acceleration: Linux guests can get 3D through QEMU's virtio-gpu Venus (Vulkan), passed to the Mac's Metal by MoltenVK; macOS guests get Apple's paravirtualized Metal GPU; Windows on ARM has no 3D driver for any of these, so Windows games run without acceleration
+
 ## To test
 
 - [ ] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes
 - [ ] Live migration: needs community testing (requires two Macs)
+- [ ] AI test sandbox (experimental): a run from a folder and a Git URL, pass and fail, no-internet, time limit, keep on failure, and the `vmm-sandbox.mjs` CLI's exit codes
