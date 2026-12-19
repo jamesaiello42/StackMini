@@ -1,6 +1,6 @@
 # Test and fix list
 
-Things to try for real on a Mac, through VM Manager, and fix when they break. Tick an item off
+Things to try for real on a Mac, through StackMini, and fix when they break. Tick an item off
 (`- [x]`) when it has been tested and its bugs are fixed, and note the commit.
 
 ## Done
@@ -10,7 +10,7 @@ Things to try for real on a Mac, through VM Manager, and fix when they break. Ti
 - [x] Console "Type clipboard" / Paste with Shift characters (d62e278)
 - [x] Recently deleted (7-day trash), permanent delete, audit log (e8409c2)
 - [x] Backup & restore on the Mac: live and shut-down backups, default and custom backup folder, restore as a new VM that boots (b0b1c24)
-- [x] Private GitHub repository jamesaiello42/vm-manager, a copy of the code off this Mac; commits show only the GitHub no-reply address
+- [x] Private GitHub repository jamesaiello42/StackMini, a copy of the code off this Mac; commits show only the GitHub no-reply address
 
 ## To test
 

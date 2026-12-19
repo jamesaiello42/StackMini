@@ -4,7 +4,7 @@
 #
 # Taking a device from macOS needs root. This installs a small root-owned wrapper,
 # /opt/vmmanager/bin/vmm-qemu-capture, and a sudoers rule that lets your user run it
-# without a password. VM Manager then starts VMs that have saved USB devices through it:
+# without a password. StackMini then starts VMs that have saved USB devices through it:
 # QEMU starts as root, claims the devices, and switches to your user before the VM runs.
 #
 # Trade-off: QEMU and its libraries live in Homebrew's folder, which your user can modify.
@@ -34,7 +34,7 @@ fi
 [[ "$ME" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Unexpected user name: $ME"; exit 1; }
 
 cat <<EOF
-This lets VM Manager take USB devices that macOS is using (for example wired Xbox
+This lets StackMini take USB devices that macOS is using (for example wired Xbox
 controllers) and hand them to VMs.
 
 It adds a sudoers rule so that your user ($ME) can run $HELPER
@@ -55,7 +55,7 @@ sudo install -o root -g wheel -m 755 "$HERE/vmm-qemu-capture" "$HELPER"
 
 echo "==> Adding the sudoers rule…"
 TMP="$(mktemp)"
-printf '# VM Manager: USB capture (remove with enable-usb-capture-macos.sh --remove)\n%s ALL=(root) NOPASSWD: %s\n' "$ME" "$HELPER" > "$TMP"
+printf '# StackMini: USB capture (remove with enable-usb-capture-macos.sh --remove)\n%s ALL=(root) NOPASSWD: %s\n' "$ME" "$HELPER" > "$TMP"
 if ! sudo visudo -cf "$TMP" >/dev/null; then
   rm -f "$TMP"
   echo "The sudoers rule didn't validate; nothing was changed."
@@ -65,7 +65,7 @@ sudo install -o root -g wheel -m 440 "$TMP" "$SUDOERS"
 rm -f "$TMP"
 
 if sudo -n -l "$HELPER" >/dev/null 2>&1; then
-  echo "==> Done. In VM Manager, tick \"At every start\" for the device, plug it in, then (re)start the VM."
+  echo "==> Done. In StackMini, tick \"At every start\" for the device, plug it in, then (re)start the VM."
 else
   echo "Installed, but sudo doesn't allow the wrapper yet. Check $SUDOERS."
   exit 1

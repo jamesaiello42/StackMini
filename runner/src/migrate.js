@@ -1,4 +1,4 @@
-// Live migration between two Macs running VM Manager (like vMotion / VirtualBox teleporting).
+// Live migration between two Macs running StackMini (like vMotion / VirtualBox teleporting).
 //
 // The destination starts the same VM with `-incoming defer` and empty disks of the same size,
 // and serves those disks over NBD. The source mirrors its disks into them while the VM keeps

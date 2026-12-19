@@ -2,7 +2,7 @@
 # Experimental 3D acceleration for VMs: installs a QEMU built with virglrenderer and ANGLE
 # (OpenGL ES on Metal) from the community qemu-virgl Homebrew tap:
 #   https://github.com/milesbuckton/homebrew-qemu-virgl
-# It's installed alongside the normal QEMU (keg-only, not linked), and VM Manager uses it
+# It's installed alongside the normal QEMU (keg-only, not linked), and StackMini uses it
 # only for VMs with 3D turned on. Everything else keeps using the normal QEMU.
 #
 # Usage: ./runner/scripts/enable-3d-macos.sh            (install or update)
@@ -71,7 +71,7 @@ if echo "$PROPS" | grep -qw neptune; then echo "    Direct3D 11 (Neptune, Window
 
 cat <<EOF
 
-==> Done. In VM Manager, open a VM (shut down), choose Advanced hardware → 3D (experimental),
+==> Done. In StackMini, open a VM (shut down), choose Advanced hardware → 3D (experimental),
     and start it. Restart the runner if the option still says 3D isn't available:
       launchctl kickstart -k gui/\$(id -u)/com.vmmanager.runner
 EOF

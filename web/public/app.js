@@ -1,4 +1,4 @@
-// VM Manager frontend: plain ES modules, no build step.
+// StackMini frontend: plain ES modules, no build step.
 import { initMobile } from '/mobile.js';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -919,7 +919,7 @@ async function newVmModal(presetOs = 'linux') {
         <label>Windows user name<input name="localUser" value="user" maxlength="20" autocomplete="off"></label>
         <label>Password (optional)<input name="localPassword" type="password" maxlength="127" autocomplete="new-password"></label>
       </div>
-      <div class="hint" id="local-account-hint">Windows Setup still asks for the language, edition, license and disk, then creates this administrator account by itself. With no password, Windows signs in without one. The password is not saved in VM Manager's VM list; it is written into the setup answer file on the VM's drivers disc (in the VM's folder on the Mac), so change it in Windows if others can read that folder.</div>` : ''}` : ''}
+      <div class="hint" id="local-account-hint">Windows Setup still asks for the language, edition, license and disk, then creates this administrator account by itself. With no password, Windows signs in without one. The password is not saved in StackMini's VM list; it is written into the setup answer file on the VM's drivers disc (in the VM's folder on the Mac), so change it in Windows if others can read that folder.</div>` : ''}` : ''}
       ${hardwareFields(vm, { isNew: true })}
       ${os !== 'macos' ? `<details><summary>Storage location</summary><div class="stack" style="margin-top:8px">${locationField()}</div></details>` : ''}
       ${!state.isos.length && os !== 'macos' ? `<div class="hint">No ISOs yet. <a href="#/isos" data-close-link>Get one from the ISO library</a> (you can also create the VM now and attach one later).</div>` : ''}
@@ -1002,12 +1002,12 @@ async function newVmModal(presetOs = 'linux') {
 }
 
 
-// ---------------- import an appliance (.ova from VirtualBox, VMware, VM Manager) ----------------
+// ---------------- import an appliance (.ova from VirtualBox, VMware, StackMini) ----------------
 async function importApplianceModal(preset = '') {
   const lib = await api('GET', '/api/isos').catch(() => ({ isos: [] }));
   const ovas = lib.isos.filter((i) => i.kind === 'appliance');
   const m = modal('Import appliance', `<div class="stack">
-      <div class="hint">Bring in a VM exported from VirtualBox (File → Export Appliance), VMware (File → Export to OVF, as .ova) or VM Manager.
+      <div class="hint">Bring in a VM exported from VirtualBox (File → Export Appliance), VMware (File → Export to OVF, as .ova) or StackMini.
         Put the <code>.ova</code> file in the <a href="#/isos" data-close-link>image library</a> first: upload it or download it from a URL.</div>
       ${ovas.length ? `<label>Appliance<select name="ova">${ovas.map((o) => `<option value="${esc(o.name)}" ${o.name === preset ? 'selected' : ''}>${esc(o.name)} (${fmtBytes(o.size)})</option>`).join('')}</select></label>
       <div id="ova-info" class="hint">Reading…</div>
@@ -1351,7 +1351,7 @@ function gpuDriverCard(vm) {
   return `<div class="card stack" id="gpu-card">
     <h2 style="margin:0;font-size:15px">3D driver (experimental)</h2>
     <div class="hint">Windows needs the test-signed <b>viogpu3d</b> driver for 3D (${esc(GPU3D_LABEL[vm.gpu3d])}).
-      VM Manager downloads it from <a href="https://github.com/milesbuckton/kvm-guest-drivers-windows/releases/latest" target="_blank" rel="noopener">kvm-guest-drivers-windows</a>,
+      StackMini downloads it from <a href="https://github.com/milesbuckton/kvm-guest-drivers-windows/releases/latest" target="_blank" rel="noopener">kvm-guest-drivers-windows</a>,
       checks its SHA-256, and installs it through the guest agent: it trusts the driver's test certificate, turns on Windows <b>test signing</b>
       (a "Test Mode" watermark appears) and turns off hibernation and Fast Startup, which the driver doesn't survive.
       Needs the virtio-win guest tools in Windows. Alpha software: it can hang or crash Windows.</div>
@@ -1619,7 +1619,7 @@ async function viewVm(id) {
       ${vm.lastMove && !vm.lastMove.ok ? `<div class="error">Moving failed: ${esc(vm.lastMove.error)}</div>` : ''}
       <div class="drive-row"><div><b>Compact disks</b><div class="hint">Gives back the space of files deleted in the VM. Run <code>sudo fstrim -av</code> (Linux) or Optimize Drives (Windows) in the VM first. Disks with snapshots are skipped.</div></div>
         <div class="btn-row"><button class="btn small" id="vm-compact" ${busy || vm.template ? 'disabled' : ''}>Compact</button></div></div>
-      <div class="drive-row"><div><b>Export appliance</b><div class="hint">Saves the VM as an <code>.ova</code> file in the image library, which VirtualBox, VMware and VM Manager can import.</div>
+      <div class="drive-row"><div><b>Export appliance</b><div class="hint">Saves the VM as an <code>.ova</code> file in the image library, which VirtualBox, VMware and StackMini can import.</div>
         ${ex?.state === 'running' ? `<div class="hint">Exporting ${esc(ex.file)}…</div>` : ''}
         ${ex?.state === 'done' ? `<div class="hint">Exported <a href="/api/isos/${encodeURIComponent(ex.file)}/download">${esc(ex.file)}</a> (${fmtBytes(ex.size)})</div>` : ''}
         ${ex?.state === 'error' ? `<div class="error">Export failed: ${esc(ex.error)}</div>` : ''}</div>
@@ -1632,7 +1632,7 @@ async function viewVm(id) {
           : `${enc.locked ? '<button class="btn small" id="vm-unlock">Unlock…</button>' : '<button class="btn small" id="vm-lock">Lock</button>'}
              <button class="btn small" id="vm-pw" ${busy ? 'disabled' : ''}>Change password…</button>
              <button class="btn small" id="vm-decrypt" ${busy ? 'disabled' : ''}>Remove encryption…</button>`}</div></div>
-      <div class="drive-row"><div><b>Live migration</b><div class="hint">Moves the running VM to another Mac running VM Manager without shutting it down (like vMotion). The other Mac needs the same kind of chip and QEMU version.</div>
+      <div class="drive-row"><div><b>Live migration</b><div class="hint">Moves the running VM to another Mac running StackMini without shutting it down (like vMotion). The other Mac needs the same kind of chip and QEMU version.</div>
         ${mig?.state === 'running' ? `<div class="hint">Migrating to ${esc(mig.to)}: ${esc(st.migration?.phase || mig.phase || 'starting')}${st.migration?.pct ? ` (${st.migration.pct}%)` : ''}…</div>` : ''}
         ${mig?.state === 'done' ? `<div class="hint">Moved to <a href="${esc(mig.to)}" target="_blank" rel="noopener">${esc(mig.to)}</a> on ${new Date(mig.at).toLocaleString()}. This copy is out of date: don't start it, delete it when you've checked the VM there.</div>` : ''}
         ${mig?.state === 'error' ? `<div class="error">Migration failed: ${esc(mig.error)}</div>` : ''}</div>
@@ -1641,7 +1641,7 @@ async function viewVm(id) {
     $('#vm-migrate', box).onclick = () => {
       const m = modal(`Migrate ${vm.name} to another Mac`, `<form class="stack" id="mig-form">
         <p class="hint" style="margin:0">The VM keeps running while its disks and memory are copied (encrypted) to the other Mac, then continues there after a pause of well under a second. If anything fails, it keeps running here.</p>
-        <label>Other Mac's VM Manager address<input name="url" placeholder="http://mac-mini.local:8080" required value="${esc(localStorage.getItem('vmm-migrate-url') || '')}"></label>
+        <label>Other Mac's StackMini address<input name="url" placeholder="http://mac-mini.local:8080" required value="${esc(localStorage.getItem('vmm-migrate-url') || '')}"></label>
         <label>API token made on the other Mac <span class="hint">(Settings → API tokens there)</span><input name="token" type="password" autocomplete="off" placeholder="vmm_…" required></label>
         <label class="check"><input type="checkbox" name="deleteSource"> Delete the copy on this Mac when the move succeeds</label>
         <div class="hint">Both Macs must reach each other on the network. If the Mac's firewall asks whether QEMU may accept incoming connections on the other Mac, allow it.</div>
@@ -2121,7 +2121,7 @@ async function viewSettings() {
     '# host + per-VM CPU/RAM',
     'curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats',
   ].join('\n');
-  v.innerHTML = `<div class="page-head"><div><h1>Settings &amp; API</h1><div class="sub">Automate VM Manager from scripts, CI jobs, Home Assistant, or anything that speaks HTTP.</div></div></div>
+  v.innerHTML = `<div class="page-head"><div><h1>Settings &amp; API</h1><div class="sub">Automate StackMini from scripts, CI jobs, Home Assistant, or anything that speaks HTTP.</div></div></div>
     <div class="card stack">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <h2 style="margin:0;font-size:15px">API tokens</h2>

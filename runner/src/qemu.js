@@ -777,7 +777,7 @@ export async function changeMedia(id, slot, iso) {
   try {
     const block = (await s.cmd('query-block')).find((b) => b.device === drive);
     if (!block) {
-      throw Object.assign(new Error('This VM was started before VM Manager could change discs while running. Shut it down and start it again once, or change the disc while it is off.'), { status: 409 });
+      throw Object.assign(new Error('This VM was started before StackMini could change discs while running. Shut it down and start it again once, or change the disc while it is off.'), { status: 409 });
     }
     if (iso) {
       const file = dataPath(iso);
@@ -1412,7 +1412,7 @@ export function checkSharePath(p) {
   if (real === '/') throw bad("Don't share the whole disk; pick a folder");
   const data = fs.realpathSync(DATA_DIR);
   const inside = (child, parent) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
-  if (inside(data, real) || inside(real, data)) throw bad(`Can't share ${p}: it contains (or is inside) VM Manager's data folder, which holds every VM's disk. Pick another folder.`);
+  if (inside(data, real) || inside(real, data)) throw bad(`Can't share ${p}: it contains (or is inside) StackMini's data folder, which holds every VM's disk. Pick another folder.`);
   // VM folders elsewhere (the VM folder from Settings, VMs moved to other drives)
   const vmFolders = [vmsDir()];
   try {

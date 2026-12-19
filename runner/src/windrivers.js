@@ -125,7 +125,7 @@ export function unattendXml(arch, { name, password = '' }, vmName = null) {
   const host = computerName(vmName);
   const comp = (n) => `<component name="${n}" processorArchitecture="${pa}" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">`;
   return `<?xml version="1.0" encoding="utf-8"?>
-<!-- Made by VM Manager: creates the local account "${xmlEsc(name).replace(/--/g, '- -')}" and skips the Microsoft account in OOBE. -->
+<!-- Made by StackMini: creates the local account "${xmlEsc(name).replace(/--/g, '- -')}" and skips the Microsoft account in OOBE. -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
   <settings pass="windowsPE">
     ${comp('Microsoft-Windows-Setup')}
@@ -248,7 +248,7 @@ export async function windowsDriversDisc(spec, vmDirPath) {
       fs.renameSync(path.join(stage, d), path.join(dest, d));
     }
     if (unattend) fs.writeFileSync(path.join(disc, UNATTEND), unattend, { mode: 0o600 });
-    fs.writeFileSync(path.join(disc, 'README.txt'), `VirtIO drivers for Windows (${ARCH_DIR[spec.arch]}), from ${path.basename(src)}.\r\nWindows Setup loads them from $WinPEDriver$ automatically. Added by VM Manager.\r\n`);
+    fs.writeFileSync(path.join(disc, 'README.txt'), `VirtIO drivers for Windows (${ARCH_DIR[spec.arch]}), from ${path.basename(src)}.\r\nWindows Setup loads them from $WinPEDriver$ automatically. Added by StackMini.\r\n`);
     const part = `${out}.part.iso`;
     fs.rmSync(part, { force: true });
     await makeIso(disc, part, 'VMM-DRIVERS');

@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🖥️ VM Manager
+# 🖥️ StackMini
 
 ### Like Proxmox, but for Mac minis
 
@@ -18,18 +18,20 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 
 </div>
 
-## 💡 Why VM Manager
+## 💡 Why StackMini
 
-Most VM apps for the Mac (UTM, Parallels, VMware Fusion) are desktop apps for one person sitting at that Mac. VM Manager treats the Mac as a **server**, the way Proxmox treats a Linux box:
+Most VM apps for the Mac (UTM, Parallels, VMware Fusion) are desktop apps for one person sitting at that Mac. StackMini treats the Mac as a **server**, the way Proxmox treats a Linux box:
 
 - **Run it from any device.** Everything happens in the browser, with a REST API and tokens for scripts and CI. Nothing needs to be installed on the computer you manage it from.
 - **macOS, Linux and Windows guests in one place.** macOS VMs through Apple's Virtualization framework (via Tart), and Linux and Windows through QEMU with Apple's hypervisor, all in one interface.
 - **Infrastructure features.** Live migration between Macs, encrypted VMs, scheduled live backups, templates with linked clones, and a choice of which drive each VM lives on.
-- **Built for Apple Silicon.** ARM64 guests run at near-native speed, and VM Manager catches Apple Silicon mistakes such as an x64 installer disc on an ARM VM.
+- **Built for Apple Silicon.** ARM64 guests run at near-native speed, and StackMini catches Apple Silicon mistakes such as an x64 installer disc on an ARM VM.
 
 That makes it a fit for Mac build farms, CI runners and home labs built on Mac minis.
 
-> **Status: beta.** VM Manager is young, and some newer features (live migration between two real Macs, encryption, macOS-guest snapshots) have been tested on QEMU and Linux but not widely on Macs yet. Keep backups of VMs you care about, and please [report issues](../../issues).
+> **Status: beta.** StackMini is young, and some newer features (live migration between two real Macs, encryption, macOS-guest snapshots) have been tested on QEMU and Linux but not widely on Macs yet. Keep backups of VMs you care about, and please [report issues](../../issues).
+
+> **New name.** VM Manager is now **StackMini**. Internal names keep the old spelling so existing installs keep working: the data folder `~/VMManager`, the `VMM_*` settings, the `com.vmmanager.runner` service, the `vm-manager` folder, Docker container and log names.
 
 ## ✨ Features
 
@@ -45,7 +47,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **🔌 USB passthrough:** hand a USB device plugged into the Mac (a flash drive, Arduino, serial adapter, security key, game controller…) to a VM, live from the console or VM page, or automatically at every start.
 - **🧊 3D acceleration (experimental):** OpenGL and Vulkan for Linux VMs, and Direct3D 11 for Windows on ARM, using a community-built QEMU with virglrenderer and ANGLE on the Mac's GPU. Shown in the browser console or in a low-latency window on the Mac.
 - **🎮 Game controllers:** controllers are recognized and listed first. Optional USB capture lets a VM take devices macOS is using, such as wired Xbox controllers.
-- **🔊 Sound in the browser:** hear the VM through the console with a volume control. VM Manager streams the audio itself, with no plugins and no sound devices needed on the host.
+- **🔊 Sound in the browser:** hear the VM through the console with a volume control. StackMini streams the audio itself, with no plugins and no sound devices needed on the host.
 - **⏸️ Pause, resume and suspend:** freeze a VM in memory, or suspend it to disk and pick up exactly where you left off, even after restarting the Mac.
 - **💿 Change discs while the VM runs:** insert, swap or eject the disc in either CD drive, like opening the tray. Handy for driver discs during a Windows install.
 - **🗄️ Extra disks:** give a VM up to 8 more disks, empty or copied from an image. Snapshots, clones, templates and backups include them.
@@ -55,7 +57,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **📦 Import and export appliances (.ova):** bring in VMs exported from VirtualBox or VMware, and export any VM as an `.ova` they can open.
 - **🔀 More network modes:** an **internal network** that only VMs on it can reach (like VirtualBox's internal network or VMware's LAN segments), no network at all, and **unplug the network cable** of a running VM.
 - **🔐 Encryption:** encrypt a VM's disks and TPM with a password (AES-256), like VMware and VirtualBox. It asks for the password when the VM starts.
-- **🚚 Live migration:** move a running VM to another Mac running VM Manager without shutting it down, like vMotion. Disks and memory travel encrypted.
+- **🚚 Live migration:** move a running VM to another Mac running StackMini without shutting it down, like vMotion. Disks and memory travel encrypted.
 - **🖥️🖥️ Multiple monitors** (up to 4, each in its own console window), **up to 4 network cards** per VM, each with its own mode, and a **CPU limit** (like VirtualBox's execution cap) with a low-priority option.
 - **📸 Snapshots for macOS VMs too:** instant APFS copies that take no space at first.
 - **🧹 Compact disks** to give back the space of deleted files, a **boot menu** at start, and **screenshots and screen recording** from the browser console.
@@ -78,7 +80,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 Requirements: macOS 13 or later, [Homebrew](https://brew.sh), and [Docker Desktop](https://www.docker.com/products/docker-desktop/) or [OrbStack](https://orbstack.dev).
 
 ```bash
-git clone https://github.com/<you>/vm-manager.git
+git clone https://github.com/<you>/StackMini.git vm-manager
 cd vm-manager
 ./setup.sh
 ```
@@ -111,12 +113,12 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 **Windows 11**
 - Download the ISO from Microsoft ([ARM64](https://www.microsoft.com/software-download/windows11arm64) / [x64](https://www.microsoft.com/software-download/windows11)) and upload it.
-- **Network works during setup by itself.** Windows has no drivers for QEMU's VirtIO network card, so VM Manager downloads the **VirtIO drivers** ISO into the library the first time you create a Windows VM. When the VM starts from its installer, VM Manager copies the drivers for its CPU (ARM64 or x64) onto a small `VMM-DRIVERS` disc in a `$WinPEDriver$` folder. Windows Setup loads drivers from there automatically and installs them, so "Let's connect you to a network" just works.
+- **Network works during setup by itself.** Windows has no drivers for QEMU's VirtIO network card, so StackMini downloads the **VirtIO drivers** ISO into the library the first time you create a Windows VM. When the VM starts from its installer, StackMini copies the drivers for its CPU (ARM64 or x64) onto a small `VMM-DRIVERS` disc in a `$WinPEDriver$` folder. Windows Setup loads drivers from there automatically and installs them, so "Let's connect you to a network" just works.
 - Already past Setup with no network? Click **Install driver** on that screen and pick the `VMM-DRIVERS` disc (or the VirtIO disc's `NetKVM\w11\ARM64` folder; `amd64` on Intel).
 - ARM64 Windows VMs get a TPM 2.0 and Secure Boot (with Microsoft's keys) automatically, so Setup's checks pass. Secure Boot is a checkbox under Hardware for any ARM VM; turn it off for Linux installers that aren't signed. The Secure Boot firmware is edk2 from Ubuntu's `qemu-efi-aarch64` package, in `runner/firmware/` (license in `COPYRIGHT-edk2`).
 - If setup still says the PC doesn't meet the requirements (for example less than 4 GB of memory), press **Shift+F10** and run `reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1` (repeat with `BypassSecureBootCheck` and `BypassRAMCheck`).
-- You don't need to press a key for "Press any key to boot from CD or DVD": while the VM's disk is still empty, VM Manager presses it. If a VM still ends up in the UEFI shell (`Shell>`), type `exit`, pick **Boot Manager** and the CD drive, or just Reset the VM.
-- **Local account, no Microsoft account.** **Local account (skip Microsoft account)** is on by default when you create a Windows VM from an ISO. Pick a user name (default `user`) and, if you like, a password. VM Manager puts an `autounattend.xml` answer file on the `VMM-DRIVERS` disc that only covers the first-run questions: it creates that administrator account, names the computer after the VM (letters, digits and hyphens, up to 15 characters) and hides the Microsoft account and Wi-Fi screens. Language, edition, license and disk are still yours to choose. The password is not saved in the VM list, only in the answer file in the VM's folder (`autounattend.xml` and `win-drivers.iso`, readable by your Mac user only). Without the option, press Shift+F10 at the account screen and run `start ms-cxh:localonly`.
+- You don't need to press a key for "Press any key to boot from CD or DVD": while the VM's disk is still empty, StackMini presses it. If a VM still ends up in the UEFI shell (`Shell>`), type `exit`, pick **Boot Manager** and the CD drive, or just Reset the VM.
+- **Local account, no Microsoft account.** **Local account (skip Microsoft account)** is on by default when you create a Windows VM from an ISO. Pick a user name (default `user`) and, if you like, a password. StackMini puts an `autounattend.xml` answer file on the `VMM-DRIVERS` disc that only covers the first-run questions: it creates that administrator account, names the computer after the VM (letters, digits and hyphens, up to 15 characters) and hides the Microsoft account and Wi-Fi screens. Language, edition, license and disk are still yours to choose. The password is not saved in the VM list, only in the answer file in the VM's folder (`autounattend.xml` and `win-drivers.iso`, readable by your Mac user only). Without the option, press Shift+F10 at the account screen and run `start ms-cxh:localonly`.
 
 **macOS guests:** choose a fresh install from Apple's restore image (about 15 GB, 20 to 40 minutes) or a prebuilt Cirrus Labs image (`admin`/`admin`). Apple's license allows at most two macOS VMs running at once. Tart is free for personal use; check its license for other uses.
 
@@ -133,26 +135,26 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 - **Image library folder:** where ISO downloads, uploads and exported appliances go. When you change it, the files already in the library can move along (tick the box).
 - **One VM somewhere else:** open **Storage location** when creating a VM (or the field in Quick create, Clone, Deploy and Import), and type a folder.
 - **Move a VM:** on its page, **Storage & export → Move…** (shut it down first). Leave the folder empty to move it back to the default. Linked clones keep working when either they or their template move.
-- How it works: VM Manager keeps an entry for every VM in `<data>/vms/<id>`. For VMs stored elsewhere it's a link to their real folder, so if a drive isn't connected the VM shows *not available* until it is. Don't rename VM folders by hand.
+- How it works: StackMini keeps an entry for every VM in `<data>/vms/<id>`. For VMs stored elsewhere it's a link to their real folder, so if a drive isn't connected the VM shows *not available* until it is. Don't rename VM folders by hand.
 - On a Mac, the runner may need permission for external drives or protected folders: System Settings → Privacy & Security → Files and Folders (or Full Disk Access) for `node`. On Linux with the Docker runner, mount the folders into the runner container as well (same path inside and out).
 - macOS guests are stored by Tart in `~/.tart` and don't use these folders.
 
 **Appliances (.ova)**
-- **Import:** put the `.ova` in the image library (upload it or download it from a URL), then **Import appliance…** on the Machines page, or **Import…** next to it in the library. VM Manager reads the name, OS, CPUs, memory, firmware and disks, and converts the disks to qcow2 straight out of the `.ova`. Windows VMs get NVMe and Intel e1000e so they boot without VirtIO drivers.
+- **Import:** put the `.ova` in the image library (upload it or download it from a URL), then **Import appliance…** on the Machines page, or **Import…** next to it in the library. StackMini reads the name, OS, CPUs, memory, firmware and disks, and converts the disks to qcow2 straight out of the `.ova`. Windows VMs get NVMe and Intel e1000e so they boot without VirtIO drivers.
 - Most `.ova` files from VirtualBox and VMware on Intel PCs are x86-64 VMs, which an Apple Silicon Mac can only emulate (slowly). VMware Fusion on Apple Silicon exports ARM64 VMs, which run natively.
 - **Export:** on the VM's page, **Storage & export → Export…** (shut it down first). The `.ova` (OVF 1.0 with streamOptimized VMDK disks) lands in the image library, where you can download it with ⬇. In VirtualBox, turn on **Enable EFI** under System after importing a VM that used UEFI.
 
 **Encryption** (QEMU VMs, **Storage & export → Encrypt…**)
 - Every disk is encrypted with LUKS (AES-256-XTS) and the TPM's state with AES-256, using a password you choose (at least 8 characters). **If you forget the password, the VM can't be recovered.** Delete the VM's snapshots first, and shut it down. Encrypting rewrites the disks, so a big VM takes a while.
-- The password is never stored on disk. When you start a locked VM, VM Manager asks for it; the VM then stays **unlocked** until you press **Lock** or the runner restarts (a running VM keeps running when locked). Autostart can't start a locked VM.
+- The password is never stored on disk. When you start a locked VM, StackMini asks for it; the VM then stays **unlocked** until you press **Lock** or the runner restarts (a running VM keeps running when locked). Autostart can't start a locked VM.
 - Snapshots (taken while shut down), backups, full clones, extra disks, resizing and compacting all work while it's unlocked, and backups and clones stay encrypted with the same password. Exported `.ova` files are **not** encrypted.
 - Encrypted VMs can't be suspended, take live snapshots, be templates, or have linked clones, because the memory or the template's disk would be readable without the password. **Change password…** and **Remove encryption…** are on the same card. The UEFI variables (boot entries) aren't encrypted. macOS VMs can't be encrypted this way; use FileVault inside them.
 
 **Live migration** (QEMU VMs, **Storage & export → Migrate…**)
-- On the other Mac, make an API token (**Settings → API tokens**). On this Mac, open the running VM, click **Migrate…**, enter the other Mac's VM Manager address (for example `http://mac-mini-2.local:8080`) and the token.
+- On the other Mac, make an API token (**Settings → API tokens**). On this Mac, open the running VM, click **Migrate…**, enter the other Mac's StackMini address (for example `http://mac-mini-2.local:8080`) and the token.
 - The other Mac creates the VM with the same id and hardware, the disks are copied while the VM keeps running, then its memory follows and it continues there after a pause of well under a second. Both streams use TLS with a one-time key. If anything fails, the VM keeps running here and the half-made copy on the other Mac is removed.
 - The old copy stays on this Mac (stopped, autostart off) unless you tick **Delete the copy on this Mac**. Delete it once you've checked the VM on the other Mac; never start both.
-- Requirements: both Macs run VM Manager 4.1+, the same kind of chip (Apple Silicon to Apple Silicon; the same chip generation is safest, because the VM sees the real CPU) and preferably the same QEMU version. They must reach each other on the network: the other Mac's QEMU listens on two random ports during the move, so if its firewall asks whether `qemu-system-aarch64` may accept incoming connections, allow it. Detach USB devices and shared folders first. VMs with 3D acceleration, encrypted VMs and macOS VMs can't be live-migrated; shut those down and use a backup.
+- Requirements: both Macs run StackMini 4.1+, the same kind of chip (Apple Silicon to Apple Silicon; the same chip generation is safest, because the VM sees the real CPU) and preferably the same QEMU version. They must reach each other on the network: the other Mac's QEMU listens on two random ports during the move, so if its firewall asks whether `qemu-system-aarch64` may accept incoming connections, allow it. Detach USB devices and shared folders first. VMs with 3D acceleration, encrypted VMs and macOS VMs can't be live-migrated; shut those down and use a backup.
 - Port forwards move with the VM; if a port is taken on the other Mac, the move fails before anything changes.
 
 **More than one network card:** under **Advanced hardware → + Add network card** (up to 3 more, so 4 in all). Each card has its own mode (NAT, Bridged or Internal network), model and MAC address. On a Mac, only one card per VM can be bridged.
@@ -191,7 +193,7 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 - **Clipboard:** the console's 📋 panel shows what was copied in the VM, and the console's ⌘V or Ctrl+V pastes your clipboard into the VM. The clipboard is text only. Without guest tools, switch the panel to **Paste by typing**. Over plain `http://` the browser won't let a page write to your clipboard on its own, so click **Copy to this computer**. On `localhost` or HTTPS it's automatic.
 - **Files:** dropped files go to the VM user's Downloads folder (or home on servers), or to the folder open in the 📁 panel. Existing files are never overwritten: a copy becomes `name (1).ext`. Copies go through the guest agent in 1 MB pieces, which is much slower than a shared folder, so use a shared folder for large files. Fedora and AlmaLinux block the agent's file commands by default, so use a shared folder there.
-- **Shared folders:** add them on the VM's page while it's shut down. VM Manager refuses `/` and any folder that contains its own data folder, because a VM could otherwise reach other VMs' disks. Files a Linux VM creates appear on the Mac owned by your user. With the Linux Docker runner, the folder must also be mounted into the runner container.
+- **Shared folders:** add them on the VM's page while it's shut down. StackMini refuses `/` and any folder that contains its own data folder, because a VM could otherwise reach other VMs' disks. Files a Linux VM creates appear on the Mac owned by your user. With the Linux Docker runner, the folder must also be mounted into the runner container.
 
 **USB passthrough**
 - On the VM's page, the **USB devices** card lists what's plugged into the host. **Attach now** hands a device to the running VM; **At every start** attaches it each time the VM boots, whenever it's plugged in. The console's 🔌 **USB** button does the same live. Saved devices can be changed while the VM runs.
@@ -219,7 +221,7 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 **3D acceleration (experimental)**
 
-Stock QEMU on macOS has no 3D. VM Manager can use a community build that adds it: the [milesbuckton/qemu-virgl](https://github.com/milesbuckton/homebrew-qemu-virgl) Homebrew tap (QEMU with virglrenderer, and ANGLE translating OpenGL to Metal). It installs next to the normal QEMU and is used only for VMs with 3D turned on.
+Stock QEMU on macOS has no 3D. StackMini can use a community build that adds it: the [milesbuckton/qemu-virgl](https://github.com/milesbuckton/homebrew-qemu-virgl) Homebrew tap (QEMU with virglrenderer, and ANGLE translating OpenGL to Metal). It installs next to the normal QEMU and is used only for VMs with 3D turned on.
 
 1. On the Mac (Apple Silicon), install it:
    ```bash
@@ -235,7 +237,7 @@ Stock QEMU on macOS has no 3D. VM Manager can use a community build that adds it
    | Direct3D 11 (Neptune) | Windows on ARM | Direct3D 11 rendered on the Mac by DXMT; the newest and least tested mode |
 
 3. Choose **3D picture in**: the **Browser console** (rendered off-screen; console, thumbnails and console sound keep working) or a **Window on the Mac's screen** (least lag, best for games; sound plays on the Mac; no browser console).
-4. **Windows on ARM:** install Windows and the virtio-win guest tools, then click **Install 3D driver** on the VM's page. VM Manager downloads the test-signed `viogpu3d` driver from [kvm-guest-drivers-windows](https://github.com/milesbuckton/kvm-guest-drivers-windows/releases/latest), checks its SHA-256, and installs it through the guest agent. That trusts the driver's test certificate, turns on Windows **test signing** (a "Test Mode" watermark appears), turns off hibernation and Fast Startup, removes the 2D `viogpudo` driver (Windows would otherwise prefer it), and restarts Windows.
+4. **Windows on ARM:** install Windows and the virtio-win guest tools, then click **Install 3D driver** on the VM's page. StackMini downloads the test-signed `viogpu3d` driver from [kvm-guest-drivers-windows](https://github.com/milesbuckton/kvm-guest-drivers-windows/releases/latest), checks its SHA-256, and installs it through the guest agent. That trusts the driver's test certificate, turns on Windows **test signing** (a "Test Mode" watermark appears), turns off hibernation and Fast Startup, removes the 2D `viogpudo` driver (Windows would otherwise prefer it), and restarts Windows.
 
 Check it worked: on Linux, `glxinfo -B` shows a renderer starting with `virgl`; on Windows, the card says the 3D driver is running, or `dxdiag` lists `viogpu3d.sys`.
 
@@ -297,7 +299,7 @@ aider --auto-test --test-cmd "node ~/vm-manager/scripts/vmm-sandbox.mjs --quiet 
 
 ### On your phone
 
-- **Add to Home Screen:** in Safari, tap Share → **Add to Home Screen** (on Android, Chrome's menu → **Install app**). VM Manager then opens full screen like an app, and you can **pull down** on a page to refresh it.
+- **Add to Home Screen:** in Safari, tap Share → **Add to Home Screen** (on Android, Chrome's menu → **Install app**). StackMini then opens full screen like an app, and you can **pull down** on a page to refresh it.
 - **Tab bar:** Machines, Images, Sandbox, Host and Settings sit at the bottom. Rows with lots of buttons keep the main two; the rest are under **⋯ More**.
 - **Console:** the top bar keeps Back, the VM's name, ⌨️ (keyboard plus a row of special keys) and the mode button. **⋯** shows the rest (quality, clipboard, files, USB, Ctrl+Alt+Del, screenshot, record).
   - **🖱 Mouse mode** (default), like RealVNC Viewer: drag to move the pointer, tap to click, double-tap and drag to drag, two-finger tap to right-click, two-finger drag to scroll, three-finger tap to middle-click.
@@ -412,15 +414,15 @@ git pull && docker compose up -d --build        # update
 - **Sandbox command not found:** the sandbox runs what's installed in the template. Add the tool there (for example `python3-venv`, `nodejs`, `build-essential`), or install it as part of the command when internet is on.
 - **Quick create can't SSH in yet:** wait about 30 seconds for cloud-init. Check **Logs → Serial console** for `Cloud-init … finished`.
 
-## 🆚 VM Manager vs. Proxmox
+## 🆚 StackMini vs. Proxmox
 
-VM Manager is a lightweight manager for a Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots, encryption, live migration from one Mac to another, and an API. Proxmox still does much more: real clusters with shared storage and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough (VM Manager's 3D is virtualized, not passthrough). Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps VM Manager fills.
+StackMini is a lightweight manager for a Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots, encryption, live migration from one Mac to another, and an API. Proxmox still does much more: real clusters with shared storage and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough (StackMini's 3D is virtualized, not passthrough). Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps StackMini fills.
 
-*Proxmox is a trademark of Proxmox Server Solutions GmbH. VM Manager is an independent project and is not affiliated with or endorsed by Proxmox.*
+*Proxmox is a trademark of Proxmox Server Solutions GmbH. StackMini is an independent project and is not affiliated with or endorsed by Proxmox.*
 
 ## 🔒 Security
 
-Login uses a signed, httpOnly session cookie. Requests that change anything also need a custom header (CSRF protection). API tokens are stored hashed. The runner only accepts requests that carry the shared token and listens on localhost by default. VM Manager is meant for a trusted network; for remote access use a VPN such as Tailscale rather than exposing the port. See [SECURITY.md](SECURITY.md).
+Login uses a signed, httpOnly session cookie. Requests that change anything also need a custom header (CSRF protection). API tokens are stored hashed. The runner only accepts requests that carry the shared token and listens on localhost by default. StackMini is meant for a trusted network; for remote access use a VPN such as Tailscale rather than exposing the port. See [SECURITY.md](SECURITY.md).
 
 - **Login limit:** after 5 wrong passwords from one address within 15 minutes, that address can't try again for a minute, doubling with each further mistake up to 15 minutes. A correct password clears it. If 100 wrong passwords arrive from any addresses within 15 minutes, all new logins pause for 15 minutes. Browsers that are already signed in keep working. Wrong attempts are logged (`docker logs vm-manager`).
 - **This Mac only:** set `WEB_BIND=127.0.0.1` in `.env` and run `docker compose up -d`. Other devices can then no longer open the UI.
