@@ -37,7 +37,7 @@ export function targetSize(mode, box, dpr = 1) {
 export function cannotResize(info, supported) {
   if (supported) return null;
   if (info?.engine === 'tart') return "macOS VMs keep the size set in the VM's settings (Screen size, applied at the next start).";
-  if (info?.os === 'windows') return "Windows on ARM's standard display (ramfb) has one size, set in the VM's firmware: turn on Boot menu at start, press Esc when the VM starts, then Device Manager › OVMF Platform Configuration › Change Preferred Resolution.";
+  if (info?.os === 'windows') return "Windows on ARM's standard display (ramfb) has one size, set in the VM's firmware: turn on Boot menu at start, press Esc when the VM starts, then Device Manager › OVMF Platform Configuration › Change Preferred Resolution (up to 1024 × 768). For bigger sizes and a screen that follows the window, install the VirtIO GPU driver (viogpudo, on the VMM-DRIVERS disc) and choose the VirtIO GPU display.";
   return "This VM's display can't change size from the console. Choose the VirtIO GPU display in its settings.";
 }
 
