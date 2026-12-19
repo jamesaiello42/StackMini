@@ -51,6 +51,6 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | Folder picker | Lists /Volumes and the shortcuts (Home, Desktop, drives), marks unwritable folders | ✅ | | |
 | HTTPS mode | | 🙋 | | Changes .env and restarts the web app: James's call |
 | Clean-up after deleting a VM on another drive | Its socket folder stayed in the data folder | 🔧 | 687d29c | Now removed with the VM |
-| Windows on ARM with the VirtIO GPU display | James's Win11 (26300): viogpudo already installed (pnputil), display switched to VirtIO GPU | ❌ | WINGPU | Firmware picture at 1280 × 800, then stuck on "Start boot option" for 4+ minutes, no answer to shutdown. Switched back to ramfb: back at the desktop. Hints and README now say not to use it |
+| Windows on ARM with the VirtIO GPU display | James's Win11 (26300): viogpudo already installed (pnputil), display switched to VirtIO GPU | ❌ | ebcfad8 | Firmware picture at 1280 × 800, then stuck on "Start boot option" for 4+ minutes, no answer to shutdown. Switched back to ramfb: back at the desktop. Hints and README now say not to use it |
 | Live migration | | 🙋 | | Needs a second Mac |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
