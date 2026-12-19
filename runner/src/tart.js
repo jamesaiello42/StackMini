@@ -101,11 +101,24 @@ export async function prepare(spec) {
   return { ok: true, state: 'creating' };
 }
 
+/**
+ * Tart's --display value for a screen size: "1440x900" -> "1440x900px"; "1440x900@2x" (Retina)
+ * -> "2880x1800px@144", which macOS shows as a HiDPI screen that looks like 1440 × 900.
+ * null: leave the VM's display as it is.
+ */
+export function tartDisplay(screen) {
+  const m = /^(\d{3,4})x(\d{3,4})(@2x)?$/.exec(String(screen || ''));
+  if (!m) return null;
+  const k = m[3] ? 2 : 1;
+  return `${m[1] * k}x${m[2] * k}px${m[3] ? '@144' : ''}`;
+}
+
 async function applySettings(spec) {
   const bin = which('tart');
   const cpus = String(Math.max(2, parseInt(spec.cpus, 10) || 4));
   const mem = String(Math.max(4096, parseInt(spec.memoryMB, 10) || 8192));
-  await run(bin, ['set', vmName(spec.id), '--cpu', cpus, '--memory', mem]);
+  const display = tartDisplay(spec.screen);
+  await run(bin, ['set', vmName(spec.id), '--cpu', cpus, '--memory', mem, ...(display ? ['--display', display] : [])]);
 }
 
 export async function start(spec) {

@@ -70,6 +70,7 @@ export function devicesFromIoreg(tree) {
         bus: loc ? loc >>> 24 : null,
         addr: node['USB Address'] ?? null,
         deviceClass: node.bDeviceClass ?? null,
+        location: loc || null,
       });
     }
     for (const c of node.IORegistryEntryChildren || []) walk(c);
@@ -102,6 +103,35 @@ export function devicesFromSysfs(root = '/sys/bus/usb/devices') {
   }
   return out;
 }
+
+/**
+ * macOS drivers holding a device's interfaces, from `ioreg -r -c IOUSBHostInterface -a`:
+ * Map "vendor:product:locationID" -> driver class (e.g. AppleUserHIDDevice for keyboards, mice
+ * and game controllers, IOUSBMassStorageInterfaceNub for drives). User clients (apps with the
+ * device open, QEMU included) aren't drivers. An unprivileged QEMU can't take an interface from
+ * a macOS driver: the device shows up in the VM but can't be configured ("can't set config").
+ */
+export function interfaceDrivers(tree) {
+  const out = new Map();
+  for (const n of Array.isArray(tree) ? tree : [tree]) {
+    if (!n || n.idVendor === undefined) continue;
+    const driver = (n.IORegistryEntryChildren || []).map((c) => c.IOObjectClass).find((c) => c && !/UserClient$/.test(c));
+    const key = `${hex4(n.idVendor)}:${hex4(n.idProduct)}:${Number(n.locationID || 0)}`;
+    if (driver && !out.has(key)) out.set(key, driver);
+  }
+  return out;
+}
+
+async function macosDrivers() {
+  try {
+    const { stdout } = await run('/usr/sbin/ioreg', ['-r', '-c', 'IOUSBHostInterface', '-a']);
+    return interfaceDrivers(parsePlist(stdout));
+  } catch {
+    return new Map();
+  }
+}
+const driverOf = (drivers, d) => drivers.get(`${d.vendorId}:${d.productId}:${Number(d.location || 0)}`)
+  || (!d.location ? [...drivers].find(([k]) => k.startsWith(`${d.vendorId}:${d.productId}:`))?.[1] : null) || null;
 
 // ---------- game controllers ----------
 
@@ -145,6 +175,8 @@ export async function listHostUsb() {
   if (process.platform === 'darwin') {
     const { stdout } = await run('/usr/sbin/ioreg', ['-p', 'IOUSB', '-l', '-a']);
     devices = devicesFromIoreg(parsePlist(stdout));
+    const drivers = await macosDrivers();
+    for (const d of devices) d.macosDriver = driverOf(drivers, d);
   } else if (process.platform === 'linux') {
     devices = devicesFromSysfs();
   } else {
@@ -225,7 +257,19 @@ export function attachUsb(qmpSock, dev) {
     }
     // QEMU opens the device in the background; give it a moment, then check
     for (let i = 0; i < 15; i++) {
-      if (await isAttached(s, id)) return { ok: true, id };
+      if (await isAttached(s, id)) {
+        // macOS: QEMU can open a device a macOS driver holds, but not configure it, so the VM
+        // sees it and can't use it. Still held by macOS a moment later = it didn't work.
+        if (process.platform === 'darwin') {
+          await new Promise((r) => setTimeout(r, 800));
+          const driver = driverOf(await macosDrivers(), dev);
+          if (driver) {
+            await s.cmd('device_del', { id }).catch(() => {});
+            throw err(409, attachFailHint({ ...dev, macosDriver: driver }));
+          }
+        }
+        return { ok: true, id };
+      }
       await new Promise((r) => setTimeout(r, 200));
     }
     await s.cmd('device_del', { id }).catch(() => {});
@@ -247,7 +291,11 @@ export function attachFailHint(dev, platform = process.platform, capture = usbCa
     return "QEMU couldn't open the device. Check it's still plugged in and that the runner may access /dev/bus/usb (udev rules, or the Docker device mapping).";
   }
   const pad = gamepadKind(dev) === 'gamepad';
-  const what = pad ? 'macOS is using this controller (macOS 15 and later drive wired Xbox controllers themselves).' : "macOS is probably using it: eject it first if it's a drive.";
+  const held = dev.macosDriver ? ` (macOS driver: ${dev.macosDriver})` : '';
+  const what = pad ? `macOS is using this controller${held}: macOS drives most wired game controllers itself (Xbox, PlayStation, Switch Pro).`
+    : /MassStorage/.test(dev.macosDriver || '') ? `macOS is using this drive${held}: eject it in Finder first.`
+      : /HID/.test(dev.macosDriver || '') ? `macOS is using it as a keyboard, mouse or other input device${held}.`
+        : `macOS is probably using it${held}: eject it first if it's a drive.`;
   return capture.enabled
     ? `QEMU couldn't open the device. ${what} Running VMs can't take devices from macOS: tick "At every start", keep it plugged in and restart the VM.`
     : `QEMU couldn't open the device. ${what} To let VMs take devices from macOS, run ./runner/scripts/enable-usb-capture-macos.sh, tick "At every start" and restart the VM.${pad ? ' An Xbox Wireless Adapter avoids this, since macOS has no driver for it.' : ''}`;

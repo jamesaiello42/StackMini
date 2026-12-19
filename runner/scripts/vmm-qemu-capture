@@ -64,11 +64,13 @@ for a in "$@"; do
 done
 [ "$DAEMON" = 1 ] || die "QEMU must be started with -daemonize"
 
-if "$BIN" -run-with help 2>&1 | grep -q 'user='; then
-  DROP=(-run-with "user=$USER_NAME")
-else
-  DROP=(-runas "$USER_NAME")
-fi
+# (read QEMU's whole answer first: with pipefail, `| grep -q` can stop QEMU with SIGPIPE, which
+# looked like "no -run-with" and made QEMU 10 and later fail on -runas, which they removed)
+RUN_WITH_HELP="$("$BIN" -run-with help 2>&1 || true)"
+case "$RUN_WITH_HELP" in
+  *user=*) DROP=(-run-with "user=$USER_NAME") ;;
+  *) DROP=(-runas "$USER_NAME") ;;
+esac
 
 # sudo clears the environment; this one keeps a daemonized QEMU alive when it suspends
 # (see the note in runner/src/qemu.js start()).

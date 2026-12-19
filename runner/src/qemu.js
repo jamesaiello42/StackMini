@@ -320,6 +320,12 @@ export function monitorsOf(spec) {
 }
 const monitorSock = (p, head) => path.join(p.dir, `vnc-${head}.sock`);
 
+/** The VirtIO GPU's size at start ("1920x1080" -> ",xres=1920,yres=1080"); the console can change it later. */
+export function screenProps(spec) {
+  const m = /^(\d{3,4})x(\d{3,4})$/.exec(String(spec.screen || ''));
+  return m ? `,xres=${m[1]},yres=${m[2]}` : '';
+}
+
 const NIC_MODELS = ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'usb-net'];
 /** Netdevs for the extra network cards (net1…net3). */
 export function extraNetworks(spec) {
@@ -382,9 +388,9 @@ export function buildArgs(spec, ctx) {
   else if (display === 'std') a.push('-device', isArm ? 'bochs-display' : 'VGA');
   else if (heads > 1) {
     // several monitors: one VirtIO GPU with N outputs, and a VNC server for each extra output
-    a.push('-device', `${isArm ? 'virtio-gpu-pci' : 'virtio-vga'},id=video0,max_outputs=${heads}`);
+    a.push('-device', `${isArm ? 'virtio-gpu-pci' : 'virtio-vga'},id=video0,max_outputs=${heads}${screenProps(spec)}`);
     for (let h = 1; h < heads; h++) a.push('-vnc', `unix:${monitorSock(p, h)},id=vnc${h},display=video0,head=${h}`);
-  } else a.push('-device', isArm ? 'virtio-gpu-pci' : 'virtio-vga');
+  } else a.push('-device', `${isArm ? 'virtio-gpu-pci' : 'virtio-vga'}${screenProps(spec)}`);
 
   // sound card
   if (audio === 'hda') a.push('-device', 'intel-hda,id=snd', '-device', 'hda-output,bus=snd.0,audiodev=snd0');
