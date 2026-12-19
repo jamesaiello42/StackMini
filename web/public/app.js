@@ -4,6 +4,10 @@ import { qrSvg } from '/qr.js';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Progress bars carry their width in data-pct: the CSP allows no style="…" attributes, but setting
+// element.style from script is fine. Runs whenever the page's markup changes.
+const fillBars = () => $$('[data-pct]').forEach((el) => { el.style.width = `${Math.max(0, Math.min(100, Number(el.dataset.pct) || 0))}%`; });
+new MutationObserver(fillBars).observe(document.body, { childList: true, subtree: true });
 const fmtBytes = (n) => {
   if (!n) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -84,15 +88,15 @@ function pickPath({ start = '', mode = 'dir', ext = '', title = '', extra = null
     root.className = 'modal-backdrop picker-backdrop';
     root.innerHTML = `<div class="modal picker" role="dialog" aria-label="${esc(title || (mode === 'file' ? 'Choose a file' : 'Choose a folder'))}">
       <div class="modal-head"><h2>${esc(title || (mode === 'file' ? 'Choose a file' : 'Choose a folder'))}</h2><button class="btn ghost small" data-pk="cancel">✕</button></div>
-      <div class="modal-body stack" style="gap:10px">
-        <div class="btn-row" style="flex-wrap:nowrap"><button class="btn small" data-pk="up" title="Up one folder">⬆</button>
+      <div class="modal-body stack u-gap10">
+        <div class="btn-row u-nowrap-flex"><button class="btn small" data-pk="up" title="Up one folder">⬆</button>
           <input class="mono pk-path" autocomplete="off" spellcheck="false" aria-label="Path"><button class="btn small" data-pk="go">Go</button></div>
         <div class="picker-main"><div class="picker-roots"></div><div class="picker-list" tabindex="0"></div></div>
         <div class="error pk-err"></div>
       </div>
-      <div class="modal-foot" style="flex-wrap:wrap">
+      <div class="modal-foot u-wrap">
         <button class="btn small" data-pk="mkdir">New folder</button>
-        <label class="check" style="margin-right:auto"><input type="checkbox" class="pk-hidden"> Show hidden</label>
+        <label class="check u-mr-auto"><input type="checkbox" class="pk-hidden"> Show hidden</label>
         ${extra ? `<button class="btn" data-pk="extra">${esc(extra.label)}</button>` : ''}
         <button class="btn ghost" data-pk="cancel">Cancel</button>
         <button class="btn primary" data-pk="ok">${mode === 'file' ? 'Choose file' : 'Choose this folder'}</button>
@@ -119,9 +123,9 @@ function pickPath({ start = '', mode = 'dir', ext = '', title = '', extra = null
       q('.picker-roots').innerHTML = r.roots.map((x) => `<button type="button" class="pk-root ${r.path === x.path || r.path.startsWith(x.path + '/') && x.path !== '/' ? 'on' : ''}" data-path="${esc(x.path)}" title="${esc(x.path)}">${x.drive ? '💽' : x.path === '/' ? '🖥' : '🏠'} ${esc(x.name)}</button>`).join('');
       const rows = r.dirs.map((d) => `<button type="button" class="pk-row" data-dir="${esc(d)}">📁 ${esc(d)}</button>`)
         .concat((r.files || []).map((f) => `<button type="button" class="pk-row pk-file" data-file="${esc(f.name)}">📄 ${esc(f.name)}<span class="hint">${f.size != null ? fmtBytes(f.size) : ''}</span></button>`));
-      q('.picker-list').innerHTML = rows.join('') || `<div class="hint" style="padding:10px">${mode === 'file' ? 'No folders or matching files here.' : 'No folders inside this one.'}</div>`
-        + (r.missing ? `<div class="hint" style="padding:10px">${esc(r.missing)} doesn't exist yet. ${mode === 'dir' ? 'Choosing it creates it when it\u2019s used, or make it with New folder.' : ''}</div>` : '')
-        + (r.truncated ? '<div class="hint" style="padding:10px">Only the first 2000 entries are shown.</div>' : '');
+      q('.picker-list').innerHTML = rows.join('') || `<div class="hint u-p10">${mode === 'file' ? 'No folders or matching files here.' : 'No folders inside this one.'}</div>`
+        + (r.missing ? `<div class="hint u-p10">${esc(r.missing)} doesn't exist yet. ${mode === 'dir' ? 'Choosing it creates it when it\u2019s used, or make it with New folder.' : ''}</div>` : '')
+        + (r.truncated ? '<div class="hint u-p10">Only the first 2000 entries are shown.</div>' : '');
       syncOk();
     };
     q('.picker-roots').addEventListener('click', (e) => { const b = e.target.closest('[data-path]'); if (b) load(b.dataset.path); });
@@ -249,7 +253,7 @@ async function api(method, url, body) {
 /** Password form in a modal. fields: [{ name, label, autocomplete }]. Resolves with the result of onSubmit, or null. */
 function passwordModal(title, intro, fields, submitLabel, onSubmit) {
   return new Promise((resolve) => {
-    const m = modal(title, `<form class="stack" id="pw-form">${intro ? `<p class="hint" style="margin:0">${intro}</p>` : ''}
+    const m = modal(title, `<form class="stack" id="pw-form">${intro ? `<p class="hint u-m0">${intro}</p>` : ''}
       ${fields.map((f) => `<label>${esc(f.label)}<input type="password" name="${f.name}" autocomplete="${f.autocomplete || 'off'}" required minlength="${f.min || 1}"></label>`).join('')}
       <div class="error" id="pw-err"></div></form>`,
       `<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="pw-ok">${esc(submitLabel)}</button>`);
@@ -509,20 +513,20 @@ async function viewMachines() {
     let templates = filtered.filter((v) => v.template);
     vms = filtered.filter((v) => !v.template);
     if (hiding && !vms.length && !templates.length) {
-      list.innerHTML = `<div class="card empty" style="padding:30px"><p style="margin:0">No machines match. <a href="#" id="clear-filter">Clear the search</a></p></div>`;
+      list.innerHTML = `<div class="card empty u-p30"><p class="u-m0">No machines match. <a href="#" id="clear-filter">Clear the search</a></p></div>`;
       $('#clear-filter').onclick = (e) => { e.preventDefault(); clearFilter(); };
       return;
     }
     if (!vms.length && !templates.length) {
       list.innerHTML = `<div class="card empty"><h2>No machines yet</h2>
         <p>Spin up a ready-to-SSH Linux server in about a minute, or install any OS from an ISO.</p>
-        <div class="btn-row" style="justify-content:center"><button class="btn primary" id="empty-quick">⚡ Quick create Linux</button>
+        <div class="btn-row u-center"><button class="btn primary" id="empty-quick">⚡ Quick create Linux</button>
         <button class="btn" id="empty-new">Install from ISO</button></div></div>`;
       $('#empty-new').onclick = () => newVmModal();
       $('#empty-quick').onclick = () => quickCreateModal();
       return;
     }
-    list.innerHTML = (vms.length ? '' : `<div class="card empty" style="padding:30px"><p style="margin:0">${hiding ? 'No machines match.' : 'No machines yet. Deploy one from a template below.'}</p></div>`) + `<div class="vm-grid">${vms.map((vm) => {
+    list.innerHTML = (vms.length ? '' : `<div class="card empty u-p30"><p class="u-m0">${hiding ? 'No machines match.' : 'No machines yet. Deploy one from a template below.'}</p></div>`) + `<div class="vm-grid">${vms.map((vm) => {
       const st = statusOf(vm);
       const live = vm.status?.running && vm.engine === 'qemu';
       const ssh = vm.status?.running && sshCommand(vm);
@@ -530,7 +534,7 @@ async function viewMachines() {
         ${live ? `<a class="thumb" href="#" data-act="console" title="Open console"><img alt="" data-shot="${vm.id}" ${state.shots?.[vm.id] ? `src="${state.shots[vm.id]}" class="loaded"` : ''}></a>` : ''}
         <div class="vm-top">
           <div class="os-badge os-${vm.os}">${OS_ICON[vm.os] || '?'}</div>
-          <div style="min-width:0"><div class="vm-name"><a href="#/vm/${vm.id}" style="color:inherit">${esc(vm.name)}</a></div>
+          <div class="u-minw0"><div class="vm-name"><a href="#/vm/${vm.id}" class="u-inherit">${esc(vm.name)}</a></div>
           <div class="vm-meta">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch] || vm.arch}${vm.iso && vm.bootFromCd ? ' · boots from ISO' : ''}</div></div>
           <span class="status ${st.cls}"><span class="dot"></span>${st.label}</span>
         </div>
@@ -539,21 +543,21 @@ async function viewMachines() {
         ${vm.notes ? `<div class="vm-notes" title="${esc(vm.notes)}">${esc(vm.notes.split('\n')[0])}</div>` : ''}
         ${vm.status?.pending?.stage === 'error' ? `<div class="error">${esc(vm.status.pending.error)}</div>` : ''}
         ${vm.status?.startError ? `<div class="error">Couldn't start: ${esc(vm.status.startError)}</div>` : ''}
-        ${vm.status?.pending?.stage === 'downloading' && vm.status.pending.total ? `<div class="progress"><div style="width:${(vm.status.pending.received / vm.status.pending.total) * 100}%"></div></div>` : ''}
+        ${vm.status?.pending?.stage === 'downloading' && vm.status.pending.total ? `<div class="progress"><div data-pct="${(vm.status.pending.received / vm.status.pending.total) * 100}"></div></div>` : ''}
         ${vm.status?.running ? `<div class="live-stats" data-stats="${vm.id}"></div>` : ''}
         ${ssh ? `<div class="ssh-line"><code>${esc(ssh)}</code><button class="btn small ghost" data-copy="${esc(ssh)}">Copy</button></div>` : ''}
-        <div class="btn-row">${vmActions(vm)}<a class="btn small ghost" href="#/vm/${vm.id}" style="margin-left:auto">Details</a></div>
+        <div class="btn-row">${vmActions(vm)}<a class="btn small ghost u-ml-auto" href="#/vm/${vm.id}">Details</a></div>
       </div>`;
     }).join('')}</div>` + (templates.length ? `<div class="section"><h2>Templates</h2><div class="vm-grid">${templates.map((t) => `
       <div class="card vm-card tpl-card" data-tpl="${t.id}">
         <div class="vm-top"><div class="os-badge os-${t.os}">${OS_ICON[t.os] || '?'}</div>
-          <div style="min-width:0"><div class="vm-name"><a href="#/vm/${t.id}" style="color:inherit">${esc(t.name)}</a></div>
+          <div class="u-minw0"><div class="vm-name"><a href="#/vm/${t.id}" class="u-inherit">${esc(t.name)}</a></div>
           <div class="vm-meta">${OS_LABEL[t.os]} · ${ARCH_LABEL[t.arch] || t.arch}${t.cloudInit ? ' · cloud-init' : ''}</div></div>
           <span class="status template"><span class="dot"></span>Template</span></div>
         <div class="specs"><span><b>${t.cpus}</b> vCPU</span><span><b>${(t.memoryMB / 1024).toFixed(t.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${t.diskGB}</b> GB disk</span>
           <span class="tag">${allVms.filter((v) => v.baseTemplate === t.id).length} linked</span></div>
         ${userTags(t)}
-        <div class="btn-row"><button class="btn small primary" data-deploy="${t.id}">Deploy</button><a class="btn small ghost" href="#/vm/${t.id}" style="margin-left:auto">Details</a></div>
+        <div class="btn-row"><button class="btn small primary" data-deploy="${t.id}">Deploy</button><a class="btn small ghost u-ml-auto" href="#/vm/${t.id}">Details</a></div>
       </div>`).join('')}</div></div>` : '');
     vms.forEach((vm) => bindVmActions($(`[data-id="${vm.id}"]`, list), vm, render));
     $$('[data-deploy]', list).forEach((b) => (b.onclick = () => deployModal(templates.find((t) => t.id === b.dataset.deploy))));
@@ -695,20 +699,20 @@ function hardwareFields(vm, { isNew }) {
           <label title="Low priority lets your Mac's own apps go first when both want the CPU">CPU priority<select name="cpuPriority">${opt(['normal', 'Normal'], ['low', 'Low (background)'], vm.cpuPriority || 'normal')}</select></label>
           <label title="Sound plays in the browser console (🔊 button)">Sound<select name="audio">${opt(['off', 'Off'], ['auto', 'On (auto)'], ['hda', 'Intel HD Audio'], ['usb', 'USB audio'], vm.audio || 'off')}</select></label>
           ${gpu3dField(vm)}
-          <label class="check" style="margin-top:22px"><input type="checkbox" name="tpm" ${vm.tpm ? 'checked' : ''}> TPM 2.0</label>
-          ${vm.arch === 'aarch64' ? `<label class="check" style="margin-top:22px" title="UEFI Secure Boot with Microsoft's keys. Windows 11 needs it; turn it off for Linux installers that aren't signed."><input type="checkbox" name="secureBoot" ${vm.secureBoot === true || (vm.secureBoot === undefined && vm.os === 'windows') ? 'checked' : ''}> Secure Boot</label>` : ''}
-          <label class="check" style="margin-top:22px" title="Copy and paste between your computer and the VM (needs the SPICE agent in the guest)"><input type="checkbox" name="clipboard" ${vm.clipboard !== false ? 'checked' : ''}> Shared clipboard</label>
-          <label class="check" style="margin-top:22px" title="Show the firmware's boot menu for 5 seconds at start (press Esc or F12 in the console) to pick a boot device"><input type="checkbox" name="bootMenu" ${vm.bootMenu ? 'checked' : ''}> Boot menu at start</label>
+          <label class="check u-mt22"><input type="checkbox" name="tpm" ${vm.tpm ? 'checked' : ''}> TPM 2.0</label>
+          ${vm.arch === 'aarch64' ? `<label class="check u-mt22" title="UEFI Secure Boot with Microsoft's keys. Windows 11 needs it; turn it off for Linux installers that aren't signed."><input type="checkbox" name="secureBoot" ${vm.secureBoot === true || (vm.secureBoot === undefined && vm.os === 'windows') ? 'checked' : ''}> Secure Boot</label>` : ''}
+          <label class="check u-mt22" title="Copy and paste between your computer and the VM (needs the SPICE agent in the guest)"><input type="checkbox" name="clipboard" ${vm.clipboard !== false ? 'checked' : ''}> Shared clipboard</label>
+          <label class="check u-mt22" title="Show the firmware's boot menu for 5 seconds at start (press Esc or F12 in the console) to pick a boot device"><input type="checkbox" name="bootMenu" ${vm.bootMenu ? 'checked' : ''}> Boot menu at start</label>
         </div>
         <div id="pf-section">
-          <div class="hint" style="margin-bottom:8px">Port forwarding (host → guest), e.g. 2222 → 22 for SSH. Reach it at the Mac's IP.</div>
-          <div id="pf-list" class="stack" style="gap:8px"></div>
-          <button type="button" class="btn small" id="pf-add" style="margin-top:8px">+ Add forward</button>
+          <div class="hint u-mb8">Port forwarding (host → guest), e.g. 2222 → 22 for SSH. Reach it at the Mac's IP.</div>
+          <div id="pf-list" class="stack u-gap8"></div>
+          <button type="button" class="btn small u-mt8" id="pf-add">+ Add forward</button>
         </div>
         <div id="nic-section">
-          <div class="hint" style="margin-bottom:8px">More network cards (up to 3), each on its own network. On a Mac, only one card per VM can be bridged.</div>
-          <div id="nic-list" class="stack" style="gap:8px"></div>
-          <button type="button" class="btn small" id="nic-add" style="margin-top:8px">+ Add network card</button>
+          <div class="hint u-mb8">More network cards (up to 3), each on its own network. On a Mac, only one card per VM can be bridged.</div>
+          <div id="nic-list" class="stack u-gap8"></div>
+          <button type="button" class="btn small u-mt8" id="nic-add">+ Add network card</button>
         </div>
       </div>
     </details>`}`;
@@ -782,7 +786,7 @@ function gpu3dField(vm) {
   return `<label title="${esc(title)}">3D (experimental)<select name="gpu3d">${opt(...opts, cur)}</select></label>
     <label class="gpu3d-more" title="Browser: the usual console. Window: a window on the Mac's own screen, with the least lag (best for games); sound plays on the Mac.">3D picture in<select name="gpu3dDisplay">${opt(['browser', 'Browser console'], ['window', "Window on the Mac's screen"], vm.gpu3dDisplay || 'browser')}</select></label>
     <label class="gpu3d-more" title="Graphics memory the VM can map (Vulkan and Direct3D modes)">3D memory (MB)<input type="number" name="gpu3dHostmemMB" min="256" max="8192" step="256" value="${vm.gpu3dHostmemMB || 1024}"></label>
-    <div class="hint gpu3d-hint" style="grid-column:1/-1"></div>`;
+    <div class="hint gpu3d-hint u-span-all"></div>`;
 }
 
 function bindGpu3d(root) {
@@ -842,7 +846,7 @@ function screenField(vm) {
       : 'The size the VM starts with. In the console, "VM follows the window" changes it to fit.';
   return `<div class="grid3">
       <label title="${esc(hint)}">Screen size at start<select name="screen">${opt(['', isMac ? 'Default (as installed)' : 'Default'], ...sizes.map((s) => [s, s.replace('x', ' × ')]), size || '')}</select></label>
-      ${isMac ? `<label class="check" style="margin-top:22px" title="${esc(hint)}"><input type="checkbox" name="screenRetina" ${retina ? 'checked' : ''}> Retina (HiDPI)</label>` : ''}
+      ${isMac ? `<label class="check u-mt22" title="${esc(hint)}"><input type="checkbox" name="screenRetina" ${retina ? 'checked' : ''}> Retina (HiDPI)</label>` : ''}
     </div>
     <div class="hint">${esc(hint)}</div>`;
 }
@@ -891,8 +895,8 @@ function archHint(root) {
     hint.innerHTML = native
       ? 'Runs natively with hardware acceleration. Use installer ISOs built for this architecture.'
       : el.value === state.host?.hostArch
-        ? '<span style="color:var(--amber)">No hardware acceleration is available on this host, so the VM will be emulated and slow.</span>'
-        : `<span style="color:var(--amber)">This architecture will be fully emulated and will run much slower.</span> Use it only for ISOs that don't exist for ${ARCH_LABEL[state.host?.hostArch] || 'your Mac'}.`;
+        ? '<span class="u-amber">No hardware acceleration is available on this host, so the VM will be emulated and slow.</span>'
+        : `<span class="u-amber">This architecture will be fully emulated and will run much slower.</span> Use it only for ISOs that don't exist for ${ARCH_LABEL[state.host?.hostArch] || 'your Mac'}.`;
   };
   el.onchange = update;
   update();
@@ -906,7 +910,7 @@ async function newVmModal(presetOs = 'linux') {
   let os = presetOs;
   let src = 'iso';
   const m = modal('New machine', '<div id="wizard"></div>',
-    `<label class="check" style="margin-right:auto"><input type="checkbox" id="start-now" checked> Start after creating</label>
+    `<label class="check u-mr-auto"><input type="checkbox" id="start-now" checked> Start after creating</label>
      <button class="btn" data-close>Cancel</button><button class="btn primary" id="create">Create machine</button>`);
   $$('[data-close]', m.root).forEach((b) => (b.onclick = () => ($('#modal-root').innerHTML = '')));
 
@@ -944,7 +948,7 @@ async function newVmModal(presetOs = 'linux') {
       </div>
       <div class="hint" id="local-account-hint">Windows Setup still asks for the language, edition, license and disk, then creates this administrator account by itself. With no password, Windows signs in without one. The password is not saved in StackMini's VM list; it is written into the setup answer file on the VM's drivers disc (in the VM's folder on the Mac), so change it in Windows if others can read that folder.</div>` : ''}` : ''}
       ${hardwareFields(vm, { isNew: true })}
-      ${os !== 'macos' ? `<details><summary>Storage location</summary><div class="stack" style="margin-top:8px">${locationField()}</div></details>` : ''}
+      ${os !== 'macos' ? `<details><summary>Storage location</summary><div class="stack u-mt8">${locationField()}</div></details>` : ''}
       ${!state.isos.length && os !== 'macos' ? `<div class="hint">No ISOs yet. <a href="#/isos" data-close-link>Get one from the ISO library</a> (you can also create the VM now and attach one later).</div>` : ''}
       <div class="error" id="create-error"></div>
     </div>`;
@@ -1039,7 +1043,7 @@ async function importApplianceModal(preset = '') {
         <label>Memory (GB)<input type="number" name="memoryGB" min="0.5" step="0.5"></label></div>
       ${locationField()}` : '<div class="warn">No .ova files in the image library yet.</div>'}
       <div class="error" id="ova-error"></div></div>`,
-    `<label class="check" style="margin-right:auto"><input type="checkbox" id="ova-start"> Start after importing</label>
+    `<label class="check u-mr-auto"><input type="checkbox" id="ova-start"> Start after importing</label>
      <button class="btn" data-close>Cancel</button><button class="btn primary" id="ova-go" ${ovas.length ? '' : 'disabled'}>Import</button>`);
   $$('[data-close-link]', m.root).forEach((a) => a.addEventListener('click', () => m.close()));
   if (!ovas.length) return;
@@ -1053,7 +1057,7 @@ async function importApplianceModal(preset = '') {
       $('[name=memoryGB]', m.root).value = Math.max(0.5, Math.round((i.memoryMB / 1024) * 2) / 2);
       const native = (state.host?.accel?.[i.arch] || 'tcg') !== 'tcg';
       $('#ova-info', m.root).innerHTML = `${OS_LABEL[i.os] || 'Other'} · ${ARCH_LABEL[i.arch]} · ${i.firmware === 'uefi' ? 'UEFI' : 'BIOS'} · ${i.disks.map((d) => `${d.sizeGB} GB disk`).join(', ')}
-        ${native ? '' : `<div class="warn" style="margin-top:6px">This is an ${ARCH_LABEL[i.arch]} VM. Your Mac runs it with emulation, which is much slower than native.</div>`}`;
+        ${native ? '' : `<div class="warn u-mt6">This is an ${ARCH_LABEL[i.arch]} VM. Your Mac runs it with emulation, which is much slower than native.</div>`}`;
     } catch (e) {
       $('#ova-info', m.root).innerHTML = `<span class="error">${esc(e.message)}</span>`;
     }
@@ -1217,7 +1221,7 @@ function backupRows(list, { showVm = false } = {}) {
   return `<table><tbody>${list.map((b) => `<tr>
     ${showVm ? `<td><b>${esc(b.vmName)}</b>${b.vmExists ? '' : ' <span class="tag">VM deleted</span>'}</td>` : ''}
     <td>${new Date(b.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}<div class="hint">${fmtBytes(b.sizeBytes)}${b.live ? ' · live' : ''}${b.compressed ? ' · compressed' : ''}</div></td>
-    <td style="text-align:right;white-space:nowrap"><button class="btn small" data-brestore="${esc(b.path)}" data-bname="${esc(b.vmName)}" title="Creates a new VM; the original is not touched">Restore as new VM</button>
+    <td class="u-right u-nowrap"><button class="btn small" data-brestore="${esc(b.path)}" data-bname="${esc(b.vmName)}" title="Creates a new VM; the original is not touched">Restore as new VM</button>
     <button class="btn small danger" data-bdel="${esc(b.path)}">Delete</button></td></tr>`).join('')}</tbody></table>`;
 }
 
@@ -1237,11 +1241,11 @@ function sharesCard(vm) {
          <code>sudo mount -t 9p -o trans=virtio,version=9p2000.L &lt;name&gt; /mnt/&lt;name&gt;</code>.`;
   const stoppedOnly = running ? 'disabled title="Shut the VM down to change shared folders"' : '';
   return `<div class="card stack" id="shares-card">
-    <h2 style="margin:0;font-size:15px">Shared folders</h2>
+    <h2 class="u-h2">Shared folders</h2>
     <div class="hint">Folders on the host that this VM can open directly. ${howTo}</div>
     ${shares.length ? `<table><tbody>${shares.map((sh) => `<tr>
-      <td><b class="mono">${esc(sh.tag)}</b>${sh.readonly ? ' <span class="tag">read-only</span>' : ''}<div class="hint mono" style="word-break:break-all">${esc(sh.path)}</div></td>
-      <td style="text-align:right;white-space:nowrap">
+      <td><b class="mono">${esc(sh.tag)}</b>${sh.readonly ? ' <span class="tag">read-only</span>' : ''}<div class="hint mono u-break-all">${esc(sh.path)}</div></td>
+      <td class="u-right u-nowrap">
         ${!win && !mac ? `<button class="btn small" data-mount="${esc(sh.tag)}" ${running ? '' : 'disabled title="Start the VM first"'}>Mount in VM</button>` : ''}
         <button class="btn small danger" data-unshare="${esc(sh.tag)}" ${stoppedOnly}>Remove</button></td></tr>`).join('')}</tbody></table>`
       : '<div class="hint">No shared folders yet.</div>'}
@@ -1283,7 +1287,7 @@ const usbKey = (d) => `${d.vendorId}:${d.productId}`;
 function usbCard(vm) {
   if (vm.engine !== 'qemu' || vm.template) return '';
   return `<div class="card stack" id="usb-card">
-    <h2 style="margin:0;font-size:15px">USB devices</h2>
+    <h2 class="u-h2">USB devices</h2>
     <div class="hint">Hand a USB device plugged into the host to this VM. While the VM has it, the host can't use it.
       Eject drives on the host first. On a Mac, devices macOS itself is using (keyboards, mice, built-in ones, wired Xbox controllers) need USB capture, explained below.</div>
     <div id="usb-rows"><div class="hint">Looking for devices…</div></div>
@@ -1296,14 +1300,14 @@ function captureHint(host, devices) {
   const cap = host.capture || {};
   if (!cap.supported) return '';
   if (cap.enabled) {
-    return `<div class="hint" style="margin-top:8px">🔓 <b>USB capture is on:</b> devices ticked "At every start" are taken from macOS when the VM starts,
+    return `<div class="hint u-mt8">🔓 <b>USB capture is on:</b> devices ticked "At every start" are taken from macOS when the VM starts,
       even ones macOS is using, such as wired Xbox controllers. Plug them in before starting the VM.</div>`;
   }
   if (!devices.some((d) => d.kind === 'gamepad')) {
-    return `<div class="hint" style="margin-top:8px">USB capture is off. To pass through devices macOS is using, run
+    return `<div class="hint u-mt8">USB capture is off. To pass through devices macOS is using, run
       <code>./runner/scripts/enable-usb-capture-macos.sh</code> on the Mac (see the README for the trade-off).</div>`;
   }
-  return `<div class="hint" style="margin-top:8px">🎮 <b>Wired Xbox controller?</b> macOS 15 and later use it themselves, so attaching it fails.
+  return `<div class="hint u-mt8">🎮 <b>Wired Xbox controller?</b> macOS 15 and later use it themselves, so attaching it fails.
     Either plug in an <b>Xbox Wireless Adapter</b> instead (macOS has no driver for it, so it attaches normally), or turn on USB capture:
     run <code>./runner/scripts/enable-usb-capture-macos.sh</code> on the Mac, tick "At every start" and restart the VM.</div>`;
 }
@@ -1336,8 +1340,8 @@ async function bindUsb(v, vm, id) {
       : `<button class="btn small ${on ? '' : 'primary'}" data-usb-live="${i}">${on ? 'Detach' : 'Attach now'}</button>`;
     return `<tr><td><b>${icon}${esc(d.name || 'USB device')}</b> ${state}
         <div class="hint mono">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}</div></td>
-      <td style="text-align:right;white-space:nowrap">${btn}
-        <label class="check" style="display:inline-flex;margin-left:8px" title="Attach this device each time the VM starts, if it's plugged in">
+      <td class="u-right u-nowrap">${btn}
+        <label class="check u-iflex u-ml8" title="Attach this device each time the VM starts, if it's plugged in">
           <input type="checkbox" data-usb-save="${i}" ${isSaved(d) ? 'checked' : ''}> At every start</label></td></tr>`;
   }).join('')}</tbody></table>`
     : `<div class="hint">${esc(host.hint || 'No USB devices found on the host.')}</div>`;
@@ -1373,7 +1377,7 @@ async function bindUsb(v, vm, id) {
 function gpuDriverCard(vm) {
   if (vm.engine !== 'qemu' || vm.os !== 'windows' || !['vulkan', 'neptune'].includes(vm.gpu3d) || vm.template) return '';
   return `<div class="card stack" id="gpu-card">
-    <h2 style="margin:0;font-size:15px">3D driver (experimental)</h2>
+    <h2 class="u-h2">3D driver (experimental)</h2>
     <div class="hint">Windows needs the test-signed <b>viogpu3d</b> driver for 3D (${esc(GPU3D_LABEL[vm.gpu3d])}).
       StackMini downloads it from <a href="https://github.com/milesbuckton/kvm-guest-drivers-windows/releases/latest" target="_blank" rel="noopener">kvm-guest-drivers-windows</a>,
       checks its SHA-256, and installs it through the guest agent: it trusts the driver's test certificate, turns on Windows <b>test signing</b>
@@ -1442,17 +1446,17 @@ async function viewVm(id) {
   const drawHead = () => {
     const st = statusOf(vm);
     $('#vm-head').innerHTML = `
-      <div style="display:flex;gap:14px;align-items:center;min-width:0">
+      <div class="u-flex u-gap14 u-items-center u-minw0">
         <div class="os-badge os-${vm.os}">${OS_ICON[vm.os]}</div>
-        <div style="min-width:0"><h1 style="word-break:break-word">${esc(vm.name)}</h1>
-        <div class="sub">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch]} · <span class="status ${st.cls}" style="margin:0"><span class="dot"></span>${st.label}</span>
+        <div class="u-minw0"><h1 class="u-break-word">${esc(vm.name)}</h1>
+        <div class="sub">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch]} · <span class="status ${st.cls} u-m0"><span class="dot"></span>${st.label}</span>
         ${vm.status?.running && vm.status?.pid ? `<span class="tag">pid ${vm.status.pid}</span>` : ''}
         ${vm.network?.mode === 'bridged' && vm.status?.running ? `<span class="tag accent">${vm.status.ip ? `IP ${esc(vm.status.ip)}` : 'looking for IP…'}</span>` : ''}
         ${vm.status?.backup ? `<span class="tag warn-tag">${esc(vm.status.backup.phase)} ${Math.round(vm.status.backup.progress)}%</span>` : ''}</div></div>
       </div>
       <div class="btn-row">${vm.template ? '<button class="btn small primary" id="head-deploy">Deploy from template</button>' : vmActions(vm, { full: true })}${vm.status?.running && vm.engine === 'qemu' ? '<button class="btn small" data-act="reset">Reset</button>' : ''}
         ${vm.status?.running && vm.engine === 'qemu' && (vm.network?.mode || 'nat') !== 'none' ? `<button class="btn small" id="cable" title="Plug the VM's network cable in or pull it out, without changing its settings">${vm.status.cableConnected === false ? '🔌 Plug in cable' : '✂️ Unplug cable'}</button>` : ''}</div>
-      ${vm.status?.suspended ? '<div class="hint" style="flex-basis:100%">Suspended: its memory is saved on disk. <b>Resume</b> carries on exactly where it was. Hardware, disc and disk changes wait until it has been resumed and shut down.</div>' : ''}`;
+      ${vm.status?.suspended ? '<div class="hint u-basis-full">Suspended: its memory is saved on disk. <b>Resume</b> carries on exactly where it was. Hardware, disc and disk changes wait until it has been resumed and shut down.</div>' : ''}`;
     bindVmActions($('#vm-head'), vm, refresh);
     if ($('#head-deploy')) $('#head-deploy').onclick = () => deployModal(vm);
     if ($('#cable')) $('#cable').onclick = async (e) => {
@@ -1475,20 +1479,20 @@ async function viewVm(id) {
 
   v.innerHTML = `
     <div class="page-head" id="vm-head"></div>
-    ${vm.os === 'macos' && vm.status?.install === 'creating' ? `<div class="info" style="margin-bottom:16px">macOS is being installed. Progress is shown in the log below.</div>` : ''}
-    ${vm.status?.noAddress ? `<div class="warn" style="margin-bottom:16px">${esc(NO_ADDRESS_HINT)}</div>` : ''}
-    ${vm.os === 'macos' && vm.status?.install === 'error' ? `<div class="warn" style="margin-bottom:16px">Install failed: ${esc(vm.status.installError)}. Delete this VM and try again.</div>` : ''}
-    ${vm.status?.pending && vm.status.pending.stage !== 'error' ? `<div class="info" style="margin-bottom:16px">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
-    ${vm.status?.pending?.stage === 'error' ? `<div class="warn" style="margin-bottom:16px">Setup failed: ${esc(vm.status.pending.error)}</div>` : ''}
-    ${vm.status?.startError ? `<div class="warn" style="margin-bottom:16px">The last start failed: ${esc(vm.status.startError)}</div>` : ''}
-    ${vm.template ? `<div class="info" style="margin-bottom:16px"><b>This is a template.</b> It can't be started; deploy new VMs from it instead. Its disk is locked read-only so linked VMs stay valid.
-      <div class="btn-row" style="margin-top:10px"><button class="btn small primary" id="tpl-deploy">Deploy</button><button class="btn small" id="tpl-off">Convert back to a VM</button></div></div>` : ''}
-    ${vm.baseTemplate ? `<div class="hint" style="margin:-6px 0 14px">Linked to template <a href="#/vm/${vm.baseTemplate}">${esc(state.tplName || 'template')}</a>: its disk only stores changes on top of it.</div>` : ''}
+    ${vm.os === 'macos' && vm.status?.install === 'creating' ? `<div class="info u-mb16">macOS is being installed. Progress is shown in the log below.</div>` : ''}
+    ${vm.status?.noAddress ? `<div class="warn u-mb16">${esc(NO_ADDRESS_HINT)}</div>` : ''}
+    ${vm.os === 'macos' && vm.status?.install === 'error' ? `<div class="warn u-mb16">Install failed: ${esc(vm.status.installError)}. Delete this VM and try again.</div>` : ''}
+    ${vm.status?.pending && vm.status.pending.stage !== 'error' ? `<div class="info u-mb16">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
+    ${vm.status?.pending?.stage === 'error' ? `<div class="warn u-mb16">Setup failed: ${esc(vm.status.pending.error)}</div>` : ''}
+    ${vm.status?.startError ? `<div class="warn u-mb16">The last start failed: ${esc(vm.status.startError)}</div>` : ''}
+    ${vm.template ? `<div class="info u-mb16"><b>This is a template.</b> It can't be started; deploy new VMs from it instead. Its disk is locked read-only so linked VMs stay valid.
+      <div class="btn-row u-mt10"><button class="btn small primary" id="tpl-deploy">Deploy</button><button class="btn small" id="tpl-off">Convert back to a VM</button></div></div>` : ''}
+    ${vm.baseTemplate ? `<div class="hint u-linked">Linked to template <a href="#/vm/${vm.baseTemplate}">${esc(state.tplName || 'template')}</a>: its disk only stores changes on top of it.</div>` : ''}
     ${sshCommand(vm) ? `<div class="card ssh-card"><div><b>Connect over SSH</b><div class="hint">Forwarded from the host${vm.cloudInit ? `; logs in as <code>${esc(vm.cloudInit.username)}</code>` : ''}. Give cloud-init ~30s after first boot.</div></div>
       <div class="ssh-line"><code>${esc(sshCommand(vm))}</code><button class="btn small" id="copy-ssh">Copy</button></div></div>` : ''}
-    <div class="grid2" style="align-items:start">
+    <div class="grid2 u-items-start">
       <form class="card stack" id="settings">
-        <h2 style="margin:0;font-size:15px">Settings</h2>
+        <h2 class="u-h2">Settings</h2>
         <label>Name<input name="name" value="${esc(vm.name)}" maxlength="64"></label>
         ${hardwareFields(vm, { isNew: false })}
         <label class="check"><input type="checkbox" name="autostart" ${vm.autostart ? 'checked' : ''}> Start automatically when the Mac boots</label>
@@ -1500,21 +1504,21 @@ async function viewVm(id) {
       </form>
       <div class="stack">
         <div class="card stack">
-          <h2 style="margin:0;font-size:15px">Logs</h2>
+          <h2 class="u-h2">Logs</h2>
           <div class="btn-row" id="log-tabs"></div>
           <pre class="log" id="log">Loading…</pre>
         </div>
         <div class="card stack">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <h2 style="margin:0;font-size:15px">Snapshots</h2>
+          <div class="u-between u-gap8">
+            <h2 class="u-h2">Snapshots</h2>
             <div class="btn-row">${vm.template ? '' : '<button class="btn small" id="make-tpl">Make template…</button>'}<button class="btn small" id="clone">Clone…</button><button class="btn small primary" id="snap-take">Take snapshot</button></div>
           </div>
           <div class="hint" id="snap-hint">${vm.engine === 'qemu' ? 'Snapshots save the disks (and UEFI settings) so you can roll back. Taken while the VM runs, a snapshot also saves its memory: restoring it puts the VM back exactly where it was, running.' : 'Snapshots save the disk so you can roll back. Shut the VM down to take, restore or delete them.'}</div>
           <div id="snap-list"></div>
         </div>
         <div class="card stack" id="backup-card">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <h2 style="margin:0;font-size:15px">Backups</h2>
+          <div class="u-between u-gap8">
+            <h2 class="u-h2">Backups</h2>
             <button class="btn small primary" id="backup-now">Back up now</button>
           </div>
           <div class="hint">Saved to <code id="backup-dest">…</code> (change it in Settings). Running VMs are backed up live without pausing them.</div>
@@ -1534,7 +1538,7 @@ async function viewVm(id) {
         ${gpuDriverCard(vm)}
         ${vm.engine === 'qemu' ? '<div class="card stack" id="storage-card"></div>' : ''}
         <div class="card stack">
-          <h2 style="margin:0;font-size:15px">Danger zone</h2>
+          <h2 class="u-h2">Danger zone</h2>
           <div class="hint">${vm.engine === 'tart' ? 'Deleting removes the VM and its disk permanently.' : 'Deleted machines stay in <a href="#/settings">Settings → Recently deleted</a> for 7 days, where you can restore them, unless you choose to delete permanently.'} ISOs in the library are kept.</div>
           <div><button class="btn danger" id="delete">Delete machine…</button></div>
         </div>
@@ -1575,7 +1579,7 @@ async function viewVm(id) {
           <button class="btn small" data-insert ${st.suspended ? 'disabled' : ''}>${vm[key] ? 'Change' : 'Insert'}</button>
           <button class="btn small" data-eject ${vm[key] && !st.suspended ? '' : 'disabled'}>Eject</button></div></div>`;
     const disks = vm.disks || [];
-    box.innerHTML = `<h2 style="margin:0;font-size:15px">Drives &amp; disks</h2>
+    box.innerHTML = `<h2 class="u-h2">Drives &amp; disks</h2>
       <div class="hint">${running ? 'Discs change right away, like opening the tray. Disks can be added or removed while the VM is shut down.' : 'Discs and disks you add here are used the next time the VM starts.'}</div>
       ${slot('iso', 'CD drive 1 (installer)')}
       ${slot('extraIso', 'CD drive 2')}
@@ -1584,7 +1588,7 @@ async function viewVm(id) {
         <div><b>Disk ${esc(d.id.slice(1))}</b><div class="hint">${d.sizeGB} GB${d.source ? ` · copied from ${esc(d.source)}` : ''} · disk-${esc(d.id)}.qcow2</div></div>
         <div class="btn-row"><button class="btn small" data-grow ${locked ? 'disabled' : ''}>Grow…</button>
           <button class="btn small danger" data-rmdisk ${locked ? 'disabled' : ''}>Remove…</button></div></div>`).join('')}
-      ${disks.length < 8 ? `<details class="add-disk"><summary>+ Add a disk</summary><div class="stack" style="margin-top:8px">
+      ${disks.length < 8 ? `<details class="add-disk"><summary>+ Add a disk</summary><div class="stack u-mt8">
         <div class="grid2"><label>Size (GB)<input type="number" name="newDiskGB" min="1" max="4096" value="16"></label>
           <label>Start from<select name="newDiskSource">${isoOptions('', { none: 'An empty disk', kind: 'disk' })}</select></label></div>
         <div class="hint">An image from the ISO library is copied, so the original stays untouched, and enlarged to this size if it's smaller. Linux sees the disk as <code>/dev/vdb</code> (or <code>nvme1n1</code>); format it before use. In Windows, set it up in Disk Management.</div>
@@ -1638,8 +1642,8 @@ async function viewVm(id) {
     const ex = vm.exportJob;
     const enc = st.encryption || { encrypted: false };
     const mig = vm.migration;
-    box.innerHTML = `<h2 style="margin:0;font-size:15px">Storage &amp; export</h2>
-      <div class="drive-row"><div style="min-width:0"><b>Folder</b><div class="hint mono" style="word-break:break-all">${loc ? esc(loc.path) : '…'}</div>
+    box.innerHTML = `<h2 class="u-h2">Storage &amp; export</h2>
+      <div class="drive-row"><div class="u-minw0"><b>Folder</b><div class="hint mono u-break-all">${loc ? esc(loc.path) : '…'}</div>
         ${loc && !loc.available ? '<div class="error">Not available. Is its drive connected?</div>' : ''}</div>
         <div class="btn-row"><button class="btn small" id="vm-move" ${busy ? 'disabled' : ''}>Move…</button></div></div>
       ${vm.lastMove && !vm.lastMove.ok ? `<div class="error">Moving failed: ${esc(vm.lastMove.error)}</div>` : ''}
@@ -1666,7 +1670,7 @@ async function viewVm(id) {
       ${busy && !st.pending ? '<div class="hint">Shut the VM down to move, compact, export or change its encryption.</div>' : ''}`;
     $('#vm-migrate', box).onclick = () => {
       const m = modal(`Migrate ${vm.name} to another Mac`, `<form class="stack" id="mig-form">
-        <p class="hint" style="margin:0">The VM keeps running while its disks and memory are copied (encrypted) to the other Mac, then continues there after a pause of well under a second. If anything fails, it keeps running here.</p>
+        <p class="hint u-m0">The VM keeps running while its disks and memory are copied (encrypted) to the other Mac, then continues there after a pause of well under a second. If anything fails, it keeps running here.</p>
         <label>Other Mac's StackMini address<input name="url" placeholder="http://mac-mini.local:8080" required value="${esc(localStorage.getItem('vmm-migrate-url') || '')}"></label>
         <label>API token made on the other Mac <span class="hint">(Settings → API tokens there)</span><input name="token" type="password" autocomplete="off" placeholder="vmm_…" required></label>
         <label class="check"><input type="checkbox" name="deleteSource"> Delete the copy on this Mac when the move succeeds</label>
@@ -1778,7 +1782,7 @@ async function viewVm(id) {
     const running = !!vm.status?.running;
     const live = vm.engine === 'qemu';
     box.innerHTML = snaps.length ? `<table><tbody>${snaps.map((sn) => `<tr><td class="mono">${esc(sn.name)} ${sn.live ? `<span class="tag accent" title="Includes the VM's memory (${fmtBytes(sn.memoryBytes)}): restoring it resumes the VM where it was">with memory</span>` : ''}</td><td class="hint">${new Date(sn.created).toLocaleString()}</td>
-      <td style="text-align:right;white-space:nowrap"><button class="btn small" data-restore="${esc(sn.name)}" data-live="${sn.live ? 1 : 0}" ${running && !(live && sn.live) ? 'disabled title="Shut the VM down to restore a snapshot taken while it was off"' : ''}>Restore</button>
+      <td class="u-right u-nowrap"><button class="btn small" data-restore="${esc(sn.name)}" data-live="${sn.live ? 1 : 0}" ${running && !(live && sn.live) ? 'disabled title="Shut the VM down to restore a snapshot taken while it was off"' : ''}>Restore</button>
       <button class="btn small danger" data-dsnap="${esc(sn.name)}" ${running && !live ? 'disabled' : ''}>Delete</button></td></tr>`).join('')}</tbody></table>`
       : '<div class="hint">No snapshots yet.</div>';
     $$('[data-restore]', box).forEach((b) => (b.onclick = async () => {
@@ -1890,13 +1894,13 @@ async function viewSandbox() {
   v.innerHTML = `
     <div class="page-head"><div><h1>Sandbox</h1>
       <div class="sub">Test code in a throwaway VM, so mistakes (yours or an AI assistant's) can't touch your Mac. Each run copies the project into a fresh copy of a template, runs your command, reports pass or fail, and deletes the VM.</div></div></div>
-    ${tpls.length ? '' : `<div class="info" style="margin-bottom:16px"><b>First, make a sandbox template</b> (once):
-      <ol style="margin:8px 0 0 18px;padding:0"><li><b>⚡ Quick create</b> an Ubuntu or Debian VM (they come with the guest agent).</li>
+    ${tpls.length ? '' : `<div class="info u-mb16"><b>First, make a sandbox template</b> (once):
+      <ol class="u-ol"><li><b>⚡ Quick create</b> an Ubuntu or Debian VM (they come with the guest agent).</li>
       <li>Install what your projects need inside it, e.g. <code>sudo apt install -y git build-essential python3-pip nodejs npm</code>.</li>
       <li>Shut it down, open it and click <b>Make template…</b>. It then appears here.</li></ol></div>`}
-    <div class="grid2" style="align-items:start">
+    <div class="grid2 u-items-start">
       <form class="card stack" id="sbx-form">
-        <h2 style="margin:0;font-size:15px">New run</h2>
+        <h2 class="u-h2">New run</h2>
         <label>Template<select name="template" ${tpls.length ? '' : 'disabled'}>${tpls.map((t) => `<option value="${t.id}" ${t.id === (last.template || tpls.find((x) => x.default)?.id) ? 'selected' : ''}>${esc(t.name)}${t.default ? ' (default)' : ''} · runs as ${esc(t.user)}</option>`).join('') || '<option>No Linux templates yet</option>'}</select></label>
         <div class="grid2">
           <label>Project<select name="srcType">${opt(['folder', 'A folder on this Mac'], ['git', 'A git repository'], last.srcType || 'folder')}</select></label>
@@ -1910,15 +1914,15 @@ async function viewSandbox() {
         <div class="grid3">
           <label>Time limit (min)<input type="number" name="timeoutMin" min="1" max="360" value="${last.timeoutMin || 15}"></label>
           <label>Keep the VM<select name="keep">${opt(['never', 'Never'], ['on-failure', 'If it fails'], ['always', 'Always'], last.keep || 'never')}</select></label>
-          <label class="check" style="margin-top:22px" title="Off: the VM can't reach the internet or your Mac"><input type="checkbox" name="internet" ${last.internet === false ? '' : 'checked'}> Internet</label>
+          <label class="check u-mt22" title="Off: the VM can't reach the internet or your Mac"><input type="checkbox" name="internet" ${last.internet === false ? '' : 'checked'}> Internet</label>
         </div>
         <div class="btn-row"><button class="btn primary" type="submit" ${tpls.length ? '' : 'disabled'}>▶ Run in sandbox</button>
           ${tpls.length > 1 ? '<button class="btn small ghost" type="button" id="sbx-default">Make this template the default</button>' : ''}</div>
       </form>
       <div class="card stack">
-        <h2 style="margin:0;font-size:15px">Use it from your AI coding tool</h2>
+        <h2 class="u-h2">Use it from your AI coding tool</h2>
         <div class="hint">Give your assistant this as its test command. It runs the current folder in a sandbox, prints the output and exits with the command's exit code, so the assistant sees failures and fixes them. Create a token under <a href="#/settings">Settings &amp; API</a>.</div>
-        <pre class="log" style="max-height:none;white-space:pre-wrap">export VMM_URL=${esc(origin)}
+        <pre class="log u-log-full">export VMM_URL=${esc(origin)}
 export VMM_TOKEN=vmm_…   # your API token
 node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
         <div class="hint"><b>Aider:</b> <code>aider --auto-test --test-cmd "node ~/vm-manager/scripts/vmm-sandbox.mjs -- pytest -q"</code><br>
@@ -1927,10 +1931,10 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
       </div>
     </div>
     <div class="section"><h2>Runs</h2><div class="card" id="sbx-runs"><div class="hint">Loading…</div></div></div>
-    <div class="card stack hidden" id="sbx-log-card" style="margin-top:16px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h2 style="margin:0;font-size:15px" id="sbx-log-title">Log</h2>
+    <div class="card stack hidden u-mt16" id="sbx-log-card">
+      <div class="u-between u-gap8"><h2 class="u-h2" id="sbx-log-title">Log</h2>
         <button class="btn small ghost" id="sbx-log-close">Close</button></div>
-      <pre class="log" id="sbx-log" style="max-height:480px"></pre>
+      <pre class="log u-mh480" id="sbx-log"></pre>
     </div>`;
 
   const form = $('#sbx-form');
@@ -1978,15 +1982,15 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
       const [cls, label] = RUN_STATE[r.state] || ['stopped', r.state];
       const src = r.source.type === 'git' ? `${r.source.url}${r.source.ref ? ` @ ${r.source.ref}` : ''}` : r.source.path;
       return `<tr data-run="${r.id}">
-        <td style="white-space:nowrap"><span class="status ${cls}" style="margin:0"><span class="dot"></span>${label}</span>${r.exitCode != null && r.state === 'failed' ? `<div class="hint">exit ${r.exitCode}</div>` : ''}
+        <td class="u-nowrap"><span class="status ${cls} u-m0"><span class="dot"></span>${label}</span>${r.exitCode != null && r.state === 'failed' ? `<div class="hint">exit ${r.exitCode}</div>` : ''}
           ${r.network === 'none' ? '<div class="hint">no internet</div>' : ''}</td>
         <td class="run-main"><div class="mono run-src" title="${esc(src)}">${esc(src)}</div><div class="mono run-cmd" title="${esc(r.command)}">$ ${esc(r.command)}</div>
-          ${r.error ? `<div class="error" style="margin-top:4px">${esc(r.error)}</div>` : ''}
+          ${r.error ? `<div class="error u-mt4">${esc(r.error)}</div>` : ''}
           ${r.keptVm ? `<div class="hint">VM kept: <a href="#/vm/${r.keptVm.id}">${esc(r.keptVm.name)}</a></div>` : ''}</td>
-        <td style="white-space:nowrap">${esc(r.template.name)}</td>
-        <td class="hint" style="white-space:nowrap">${new Date(r.createdAt).toLocaleString()}</td>
-        <td class="hint" style="white-space:nowrap">${fmtDur(r.durationSec)}</td>
-        <td style="text-align:right;white-space:nowrap"><button class="btn small" data-log>Log</button>
+        <td class="u-nowrap">${esc(r.template.name)}</td>
+        <td class="hint u-nowrap">${new Date(r.createdAt).toLocaleString()}</td>
+        <td class="hint u-nowrap">${fmtDur(r.durationSec)}</td>
+        <td class="u-right u-nowrap"><button class="btn small" data-log>Log</button>
           ${r.final ? '<button class="btn small" data-rerun>Re-run</button><button class="btn small danger" data-del aria-label="Delete run">✕</button>' : '<button class="btn small danger" data-cancel>Cancel</button>'}</td></tr>`;
     }).join('')}</tbody></table>`;
     $$('tr[data-run]', box).forEach((row) => {
@@ -2024,10 +2028,10 @@ async function viewIsos() {
     <div class="page-head">
       <div><h1>Image library</h1><div class="sub">Installer ISOs, cloud images, disk images and appliances (.ova) shared by all machines. Stored in <code id="lib-dir">…</code> (<a href="#/settings">change</a>).</div></div>
       <div class="btn-row">
-        <label class="btn" style="flex-direction:row;color:var(--text)">Upload file<input type="file" id="upload" accept=".iso,.img,.qcow2,.vmdk,.vdi,.vhdx,.raw,.ova" hidden></label>
+        <label class="btn u-row u-text">Upload file<input type="file" id="upload" accept=".iso,.img,.qcow2,.vmdk,.vdi,.vhdx,.raw,.ova" hidden></label>
       </div>
     </div>
-    <div class="card" id="upload-box" class="hidden" style="display:none;margin-bottom:16px"></div>
+    <div class="card hidden u-mb16" id="upload-box"></div>
     <div class="card"><table><thead><tr><th>Name</th><th>Size</th><th>Used by</th><th></th></tr></thead><tbody id="iso-rows"></tbody></table></div>
     <div class="section"><h2>Download from a URL</h2>
       <form class="card url-form" id="url-form">
@@ -2062,25 +2066,25 @@ async function viewIsos() {
     if (!file) return;
     e.target.value = '';
     const box = $('#upload-box');
-    box.style.display = 'block';
-    box.innerHTML = `<div class="stack"><div><b>Uploading ${esc(file.name)}</b> <span class="hint" id="up-pct"></span></div><div class="progress"><div id="up-bar" style="width:0"></div></div></div>`;
+    box.classList.remove('hidden');
+    box.innerHTML = `<div class="stack"><div><b>Uploading ${esc(file.name)}</b> <span class="hint" id="up-pct"></span></div><div class="progress"><div id="up-bar" data-pct="0"></div></div></div>`;
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', `/api/isos/upload?name=${encodeURIComponent(file.name)}`);
     xhr.setRequestHeader('x-vmm', '1');
     xhr.setRequestHeader('content-type', 'application/octet-stream');
     xhr.upload.onprogress = (ev) => {
       if (!ev.lengthComputable || !$('#up-bar')) return;
-      $('#up-bar').style.width = `${(ev.loaded / ev.total) * 100}%`;
+      $('#up-bar').dataset.pct = (ev.loaded / ev.total) * 100; fillBars();
       $('#up-pct').textContent = `${fmtBytes(ev.loaded)} / ${fmtBytes(ev.total)}`;
     };
     xhr.onload = () => {
-      box.style.display = 'none';
+      box.classList.add('hidden');
       if (xhr.status === 200) toast(`Uploaded ${file.name}`, 'ok');
       else if (xhr.status === 401) showLogin();
       else toast(JSON.parse(xhr.responseText || '{}').error || 'Upload failed', 'err');
       render();
     };
-    xhr.onerror = () => { box.style.display = 'none'; toast('Upload failed', 'err'); };
+    xhr.onerror = () => { box.classList.add('hidden'); toast('Upload failed', 'err'); };
     xhr.send(file);
   };
 
@@ -2094,11 +2098,11 @@ async function viewIsos() {
       const pct = d.total ? (d.received / d.total) * 100 : 0;
       return `<tr><td class="mono">${esc(d.name)}</td><td colspan="2">${d.state === 'error'
         ? `<span class="error">Failed: ${esc(d.error)}</span>`
-        : `<div class="progress"><div style="width:${pct}%"></div></div><div class="hint" style="margin-top:4px">${fmtBytes(d.received)}${d.total ? ` of ${fmtBytes(d.total)}` : ''}</div>`}</td>
-        <td style="text-align:right">${d.state === 'downloading' ? `<button class="btn small" data-cancel="${d.id}">Cancel</button>` : ''}</td></tr>`;
+        : `<div class="progress"><div data-pct="${pct}"></div></div><div class="hint u-mt4">${fmtBytes(d.received)}${d.total ? ` of ${fmtBytes(d.total)}` : ''}</div>`}</td>
+        <td class="u-right">${d.state === 'downloading' ? `<button class="btn small" data-cancel="${d.id}">Cancel</button>` : ''}</td></tr>`;
     }).concat(data.isos.map((i) => `<tr><td class="mono">${esc(i.name)} ${i.kind === 'disk' ? '<span class="tag">disk image</span>' : i.kind === 'appliance' ? '<span class="tag accent">appliance</span>' : ''}</td><td>${fmtBytes(i.size)}</td>
       <td>${i.usedBy.length ? esc(i.usedBy.join(', ')) : '<span class="hint">—</span>'}</td>
-      <td style="text-align:right;white-space:nowrap">${i.kind === 'appliance' ? `<button class="btn small primary" data-import="${esc(i.name)}">Import…</button> ` : ''}<a class="btn small" href="/api/isos/${encodeURIComponent(i.name)}/download" download title="Download to this computer">⬇</a>
+      <td class="u-right u-nowrap">${i.kind === 'appliance' ? `<button class="btn small primary" data-import="${esc(i.name)}">Import…</button> ` : ''}<a class="btn small" href="/api/isos/${encodeURIComponent(i.name)}/download" download title="Download to this computer">⬇</a>
         <button class="btn small danger" data-del="${esc(i.name)}" ${i.usedBy.length ? 'disabled title="Detach it from its machines first"' : ''}>Delete</button></td></tr>`));
     $('#iso-rows').innerHTML = (data.available === false ? `<tr><td colspan="4"><div class="warn">The library folder <code>${esc(data.dir)}</code> isn't available. Connect its drive, or change the folder in Settings.</div></td></tr>` : '')
       + (rows.join('') || '<tr><td colspan="4" class="hint">No images yet. Download one below or upload your own.</td></tr>');
@@ -2127,7 +2131,7 @@ function shareRows(list, { showVm = false, onChange }) {
     ${showVm ? `<td>${esc(s.vmName || s.vmId)}</td>` : ''}<td>${esc(s.label || 'Unnamed link')}${s.live ? ` <span class="tag accent">${s.live} connected</span>` : ''}</td>
     <td class="hint">${esc(SHARE_PERMS[s.perm] || s.perm)}${s.files ? ' + files' : ''}</td><td class="hint">${timeLeft(s.expiresAt)}</td>
     <td class="hint">${s.opens}${s.maxOpens ? ` of ${s.maxOpens}` : ''}</td>
-    <td style="text-align:right"><button class="btn small danger" data-share-revoke="${esc(s.id)}">Revoke</button></td></tr>`).join('')}</tbody></table>`
+    <td class="u-right"><button class="btn small danger" data-share-revoke="${esc(s.id)}">Revoke</button></td></tr>`).join('')}</tbody></table>`
     : '<div class="hint">No active links.</div>';
   $$('[data-share-revoke]', box).forEach((b) => (b.onclick = async () => {
     if (!confirm('Turn this link off? Anyone using it is disconnected right away.')) return;
@@ -2137,8 +2141,8 @@ function shareRows(list, { showVm = false, onChange }) {
 }
 function drawShareLinks(box, vm) {
   if (!box) return;
-  box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-      <div><h2 style="margin:0;font-size:15px">Share links</h2><div class="hint">Let someone use this machine's screen from a link, without your login, until the time runs out.</div></div>
+  box.innerHTML = `<div class="u-between u-gap10 u-wrap">
+      <div><h2 class="u-h2">Share links</h2><div class="hint">Let someone use this machine's screen from a link, without your login, until the time runs out.</div></div>
       <div class="btn-row"><button class="btn small" id="share-new">Share…</button><button class="btn small danger" id="share-revoke-all">Revoke all</button></div></div>
     <div id="share-rows"></div>`;
   const load = async () => {
@@ -2182,7 +2186,7 @@ function drawShareLinks(box, vm) {
       let qr = '';
       try { qr = qrSvg(url); } catch { /* too long for a QR code */ }
       $('#share-made', m.root).innerHTML = `<div class="share-made">
-        <label>Link <span class="hint">(shown only now)</span><div class="btn-row" style="flex-wrap:nowrap"><input readonly class="mono" value="${esc(url)}"><button type="button" class="btn" id="share-copy">Copy</button></div></label>
+        <label>Link <span class="hint">(shown only now)</span><div class="btn-row u-nowrap-flex"><input readonly class="mono" value="${esc(url)}"><button type="button" class="btn" id="share-copy">Copy</button></div></label>
         ${qr ? `<div class="share-qr">${qr}</div>` : ''}
         <div class="hint">Ends ${esc(new Date(made.expiresAt).toLocaleString())}.${/^(localhost|127\.)/.test(location.hostname) ? ' This address only works on this Mac: open StackMini by its network address to share it.' : ''}</div></div>`;
       $('#share-copy', m.root).onclick = async () => {
@@ -2234,16 +2238,16 @@ async function viewSettings() {
   ].join('\n');
   v.innerHTML = `<div class="page-head"><div><h1>Settings &amp; API</h1><div class="sub">Automate StackMini from scripts, CI jobs, Home Assistant, or anything that speaks HTTP.</div></div></div>
     <div class="card stack">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-        <h2 style="margin:0;font-size:15px">API tokens</h2>
-        <form id="tok-form" class="btn-row"><input name="name" placeholder="Token name, e.g. laptop-cli" style="width:240px"><button class="btn primary">Create token</button></form>
+      <div class="u-between u-gap10 u-wrap">
+        <h2 class="u-h2">API tokens</h2>
+        <form id="tok-form" class="btn-row"><input name="name" placeholder="Token name, e.g. laptop-cli" class="u-w240"><button class="btn primary">Create token</button></form>
       </div>
       <div id="new-token"></div>
       <table><thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody id="tok-rows"></tbody></table>
     </div>
     <div class="section"><h2>Share links</h2>
       <div class="card stack">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div class="u-between u-gap10 u-wrap">
           <div class="hint">Links that let someone use one machine without your login. Make them on a machine's page.</div>
           <button class="btn danger small" id="links-revoke-all" disabled>Revoke all…</button>
         </div>
@@ -2252,7 +2256,7 @@ async function viewSettings() {
     </div>
     <div class="section"><h2>Recently deleted</h2>
       <div class="card stack" id="trash-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div class="u-between u-gap10 u-wrap">
           <div class="hint" id="trash-sum">Loading…</div>
           <button class="btn danger small" id="trash-empty" disabled>Empty Recently deleted…</button>
         </div>
@@ -2263,10 +2267,10 @@ async function viewSettings() {
       <div class="card stack">
         <form id="st-form" class="stack">
           <label>Default folder for new machines
-            <div class="btn-row" style="flex-wrap:nowrap"><input name="vmsDir" placeholder="/Volumes/External/VMs" autocomplete="off" spellcheck="false" data-browse="dir" data-browse-title="Default folder for new machines"><button type="button" class="btn" data-test="vmsDir">Test</button></div>
+            <div class="btn-row u-nowrap-flex"><input name="vmsDir" placeholder="/Volumes/External/VMs" autocomplete="off" spellcheck="false" data-browse="dir" data-browse-title="Default folder for new machines"><button type="button" class="btn" data-test="vmsDir">Test</button></div>
             <span class="hint">New, cloned, imported and restored machines go here unless you pick another folder for them. Existing machines stay where they are; use <b>Move…</b> on a machine's page to move one.</span></label>
           <label>Image library folder (ISO downloads, uploads, exported appliances)
-            <div class="btn-row" style="flex-wrap:nowrap"><input name="isoDir" placeholder="/Volumes/External/ISOs" autocomplete="off" spellcheck="false" data-browse="dir" data-browse-title="Image library folder (ISO downloads)"><button type="button" class="btn" data-test="isoDir">Test</button></div></label>
+            <div class="btn-row u-nowrap-flex"><input name="isoDir" placeholder="/Volumes/External/ISOs" autocomplete="off" spellcheck="false" data-browse="dir" data-browse-title="Image library folder (ISO downloads)"><button type="button" class="btn" data-test="isoDir">Test</button></div></label>
           <label class="check"><input type="checkbox" name="moveIsos" checked> Move the files already in the library to the new folder</label>
           <div class="hint">Paths are on the Mac that runs your VMs. Leave a field empty to go back to the default in the data folder. A folder that doesn't exist yet is created.</div>
           <div class="btn-row"><button class="btn primary">Save storage locations</button><span class="hint" id="st-msg"></span></div>
@@ -2277,7 +2281,7 @@ async function viewSettings() {
       <div class="card stack">
         <form id="bk-form" class="stack">
           <label>Backup folder on the host (an external drive like <code>/Volumes/Backup/VMs</code> or a mounted network share)
-            <div class="btn-row" style="flex-wrap:nowrap"><input name="dir" placeholder="/Volumes/Backup/VMs" data-browse="dir" data-browse-title="Backup folder"><button type="button" class="btn" id="bk-test">Test</button><button class="btn primary">Save</button></div></label>
+            <div class="btn-row u-nowrap-flex"><input name="dir" placeholder="/Volumes/Backup/VMs" data-browse="dir" data-browse-title="Backup folder"><button type="button" class="btn" id="bk-test">Test</button><button class="btn primary">Save</button></div></label>
           <label class="check"><input type="checkbox" name="compress"> Compress backups (smaller, slower)</label>
           <div class="hint" id="bk-msg"></div>
         </form>
@@ -2295,7 +2299,7 @@ async function viewSettings() {
     const list = await api('GET', '/api/tokens');
     $('#tok-rows').innerHTML = list.map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${esc(t.prefix)}…</td>
       <td class="hint">${new Date(t.createdAt).toLocaleDateString()}</td><td class="hint">${t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleString() : 'never'}</td>
-      <td style="text-align:right"><button class="btn small danger" data-revoke="${t.id}">Revoke</button></td></tr>`).join('')
+      <td class="u-right"><button class="btn small danger" data-revoke="${t.id}">Revoke</button></td></tr>`).join('')
       || '<tr><td colspan="5" class="hint">No tokens yet.</td></tr>';
     $$('[data-revoke]').forEach((b) => (b.onclick = async () => {
       if (!confirm('Revoke this token? Scripts using it will stop working.')) return;
@@ -2306,7 +2310,7 @@ async function viewSettings() {
   const loadAll = async () => {
     const data = await api('GET', '/api/backups').catch((e) => ({ error: e.message, backups: [] }));
     if (!$('#all-backups')) return;
-    $('#all-backups').innerHTML = data.error ? `<div class="error">${esc(data.error)}</div>` : `<h3 style="font-size:14px;margin:6px 0">All backups</h3>${backupRows(data.backups, { showVm: true })}`;
+    $('#all-backups').innerHTML = data.error ? `<div class="error">${esc(data.error)}</div>` : `<h3 class="u-h3">All backups</h3>${backupRows(data.backups, { showVm: true })}`;
     bindBackupRows($('#all-backups'), loadAll);
   };
   api('GET', '/api/settings').then((st) => {
@@ -2404,7 +2408,7 @@ async function viewSettings() {
     const t = await act($('button', e.target), () => api('POST', '/api/tokens', { name: e.target.name.value }));
     if (!t) return;
     e.target.reset();
-    $('#new-token').innerHTML = `<div class="info stack" style="gap:8px"><div><b>Copy your new token now.</b> It won't be shown again.</div>
+    $('#new-token').innerHTML = `<div class="info stack u-gap8"><div><b>Copy your new token now.</b> It won't be shown again.</div>
       <div class="ssh-line"><code>${esc(t.token)}</code><button class="btn small" id="copy-tok">Copy</button></div></div>`;
     $('#copy-tok').onclick = (ev) => copyText(t.token, ev.target);
     render();

@@ -168,8 +168,18 @@ test('CSP: inline scripts are allowed by hash, scripts with src= are not hashed'
   const csp = contentSecurityPolicy([path.join(ROOT, 'public', 'console.html'), path.join(ROOT, 'public', 'index.html')]);
   assert.match(csp, /script-src 'self' 'sha256-[A-Za-z0-9+/]{43}='(;|$)/, 'exactly the console page\'s inline script');
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-(inline|eval)/);
+  assert.match(csp, /style-src 'self'(;|$)/, 'no inline styles');
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /object-src 'none'/);
+});
+
+test('page markup has no style attributes or <style> blocks (the CSP would block them)', () => {
+  for (const f of ['app.js', 'console-tools.js', 'console-touch.js', 'console-resize.js', 'mobile.js', 'qr.js', 'typekeys.js', 'console.html', 'index.html']) {
+    const text = fs.readFileSync(path.join(ROOT, 'public', f), 'utf8');
+    assert.doesNotMatch(text, /<[a-z][^>]*\sstyle\s*=/i, f);
+    assert.doesNotMatch(text, /<style\b/i, f);
+    assert.doesNotMatch(text, /setAttribute\(\s*['"]style['"]/, f);
+  }
 });
 
 test('page markup has no inline event handlers (the CSP would block them)', () => {

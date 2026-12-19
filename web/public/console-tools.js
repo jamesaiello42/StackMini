@@ -55,7 +55,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
   const dropZone = document.createElement('div');
   dropZone.id = 'drop-zone';
   dropZone.className = 'hidden';
-  dropZone.innerHTML = '<div><div style="font-size:40px">📥</div><b>Drop to copy into the VM</b><div class="hint" id="drop-dest"></div></div>';
+  dropZone.innerHTML = '<div><div class="u-fs40">📥</div><b>Drop to copy into the VM</b><div class="hint" id="drop-dest"></div></div>';
   document.body.append(dropZone);
 
   const transfers = document.createElement('div');
@@ -101,8 +101,8 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
       <div class="drawer-head"><b>🔌 USB devices</b><button class="btn small ghost" data-close>✕</button></div>
       <p class="hint">Plug a device from the host into the VM. While attached, the host can't use it.
         Eject drives on the host first. On a Mac, devices macOS itself is using (keyboards, mice, wired Xbox controllers) need USB capture: see the USB card on the VM's page.</p>
-      <div class="row" style="gap:6px"><button class="btn small" id="usb-refresh">Refresh</button></div>
-      <div id="usb-list" class="files-list"><p class="hint" style="padding:8px">Looking for devices…</p></div>
+      <div class="row u-gap6"><button class="btn small" id="usb-refresh">Refresh</button></div>
+      <div id="usb-list" class="files-list"><p class="hint u-p8">Looking for devices…</p></div>
       <p class="hint">To attach a device every time the VM starts, use the USB card on the VM's page.</p>`;
     $('[data-close]', drawer).onclick = closePanel;
     $('#usb-refresh', drawer).onclick = renderUsb;
@@ -113,11 +113,11 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
       const isOn = (d) => attached.find((a) => a.attached && a.vendorId === d.vendorId && a.productId === d.productId);
       list.innerHTML = host.devices.length ? host.devices.map((d, i) => {
         const on = isOn(d);
-        return `<div class="file-row" style="grid-template-columns:22px 1fr auto;cursor:default">
+        return `<div class="file-row u-usb-row">
           <span>${on ? '🟢' : '⚪'}</span>
           <span class="file-name" title="${esc(d.vendor || '')} ${esc(d.name)}">${d.kind ? '🎮 ' : ''}${esc(d.name)}<div class="hint">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}${d.macosDriver && !on ? ' · used by macOS' : ''}</div></span>
           <button class="btn small ${on ? '' : 'primary'}" data-usb="${i}">${on ? 'Detach' : 'Attach'}</button></div>`;
-      }).join('') : `<p class="hint" style="padding:8px">${esc(host.hint || 'No USB devices found on the host.')}</p>`;
+      }).join('') : `<p class="hint u-p8">${esc(host.hint || 'No USB devices found on the host.')}</p>`;
       list.querySelectorAll('[data-usb]').forEach((b) => (b.onclick = async () => {
         const d = host.devices[+b.dataset.usb];
         const on = isOn(d);
@@ -133,7 +133,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
         setTimeout(renderUsb, on ? 700 : 0);
       }));
     } catch (e) {
-      list.innerHTML = `<p class="hint err" style="padding:8px">${esc(e.message)}</p>`;
+      list.innerHTML = `<p class="hint err u-p8">${esc(e.message)}</p>`;
     }
   }
 
@@ -158,9 +158,9 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
     return state.guest;
   }
 
-  const noAgentHtml = (g) => `<div class="hint" style="margin-top:8px">
+  const noAgentHtml = (g) => `<div class="hint u-mt8">
     <b>The guest agent isn't answering.</b> ${GUEST_TOOLS[info.os === 'windows' ? 'windows' : 'linux']}
-    ${g?.reason && !/not answering/.test(g.reason) ? `<div style="margin-top:6px">${esc(g.reason)}</div>` : ''}</div>`;
+    ${g?.reason && !/not answering/.test(g.reason) ? `<div class="u-mt6">${esc(g.reason)}</div>` : ''}</div>`;
 
   // ---------- clipboard ----------
   let lastFromVm = '';
@@ -171,14 +171,14 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
         Press <kbd>${navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'}+V</kbd> on the console to paste your clipboard into the VM.</p>
       <label>From the VM<textarea id="clip-from" rows="5" readonly placeholder="Nothing copied in the VM yet">${esc(lastFromVm)}</textarea></label>
       <button class="btn small" id="clip-copy">Copy to this computer</button>
-      <label style="margin-top:14px">To the VM<textarea id="clip-to" rows="5" placeholder="Paste or type text here"></textarea></label>
-      <div class="row" style="gap:8px;flex-wrap:wrap">
+      <label class="u-mt14">To the VM<textarea id="clip-to" rows="5" placeholder="Paste or type text here"></textarea></label>
+      <div class="row u-gap8 u-wrap">
         <button class="btn small primary" id="clip-send">Send to VM clipboard</button>
         <button class="btn small" id="clip-type" title="Types the text as keystrokes: works without guest tools">Type it into the VM</button>
       </div>
-      <label class="check" style="margin-top:14px"><input type="checkbox" id="clip-mode" ${state.pasteMode === 'type' ? 'checked' : ''}>
+      <label class="check u-mt14"><input type="checkbox" id="clip-mode" ${state.pasteMode === 'type' ? 'checked' : ''}>
         Paste by typing (use this if the VM has no guest tools)</label>
-      <p class="hint" style="margin-top:12px">Clipboard sync needs the SPICE agent in the VM. ${GUEST_TOOLS[info.os === 'windows' ? 'windows' : 'linux']}</p>`;
+      <p class="hint u-mt12">Clipboard sync needs the SPICE agent in the VM. ${GUEST_TOOLS[info.os === 'windows' ? 'windows' : 'linux']}</p>`;
     $('[data-close]', drawer).onclick = closePanel;
     $('#clip-copy', drawer).onclick = () => copyText($('#clip-from', drawer).value);
     $('#clip-send', drawer).onclick = () => {
@@ -277,24 +277,24 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
     const g = await loadGuest();
     if (state.panel !== 'files') return;
     if (!g.agent) {
-      $('#files-body', drawer).innerHTML = `${noAgentHtml(g)}<button class="btn small" id="files-retry" style="margin-top:10px">Try again</button>`;
+      $('#files-body', drawer).innerHTML = `${noAgentHtml(g)}<button class="btn small u-mt10" id="files-retry">Try again</button>`;
       $('#files-retry', drawer).onclick = async () => { await loadGuest(true); renderFiles(); };
       return;
     }
     $('#files-body', drawer).innerHTML = `
-      <div class="row" style="gap:6px">
+      <div class="row u-gap6">
         <button class="btn small" id="files-up" title="Up one folder">↑</button>
-        <input id="files-path" spellcheck="false" style="flex:1;min-width:0">
+        <input id="files-path" spellcheck="false" class="u-flex1 u-minw0">
         <button class="btn small" id="files-go">Go</button>
       </div>
-      <div class="row" style="gap:6px;margin:8px 0">
+      <div class="row u-gap6 u-my8">
         <button class="btn small primary" id="files-upload">⬆ Upload here</button>
         <button class="btn small" id="files-home" title="${esc(g.downloads)}">${/downloads$/i.test(g.downloads || '') ? 'Downloads' : 'Home'}</button>
         <button class="btn small" id="files-refresh">Refresh</button>
         <input type="file" id="files-input" multiple class="hidden">
       </div>
       <div id="files-list" class="files-list"></div>
-      <p class="hint" style="margin-top:8px">Tip: drag files onto the VM screen, or copy files on your computer and press
+      <p class="hint u-mt8">Tip: drag files onto the VM screen, or copy files on your computer and press
         <kbd>${navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'}+V</kbd> on the console. They go to the folder shown above.</p>`;
     const go = (dir) => listDir(dir);
     $('#files-go', drawer).onclick = () => go($('#files-path', drawer).value.trim());
