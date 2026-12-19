@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Share links get the full console:** the link opens the same console page as yours (on-screen keyboard and key row, touch modes, Ctrl+Alt+Del, Type clipboard, shared clipboard, sound, screenshot and recording), limited by what the link allows. New **Allow file transfer** option for console links adds the Files panel; it's checked on the server, and uploads and downloads are in `audit.log`. View-only links get the picture only: the server also stops the VM's clipboard from reaching them.
 - **Share links:** let someone use one machine's screen from a link, for 30 minutes to 30 days, without your login. View only, console, or console plus start/stop/restart; optional max opens and a label; a QR code to scan. Guests see only that machine; view-only input is dropped on the server; revoking or expiry disconnects at once; links are stored as hashes and every step is in `audit.log`.
 - macOS VMs: a **no network** tag and hint when a NAT VM has had no address for 3 minutes (a VPN app such as NordVPN can block the Mac's DHCP server). README explains it.
 - **New name: StackMini.** The app, page title, Home Screen name and docs now say StackMini (was VM Manager); the GitHub repository is `StackMini`. The data folder, `VMM_*` settings, the runner's service name and file names stay the same, so nothing needs migrating.

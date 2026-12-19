@@ -2103,7 +2103,7 @@ function shareRows(list, { showVm = false, onChange }) {
   const box = document.createElement('div');
   box.innerHTML = list.length ? `<table><thead><tr>${showVm ? '<th>Machine</th>' : ''}<th>Link</th><th>Allows</th><th>Time left</th><th>Opens</th><th></th></tr></thead><tbody>${list.map((s) => `<tr>
     ${showVm ? `<td>${esc(s.vmName || s.vmId)}</td>` : ''}<td>${esc(s.label || 'Unnamed link')}${s.live ? ` <span class="tag accent">${s.live} connected</span>` : ''}</td>
-    <td class="hint">${esc(SHARE_PERMS[s.perm] || s.perm)}</td><td class="hint">${timeLeft(s.expiresAt)}</td>
+    <td class="hint">${esc(SHARE_PERMS[s.perm] || s.perm)}${s.files ? ' + files' : ''}</td><td class="hint">${timeLeft(s.expiresAt)}</td>
     <td class="hint">${s.opens}${s.maxOpens ? ` of ${s.maxOpens}` : ''}</td>
     <td style="text-align:right"><button class="btn small danger" data-share-revoke="${esc(s.id)}">Revoke</button></td></tr>`).join('')}</tbody></table>`
     : '<div class="hint">No active links.</div>';
@@ -2137,6 +2137,7 @@ function drawShareLinks(box, vm) {
         <label class="hidden" id="share-custom">Minutes<input name="customMinutes" type="number" min="1" max="43200" value="90"></label>
         <label>The person can<select name="perm">
           <option value="view">${SHARE_PERMS.view}</option><option value="use" selected>${SHARE_PERMS.use}</option><option value="power">${SHARE_PERMS.power}</option></select></label>
+        <label class="check" id="share-files-row"><input type="checkbox" name="files"> Allow file transfer <span class="hint">(copy files into and out of the machine)</span></label>
         <label>Max opens <span class="hint">(optional; each new browser that opens the link counts)</span><input name="maxOpens" type="number" min="1" max="1000" placeholder="No limit"></label>
         <label>Label <span class="hint">(optional, e.g. who it's for)</span><input name="label" maxlength="60" autocomplete="off"></label>
         <div class="hint">The link only works where this StackMini page can be reached: on your own network, or from outside through HTTPS or Tailscale. Anyone with the link can use it until it ends, so send it privately.</div>
@@ -2144,10 +2145,16 @@ function drawShareLinks(box, vm) {
       </form>`, '<button class="btn ghost" data-close>Close</button><button class="btn primary" id="share-go">Create link</button>');
     const f = $('#share-form', m.root);
     f.minutes.onchange = () => $('#share-custom', m.root).classList.toggle('hidden', f.minutes.value !== 'custom');
+    // file copy needs the guest agent (QEMU) and a link that can use the console
+    const filesOk = () => vm.engine !== 'tart' && f.perm.value !== 'view';
+    const syncFiles = () => { f.files.disabled = !filesOk(); if (!filesOk()) f.files.checked = false; };
+    $('#share-files-row', m.root).classList.toggle('hidden', vm.engine === 'tart');
+    f.perm.onchange = syncFiles;
+    syncFiles();
     $('#share-go', m.root).onclick = async (e) => {
       const minutes = f.minutes.value === 'custom' ? Number(f.customMinutes.value) : Number(f.minutes.value);
       const made = await act(e.target, () => api('POST', `/api/vms/${vm.id}/shares`, {
-        minutes, perm: f.perm.value, maxOpens: f.maxOpens.value || null, label: f.label.value }));
+        minutes, perm: f.perm.value, maxOpens: f.maxOpens.value || null, label: f.label.value, files: f.files.checked }));
       if (!made) return;
       const url = `${location.origin}${made.path}`;
       let qr = '';
