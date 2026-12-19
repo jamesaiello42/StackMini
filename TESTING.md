@@ -38,5 +38,8 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | USB capture (At every start) | Pro Controller saved, VM restarted | 🔧 | 6d870dc | Wrapper always fell back to `-runas`, which QEMU 10+ removed. Fixed in the repo; **needs James to run `./runner/scripts/enable-usb-capture-macos.sh` again** (sudo) before it can be retested |
 | Console: VM follows the window (Linux, VirtIO GPU) | Window size → VM size; fixed sizes; HiDPI mode turns on scaling | ✅ | 6d870dc | A Linux text console can't grow past its boot size (asked 1920 × 1080, got 1280 × 768): set **Screen size at start** |
 | Console size on Windows on ARM (ramfb) | Picker greyed out with the firmware path; ramfb via OVMF Platform Configuration on a test VM → 1024 × 768 | 🔧 | 12a5d94, d13b300 | Before: "follows the window" was offered but did nothing. Bigger sizes need the VirtIO GPU display + viogpudo driver: **needs James's OK to try on his Windows VM** |
+| Autostart | Web app restarted with t-clone stopped and autostart on | ✅ | | "autostart: started t-clone" |
+| OVA export → import | Linked clone exported (990 MB OVA), imported as a new VM, booted, marker file there | ✅ | | The linked clone came out as one full disk |
+| Move a VM to another drive | Moved to /Volumes/Mac (ExFAT), started, console, live snapshot, shutdown | 🔧 | SOCKFIX | Before: wouldn't start ("Failed to bind socket… Operation not supported"): ExFAT can't hold sockets. They now go in the data folder's run/ for VMs on other drives |
 | Live migration | | 🙋 | | Needs a second Mac |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |

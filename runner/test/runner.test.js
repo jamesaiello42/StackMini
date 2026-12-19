@@ -933,3 +933,24 @@ test('USB capture helper finds -run-with on new QEMU (QEMU 10 and later have no 
   const r = spawnSync('bash', ['-c', `set -euo pipefail; BIN=${fake}; USER_NAME=someone; ${snippet}; echo "\${DROP[@]}"`], { encoding: 'utf8' });
   assert.equal(r.stdout.trim(), '-run-with user=someone');
 });
+
+test('a VM on another drive keeps its sockets in the data folder (ExFAT and FAT drives can\'t hold them)', async () => {
+  const { createVmDir } = await import('../src/storage.js');
+  const { paths } = await import('../src/qemu.js');
+  const { vmDir, DATA_DIR } = await import('../src/util.js');
+  createVmDir('sockin1');
+  const inside = paths('sockin1');
+  assert.equal(inside.sockDir, inside.dir);
+  assert.equal(inside.qmp, `${vmDir('sockin1')}/qmp.sock`);
+  assert.equal(inside.tpmSock, `${vmDir('sockin1')}/tpm/swtpm.sock`);
+  const ext = fs.mkdtempSync('/tmp/vmm-ext-');
+  createVmDir('sockex2', { location: ext, name: 'Ext' });
+  const out = paths('sockex2');
+  assert.equal(out.sockDir, `${DATA_DIR}/run/sockex2`);
+  for (const k of ['qmp', 'vnc', 'qga', 'tpmSock']) assert.ok(out[k].startsWith(`${DATA_DIR}/run/sockex2/`), k);
+  assert.ok(out.disk.startsWith(vmDir('sockex2')), 'the disk stays on the drive');
+  assert.ok(Buffer.byteLength(out.tpmSock) < 104, 'macOS socket paths are limited to 104 bytes');
+  // a VM that was already running with its sockets in its folder keeps them there
+  fs.writeFileSync(`${vmDir('sockex2')}/qmp.sock`, '');
+  assert.equal(paths('sockex2').qmp, `${vmDir('sockex2')}/qmp.sock`);
+});
