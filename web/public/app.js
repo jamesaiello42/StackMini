@@ -1905,7 +1905,7 @@ async function viewSandbox() {
   const last = JSON.parse(localStorage.getItem('vmm-sandbox-form') || '{}');
   const origin = location.origin;
   v.innerHTML = `
-    <div class="page-head"><div><h1>Sandbox <span class="tag warn-tag">Experimental</span></h1><div class="hint">Not yet tested end to end: keep an eye on the first runs and please report problems.</div>
+    <div class="page-head"><div><h1>Sandbox</h1>
       <div class="sub">Test code in a throwaway VM, so mistakes (yours or an AI assistant's) can't touch your Mac. Each run copies the project into a fresh copy of a template, runs your command, reports pass or fail, and deletes the VM.</div></div></div>
     ${tpls.length ? '' : `<div class="info u-mb16"><b>First, make a sandbox template</b> (once):
       <ol class="u-ol"><li><b>⚡ Quick create</b> an Ubuntu or Debian VM (they come with the guest agent).</li>
