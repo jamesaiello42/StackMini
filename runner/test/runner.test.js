@@ -723,3 +723,17 @@ test('Recently deleted: trash, list, restore and purge, in the default folder an
   await purge(fresh.key);
   fs.rmSync(ext, { recursive: true });
 });
+
+test('macOS (Tart): an install cut off by a runner restart shows as failed, not "Installing" forever', async () => {
+  const tart = await import('../src/tart.js');
+  const { vmDir } = await import('../src/util.js');
+  const id = 'tartcut1';
+  fs.mkdirSync(vmDir(id), { recursive: true });
+  fs.writeFileSync(`${vmDir(id)}/tart-state.json`, JSON.stringify({ state: 'creating' }));
+  const st = tart.status(id);
+  assert.equal(st.install, 'error');
+  assert.match(st.installError, /runner restarted/);
+  fs.writeFileSync(`${vmDir(id)}/tart-state.json`, JSON.stringify({ state: 'ready' }));
+  assert.equal(tart.status(id).install, 'ready');
+  fs.rmSync(vmDir(id), { recursive: true, force: true });
+});

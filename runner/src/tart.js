@@ -8,6 +8,9 @@ import { removeVmDir } from './storage.js';
 import { which, run, vmDir, pidAlive, readPid, tailFile, sleep, hostArch } from './util.js';
 
 const jobs = new Map(); // id -> { state, error }
+const INTERRUPTED = 'the download or install stopped when the StackMini runner restarted';
+/** A 'creating' state left on disk with no create job in this runner: a restart cut it off. */
+const interrupted = (id, st) => st?.state === 'creating' && !jobs.has(id);
 
 export function tartInfo() {
   const bin = which('tart');
@@ -69,10 +72,12 @@ export async function prepare(spec) {
   const p = paths(spec.id);
   fs.mkdirSync(p.dir, { recursive: true });
   const existing = readState(p);
-  if (existing && (existing.state === 'ready' || existing.state === 'creating')) return { ok: true, state: existing.state };
+  if (existing?.state === 'ready' || (existing?.state === 'creating' && !interrupted(spec.id, existing))) return { ok: true, state: existing.state };
 
   writeState(p, { state: 'creating' });
   const name = vmName(spec.id);
+  // An earlier try that failed or was cut off may have left a half-made Tart VM of this name.
+  if (existing) await run(bin, ['delete', name]).catch(() => {});
   const diskGB = String(Math.max(30, parseInt(spec.diskGB, 10) || 80));
   const job = (async () => {
     try {
@@ -158,8 +163,8 @@ export function status(id) {
     ip: running ? tartIp(id, network) : null,
     pid: running ? pid : null,
     consoleReady: running && !!vncInfo(id),
-    install: st.state,
-    installError: st.error,
+    install: interrupted(id, st) ? 'error' : st.state,
+    installError: interrupted(id, st) ? INTERRUPTED : st.error,
   };
 }
 
@@ -210,6 +215,7 @@ export async function clone(id, spec) {
   const p = paths(spec.id);
   fs.mkdirSync(p.dir, { recursive: true });
   writeState(p, { state: 'creating' });
+  jobs.set(spec.id, true);
   try {
     await spawnLogged(which('tart'), ['clone', vmName(id), vmName(spec.id)], p.createLog);
     await applySettings(spec);
