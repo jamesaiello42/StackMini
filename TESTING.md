@@ -50,6 +50,6 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | Share link at phone width | Console link: full bar, no USB or settings; revoke → page says "This link was turned off" within seconds | ✅ | | |
 | Folder picker | Lists /Volumes and the shortcuts (Home, Desktop, drives), marks unwritable folders | ✅ | | |
 | HTTPS mode | | 🙋 | | Changes .env and restarts the web app: James's call |
-| Clean-up after deleting a VM on another drive | Its socket folder stayed in the data folder | 🔧 | RUNFIX | Now removed with the VM |
+| Clean-up after deleting a VM on another drive | Its socket folder stayed in the data folder | 🔧 | 687d29c | Now removed with the VM |
 | Live migration | | 🙋 | | Needs a second Mac |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
