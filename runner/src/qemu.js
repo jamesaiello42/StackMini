@@ -831,6 +831,8 @@ export async function remove(id, { trash = null } = {}) {
   const tp = readPid(p.tpmPid);
   if (pidAlive(tp)) try { process.kill(tp, 'SIGTERM'); } catch {}
   for (let i = 0; i < 20 && status(id).running; i++) await sleep(100);
+  // the socket folder of a VM on another drive (see sockDir); a restored VM makes a new one
+  if (p.sockDir !== p.dir) fs.rmSync(p.sockDir, { recursive: true, force: true });
   if (trash) return { ok: true, trash: moveToTrash(id, { entry: trash.entry || null }) };
   removeVmDir(id);
   return { ok: true };

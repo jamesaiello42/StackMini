@@ -953,4 +953,11 @@ test('a VM on another drive keeps its sockets in the data folder (ExFAT and FAT 
   // a VM that was already running with its sockets in its folder keeps them there
   fs.writeFileSync(`${vmDir('sockex2')}/qmp.sock`, '');
   assert.equal(paths('sockex2').qmp, `${vmDir('sockex2')}/qmp.sock`);
+  // deleting the VM takes its socket folder with it
+  fs.rmSync(`${vmDir('sockex2')}/qmp.sock`);
+  fs.mkdirSync(`${DATA_DIR}/run/sockex2`, { recursive: true });
+  const { remove } = await import('../src/qemu.js');
+  await remove('sockex2');
+  assert.equal(fs.existsSync(`${DATA_DIR}/run/sockex2`), false);
+  assert.equal(fs.existsSync(vmDir('sockex2')), false);
 });
