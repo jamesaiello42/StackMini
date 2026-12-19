@@ -9,7 +9,7 @@ Things to try for real on a Mac, through VM Manager, and fix when they break. Ti
 - [x] Windows local account without a Microsoft account, computer named after the VM (37846d5, a9d7a30, c14f4dd, 587333f)
 - [x] Console "Type clipboard" / Paste with Shift characters (a71afcb)
 - [x] Recently deleted (7-day trash), permanent delete, audit log (93ead32)
-- [x] Backup & restore on the Mac: live and shut-down backups, default and custom backup folder, restore as a new VM that boots (see the commit that ticks this)
+- [x] Backup & restore on the Mac: live and shut-down backups, default and custom backup folder, restore as a new VM that boots (6d74e7e)
 
 ## To test
 
