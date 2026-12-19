@@ -601,10 +601,10 @@ async function viewMachines() {
     const strip = $('#host-strip');
     if (strip && s.host) {
       const h = s.host;
-      const memUsed = h.memoryMB - h.freeMemoryMB;
+      const memUsed = h.usedMemoryMB ?? h.memoryMB - h.freeMemoryMB;
       const running = lastVms.filter((v) => v.status?.running).length;
       strip.innerHTML = `<div class="stat"><span>Host CPU</span><b>${h.cpuPct ?? '–'}%</b>${sparkline(state.history.host || [])}</div>
-        <div class="stat"><span>Memory used</span><b>${(memUsed / 1024).toFixed(1)} / ${(h.memoryMB / 1024).toFixed(0)} GB</b></div>
+        <div class="stat"><span>Memory used${h.memoryPressure && h.memoryPressure !== 'normal' ? ` <span class="tag warn-tag">${h.memoryPressure === 'critical' ? 'pressure high' : 'pressure rising'}</span>` : ''}</span><b>${(memUsed / 1024).toFixed(1)} / ${(h.memoryMB / 1024).toFixed(0)} GB</b>${h.cachedMemoryMB != null ? `<span class="hint">+ ${(h.cachedMemoryMB / 1024).toFixed(1)} GB cached files (given back when needed)</span>` : ''}</div>
         <div class="stat"><span>Load</span><b>${h.load.join(' · ')}</b></div>
         <div class="stat"><span>Running VMs</span><b>${running} / ${lastVms.length}</b></div>`;
     }
@@ -2410,7 +2410,7 @@ async function viewHost() {
       <div>Hostname</div><div>${esc(h.hostname)}</div>
       <div>Platform</div><div>${esc(h.platform)} / ${ARCH_LABEL[h.hostArch] || esc(h.hostArch)}</div>
       <div>CPU cores</div><div>${h.cpus}</div>
-      <div>Memory</div><div>${(h.memoryMB / 1024).toFixed(1)} GB (${(h.freeMemoryMB / 1024).toFixed(1)} GB free)</div>
+      <div>Memory</div><div>${(h.memoryMB / 1024).toFixed(1)} GB (${(h.freeMemoryMB / 1024).toFixed(1)} GB available${h.cachedMemoryMB != null ? `, ${(h.cachedMemoryMB / 1024).toFixed(1)} GB of it cached files` : ''}${h.memoryPressure ? `; pressure ${esc(h.memoryPressure)}` : ''})</div>
       <div>Data folder</div><div class="mono">${esc(h.dataDir)}</div>
       ${h.storage ? `<div>Machines folder</div><div class="mono">${esc(h.storage.vmsDir)}</div><div>Image library</div><div class="mono">${esc(h.storage.isoDir)}</div>` : ''}
       <div>Runner URL</div><div class="mono">${esc(h.runnerUrl)}</div>

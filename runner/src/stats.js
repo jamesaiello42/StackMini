@@ -58,6 +58,61 @@ export async function processStats(pids) {
   return out;
 }
 
+// ---------- memory, counted like Activity Monitor ----------
+// os.freemem() on macOS is only the "free" pages, so a Mac whose memory is mostly file cache
+// looks full. Activity Monitor's "Memory Used" is app memory (anonymous pages that can't be
+// purged) + wired + compressed; cached files can be given back at any time.
+const MB = 1048576;
+
+/** `vm_stat` output -> { usedMB, cachedMB, appMB, wiredMB, compressedMB } */
+export function parseVmStat(text) {
+  const pageSize = Number(String(text).match(/page size of (\d+) bytes/)?.[1] || 4096);
+  const n = (label) => Number(String(text).match(new RegExp(`^${label}:\\s+(\\d+)`, 'm'))?.[1] || 0);
+  const mb = (pages) => Math.round((pages * pageSize) / MB);
+  const app = Math.max(0, n('Anonymous pages') - n('Pages purgeable'));
+  const wired = n('Pages wired down');
+  const compressed = n('Pages occupied by compressor');
+  return {
+    appMB: mb(app), wiredMB: mb(wired), compressedMB: mb(compressed),
+    usedMB: mb(app + wired + compressed),
+    cachedMB: mb(n('File-backed pages') + n('Pages purgeable')),
+  };
+}
+
+/** /proc/meminfo -> the same shape (Linux hosts) */
+export function parseMeminfo(text) {
+  const kb = (k) => Number(String(text).match(new RegExp(`^${k}:\\s+(\\d+)`, 'm'))?.[1] || 0);
+  const total = kb('MemTotal');
+  const avail = kb('MemAvailable') || kb('MemFree') + kb('Cached') + kb('Buffers');
+  return { usedMB: Math.round((total - avail) / 1024), cachedMB: Math.round((kb('Cached') + kb('Buffers')) / 1024) };
+}
+
+const PRESSURE = { 1: 'normal', 2: 'warning', 4: 'critical' };
+let mem = null;
+
+/** Sample memory now (vm_stat + the kernel's pressure level on macOS, /proc/meminfo on Linux). */
+export async function refreshMemory() {
+  try {
+    if (process.platform === 'darwin') {
+      const [{ stdout }, lvl] = await Promise.all([
+        run('vm_stat', []),
+        run('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level']).then((r) => r.stdout.trim(), () => ''),
+      ]);
+      mem = { ...parseVmStat(stdout), pressure: PRESSURE[lvl] || null };
+    } else if (fs.existsSync('/proc/meminfo')) {
+      mem = { ...parseMeminfo(fs.readFileSync('/proc/meminfo', 'utf8')), pressure: null };
+    }
+  } catch { /* keep the last sample */ }
+  return memory();
+}
+
+/** The last memory sample: total, used, available (= total - used), cached, pressure. */
+export function memory() {
+  const total = Math.round(os.totalmem() / MB);
+  const used = mem ? Math.min(total, mem.usedMB) : total - Math.round(os.freemem() / MB);
+  return { memoryMB: total, usedMemoryMB: used, freeMemoryMB: total - used, cachedMemoryMB: mem?.cachedMB ?? null, memoryPressure: mem?.pressure ?? null };
+}
+
 export function hostStats() {
   const cpus = os.cpus();
   const tot = cpus.reduce((a, c) => {
@@ -72,8 +127,7 @@ export function hostStats() {
   return {
     cpuPct,
     load: os.loadavg().map((x) => Math.round(x * 100) / 100),
-    memoryMB: Math.round(os.totalmem() / 1048576),
-    freeMemoryMB: Math.round(os.freemem() / 1048576),
+    ...memory(),
     uptimeSec: Math.round(os.uptime()),
   };
 }
