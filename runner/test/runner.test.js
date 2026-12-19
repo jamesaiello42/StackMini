@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { makeIso, buildUserData, buildSeed } from '../src/cloudinit.js';
 import { buildArgs } from '../src/qemu.js';
-import { parseCpuTime } from '../src/stats.js';
+import { parseCpuTime, parseVmStat, parseMeminfo } from '../src/stats.js';
 import { macFor, parseArpDarwin, qemuNetwork } from '../src/network.js';
 
 const p = {
@@ -813,4 +813,32 @@ test('macOS (Tart): a running NAT VM with no address is flagged only after 3 min
   fs.writeFileSync(path.join(dir, 'net.json'), JSON.stringify({ mode: 'bridged' }));
   assert.equal(tart.status('tartnoip1').noAddress, false, 'bridged VMs get their address from the router');
   fs.rmSync(dir, { recursive: true });
+});
+
+test('host memory is counted like Activity Monitor: cached files are not "used"', () => {
+  // captured on a 64 GB Mac mini; Activity Monitor said about 32.5 GB used and 32 GB cached files
+  const sample = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                    10230.
+Pages active:                                1918796.
+Pages inactive:                              1919932.
+Pages speculative:                               322.
+Pages throttled:                                   0.
+Pages wired down:                             190502.
+Pages purgeable:                               31297.
+"Translation faults":                      753759949.
+File-backed pages:                           2090693.
+Anonymous pages:                             1748357.
+Pages stored in compressor:                   250469.
+Pages occupied by compressor:                 117497.
+`;
+  const m = parseVmStat(sample);
+  assert.equal(m.appMB, 26829);
+  assert.equal(m.wiredMB, 2977);
+  assert.equal(m.compressedMB, 1836);
+  assert.equal(m.usedMB, 31642);
+  assert.equal(m.cachedMB, 33156);
+  assert.ok(m.usedMB < 65536 / 2, 'about half the Mac, not "63 of 64 GB"');
+  const l = parseMeminfo('MemTotal:       16384000 kB\nMemFree:          512000 kB\nMemAvailable:   12288000 kB\nBuffers:          100000 kB\nCached:          8000000 kB\n');
+  assert.equal(l.usedMB, 4000);
+  assert.equal(l.cachedMB, 7910);
 });

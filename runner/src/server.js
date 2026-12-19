@@ -12,7 +12,7 @@ import * as fsbrowse from './fsbrowse.js';
 import * as qemu from './qemu.js';
 import * as tart from './tart.js';
 import { DATA_DIR, hostArch } from './util.js';
-import { processStats, hostStats } from './stats.js';
+import { processStats, hostStats, refreshMemory, memory } from './stats.js';
 import { bridgedInfo } from './network.js';
 import * as backup from './backup.js';
 import * as ga from './guestagent.js';
@@ -70,8 +70,7 @@ function info() {
     platform: process.platform,
     hostArch: hostArch(),
     cpus: os.cpus().length,
-    memoryMB: Math.round(os.totalmem() / 1048576),
-    freeMemoryMB: Math.round(os.freemem() / 1048576),
+    ...memory(),
     dataDir: DATA_DIR,
     accel: { aarch64: qemu.accelFor('aarch64'), x86_64: qemu.accelFor('x86_64') },
     engines: { qemu: qemu.qemuInfo(), tart: tart.tartInfo() },
@@ -228,6 +227,7 @@ const routes = [
     for (const x of st) {
       vms[x.id] = { running: x.s.running, diskBytes: engines[x.engine].diskUsage(x.id), ...(x.s.pid && ps[x.s.pid] ? ps[x.s.pid] : {}) };
     }
+    await refreshMemory();
     return { host: hostStats(), vms };
   }],
   // ---- guest integration (QEMU VMs with the guest agent installed) ----
@@ -416,6 +416,8 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
+refreshMemory();
+setInterval(refreshMemory, 30_000).unref();
 server.listen(PORT, BIND, () => {
   const i = info();
   console.log(`StackMini runner listening on http://${BIND}:${PORT}`);

@@ -1,0 +1,29 @@
+# Testing on a real Mac
+
+Every feature, tested for real through StackMini (the page and the API) on a Mac mini (Apple
+Silicon), with throwaway VMs. `./scripts/check.sh` runs the automated tests; this table is the
+hands-on pass on top of them.
+
+Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs James or hardware (what's needed is in the notes)
+
+| Feature | How it was tested | Result | Commit | Notes |
+|---|---|---|---|---|
+| Windows 11 ARM64 install from ISO (UEFI, Secure Boot, TPM, VirtIO network during Setup) | Full install through the console | 🔧 | 777c2d1, f9132b6 | |
+| Windows local account (skip Microsoft account), computer named after the VM | Full install, desktop reached as the local user | 🔧 | 3da397a, f5599dd, 59686fd, 29a68ab | |
+| Linux install from an ISO (Ubuntu Server 26.04 ARM64, from the catalog) | Full install; network, guest agent, file copy | 🔧 | bbb71d2, ba368b6 | |
+| macOS VM (Tart): install, Setup Assistant, console, screen picture, network | Fresh install from Apple's restore image | 🔧 | 43f34f0, f1d0a8d | A VPN's "invisible on LAN" setting blocks the VM's DHCP; shown in the app |
+| macOS snapshots | Shut down, snapshot, restore, boot to the lock screen | ✅ | cf71a57 | |
+| Encrypted VMs: encrypt, lock, unlock, wrong password, locked after runner restart | Ubuntu VM | ✅ | | |
+| Backups and restore (live and shut down, default and custom folder) | Throwaway VM backed up, deleted, restored, booted | 🔧 | b0b1c24 | |
+| Recently deleted (7-day trash), permanent delete, audit log | Throwaway VM | 🔧 | e8409c2 | |
+| Share links: time, opens, revoke, expiry, view only, power | Ubuntu VM from a browser without a login | 🔧 | a3a5224 | |
+| Share links: full console tools at phone width, file transfer option | Ubuntu VM, 375 px, on-screen keyboard and key row, files in and out | 🔧 | 5c5120b | |
+| Host memory on the dashboard and Host page | Compared with Activity Monitor (about 32 of 64 GB used, 32 GB cached files) | 🔧 | MEMFIX | Cached files used to count as used ("63 of 64 GB"); now used, cached and pressure like Activity Monitor |
+| Quick create (Ubuntu 26.04 cloud image, SSH key) | API; SSH in through the forwarded port, internet from the VM | ✅ | | Ready in about 40 s |
+| NAT network and port forwards | SSH through 127.0.0.1:2222 and :2223; `curl https://example.com` from the VM | ✅ | | |
+| Live snapshot (memory included) and restore | File written after the snapshot is gone; VM carries on from the snapshot moment | ✅ | | |
+| Snapshot of a shut-down QEMU VM | API | ✅ | | |
+| Clone | Shut-down VM cloned; clone boots with its own hostname, SSH port and host keys | ✅ | | |
+| Template and linked deploy | Template refuses to start; linked clone deployed | ⏳ | | |
+| Live migration | | 🙋 | | Needs a second Mac |
+| Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
