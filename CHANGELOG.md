@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Windows local account:** new Windows VMs can skip the Microsoft account. **Local account (skip Microsoft account)** in the create form (on by default) adds an `autounattend.xml` to the `VMM-DRIVERS` disc that creates a local administrator (name and optional password) and hides the online account and Wi-Fi screens; the other Setup screens stay interactive. Only the name is saved in the VM list.
+- Fix: the `VMM-DRIVERS` disc could not be built on a Mac: virtio-win.iso stores the Windows 11 driver files as hard links to the Server 2025 copies, so extracting only the Windows 11 folders failed and Setup had no network driver. The link targets are now extracted too.
+- Fix: the console's **Type clipboard** and **Paste** now press Shift for capitals and symbols such as `:` (`start ms-cxh:localonly` arrived as `start ms-cxh;localonly`).
+- Fix: OVAs packed with macOS `tar` no longer show its hidden `._` metadata entries as files.
+
 ## 4.2.0
 
 - Fix: **Windows has network during setup.** Windows has no driver for QEMU's VirtIO network card, so OOBE stopped at "Let's connect you to a network". The first Windows VM now downloads the VirtIO drivers ISO into the library, and while a Windows VM boots its installer VM Manager attaches a `VMM-DRIVERS` disc with that CPU's drivers in a `$WinPEDriver$` folder, which Windows Setup loads and installs by itself (built with `hdiutil` on a Mac, `xorriso` or `genisoimage` on Linux). If the drivers ISO is missing, starting the VM says so.

@@ -13,7 +13,7 @@ import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
 import { gpu3dInfo, gpu3dOf, gpuDevice, gpuDisplay, gpuEnv } from './gpu3d.js';
 import { macFor, qemuNetwork, netdevFor, bridgedIp, forgetIp } from './network.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
-import { windowsDriversDisc } from './windrivers.js';
+import { windowsDriversDisc, saveUnattend } from './windrivers.js';
 
 const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
 const SIXTY_FOUR_MB = 64 * 1024 * 1024;
@@ -191,6 +191,7 @@ export async function prepare(spec, { regenerateSeed = false } = {}) {
     if (!fs.existsSync(f)) await run(img, ['create', '-f', 'qcow2', ...ko, ...kc, f, `${Math.max(1, Math.min(4096, parseInt(d.sizeGB, 10) || 16))}G`]);
   }
   });
+  saveUnattend(spec, p.dir);
   if (spec.cloudInit && (regenerateSeed || !fs.existsSync(p.seed))) {
     fs.writeFileSync(p.seed, buildSeed(spec.cloudInit, { id: spec.id, hostname: spec.name, shares: spec.shares }));
   }

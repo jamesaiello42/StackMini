@@ -7,6 +7,7 @@
 // that boots its installer, we copy the drivers for its CPU (ARM64 or amd64) out of the
 // virtio-win ISO into a small "VMM-DRIVERS" disc laid out that way, and attach it.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { run, which, isoDir, dataPath } from './util.js';
@@ -14,6 +15,8 @@ import { run, which, isoDir, dataPath } from './util.js';
 const ARCH_DIR = { aarch64: 'ARM64', x86_64: 'amd64' };
 const OS_DIRS = ['w11', '2k25', '2k22', 'w10'];
 export const DRIVERS_ISO = 'win-drivers.iso';
+// Setup reads an answer file with this name from the root of any removable disc
+export const UNATTEND = 'autounattend.xml';
 
 const tarBin = () => which('bsdtar') || (process.platform === 'darwin' ? '/usr/bin/tar' : null);
 
@@ -79,6 +82,90 @@ async function clearDir(dir) {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// ---------- local account (no Microsoft account) ----------
+// Names Windows refuses or keeps for itself, and characters it doesn't allow in user names.
+const RESERVED_USERS = ['administrator', 'guest', 'defaultaccount', 'wdagutilityaccount', 'system', 'none', 'user$',
+  'everyone', 'users', 'administrators', 'guests', 'local', 'network', 'service', 'batch', 'interactive', 'defaultuser0', 'defaultuser100000'];
+export const LOCAL_USER_RE = /^[^/\\[\]:;|=,+*?<>@"\u0000-\u001f]{1,20}$/;
+
+/** Why a Windows local account name won't work, or null when it's fine. */
+export function localAccountProblem(name) {
+  if (typeof name !== 'string' || !LOCAL_USER_RE.test(name)) return 'The Windows user name must be 1-20 characters, without / \\ [ ] : ; | = , + * ? < > @ or "';
+  if (/^[\s.]+$/.test(name) || name !== name.trim() || name.endsWith('.')) return 'The Windows user name can\'t start or end with a space or end with a dot';
+  if (RESERVED_USERS.includes(name.toLowerCase())) return `Windows keeps the name "${name}" for itself; choose another`;
+  return null;
+}
+
+const xmlEsc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
+
+/**
+ * An answer file that only answers the first-run (OOBE) questions about the account: it creates
+ * a local administrator and hides the Microsoft account and Wi-Fi screens. Language, edition,
+ * license and disk stay interactive, because there is no windowsPE pass.
+ */
+export function unattendXml(arch, { name, password = '' }) {
+  const problem = localAccountProblem(name);
+  if (problem) throw new Error(problem);
+  const pa = arch === 'x86_64' ? 'amd64' : 'arm64';
+  const comp = (n) => `<component name="${n}" processorArchitecture="${pa}" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">`;
+  return `<?xml version="1.0" encoding="utf-8"?>
+<!-- Made by VM Manager: creates the local account "${xmlEsc(name).replace(/--/g, '- -')}" and skips the Microsoft account in OOBE. -->
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="specialize">
+    ${comp('Microsoft-Windows-Deployment')}
+      <RunSynchronous>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>1</Order>
+          <Path>reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v BypassNRO /t REG_DWORD /d 1 /f</Path>
+        </RunSynchronousCommand>
+      </RunSynchronous>
+    </component>
+  </settings>
+  <settings pass="oobeSystem">
+    ${comp('Microsoft-Windows-Shell-Setup')}
+      <OOBE>
+        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
+        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
+      </OOBE>
+      <UserAccounts>
+        <LocalAccounts>
+          <LocalAccount wcm:action="add">
+            <Name>${xmlEsc(name)}</Name>
+            <DisplayName>${xmlEsc(name)}</DisplayName>
+            <Group>Administrators</Group>
+            <Password>
+              <Value>${xmlEsc(password)}</Value>
+              <PlainText>true</PlainText>
+            </Password>
+          </LocalAccount>
+        </LocalAccounts>
+      </UserAccounts>
+    </component>
+  </settings>
+</unattend>
+`;
+}
+
+/**
+ * Writes <vm>/autounattend.xml once, when a Windows VM asks for a local account. The password
+ * goes only into this file (readable by the Mac user only) and the drivers disc, never into the
+ * saved VM list. Later calls without the password leave the file alone.
+ */
+export function saveUnattend(spec, vmDirPath) {
+  const acct = spec.localAccount;
+  if (spec.os !== 'windows' || !acct?.name) return null;
+  const file = path.join(vmDirPath, UNATTEND);
+  if (fs.existsSync(file)) return file;
+  fs.writeFileSync(file, unattendXml(spec.arch, acct), { mode: 0o600 });
+  return file;
+}
+
+/** What the cached drivers disc was built from; any change rebuilds it. */
+export function discStamp(src, st, arch, unattend) {
+  return { src: path.basename(src), size: st.size, mtimeMs: Math.round(st.mtimeMs), arch,
+    ...(unattend ? { unattend: crypto.createHash('sha256').update(unattend).digest('hex') } : {}) };
+}
+
 async function makeIso(srcDir, out, label) {
   if (process.platform === 'darwin' && which('hdiutil')) {
     await run(which('hdiutil'), ['makehybrid', '-iso', '-joliet', '-default-volume-name', label, '-o', out, srcDir]);
@@ -105,7 +192,9 @@ export async function windowsDriversDisc(spec, vmDirPath) {
   }
   const st = fs.statSync(src);
   const stampFile = path.join(vmDirPath, 'win-drivers.json');
-  const stamp = { src: path.basename(src), size: st.size, mtimeMs: Math.round(st.mtimeMs), arch: spec.arch };
+  const unattendFile = path.join(vmDirPath, UNATTEND);
+  const unattend = fs.existsSync(unattendFile) ? fs.readFileSync(unattendFile) : null;
+  const stamp = discStamp(src, st, spec.arch, unattend);
   try {
     if (fs.existsSync(out) && JSON.stringify(JSON.parse(fs.readFileSync(stampFile, 'utf8'))) === JSON.stringify(stamp)) return { file: out };
   } catch {}
@@ -132,11 +221,13 @@ export async function windowsDriversDisc(spec, vmDirPath) {
       fs.mkdirSync(path.dirname(path.join(dest, d)), { recursive: true });
       fs.renameSync(path.join(stage, d), path.join(dest, d));
     }
+    if (unattend) fs.writeFileSync(path.join(disc, UNATTEND), unattend, { mode: 0o600 });
     fs.writeFileSync(path.join(disc, 'README.txt'), `VirtIO drivers for Windows (${ARCH_DIR[spec.arch]}), from ${path.basename(src)}.\r\nWindows Setup loads them from $WinPEDriver$ automatically. Added by VM Manager.\r\n`);
     const part = `${out}.part.iso`;
     fs.rmSync(part, { force: true });
     await makeIso(disc, part, 'VMM-DRIVERS');
     fs.renameSync(part, out);
+    if (unattend) fs.chmodSync(out, 0o600); // it holds the local account's password
     fs.writeFileSync(stampFile, JSON.stringify(stamp));
   } finally {
     await clearDir(tmp);

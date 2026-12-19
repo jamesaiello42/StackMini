@@ -737,3 +737,26 @@ test('console typing: shifted characters press Shift with the right physical key
   assert.deepEqual(downs, ['KeyA', 'ShiftLeft', 'Semicolon', 'ShiftLeft', 'KeyB', 'ShiftLeft', 'Quote', 'ShiftLeft', 'Slash']);
   assert.equal(sent.filter((e) => e[1] === 'ShiftLeft' && e[2]).length, sent.filter((e) => e[1] === 'ShiftLeft' && !e[2]).length);
 });
+
+test('Windows local account: only the name is saved, the password goes to the runner once', async () => {
+  for (const name of ['Administrator', 'a@b', 'x'.repeat(21)]) {
+    assert.equal((await api('POST', '/api/vms', { name: 'w-bad', os: 'windows', localAccount: { name } })).status, 400, name);
+  }
+  const r = await api('POST', '/api/vms', { name: 'w-local', os: 'windows', arch: 'aarch64', localAccount: { name: 'vmtest', password: 'pw-secret-1' } });
+  assert.equal(r.status, 200);
+  const vm = await r.json();
+  assert.deepEqual(vm.localAccount, { name: 'vmtest' });
+  const prep = JSON.parse(bodies[`POST /api/vms/${vm.id}/prepare`]);
+  assert.deepEqual(prep.localAccount, { name: 'vmtest', password: 'pw-secret-1' });
+  const saved = fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8');
+  assert.match(saved, /"vmtest"/);
+  assert.doesNotMatch(saved, /pw-secret-1/);
+  await api('POST', `/api/vms/${vm.id}/start`);
+  const start = JSON.parse(bodies[`POST /api/vms/${vm.id}/start`]);
+  assert.deepEqual(start.localAccount, { name: 'vmtest' });
+  // default user name when it's left empty; Linux VMs ignore it
+  const d = await (await api('POST', '/api/vms', { name: 'w-default', os: 'windows', localAccount: { name: '' } })).json();
+  assert.deepEqual(d.localAccount, { name: 'user' });
+  const l = await (await api('POST', '/api/vms', { name: 'l-local', os: 'linux', localAccount: { name: 'vmtest' } })).json();
+  assert.equal(l.localAccount, undefined);
+});

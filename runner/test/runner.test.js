@@ -569,6 +569,46 @@ test('Windows drivers disc: picks each VirtIO driver for the right CPU, newest W
   assert.deepEqual(pickDriverDirs(listing, 'x86_64'), ['Balloon/2k22/amd64', 'NetKVM/w11/amd64']);
 });
 
+test('Windows local account: answer file for OOBE only, per CPU, escaped, part of the disc cache key', async () => {
+  const { unattendXml, localAccountProblem, saveUnattend, discStamp, UNATTEND } = await import('../src/windrivers.js');
+  const arm = unattendXml('aarch64', { name: 'vmtest' });
+  assert.match(arm, /processorArchitecture="arm64"/);
+  assert.doesNotMatch(arm, /amd64/);
+  assert.match(unattendXml('x86_64', { name: 'vmtest' }), /processorArchitecture="amd64"/);
+  // only the account questions: language, edition, license and disk stay interactive
+  assert.doesNotMatch(arm, /windowsPE|DiskConfiguration|AcceptEula|HideEULAPage|ProductKey/);
+  assert.match(arm, /<settings pass="oobeSystem">/);
+  assert.match(arm, /<HideOnlineAccountScreens>true<\/HideOnlineAccountScreens>/);
+  assert.match(arm, /<HideWirelessSetupInOOBE>true<\/HideWirelessSetupInOOBE>/);
+  assert.match(arm, /<settings pass="specialize">[\s\S]*BypassNRO \/t REG_DWORD \/d 1/);
+  assert.match(arm, /<Name>vmtest<\/Name>[\s\S]*<Group>Administrators<\/Group>[\s\S]*<Value><\/Value>/);
+  const esc = unattendXml('aarch64', { name: "Jo & 'Al'", password: '<p&"w">' });
+  assert.match(esc, /<Name>Jo &amp; &apos;Al&apos;<\/Name>/);
+  assert.match(esc, /<Value>&lt;p&amp;&quot;w&quot;&gt;<\/Value>/);
+  assert.doesNotMatch(esc, /<p&/);
+  for (const bad of ['', 'a'.repeat(21), 'a@b', 'x:y', 'Administrator', 'guest', ' lead', 'dot.']) assert.ok(localAccountProblem(bad), bad);
+  for (const ok of ['vmtest', 'user', 'James A', 'a'.repeat(20)]) assert.equal(localAccountProblem(ok), null, ok);
+  assert.throws(() => unattendXml('aarch64', { name: 'Guest' }), /keeps the name/);
+  // written once, readable by the Mac user only, not overwritten by later calls without the password
+  const dir = fs.mkdtempSync('/tmp/vmm-unattend-');
+  assert.equal(saveUnattend({ os: 'linux', localAccount: { name: 'vmtest' } }, dir), null);
+  assert.equal(saveUnattend({ os: 'windows' }, dir), null);
+  const f = saveUnattend({ os: 'windows', arch: 'aarch64', localAccount: { name: 'vmtest', password: 'pw1' } }, dir);
+  assert.ok(f.endsWith(`/${UNATTEND}`));
+  assert.equal(fs.statSync(f).mode & 0o777, 0o600);
+  saveUnattend({ os: 'windows', arch: 'aarch64', localAccount: { name: 'vmtest' } }, dir);
+  assert.match(fs.readFileSync(f, 'utf8'), /<Value>pw1<\/Value>/);
+  fs.rmSync(dir, { recursive: true });
+  // the account changes the disc's cache key, so a new name rebuilds the disc
+  const st = { size: 10, mtimeMs: 5 };
+  const a = discStamp('/x/virtio-win.iso', st, 'aarch64', unattendXml('aarch64', { name: 'a' }));
+  const b = discStamp('/x/virtio-win.iso', st, 'aarch64', unattendXml('aarch64', { name: 'b' }));
+  const none = discStamp('/x/virtio-win.iso', st, 'aarch64', null);
+  assert.notDeepEqual(a, b);
+  assert.notDeepEqual(a, none);
+  assert.deepEqual(none, { src: 'virtio-win.iso', size: 10, mtimeMs: 5, arch: 'aarch64' });
+});
+
 test('Windows drivers disc: also extracts the files the picked folders hard-link to', async () => {
   const { linkTargets } = await import('../src/windrivers.js');
   const verbose = [

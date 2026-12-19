@@ -84,11 +84,12 @@ async function runner(method, p, body, timeoutMs) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority } = vm;
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount } = vm;
   return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
     gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
     disks: (disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })),
+    ...(localAccount?.name ? { localAccount: { name: localAccount.name } } : {}),
     sourceImage: sourceImage ? `isos/${sourceImage}` : null,
     iso: iso ? `isos/${iso}` : null, extraIso: extraIso ? `isos/${extraIso}` : null };
 }
@@ -310,6 +311,20 @@ function cleanTags(input) {
     if (!out.some((x) => x.toLowerCase() === t.toLowerCase())) out.push(t);
   }
   return out;
+}
+
+// Windows local account made by the setup disc's answer file (runner/src/windrivers.js has the same rules)
+const WIN_RESERVED_USERS = ['administrator', 'guest', 'defaultaccount', 'wdagutilityaccount', 'system', 'none', 'user$',
+  'everyone', 'users', 'administrators', 'guests', 'local', 'network', 'service', 'batch', 'interactive', 'defaultuser0', 'defaultuser100000'];
+function cleanLocalAccount(input) {
+  if (!input) return null;
+  const name = input.name === undefined || input.name === '' ? 'user' : input.name;
+  if (typeof name !== 'string' || !/^[^/\\[\]:;|=,+*?<>@"\u0000-\u001f]{1,20}$/.test(name)) throw bad('The Windows user name must be 1-20 characters, without / \\ [ ] : ; | = , + * ? < > @ or "');
+  if (name !== name.trim() || name.endsWith('.')) throw bad('The Windows user name can\'t start or end with a space or end with a dot');
+  if (WIN_RESERVED_USERS.includes(name.toLowerCase())) throw bad(`Windows keeps the name "${name}" for itself; choose another`);
+  const password = input.password ?? '';
+  if (typeof password !== 'string' || password.length > 127 || /[\u0000-\u001f]/.test(password)) throw bad('The Windows password must be up to 127 characters');
+  return { name, password };
 }
 
 function validateVm(input, existing = {}) {
@@ -564,6 +579,9 @@ app.post('/api/vms', wrap(async (req, res) => {
   vm.arch = vm.arch || 'aarch64';
   vm.id = crypto.randomBytes(4).toString('hex');
   vm.createdAt = new Date().toISOString();
+  // only the name is saved; the password goes to the runner once, for the setup answer file
+  const account = os === 'windows' && !vm.sourceImage ? cleanLocalAccount(req.body?.localAccount) : null;
+  if (account) vm.localAccount = { name: account.name };
   if (vm.sourceImage) {
     // converting an imported disk can take minutes: do it in the background
     vm.bootFromCd = false;
@@ -573,7 +591,7 @@ app.post('/api/vms', wrap(async (req, res) => {
     provision(vm, { start: !!req.body.start, location });
     return res.json(await withStatus(vm));
   }
-  await runner('POST', `/api/vms/${vm.id}/prepare`, { ...specFor(vm), location });
+  await runner('POST', `/api/vms/${vm.id}/prepare`, { ...specFor(vm), location, ...(account ? { localAccount: account } : {}) });
   db.vms.push(vm);
   saveDb();
   const fetchingDrivers = await ensureVirtioDrivers(vm);

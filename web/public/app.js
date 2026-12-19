@@ -913,7 +913,13 @@ async function newVmModal(presetOs = 'linux') {
         </div>` : ''}
       ${os === 'windows' ? `<div class="info">Windows tips: download the ISO from Microsoft and upload it in the ISO library. Add the <b>VirtIO drivers</b> ISO for networking.
         If setup says the PC doesn't meet requirements, press Shift+F10 and run <code>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1</code> (same for BypassSecureBootCheck and BypassRAMCheck), then go back.
-        To skip the online account, press Shift+F10 at the network screen and run <code>OOBE\\BYPASSNRO</code>.</div>` : ''}
+        To skip the online account without the option below, press Shift+F10 at the network screen and run <code>start ms-cxh:localonly</code>.</div>
+      ${src === 'iso' ? `<label class="check"><input type="checkbox" name="localAccount" checked> Local account (skip Microsoft account)</label>
+      <div class="grid3" id="local-account-fields">
+        <label>Windows user name<input name="localUser" value="user" maxlength="20" autocomplete="off"></label>
+        <label>Password (optional)<input name="localPassword" type="password" maxlength="127" autocomplete="new-password"></label>
+      </div>
+      <div class="hint" id="local-account-hint">Windows Setup still asks for the language, edition, license and disk, then creates this administrator account by itself. With no password, Windows signs in without one. The password is not saved in VM Manager's VM list; it is written into the setup answer file on the VM's drivers disc (in the VM's folder on the Mac), so change it in Windows if others can read that folder.</div>` : ''}` : ''}
       ${hardwareFields(vm, { isNew: true })}
       ${os !== 'macos' ? `<details><summary>Storage location</summary><div class="stack" style="margin-top:8px">${locationField()}</div></details>` : ''}
       ${!state.isos.length && os !== 'macos' ? `<div class="hint">No ISOs yet. <a href="#/isos" data-close-link>Get one from the ISO library</a> (you can also create the VM now and attach one later).</div>` : ''}
@@ -923,6 +929,12 @@ async function newVmModal(presetOs = 'linux') {
       el.onclick = () => { if (!el.classList.contains('disabled')) { os = el.dataset.os; draw(); } };
     });
     $$('[data-src]', m.root).forEach((b) => (b.onclick = () => { src = b.dataset.src; draw(); }));
+    const localBox = $('[name=localAccount]', m.root);
+    if (localBox) {
+      const sync = () => ['#local-account-fields', '#local-account-hint'].forEach((sel) => $(sel, m.root).classList.toggle('hidden', !localBox.checked));
+      localBox.addEventListener('change', sync);
+      sync();
+    }
     if (src === 'disk') {
       $$('[name=iso], [name=bootFromCd]', m.root).forEach((el) => el.closest('label').classList.add('hidden'));
     }
@@ -954,6 +966,9 @@ async function newVmModal(presetOs = 'linux') {
       body.iso = null;
       body.bootFromCd = false;
       body.start = $('#start-now', m.root).checked;
+    }
+    if (os === 'windows' && src === 'iso' && $('[name=localAccount]', m.root)?.checked) {
+      body.localAccount = { name: $('[name=localUser]', m.root).value.trim() || 'user', password: $('[name=localPassword]', m.root).value };
     }
     if (os === 'macos') {
       body.engine = 'tart';
