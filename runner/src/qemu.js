@@ -14,6 +14,7 @@ import { gpu3dInfo, gpu3dOf, gpuDevice, gpuDisplay, gpuEnv } from './gpu3d.js';
 import { macFor, qemuNetwork, netdevFor, bridgedIp, forgetIp } from './network.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
 import { windowsDriversDisc, saveUnattend } from './windrivers.js';
+import { moveToTrash } from './trash.js';
 
 const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
 const SIXTY_FOUR_MB = 64 * 1024 * 1024;
@@ -797,13 +798,15 @@ export async function reset(id) {
   return { ok: true };
 }
 
-export async function remove(id) {
+/** Deletes a VM: into Recently deleted with { trash: { entry } }, else for good. */
+export async function remove(id, { trash = null } = {}) {
   const p = paths(id);
   crypt.forget(id);
   await stop(id, { force: true }).catch(() => {});
   const tp = readPid(p.tpmPid);
   if (pidAlive(tp)) try { process.kill(tp, 'SIGTERM'); } catch {}
   for (let i = 0; i < 20 && status(id).running; i++) await sleep(100);
+  if (trash) return { ok: true, trash: moveToTrash(id, { entry: trash.entry || null }) };
   removeVmDir(id);
   return { ok: true };
 }

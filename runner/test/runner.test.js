@@ -654,3 +654,63 @@ test('Windows drivers disc: also extracts the files the picked folders hard-link
     ['NetKVM/2k25/ARM64/Readme.md', 'NetKVM/2k25/ARM64/netkvm.cat', 'NetKVM/2k25/amd64/Readme.md']);
   assert.deepEqual(linkTargets(['plain listing line NetKVM/w11/ARM64/netkvm.inf'], ['NetKVM/w11/ARM64']), []);
 });
+
+test('Recently deleted: trash, list, restore and purge, in the default folder and on another drive', async () => {
+  const { createVmDir } = await import('../src/storage.js');
+  const { moveToTrash, listTrash, restoreFromTrash, purge, purgeExpired, TRASH_DIR } = await import('../src/trash.js');
+  const { vmDir, DATA_DIR } = await import('../src/util.js');
+  assert.ok(DATA_DIR.includes('scratch') || DATA_DIR.startsWith('/tmp') || DATA_DIR.startsWith('/var') || DATA_DIR.startsWith('/private'), 'tests must not use the real data folder');
+  // default folder: a rename into <data>/.trash
+  createVmDir('trasha1');
+  fs.writeFileSync(`${vmDir('trasha1')}/disk.qcow2`, Buffer.alloc(4096, 1));
+  const t0 = Date.parse('2026-01-01T00:00:00Z');
+  const rec = moveToTrash('trasha1', { entry: { id: 'trasha1', name: 'Alpha', os: 'linux' }, now: t0 });
+  assert.equal(rec.key, `trasha1-${t0}`);
+  assert.equal(rec.path, `${TRASH_DIR}/trasha1-${t0}`);
+  assert.equal(fs.existsSync(vmDir('trasha1')), false);
+  assert.ok(fs.existsSync(`${rec.path}/disk.qcow2`));
+  let list = listTrash({ now: t0 + 1000 });
+  const it = list.items.find((i) => i.key === rec.key);
+  assert.equal(it.name, 'Alpha');
+  assert.equal(it.available, true);
+  assert.equal(it.expired, false);
+  assert.ok(it.bytes >= 4096);
+  assert.equal(it.purgeAt, '2026-01-08T00:00:00.000Z');
+  // restore puts it back with its saved settings
+  const back = restoreFromTrash(rec.key);
+  assert.deepEqual(back.entry, { id: 'trasha1', name: 'Alpha', os: 'linux' });
+  assert.ok(fs.existsSync(`${vmDir('trasha1')}/disk.qcow2`));
+  assert.equal(listTrash().items.some((i) => i.key === rec.key), false);
+  // a VM on another drive goes to that folder's .trash (still a rename) and comes back as a link
+  const ext = fs.mkdtempSync('/tmp/vmm-ext-');
+  createVmDir('trashb2', { location: ext, name: 'Beta' });
+  const extTarget = fs.realpathSync(vmDir('trashb2'));
+  const rb = moveToTrash('trashb2', { entry: { id: 'trashb2', name: 'Beta' }, now: t0 });
+  assert.equal(rb.path, `${fs.realpathSync(ext)}/.trash/trashb2-${t0}`);
+  assert.equal(fs.existsSync(vmDir('trashb2')), false);
+  restoreFromTrash(rb.key);
+  assert.ok(fs.lstatSync(vmDir('trashb2')).isSymbolicLink());
+  assert.equal(fs.realpathSync(vmDir('trashb2')), extTarget);
+  // restoring over a VM with the same id is refused
+  const again = moveToTrash('trasha1', { entry: { id: 'trasha1', name: 'Alpha' }, now: t0 });
+  createVmDir('trasha1');
+  assert.throws(() => restoreFromTrash(again.key), /same id/);
+  // purge erases only the trashed folder
+  await purge(again.key);
+  assert.equal(fs.existsSync(again.path), false);
+  assert.ok(fs.existsSync(vmDir('trasha1')), 'the live VM with the same id is untouched');
+  await assert.rejects(() => purge(again.key), /Not in Recently deleted/);
+  assert.throws(() => restoreFromTrash('../../etc-1234567890123'), /bad trash item/);
+  // items older than 7 days are erased automatically; newer ones stay
+  const old = moveToTrash('trashb2', { entry: { name: 'Beta' }, now: t0 });
+  createVmDir('trashc3');
+  const fresh = moveToTrash('trashc3', { entry: { name: 'Gamma' }, now: t0 + 6 * 86400000 });
+  const gone = await purgeExpired({ now: t0 + 7 * 86400000 + 1 });
+  assert.deepEqual(gone, [old.key]);
+  assert.equal(fs.existsSync(old.path), false);
+  assert.ok(fs.existsSync(fresh.path));
+  const auditLog = fs.readFileSync(`${DATA_DIR}/audit.log`, 'utf8');
+  assert.match(auditLog, /"action":"delete-permanent".*"vmId":"trashb2".*runner \(automatic\)/);
+  await purge(fresh.key);
+  fs.rmSync(ext, { recursive: true });
+});

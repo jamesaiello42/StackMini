@@ -157,6 +157,18 @@ function bad(msg, status = 400) {
   return e;
 }
 
+// ---------- audit log ----------
+// Every destructive action goes to the web log and to <data>/audit.log (append-only, one JSON
+// object per line): when, what, which VM, and who (the signed-in user or an API token) from where.
+const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
+function audit(req, action, vm, extra = {}) {
+  const who = req?.viaToken ? `API token "${req.tokenName}"` : req ? `web session (${ADMIN_USER})` : 'web app';
+  const entry = { at: new Date().toISOString(), action, vmId: vm?.id ?? null, vmName: vm?.name ?? null, ...extra, source: who, ip: req ? (req.ip || req.socket?.remoteAddress || null) : null };
+  const line = JSON.stringify(entry);
+  console.log(`audit: ${line}`);
+  try { fs.appendFileSync(AUDIT_FILE, line + '\n', { mode: 0o600 }); } catch (e) { console.error('audit log:', e.message); }
+}
+
 // Behind a reverse proxy, set TRUST_PROXY (e.g. "loopback" or a hop count) so client
 // addresses come from X-Forwarded-For.
 if (process.env.TRUST_PROXY) {
@@ -192,8 +204,10 @@ app.post('/api/logout', (req, res) => {
 app.use('/api', (req, res, next) => {
   if (req.headers.authorization) {
     // bearer tokens are not sent automatically by browsers, so no CSRF header is needed
-    if (!tokenAuth(req)) return res.status(401).json({ error: 'invalid API token' });
+    const t = tokenAuth(req);
+    if (!t) return res.status(401).json({ error: 'invalid API token' });
     req.viaToken = true;
+    req.tokenName = t.name;
     return next();
   }
   if (!validSession(req)) return res.status(401).json({ error: 'login required' });
@@ -874,7 +888,9 @@ app.get('/api/backups', wrap(async (req, res) => {
 
 app.delete('/api/backups', wrap(async (req, res) => {
   if (!BACKUP_PATH_RE.test(String(req.query.path || ''))) throw bad('invalid backup path');
-  res.json(await runner('DELETE', `/api/backups?dest=${encodeURIComponent(await ensureBackupDir())}&path=${encodeURIComponent(req.query.path || '')}`));
+  const r = await runner('DELETE', `/api/backups?dest=${encodeURIComponent(await ensureBackupDir())}&path=${encodeURIComponent(req.query.path || '')}`);
+  audit(req, 'backup-delete', null, { backup: req.query.path });
+  res.json(r);
 }));
 
 app.post('/api/backups/restore', wrap(async (req, res) => {
@@ -936,6 +952,7 @@ app.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res) => {
   // a live snapshot of a shut-down VM is restored by starting the VM from it
   const body = vm.engine === 'qemu' && !vm.template ? { spec: specFor(vm) } : {};
   const r = await runner('POST', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}/restore?engine=${vm.engine}`, body, LONG);
+  audit(req, 'snapshot-restore', vm, { snapshot: req.params.name });
   if (r.started) {
     delete vm.startError;
     vm.lastAction = { action: 'start', at: new Date().toISOString() };
@@ -946,7 +963,9 @@ app.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res) => {
 app.delete('/api/vms/:id/snapshots/:name', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
-  res.json(await runner('DELETE', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}?engine=${vm.engine}`, undefined, LONG));
+  const r = await runner('DELETE', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}?engine=${vm.engine}`, undefined, LONG);
+  audit(req, 'snapshot-delete', vm, { snapshot: req.params.name });
+  res.json(r);
 }));
 
 // ---------- live screen thumbnail & stats ----------
@@ -1052,6 +1071,7 @@ app.delete('/api/vms/:id/disks/:diskId', wrap(async (req, res) => {
   if (!(vm.disks || []).some((x) => x.id === req.params.diskId)) throw bad('No such disk', 404);
   if (db.vms.some((v) => v.baseTemplate === vm.id)) throw bad('Linked VMs depend on this VM\'s disks', 409);
   await runner('DELETE', `/api/vms/${vm.id}/disks/${req.params.diskId}`);
+  audit(req, 'disk-delete', vm, { disk: req.params.diskId });
   vm.disks = vm.disks.filter((x) => x.id !== req.params.diskId);
   saveDb();
   res.json(await withStatus(vm));
@@ -1082,10 +1102,63 @@ app.delete('/api/vms/:id', wrap(async (req, res) => {
   const children = db.vms.filter((v) => v.baseTemplate === vm.id);
   if (children.length) throw bad(`These VMs are linked to this template: ${children.map((v) => v.name).join(', ')}. Delete them first.`, 409);
   if (vm.template) await refuseIfSandboxBusy(vm);
-  await runner('DELETE', `/api/vms/${vm.id}?engine=${vm.engine}`);
+  const permanent = ['1', 'true'].includes(String(req.query.permanent || '')) || vm.engine === 'tart';
+  if (permanent) {
+    await runner('DELETE', `/api/vms/${vm.id}?engine=${vm.engine}`);
+    audit(req, 'delete-permanent', vm);
+  } else {
+    const { status, ...entry } = vm;
+    const r = await runner('POST', `/api/vms/${vm.id}/trash`, { engine: vm.engine, entry }, LONG);
+    const deletedAt = Date.parse(r?.trash?.deletedAt || '') || Date.now();
+    audit(req, 'delete', vm, { trash: r?.trash?.key || null, restorableUntil: new Date(deletedAt + 7 * 86400000).toISOString() });
+  }
   db.vms = db.vms.filter((v) => v.id !== vm.id);
   saveDb();
+  res.json({ ok: true, permanent });
+}));
+
+// ---------- Recently deleted (the runner keeps deleted VMs for 7 days) ----------
+const TRASH_KEY_RE = /^[a-z0-9]{4,32}-\d{13}$/;
+const trashItem = (key, list) => list.items.find((i) => i.key === key);
+app.get('/api/trash', wrap(async (req, res) => {
+  const t = await runner('GET', '/api/trash');
+  res.json({ ...t, items: t.items.map(({ entry, ...i }) => ({ ...i, os: entry?.os || null, engine: entry?.engine || null })) });
+}));
+app.post('/api/trash/:key/restore', wrap(async (req, res) => {
+  if (!TRASH_KEY_RE.test(req.params.key)) throw bad('not found', 404);
+  const item = trashItem(req.params.key, await runner('GET', '/api/trash'));
+  if (!item) throw bad('Not in Recently deleted', 404);
+  if (findVm(item.id)) throw bad('A VM with the same id exists; it can\'t be restored over it', 409);
+  const r = await runner('POST', `/api/trash/${req.params.key}/restore`, {});
+  const vm = { ...(r.entry || { id: item.id, name: item.name || item.id, os: 'other', engine: 'qemu' }), id: item.id };
+  delete vm.pending;
+  vm.autostart = false;
+  vm.restoredAt = new Date().toISOString();
+  db.vms.push(vm);
+  saveDb();
+  audit(req, 'restore-from-trash', vm, { trash: req.params.key });
+  res.json(await withStatus(vm));
+}));
+app.delete('/api/trash/:key', wrap(async (req, res) => {
+  if (!TRASH_KEY_RE.test(req.params.key)) throw bad('not found', 404);
+  const r = await runner('DELETE', `/api/trash/${req.params.key}`);
+  audit(req, 'delete-permanent', { id: r.id, name: r.name }, { from: 'Recently deleted' });
   res.json({ ok: true });
+}));
+app.delete('/api/trash', wrap(async (req, res) => {
+  const t = await runner('GET', '/api/trash');
+  const errors = [];
+  let erased = 0;
+  for (const it of t.items) {
+    try {
+      await runner('DELETE', `/api/trash/${it.key}`);
+      audit(req, 'delete-permanent', { id: it.id, name: it.name }, { from: 'Empty Recently deleted' });
+      erased++;
+    } catch (e) {
+      errors.push(`${it.name || it.id}: ${e.message}`);
+    }
+  }
+  res.json({ ok: !errors.length, erased, errors });
 }));
 
 app.post('/api/vms/:id/:action(start|stop|kill|reset)', wrap(async (req, res) => {
@@ -1334,6 +1407,7 @@ app.post('/api/vms/:id/migrate', wrap(async (req, res) => {
       if (b.deleteSource) {
         await runner('DELETE', `/api/vms/${vm.id}?engine=qemu`).catch(() => {});
         db.vms = db.vms.filter((v) => v.id !== vm.id);
+        audit(req, 'delete-permanent', vm, { reason: `moved to ${target} by live migration` });
       }
     } catch (e) {
       if (prepared) await remote(target, token, 'POST', `/api/migrations/${vm.id}/abort`, {}).catch(() => {});

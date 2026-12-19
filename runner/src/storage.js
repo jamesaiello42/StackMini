@@ -192,10 +192,10 @@ export function ensureVmDir(id, opts) {
 function writeMarker(id, dir) {
   try { fs.writeFileSync(path.join(dir, MARKER), JSON.stringify({ id, note: 'This folder is a VM Manager virtual machine.' }) + '\n'); } catch {}
 }
-function markerId(dir) {
+export function markerId(dir) {
   try { return JSON.parse(fs.readFileSync(path.join(dir, MARKER), 'utf8')).id; } catch { return null; }
 }
-function lexists(p) {
+export function lexists(p) {
   try { fs.lstatSync(p); return true; } catch { return false; }
 }
 

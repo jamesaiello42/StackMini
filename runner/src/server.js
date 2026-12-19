@@ -22,6 +22,7 @@ import * as sandbox from './sandbox.js';
 import * as storage from './storage.js';
 import * as isos from './isos.js';
 import * as appliance from './appliance.js';
+import * as trash from './trash.js';
 
 const PORT = parseInt(process.env.RUNNER_PORT || '7070', 10);
 const BIND = process.env.RUNNER_BIND || '127.0.0.1';
@@ -274,6 +275,14 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/usb\/detach$/, async (m, req) => usb.detachUsb(qemu.paths(m[1]).qmp, (await readJson(req)).id)],
   ['POST', /^\/api\/shares\/check$/, async (m, req) => ({ ok: true, path: qemu.checkSharePath((await readJson(req)).path) })],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)$/, (m, req, url) => engineOf(url.searchParams.get('engine')).remove(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/trash$/, async (m, req) => {
+    const b = await readJson(req);
+    if (b.engine === 'tart') throw Object.assign(new Error('macOS VMs live in Tart\'s own storage and can\'t go to Recently deleted; delete them permanently'), { status: 400 });
+    return qemu.remove(m[1], { trash: { entry: b.entry || null } });
+  }],
+  ['GET', /^\/api\/trash$/, () => trash.listTrash()],
+  ['POST', /^\/api\/trash\/([a-z0-9]+-\d{13})\/restore$/, (m) => trash.restoreFromTrash(m[1])],
+  ['DELETE', /^\/api\/trash\/([a-z0-9]+-\d{13})$/, (m) => trash.purge(m[1])],
 ];
 
 // Guest info is cached briefly: it costs a command in the guest
@@ -415,4 +424,8 @@ server.listen(PORT, BIND, () => {
   console.log(`  qemu: ${i.engines.qemu.available ? Object.keys(i.engines.qemu.binaries).join(', ') : 'NOT FOUND'}; tart: ${i.engines.tart.available ? 'yes' : 'no'}; swtpm: ${i.engines.qemu.swtpm ? 'yes' : 'no'}`);
   try { qemu.restoreCpuLimits(); } catch (e) { console.error('cpu limits:', e.message); }
   sandbox.recover().catch((e) => console.error('sandbox recovery:', e.message));
+  // Recently deleted: erase what's older than its 7 days, now and once a day
+  const purge = () => trash.purgeExpired().catch((e) => console.error('trash purge:', e.message));
+  purge();
+  setInterval(purge, 24 * 3600 * 1000).unref();
 });

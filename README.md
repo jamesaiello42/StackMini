@@ -163,6 +163,8 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 **Networking modes:** NAT (default), Bridged, **Internal network** (VMs with the same network name reach each other and nothing else; there's no DHCP, so give them fixed addresses such as `10.10.0.1/24` and `10.10.0.2/24`), and **Not connected**. While a QEMU VM runs, **✂️ Unplug cable** on its page disconnects its network the way pulling the cable would, and **🔌 Plug in cable** connects it again.
 
+**Deleting machines:** **Delete machine…** moves a VM to **Settings → Recently deleted** for 7 days. Its folder is only renamed into a `.trash` folder (in the data folder, or next to the VM on another drive), so deleting is instant and **Restore** puts it back exactly as it was. After 7 days the runner erases it. Tick **Delete permanently** in the dialog, or use **Delete permanently** / **Empty Recently deleted** in Settings, to erase right away. macOS (Tart) VMs are always deleted permanently. Every delete, restore, snapshot rollback or delete, extra-disk removal and backup delete is written to `audit.log` in the data folder (one JSON line each: time, action, VM, and whether it came from the web page or which API token, from which IP).
+
 **Compact disks:** run `sudo fstrim -av` (Linux) or Optimize Drives (Windows) in the VM, shut it down, then **Storage & export → Compact**. Disks with snapshots are skipped, because rewriting them would drop the snapshots.
 
 **Console extras:** 📷 saves a screenshot and ⏺ **Record** records the screen (with sound when it's on) to a video file in your browser's downloads. **Boot menu at start** (Advanced hardware) shows the firmware's boot menu for 5 seconds; press Esc or F12 in the console.
@@ -326,7 +328,9 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 |---|---|---|
 | GET / POST | `/api/vms` | List and create (ISO install or `sourceImage` import) |
 | POST | `/api/vms/quick` | Cloud image + cloud-init (`image`, `cloudInit{username, sshKeys, password, packages, customUserData}`) |
-| GET / PATCH / DELETE | `/api/vms/:id` | Read, change settings, delete |
+| GET / PATCH / DELETE | `/api/vms/:id` | Read, change settings, delete (to Recently deleted; `?permanent=1` erases it right away) |
+| GET / DELETE | `/api/trash` | Recently deleted: list (with sizes), or erase everything in it |
+| POST / DELETE | `/api/trash/:key/restore`, `/api/trash/:key` | Restore a deleted VM, or erase it now |
 | POST | `/api/vms/:id/{start,stop,kill,reset}` | Power (start also resumes a suspended VM) |
 | POST | `/api/vms/:id/{pause,resume,suspend}` | Pause in memory, resume, or suspend to disk |
 | DELETE | `/api/vms/:id/suspend` | Discard a suspended VM's saved state |

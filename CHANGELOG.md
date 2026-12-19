@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Recently deleted:** deleting a VM moves it to a trash for 7 days (a rename on the same drive, so it's instant) instead of erasing it. Restore or erase it in **Settings → Recently deleted**, which also shows how much space it uses; the runner erases items older than 7 days at start and daily. **Delete permanently** in the delete dialog (or `DELETE /api/vms/:id?permanent=1`) still erases right away. macOS (Tart) VMs are always deleted permanently.
+- **Audit log:** deletes (to the trash and permanent), restores, live migrations that delete the source, snapshot rollbacks and deletes, extra-disk removals and backup deletes are logged to the web log and to `audit.log` in the data folder, with the VM, the time and who did it (web session or API token name, and IP).
 - **Windows local account:** new Windows VMs can skip the Microsoft account. **Local account (skip Microsoft account)** in the create form (on by default) adds an `autounattend.xml` to the `VMM-DRIVERS` disc that creates a local administrator (name and optional password), names the computer after the VM and hides the online account and Wi-Fi screens; the other Setup screens stay interactive. Only the name is saved in the VM list.
 - Fix: the `VMM-DRIVERS` disc could not be built on a Mac: virtio-win.iso stores the Windows 11 driver files as hard links to the Server 2025 copies, so extracting only the Windows 11 folders failed and Setup had no network driver. The link targets are now extracted too.
 - Fix: the console's **Type clipboard** and **Paste** now press Shift for capitals and symbols such as `:` (`start ms-cxh:localonly` arrived as `start ms-cxh;localonly`).

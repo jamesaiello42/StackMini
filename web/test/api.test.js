@@ -20,6 +20,7 @@ const paused = new Set();
 const sandboxRuns = [];
 const uploads = [];
 const bodies = {};
+const trashed = [];
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-test-'));
@@ -74,6 +75,16 @@ before(async () => {
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify(out));
       }
+      if (req.url.startsWith('/api/trash')) {
+        const key = req.url.match(/^\/api\/trash\/([\w-]+)/)?.[1];
+        const item = trashed.find((t) => t.key === key);
+        if (req.method === 'GET') out = { days: 7, items: trashed, totalBytes: trashed.length * 1000 };
+        else if (!item) { res.writeHead(404, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'Not in Recently deleted' })); }
+        else if (req.url.endsWith('/restore')) { trashed.splice(trashed.indexOf(item), 1); out = { ok: true, id: item.id, entry: item.entry }; }
+        else if (req.method === 'DELETE') { trashed.splice(trashed.indexOf(item), 1); out = { ok: true, id: item.id, name: item.name }; }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify(out));
+      }
       if (req.url.startsWith('/api/storage')) {
         out = req.method === 'GET' ? { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false } } : { ok: true, ...(body ? JSON.parse(body) : {}) };
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -98,6 +109,12 @@ before(async () => {
       else if (req.url.startsWith('/api/backups')) out = req.method === 'GET' ? [{ path: 'ci-vm-x/2026-01-01T00-00-00', vmId: 'x', vmName: 'ci-vm' }] : { ok: true };
       else if (m && m[2] === 'backup') out = { id: 'j1', state: 'running' };
       else if (m && m[2] === 'files') out = req.method === 'PUT' ? { path: '/tmp/a.txt', bytes: body.length } : { dir: '/home', sep: '/', entries: [] };
+      else if (m && m[2] === 'trash' && req.method === 'POST') {
+        const entry = JSON.parse(body).entry;
+        const t = { key: `${m[1]}-${1767225600000 + trashed.length}`, id: m[1], name: entry?.name, deletedAt: '2026-01-01T00:00:00.000Z', available: true, bytes: 1000, entry };
+        trashed.push(t);
+        out = { ok: true, trash: t };
+      }
       else if (m && m[2] === 'start') { running.add(m[1]); suspended.delete(m[1]); }
       else if (m && m[2] === 'stop') running.delete(m[1]);
       else if (m && m[2] === 'pause') paused.add(m[1]);
@@ -759,4 +776,57 @@ test('Windows local account: only the name is saved, the password goes to the ru
   assert.deepEqual(d.localAccount, { name: 'user' });
   const l = await (await api('POST', '/api/vms', { name: 'l-local', os: 'linux', localAccount: { name: 'vmtest' } })).json();
   assert.equal(l.localAccount, undefined);
+});
+
+test('delete: to Recently deleted by default, restore, permanent delete, empty, all in the audit log', async () => {
+  const mk = async (name) => (await (await api('POST', '/api/vms', { name, os: 'linux', diskGB: 4 })).json());
+  const a = await mk('trash-a');
+  let r = await api('DELETE', `/api/vms/${a.id}`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { ok: true, permanent: false });
+  assert.ok(calls.includes(`POST /api/vms/${a.id}/trash`), 'a normal delete goes to the trash');
+  assert.ok(!calls.includes(`DELETE /api/vms/${a.id}`), 'and does not erase');
+  assert.equal(JSON.parse(bodies[`POST /api/vms/${a.id}/trash`]).entry.name, 'trash-a', 'the saved settings go with it');
+  assert.equal((await api('GET', `/api/vms/${a.id}`)).status, 404);
+  let t = await (await api('GET', '/api/trash')).json();
+  const item = t.items.find((i) => i.id === a.id);
+  assert.equal(item.name, 'trash-a');
+  assert.equal(item.os, 'linux');
+  assert.equal(item.entry, undefined, 'the saved settings are not sent to the page');
+  // restore brings it back, not autostarting
+  r = await api('POST', `/api/trash/${item.key}/restore`);
+  assert.equal(r.status, 200);
+  const back = await r.json();
+  assert.equal(back.id, a.id);
+  assert.equal(back.name, 'trash-a');
+  assert.equal(back.autostart, false);
+  assert.equal((await api('GET', `/api/vms/${a.id}`)).status, 200);
+  assert.equal((await api('POST', '/api/trash/../../x/restore')).status, 404);
+  // permanent delete skips the trash
+  r = await api('DELETE', `/api/vms/${a.id}?permanent=1`);
+  assert.deepEqual(await r.json(), { ok: true, permanent: true });
+  assert.ok(calls.includes(`DELETE /api/vms/${a.id}`));
+  // delete from the trash, and empty it
+  const b = await mk('trash-b'), c = await mk('trash-c');
+  await api('DELETE', `/api/vms/${b.id}`);
+  await api('DELETE', `/api/vms/${c.id}`);
+  t = await (await api('GET', '/api/trash')).json();
+  const kb = t.items.find((i) => i.id === b.id).key;
+  assert.equal((await api('DELETE', `/api/trash/${kb}`)).status, 200);
+  r = await (await api('DELETE', '/api/trash')).json();
+  assert.ok(r.erased >= 1, 'other tests\' deleted VMs are in there too');
+  assert.deepEqual(r.errors, []);
+  assert.equal((await (await api('GET', '/api/trash')).json()).items.length, 0);
+  // the audit log has every step, who did it and from where
+  const log = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const mine = log.filter((e) => [a.id, b.id, c.id].includes(e.vmId));
+  assert.deepEqual(mine.map((e) => [e.action, e.vmName]), [
+    ['delete', 'trash-a'], ['restore-from-trash', 'trash-a'], ['delete-permanent', 'trash-a'],
+    ['delete', 'trash-b'], ['delete', 'trash-c'], ['delete-permanent', 'trash-b'], ['delete-permanent', 'trash-c'],
+  ]);
+  assert.match(mine[0].source, /web session/);
+  assert.ok(mine[0].ip);
+  assert.ok(mine[0].restorableUntil);
+  assert.equal(mine[5].from, 'Recently deleted');
+  assert.equal(mine[6].from, 'Empty Recently deleted');
 });

@@ -1509,7 +1509,7 @@ async function viewVm(id) {
         ${vm.engine === 'qemu' ? '<div class="card stack" id="storage-card"></div>' : ''}
         <div class="card stack">
           <h2 style="margin:0;font-size:15px">Danger zone</h2>
-          <div class="hint">Deleting removes the VM and its disk permanently. ISOs in the library are kept.</div>
+          <div class="hint">${vm.engine === 'tart' ? 'Deleting removes the VM and its disk permanently.' : 'Deleted machines stay in <a href="#/settings">Settings → Recently deleted</a> for 7 days, where you can restore them, unless you choose to delete permanently.'} ISOs in the library are kept.</div>
           <div><button class="btn danger" id="delete">Delete machine…</button></div>
         </div>
       </div>
@@ -1802,11 +1802,30 @@ async function viewVm(id) {
     const r = await act($('button[type=submit]', e.target), () => api('PATCH', `/api/vms/${id}`, body), 'Saved');
     if (r) { vm = r; drawHead(); }
   };
-  $('#delete').onclick = async (e) => {
-    const typed = prompt(`Type the machine name to permanently delete it and its disk:\n\n${vm.name}`);
-    if (typed !== vm.name) return typed != null && toast('Name did not match; nothing deleted', 'err');
-    const r = await act(e.target, () => api('DELETE', `/api/vms/${id}`), 'Deleted');
-    if (r) location.hash = '#/';
+  $('#delete').onclick = () => {
+    const tart = vm.engine === 'tart';
+    const m = modal(`Delete ${vm.name}`, `<div class="stack">
+      <div class="hint" id="del-hint"></div>
+      <label class="check"><input type="checkbox" name="permanent" ${tart ? 'checked disabled' : ''}> Delete permanently (can't be undone)</label>
+      <label>Type the machine name to confirm<input name="confirmName" autocomplete="off" spellcheck="false" placeholder="${esc(vm.name)}"></label>
+    </div>`, '<button class="btn" data-close>Cancel</button><button class="btn danger" id="del-go" disabled>Delete</button>');
+    const perm = $('[name=permanent]', m.root), typed = $('[name=confirmName]', m.root), go = $('#del-go', m.root);
+    const sync = () => {
+      $('#del-hint', m.root).textContent = perm.checked
+        ? `${vm.name} and its disk are erased right away.${tart ? ' macOS machines live in Tart\'s own storage, so they can\'t go to Recently deleted.' : ''}`
+        : `${vm.name} goes to Settings → Recently deleted. You can restore it for 7 days; after that it is erased.`;
+      go.textContent = perm.checked ? 'Delete permanently' : 'Delete';
+      go.disabled = typed.value !== vm.name;
+    };
+    perm.onchange = sync;
+    typed.oninput = sync;
+    sync();
+    typed.focus();
+    go.onclick = async () => {
+      if (typed.value !== vm.name) return;
+      const r = await act(go, () => api('DELETE', `/api/vms/${id}${perm.checked ? '?permanent=1' : ''}`), perm.checked ? 'Deleted permanently' : 'Moved to Recently deleted (Settings) for 7 days');
+      if (r) { m.close(); location.hash = '#/'; }
+    };
   };
 
   let logKey = null;
@@ -2111,6 +2130,15 @@ async function viewSettings() {
       <div id="new-token"></div>
       <table><thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody id="tok-rows"></tbody></table>
     </div>
+    <div class="section"><h2>Recently deleted</h2>
+      <div class="card stack" id="trash-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div class="hint" id="trash-sum">Loading…</div>
+          <button class="btn danger small" id="trash-empty" disabled>Empty Recently deleted…</button>
+        </div>
+        <table><thead><tr><th>Machine</th><th>Deleted</th><th>Erased on</th><th>Size</th><th></th></tr></thead><tbody id="trash-rows"></tbody></table>
+      </div>
+    </div>
     <div class="section"><h2>Storage locations</h2>
       <div class="card stack">
         <form id="st-form" class="stack">
@@ -2180,6 +2208,35 @@ async function viewSettings() {
     if (state.host) state.host.storage = st;
   };
   api('GET', '/api/storage').then(showStorage).catch((e) => ($('#st-msg').textContent = e.message));
+
+  // Recently deleted
+  const when = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const loadTrash = async () => {
+    let t;
+    try { t = await api('GET', '/api/trash'); } catch (e) { $('#trash-sum').textContent = e.message; return; }
+    $('#trash-sum').textContent = t.items.length
+      ? `${t.items.length} deleted machine${t.items.length === 1 ? '' : 's'}, using ${fmtBytes(t.totalBytes)}. Each is erased ${t.days} days after it was deleted.`
+      : `Nothing here. Deleted machines stay here for ${t.days} days so you can restore them.`;
+    $('#trash-empty').disabled = !t.items.length;
+    $('#trash-rows').innerHTML = t.items.map((i) => `<tr><td>${esc(i.name || i.id)}${i.available ? '' : ' <span class="hint">(drive not connected)</span>'}</td>
+      <td>${esc(when(i.deletedAt))}</td><td>${esc(when(i.purgeAt))}</td><td>${i.available ? fmtBytes(i.bytes) : '–'}</td>
+      <td class="btn-row"><button class="btn small" data-restore="${esc(i.key)}" ${i.available ? '' : 'disabled'}>Restore</button><button class="btn small danger" data-purge="${esc(i.key)}" data-name="${esc(i.name || i.id)}">Delete permanently</button></td></tr>`).join('');
+    $$('[data-restore]').forEach((b) => (b.onclick = async () => {
+      const vm = await act(b, () => api('POST', `/api/trash/${b.dataset.restore}/restore`), 'Restored');
+      if (vm) loadTrash();
+    }));
+    $$('[data-purge]').forEach((b) => (b.onclick = async () => {
+      if (!confirm(`Erase "${b.dataset.name}" and its disk now?\n\nThis can't be undone.`)) return;
+      if (await act(b, () => api('DELETE', `/api/trash/${b.dataset.purge}`), 'Deleted permanently')) loadTrash();
+    }));
+  };
+  $('#trash-empty').onclick = async (e) => {
+    if (!confirm('Erase every machine in Recently deleted, with their disks?\n\nThis can\'t be undone.')) return;
+    const r = await act(e.target, () => api('DELETE', '/api/trash'));
+    if (r) toast(r.errors.length ? `Erased ${r.erased}; not erased: ${r.errors.join('; ')}` : `Erased ${r.erased} machine${r.erased === 1 ? '' : 's'}`, r.errors.length ? 'err' : 'ok');
+    loadTrash();
+  };
+  loadTrash();
   $$('[data-test]').forEach((b) => (b.onclick = (e) => act(e.target, async () => {
     const p = $(`[name=${b.dataset.test}]`).value.trim();
     if (!p) throw new Error('Type a folder path first');
