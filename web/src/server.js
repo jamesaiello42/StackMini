@@ -422,12 +422,15 @@ app.post('/api/tokens', wrap(async (req, res) => {
   const t = { id: crypto.randomBytes(4).toString('hex'), name, prefix: secret.slice(0, 10), createdAt: new Date().toISOString(), lastUsedAt: null, hash: hashToken(secret) };
   tokens.push(t);
   saveTokens();
+  audit(req, 'token-create', null, { tokenId: t.id, tokenName: name, prefix: t.prefix });
   const { hash, ...pub } = t;
   res.json({ ...pub, token: secret });
 }));
 app.delete('/api/tokens/:id', wrap(async (req, res) => {
+  const gone = tokens.find((t) => t.id === req.params.id);
   tokens = tokens.filter((t) => t.id !== req.params.id);
   saveTokens();
+  if (gone) audit(req, 'token-revoke', null, { tokenId: gone.id, tokenName: gone.name, prefix: gone.prefix });
   res.json({ ok: true });
 }));
 
@@ -1677,6 +1680,7 @@ app.post('/api/vms/:id/encrypt', wrap(async (req, res) => {
   if (password.length < 8) throw bad('The password must be at least 8 characters');
   if (password !== pwOf(req.body?.confirm)) throw bad("The passwords don't match");
   await runner('POST', `/api/vms/${vm.id}/encrypt`, { password }, LONG);
+  audit(req, 'encrypt', vm);
   // the disks were rewritten as full copies: a linked clone no longer needs its template
   if (vm.baseTemplate) vm.baseTemplate = null;
   vm.encrypted = true;
@@ -1686,6 +1690,7 @@ app.post('/api/vms/:id/encrypt', wrap(async (req, res) => {
 app.post('/api/vms/:id/decrypt', wrap(async (req, res) => {
   const vm = qemuVmFor(req);
   await runner('POST', `/api/vms/${vm.id}/decrypt`, { password: pwOf(req.body?.password) || null }, LONG);
+  audit(req, 'decrypt', vm);
   vm.encrypted = false;
   saveDb();
   res.json(await withStatus(vm));
@@ -1696,6 +1701,7 @@ app.post('/api/vms/:id/password', wrap(async (req, res) => {
   if (pwOf(b.newPassword).length < 8) throw bad('The new password must be at least 8 characters');
   if (pwOf(b.newPassword) !== pwOf(b.confirm)) throw bad("The new passwords don't match");
   await runner('POST', `/api/vms/${vm.id}/password`, { oldPassword: pwOf(b.oldPassword), newPassword: pwOf(b.newPassword) }, LONG);
+  audit(req, 'password-change', vm);
   res.json(await withStatus(vm));
 }));
 

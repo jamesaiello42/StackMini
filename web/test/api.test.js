@@ -214,6 +214,12 @@ test('API tokens: create, use, revoke', async () => {
   assert.ok(list.every((x) => !('hash' in x) && !('token' in x)), 'secrets are never listed');
   await api('DELETE', `/api/tokens/${t.id}`);
   assert.equal((await asToken('/api/vms')).status, 401);
+  // creating and revoking a token are in the audit log, never the token itself
+  const raw = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8');
+  assert.ok(!raw.includes(t.token), 'the token is never logged');
+  const log = raw.trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.tokenId === t.id);
+  assert.deepEqual(log.map((e) => e.action), ['token-create', 'token-revoke']);
+  assert.equal(log[0].prefix, t.token.slice(0, 10));
 });
 
 test('clone assigns fresh forwarded ports', async () => {
@@ -681,6 +687,11 @@ test('encryption: passwords must match, wrong unlock is refused, state is kept',
   assert.equal((await api('POST', `/api/vms/${vm.id}/password`, { oldPassword: 'right password', newPassword: 'new password', confirm: 'new password' })).status, 200);
   r = await api('POST', `/api/vms/${vm.id}/decrypt`, {});
   assert.equal((await r.json()).encrypted, false);
+  // encrypt, password change and decrypt are in the audit log, never a password
+  const raw = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8');
+  for (const pw of ['right password', 'new password']) assert.ok(!raw.includes(pw), 'no password in the audit log');
+  const acts = raw.trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.vmId === vm.id).map((e) => e.action);
+  assert.deepEqual(acts.filter((a) => ['encrypt', 'password-change', 'decrypt'].includes(a)), ['encrypt', 'password-change', 'decrypt']);
   await api('DELETE', `/api/vms/${vm.id}`);
 });
 
