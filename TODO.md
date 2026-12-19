@@ -11,11 +11,15 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 - [x] Recently deleted (7-day trash), permanent delete, audit log (e8409c2)
 - [x] Backup & restore on the Mac: live and shut-down backups, default and custom backup folder, restore as a new VM that boots (b0b1c24)
 - [x] Private GitHub repository jamesaiello42/StackMini, a copy of the code off this Mac; commits show only the GitHub no-reply address
+- [x] Dependabot updates: Express 5 (routes fixed), Node 26 LTS web image, Docker release actions (e4f6d59, 3895e17)
+- [x] Linux install from the Ubuntu Server 26.04 ARM64 ISO, downloaded through the catalog: network during and after install, guest agent, file copy in and out (bbb71d2, ba368b6)
+- [x] Encrypted VMs: encrypt, boot, lock, wrong and right password, locked again after a runner restart while running, unlock and boot; backups stay encrypted
+- [x] Runner tests can't run against the real VM folder (1e4d4cd)
+- [x] macOS install cut off by a runner restart shows as failed and can be retried (07c6827)
 
 ## To test
 
-- [ ] Linux install from an Ubuntu ARM64 ISO: network and the browser console
-- [ ] macOS VM through Tart: create, start, console, snapshots
-- [ ] Encrypted VMs: encrypt, lock and unlock, and unlock again after a runner restart
+- [ ] macOS VM through Tart: create, start, console, snapshots (the macOS download and an 80 GB disk need most of the free space)
+- [ ] Console "Type clipboard" typed into Linux in the browser (needs a signed-in browser)
 - [ ] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes
 - [ ] Live migration to a second Mac
