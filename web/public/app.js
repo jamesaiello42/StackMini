@@ -1384,6 +1384,64 @@ async function bindUsb(v, vm, id) {
   }));
 }
 
+// ---------------- Remote Desktop (Windows) ----------------
+function rdpCard(vm) {
+  if (vm.engine !== 'qemu' || vm.os !== 'windows' || vm.template) return '';
+  const running = !!vm.status?.running;
+  const on = !!vm.rdp?.enabled;
+  const nat = (vm.network?.mode || 'nat') === 'nat';
+  return `<div class="card stack" id="rdp-card">
+    <h2 class="u-h2">Remote Desktop</h2>
+    <div class="hint">Windows' own remote screen: sharper text, resizes to your window, clipboard and sound. Needs Windows Pro, Enterprise or Education and an account with a password.
+      StackMini forwards it to <b>this Mac only</b> (127.0.0.1), never to your network. Open it with Microsoft's <a href="https://apps.apple.com/app/windows-app/id1295203466" target="_blank" rel="noopener">Windows App</a> on this Mac. Remote Desktop inside the browser console is planned (see RDP-PLAN.md).</div>
+    ${!nat ? '<div class="hint">Remote Desktop needs the NAT network for now.</div>' : on
+      ? `<div class="hint">Forward: <span class="mono">127.0.0.1:${esc(vm.rdp.port)}</span> on this Mac → port 3389 in Windows.</div>
+        <div id="rdp-status" class="hint">${running ? 'Checking…' : 'Start the VM to check it.'}</div>
+        <div class="btn-row"><a class="btn small primary" href="/api/vms/${esc(vm.id)}/rdp/file" download>Download .rdp file</a>
+          <button class="btn small" id="rdp-enable" ${running ? '' : 'disabled'}>Turn on in Windows</button>
+          <button class="btn small" id="rdp-check" ${running ? '' : 'disabled'}>Check again</button>
+          <button class="btn small" id="rdp-off" ${running ? 'disabled title="Shut the VM down first"' : ''}>Turn off</button></div>`
+      : `<div class="btn-row"><button class="btn small primary" id="rdp-on" ${running ? 'disabled' : ''}>Turn on Remote Desktop</button></div>
+        ${running ? '<div class="hint">Shut the VM down to turn it on (it adds a forward to the VM\u2019s network card).</div>' : ''}`}
+  </div>`;
+}
+
+function bindRdp(v, vm, id) {
+  const card = $('#rdp-card', v);
+  if (!card) return;
+  const toggle = (enabled) => async (e) => {
+    const r = await act(e.target, () => api('PATCH', `/api/vms/${id}`, { rdp: { enabled } }), enabled ? 'Remote Desktop forward added' : 'Remote Desktop turned off');
+    if (r) viewVm(id);
+  };
+  if ($('#rdp-on', card)) $('#rdp-on', card).onclick = toggle(true);
+  if ($('#rdp-off', card)) $('#rdp-off', card).onclick = toggle(false);
+  const status = $('#rdp-status', card);
+  if (!status || !vm.status?.running) return;
+  const check = async () => {
+    status.textContent = 'Checking…';
+    try {
+      const s = await api('GET', `/api/vms/${id}/rdp`);
+      const w = s.windows;
+      status.innerHTML = s.reachable
+        ? '✅ Remote Desktop answers. Open the .rdp file and sign in with your Windows account.'
+        : w?.home
+          ? `⚠️ This VM runs Windows Home${w.edition ? ` (${esc(w.edition)})` : ''}, which can't be a Remote Desktop host.`
+          : w && !w.on
+            ? 'Remote Desktop is off in Windows. Click <b>Turn on in Windows</b> (needs the guest agent from the virtio-win guest tools).'
+            : w ? 'On in Windows, but not answering yet. Give Windows a minute after it boots.'
+              : 'Not answering. Windows may still be booting, or Remote Desktop is off in Windows (Settings → System → Remote Desktop).';
+    } catch (e) {
+      status.innerHTML = `⚠️ ${esc(e.message)}`;
+    }
+  };
+  $('#rdp-check', card).onclick = check;
+  $('#rdp-enable', card).onclick = async (e) => {
+    const r = await act(e.target, () => api('POST', `/api/vms/${id}/rdp/enable`), 'Remote Desktop turned on in Windows');
+    if (r) setTimeout(check, 2000);
+  };
+  check();
+}
+
 // ---------------- Windows 3D driver ----------------
 function gpuDriverCard(vm) {
   if (vm.engine !== 'qemu' || vm.os !== 'windows' || !['vulkan', 'neptune'].includes(vm.gpu3d) || vm.template) return '';
@@ -1548,6 +1606,7 @@ async function viewVm(id) {
         ${vm.template ? '' : sharesCard(vm)}
         ${vm.template ? '' : '<div class="card stack" id="links-card"></div>'}
         ${usbCard(vm)}
+        ${rdpCard(vm)}
         ${gpuDriverCard(vm)}
         ${vm.engine === 'qemu' ? '<div class="card stack" id="storage-card"></div>' : ''}
         <div class="card stack">
@@ -1754,6 +1813,7 @@ async function viewVm(id) {
 
   bindShares(v, vm, id);
   bindUsb(v, vm, id);
+  bindRdp(v, vm, id);
   bindGpuDriver(v, vm, id);
 
   // backups
