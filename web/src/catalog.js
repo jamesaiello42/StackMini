@@ -2,6 +2,12 @@
 // so links don't go stale when distros ship point releases.
 
 export const CATALOG = [
+  { id: 'ubuntu-2604-server-arm64', name: 'Ubuntu Server 26.04 LTS', os: 'linux', arch: 'aarch64',
+    resolve: { listing: 'https://cdimage.ubuntu.com/releases/26.04/release/', pattern: /ubuntu-26\.04(\.\d+)?-live-server-arm64\.iso/ } },
+  { id: 'ubuntu-2604-server-amd64', name: 'Ubuntu Server 26.04 LTS', os: 'linux', arch: 'x86_64',
+    resolve: { listing: 'https://releases.ubuntu.com/26.04/', pattern: /ubuntu-26\.04(\.\d+)?-live-server-amd64\.iso/ } },
+  { id: 'ubuntu-2604-desktop-amd64', name: 'Ubuntu Desktop 26.04 LTS', os: 'linux', arch: 'x86_64',
+    resolve: { listing: 'https://releases.ubuntu.com/26.04/', pattern: /ubuntu-26\.04(\.\d+)?-desktop-amd64\.iso/ } },
   { id: 'ubuntu-2404-server-arm64', name: 'Ubuntu Server 24.04 LTS', os: 'linux', arch: 'aarch64',
     resolve: { listing: 'https://cdimage.ubuntu.com/releases/24.04/release/', pattern: /ubuntu-24\.04(\.\d+)?-live-server-arm64\.iso/ } },
   { id: 'ubuntu-2404-server-amd64', name: 'Ubuntu Server 24.04 LTS', os: 'linux', arch: 'x86_64',
@@ -72,6 +78,9 @@ export const PROFILES = {
 
 // Cloud images for Quick Create: boot straight to a configured system via cloud-init.
 export const CLOUD_IMAGES = [
+  { id: 'ubuntu-26.04', name: 'Ubuntu 26.04 LTS', family: 'ubuntu',
+    urls: { aarch64: 'https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img',
+            x86_64: 'https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img' } },
   { id: 'ubuntu-24.04', name: 'Ubuntu 24.04 LTS', family: 'ubuntu',
     urls: { aarch64: 'https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64.img',
             x86_64: 'https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img' } },
