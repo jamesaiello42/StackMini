@@ -18,12 +18,16 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | Recently deleted (7-day trash), permanent delete, audit log | Throwaway VM | 🔧 | e8409c2 | |
 | Share links: time, opens, revoke, expiry, view only, power | Ubuntu VM from a browser without a login | 🔧 | a3a5224 | |
 | Share links: full console tools at phone width, file transfer option | Ubuntu VM, 375 px, on-screen keyboard and key row, files in and out | 🔧 | 5c5120b | |
-| Host memory on the dashboard and Host page | Compared with Activity Monitor (about 32 of 64 GB used, 32 GB cached files) | 🔧 | MEMFIX | Cached files used to count as used ("63 of 64 GB"); now used, cached and pressure like Activity Monitor |
+| Host memory on the dashboard and Host page | Compared with Activity Monitor (about 32 of 64 GB used, 32 GB cached files) | 🔧 | 7f93d68 | Cached files used to count as used ("63 of 64 GB"); now used, cached and pressure like Activity Monitor |
 | Quick create (Ubuntu 26.04 cloud image, SSH key) | API; SSH in through the forwarded port, internet from the VM | ✅ | | Ready in about 40 s |
 | NAT network and port forwards | SSH through 127.0.0.1:2222 and :2223; `curl https://example.com` from the VM | ✅ | | |
 | Live snapshot (memory included) and restore | File written after the snapshot is gone; VM carries on from the snapshot moment | ✅ | | |
 | Snapshot of a shut-down QEMU VM | API | ✅ | | |
 | Clone | Shut-down VM cloned; clone boots with its own hostname, SSH port and host keys | ✅ | | |
-| Template and linked deploy | Template refuses to start; linked clone deployed | ⏳ | | |
+| Template and linked deploy | Template refuses to start; linked clone deployed and booted | ✅ | | |
+| Pause / resume, suspend / resume | SSH stops answering while paused; file written before suspend is there after resume | ✅ | | |
+| Network cable unplug / replug | SSH stops, comes back | ✅ | | |
+| CPU, RAM, disk size, extra disk, 4 network cards | Changed while shut down; `nproc`, `free`, `lsblk`, `ip link` in the VM | ✅ | | Changing hardware while running is refused with a clear message |
+| Internal network between two VMs | Two VMs on "lab" with static addresses ping each other; still works after a runner restart | 🔧 | INTFIX | Never worked on a Mac: QEMU's multicast sockets can't send on macOS. Now a small hub in the runner |
 | Live migration | | 🙋 | | Needs a second Mac |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
