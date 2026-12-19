@@ -45,7 +45,8 @@ function sparkline(values, max = 100, w = 120, h = 28) {
 
 function sshCommand(vm) {
   const user = vm.cloudInit?.username || 'user';
-  if (vm.network?.mode === 'bridged') return vm.status?.ip ? `ssh ${user}@${vm.status.ip}` : null;
+  // bridged VMs and Linux VMs with Rosetta (Virtualization.framework NAT) are reached at their own address
+  if (vm.network?.mode === 'bridged' || (vm.engine === 'tart' && vm.os === 'linux')) return vm.status?.ip ? `ssh ${user}@${vm.status.ip}` : null;
   const f = (vm.portForwards || []).find((x) => x.guest === 22 && x.proto === 'tcp');
   if (!f) return null;
   return `ssh -p ${f.host} ${user}@${location.hostname}`;
@@ -53,7 +54,7 @@ function sshCommand(vm) {
 
 function networkFields(vm) {
   const br = state.host?.network?.bridged || {};
-  const isMac = vm.os === 'macos';
+  const isMac = vm.os === 'macos' || vm.engine === 'tart'; // Virtualization.framework's networking
   const ifaces = isMac ? br.tartInterfaces || [] : br.interfaces || [];
   const avail = isMac ? ifaces.length > 0 : !!br.available;
   const mode = vm.network?.mode || 'nat';
@@ -668,7 +669,7 @@ function hardwareFields(vm, { isNew }) {
     const avail = qemuArches.includes(a);
     return `<option value="${a}" ${vm.arch === a ? 'selected' : ''} ${avail ? '' : 'disabled'}>${ARCH_LABEL[a]}${fast ? ' (native, fast)' : ' (emulated, slow)'}</option>`;
   }).join('');
-  const isMac = vm.os === 'macos';
+  const isMac = vm.os === 'macos' || vm.engine === 'tart'; // no QEMU hardware settings
   return `
     ${isMac ? '' : `
     <div class="grid2">
@@ -887,16 +888,19 @@ function readHardware(root) {
   return out;
 }
 
-function archHint(root) {
+function archHint(root, os) {
   const el = $('[name=arch]', root), hint = $('#arch-hint', root);
   if (!el || !hint) return;
   const update = () => {
     const native = (state.host?.accel?.[el.value] || 'tcg') !== 'tcg';
-    hint.innerHTML = native
+    // Windows on ARM runs x64 programs itself (Prism), much faster than an emulated x64 Windows
+    const prism = os === 'windows' && state.host?.hostArch === 'aarch64'
+      ? ' <b>Windows on ARM runs most x64 apps itself</b> (its built-in Prism emulation), so pick ARM64 unless you really need an x64 Windows.' : '';
+    hint.innerHTML = (native
       ? 'Runs natively with hardware acceleration. Use installer ISOs built for this architecture.'
       : el.value === state.host?.hostArch
         ? '<span class="u-amber">No hardware acceleration is available on this host, so the VM will be emulated and slow.</span>'
-        : `<span class="u-amber">This architecture will be fully emulated and will run much slower.</span> Use it only for ISOs that don't exist for ${ARCH_LABEL[state.host?.hostArch] || 'your Mac'}.`;
+        : `<span class="u-amber">This architecture will be fully emulated and will run much slower.</span> Use it only for ISOs that don't exist for ${ARCH_LABEL[state.host?.hostArch] || 'your Mac'}.`) + prism;
   };
   el.onchange = update;
   update();
@@ -969,7 +973,7 @@ async function newVmModal(presetOs = 'linux') {
     setupPortForwards(m.root, vm.portForwards);
     setupNics(m.root, vm.nics);
     setupNetworkToggle(m.root);
-    archHint(m.root);
+    archHint(m.root, os);
     bindGpu3d(m.root);
     // pick a matching ISO automatically
     const isoSel = $('[name=iso]', m.root);
@@ -1103,6 +1107,10 @@ async function quickCreateModal() {
         <label>Memory (GB)<input type="number" name="memoryGB" min="0.5" step="0.5" value="2"></label>
         <label>Disk (GB)<input type="number" name="diskGB" min="4" value="20"></label>
       </div>
+      ${arch === 'aarch64' && host.engines?.tart?.available ? `<label class="check" title="Runs this Linux VM with Apple's Virtualization.framework, which can give it Rosetta"><input type="checkbox" name="rosetta" ${host.engines.tart.rosetta ? '' : 'disabled'}> x86 apps (Rosetta)</label>
+      <div class="hint" id="rosetta-hint">${host.engines.tart.rosetta
+        ? 'Runs x86_64 Linux programs and <span class="mono">linux/amd64</span> containers at close to native speed. The VM itself stays ARM64 and runs through Virtualization.framework, which has fewer features: no snapshots while running, USB, shared folders, port forwards, extra disks or network cards, file copy, sound or 3D. Reach it with SSH at its own address from this Mac.'
+        : 'Rosetta isn\u2019t installed on this Mac. Install it in Terminal with <span class="mono">softwareupdate --install-rosetta</span>, then reload this page.'}</div>` : ''}
       <details><summary>Advanced</summary><div class="stack">
         ${networkFields({ os: 'linux', network: { mode: 'nat' } })}
         <div class="grid2">
@@ -1135,6 +1143,7 @@ async function quickCreateModal() {
         image, arch, name: v('name') || undefined,
         cpus: parseInt(v('cpus'), 10), memoryMB: Math.round(parseFloat(v('memoryGB')) * 1024), diskGB: parseInt(v('diskGB'), 10),
         sshPort: v('sshPort') || undefined, autostart: $('[name=autostart]', m.root).checked,
+        rosetta: !!$('[name=rosetta]', m.root)?.checked,
         network: readNetwork(m.root), location: v('location') || undefined,
         cloudInit: { username: v('username'), sshKeys, password: $('[name=password]', m.root).value, packages: v('packages'), customUserData: v('customUserData') },
       });
@@ -1485,6 +1494,8 @@ async function viewVm(id) {
     ${vm.status?.pending && vm.status.pending.stage !== 'error' ? `<div class="info u-mb16">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
     ${vm.status?.pending?.stage === 'error' ? `<div class="warn u-mb16">Setup failed: ${esc(vm.status.pending.error)}</div>` : ''}
     ${vm.status?.startError ? `<div class="warn u-mb16">The last start failed: ${esc(vm.status.startError)}</div>` : ''}
+    ${vm.rosetta ? `<div class="info u-mb16"><b>x86 apps (Rosetta).</b> This ARM64 Linux VM runs x86_64 programs and <span class="mono">linux/amd64</span> containers (for example <span class="mono">docker run --platform linux/amd64 …</span>) through Apple's Rosetta, at close to native speed.
+      It runs on Virtualization.framework, so it has no snapshots while running, USB, shared folders, port forwards, extra disks or network cards, file copy, sound or 3D. SSH to it from this Mac at its own address${vm.status?.ip ? ` (<span class="mono">${esc(vm.status.ip)}</span>)` : ''}.</div>` : ''}
     ${vm.template ? `<div class="info u-mb16"><b>This is a template.</b> It can't be started; deploy new VMs from it instead. Its disk is locked read-only so linked VMs stay valid.
       <div class="btn-row u-mt10"><button class="btn small primary" id="tpl-deploy">Deploy</button><button class="btn small" id="tpl-off">Convert back to a VM</button></div></div>` : ''}
     ${vm.baseTemplate ? `<div class="hint u-linked">Linked to template <a href="#/vm/${vm.baseTemplate}">${esc(state.tplName || 'template')}</a>: its disk only stores changes on top of it.</div>` : ''}

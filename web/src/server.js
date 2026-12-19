@@ -103,8 +103,8 @@ function canResize(vm) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen } = vm;
-  return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta } = vm;
+  return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     screen: screen || null,
     portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
     gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
@@ -671,13 +671,28 @@ function validateVm(input, existing = {}) {
       ipsw: typeof t.ipsw === 'string' && /^(latest|https:\/\/[\w.\-/%]+\.ipsw)$/.test(t.ipsw) ? t.ipsw : 'latest',
     };
   }
+  if (input.rosetta !== undefined) vm.rosetta = !!input.rosetta;
   if (!vm.name) throw bad('name is required');
+  if (vm.rosetta) {
+    // x86 apps (Rosetta): a Linux VM run by Virtualization.framework (through Tart), because
+    // only that gives the guest Apple's Rosetta
+    if (vm.os !== 'linux') throw bad('x86 apps (Rosetta) are for Linux VMs');
+    if (vm.arch && vm.arch !== 'aarch64') throw bad('Rosetta runs x86 programs inside an ARM64 Linux VM; pick ARM64');
+    vm.engine = 'tart';
+  }
   if (vm.os === 'macos') vm.engine = 'tart';
   if (vm.engine === 'tart') {
+    const what = vm.rosetta ? 'Linux VMs with Rosetta' : 'macOS VMs';
     vm.arch = 'aarch64';
-    vm.os = 'macos';
-    if (['internal', 'none'].includes(vm.network?.mode)) throw bad('macOS VMs support NAT and bridged networking');
-    if ((vm.nics || []).length) throw bad('macOS VMs have one network card');
+    if (!vm.rosetta) vm.os = 'macos';
+    if (['internal', 'none'].includes(vm.network?.mode)) throw bad(`${what} support NAT and bridged networking`);
+    if ((vm.nics || []).length) throw bad(`${what} have one network card`);
+    if (vm.rosetta) {
+      if ((vm.portForwards || []).length) throw bad('Linux VMs with Rosetta have no port forwards: reach them at their own address from this Mac, or use bridged networking');
+      if ((vm.shares || []).length) throw bad('Shared folders are not available yet for Linux VMs with Rosetta');
+      if ((vm.disks || []).length) throw bad('Linux VMs with Rosetta have one disk');
+      if (vm.tpm) throw bad('Linux VMs with Rosetta have no TPM');
+    }
   }
   if (vm.gpu3d && vm.gpu3d !== 'off') {
     if (vm.engine !== 'qemu') throw bad('3D acceleration is for QEMU VMs');
@@ -849,11 +864,19 @@ app.post('/api/vms/quick', wrap(async (req, res) => {
   const host = await runner('GET', '/api/info');
   const arch = b.arch || host.hostArch;
   if (!['aarch64', 'x86_64'].includes(arch)) throw bad('invalid arch');
+  const rosetta = !!b.rosetta;
+  if (rosetta) {
+    if (arch !== 'aarch64') throw bad('Rosetta runs x86 programs inside an ARM64 Linux VM; pick ARM64');
+    if (!host.engines?.tart?.available) throw bad('x86 apps (Rosetta) need Tart on an Apple Silicon Mac: brew install cirruslabs/cli/tart');
+    if (!host.engines.tart.rosetta) throw bad('Rosetta is not installed on this Mac. Install it in Terminal: softwareupdate --install-rosetta');
+  }
   const used = usedHostPorts();
-  const bridged = (b.network?.mode || 'nat') !== 'nat'; // no port forwards outside NAT
-  const sshPort = bridged ? null : b.sshPort ? parseInt(b.sshPort, 10) : freePort(2222, used);
-  if (!bridged && !(sshPort > 1023 && sshPort < 65536)) throw bad('SSH port must be 1024-65535');
-  if (!bridged && b.sshPort && used.has(`tcp:${sshPort}`)) throw bad(`Port ${sshPort} is already forwarded by another VM`);
+  // no port forwards outside NAT, nor for Rosetta VMs (Virtualization.framework's NAT has none)
+  const bridged = (b.network?.mode || 'nat') !== 'nat';
+  const noForward = bridged || rosetta;
+  const sshPort = noForward ? null : b.sshPort ? parseInt(b.sshPort, 10) : freePort(2222, used);
+  if (!noForward && !(sshPort > 1023 && sshPort < 65536)) throw bad('SSH port must be 1024-65535');
+  if (!noForward && b.sshPort && used.has(`tcp:${sshPort}`)) throw bad(`Port ${sshPort} is already forwarded by another VM`);
   const ci = { ...(b.cloudInit || {}) };
   {
     // the guest agent lets StackMini copy files in and out, mount shared folders and read a bridged VM's IP
@@ -863,8 +886,8 @@ app.post('/api/vms/quick', wrap(async (req, res) => {
   const base = { ...PROFILES.linux, os: 'linux', arch, cpus: 2, memoryMB: 2048, diskGB: 20, bootFromCd: false };
   const vm = validateVm({
     name: b.name || entry.name, cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart,
-    cloudInit: ci, network: b.network || { mode: 'nat' }, shares: b.shares,
-    portForwards: bridged ? [] : [{ proto: 'tcp', host: sshPort, guest: 22 }, ...(b.portForwards || [])],
+    cloudInit: ci, network: b.network || { mode: 'nat' }, shares: b.shares, rosetta,
+    portForwards: noForward ? [] : [{ proto: 'tcp', host: sshPort, guest: 22 }, ...(b.portForwards || [])],
   }, base);
   const target = await resolveCloudImage(entry, arch);
   const name = cleanName(target.filename);
@@ -881,7 +904,7 @@ app.post('/api/vms/quick', wrap(async (req, res) => {
   db.vms.push(vm);
   saveDb();
   provision(vm, { start: b.start !== false, location });
-  res.json({ ...(await withStatus(vm)), ssh: bridged ? `ssh ${vm.cloudInit.username}@<vm-ip>` : `ssh -p ${sshPort} ${vm.cloudInit.username}@${hostAddress(req)}` });
+  res.json({ ...(await withStatus(vm)), ssh: noForward ? `ssh ${vm.cloudInit.username}@<vm-ip>` : `ssh -p ${sshPort} ${vm.cloudInit.username}@${hostAddress(req)}` });
 }));
 
 app.post('/api/vms/:id/clone', wrap(async (req, res) => {
@@ -1213,7 +1236,8 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
   if (vm.pending) throw bad('This VM is still being set up', 409);
-  const { engine, arch, os, sourceImage, cloudInit, ...changes } = req.body || {};
+  // the engine (and with it Rosetta) is chosen when the VM is made
+  const { engine, arch, os, sourceImage, cloudInit, rosetta, ...changes } = req.body || {};
   if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
   const next = validateVm(changes, vm);
   const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen']

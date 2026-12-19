@@ -121,7 +121,7 @@ export function makeIso(files, label = 'cidata', date = new Date()) {
 const q = (s) => JSON.stringify(String(s)); // JSON strings are valid YAML scalars
 
 /** Generate cloud-config for a simple "user + ssh keys" VM. */
-export function buildUserData(ci, hostname, shares = []) {
+export function buildUserData(ci, hostname, shares = [], { rosetta = false } = {}) {
   if (ci.customUserData && ci.customUserData.trim()) return ci.customUserData;
   const keys = (ci.sshKeys || []).filter(Boolean);
   const lines = ['#cloud-config', `hostname: ${q(hostname)}`, 'preserve_hostname: false', 'users:',
@@ -147,17 +147,54 @@ export function buildUserData(ci, hostname, shares = []) {
     lines.push('mounts:');
     for (const sh of shares) lines.push(`  - [${q(sh.tag)}, ${q(`/mnt/${sh.tag}`)}, "9p", ${q(`trans=virtio,version=9p2000.L,msize=524288,nofail${sh.readonly ? ',ro' : ''}`)}, "0", "0"]`);
   }
+  const runcmd = [];
+  if (rosetta) {
+    // Apple's Rosetta comes in as a virtiofs share tagged "rosetta" (Virtualization.framework).
+    // Mount it, then tell the kernel to run x86_64 ELF programs with it (binfmt_misc), at every boot.
+    lines.push('write_files:');
+    for (const [file, text] of Object.entries(ROSETTA_FILES)) {
+      lines.push(`  - path: ${q(file)}`, '    content: |', ...text.split('\n').map((l) => `      ${l}`));
+    }
+    runcmd.push('  - [mkdir, -p, /media/rosetta]', '  - [systemctl, daemon-reload]',
+      '  - [systemctl, enable, --now, media-rosetta.mount, rosetta-binfmt.service]');
+  }
   if (ci.packages?.includes('qemu-guest-agent')) {
     // the agent lets StackMini copy files, mount shared folders and read the VM's IP address
-    lines.push('runcmd:', '  - [systemctl, enable, --now, qemu-guest-agent]');
+    runcmd.push('  - [systemctl, enable, --now, qemu-guest-agent]');
   }
+  if (runcmd.length) lines.push('runcmd:', ...runcmd);
   return lines.join('\n') + '\n';
 }
 
-export function buildSeed(ci, { id, hostname, shares }) {
+// binfmt_misc entry for x86_64 ELF programs (the same magic and mask as Apple's instructions).
+// Flags: C = use the program's credentials (setuid works), F = open Rosetta once at registration.
+const X86_64_MAGIC = '\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x3e\\x00';
+const X86_64_MASK = '\\xff\\xff\\xff\\xff\\xff\\xfe\\xfe\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff';
+export const ROSETTA_BINFMT = `:rosetta:M::${X86_64_MAGIC}:${X86_64_MASK}:/media/rosetta/rosetta:CF`;
+const ROSETTA_FILES = {
+  '/etc/rosetta-binfmt': ROSETTA_BINFMT,
+  '/etc/systemd/system/media-rosetta.mount': [
+    '[Unit]', 'Description=Rosetta from the Mac (runs x86_64 programs)',
+    '[Mount]', 'What=rosetta', 'Where=/media/rosetta', 'Type=virtiofs', 'Options=ro,nofail',
+    '[Install]', 'WantedBy=multi-user.target'].join('\n'),
+  '/etc/systemd/system/rosetta-binfmt.service': [
+    '[Unit]', 'Description=Run x86_64 Linux programs with Rosetta',
+    'Requires=media-rosetta.mount', 'After=media-rosetta.mount proc-sys-fs-binfmt_misc.mount',
+    'ConditionPathExists=/media/rosetta/rosetta',
+    '[Service]', 'Type=oneshot', 'RemainAfterExit=yes',
+    "ExecStart=/bin/sh -c 'test -e /proc/sys/fs/binfmt_misc/rosetta || cat /etc/rosetta-binfmt > /proc/sys/fs/binfmt_misc/register'",
+    '[Install]', 'WantedBy=multi-user.target'].join('\n'),
+};
+
+// netplan's default DHCP client ID is a DUID, so macOS's DHCP server (Virtualization.framework
+// NAT) records no MAC address and `tart ip` can't find the VM. Ask for the lease by MAC instead.
+export const NETWORK_BY_MAC = 'version: 2\nethernets:\n  all:\n    match:\n      name: "en*"\n    dhcp4: true\n    dhcp-identifier: mac\n';
+
+export function buildSeed(ci, { id, hostname, shares, rosetta = false, dhcpByMac = false }) {
   const host = String(hostname || id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || `vm-${id}`;
   return makeIso({
-    'user-data': buildUserData(ci, host, shares),
+    'user-data': buildUserData(ci, host, shares, { rosetta }),
     'meta-data': `instance-id: vmm-${id}-${Date.now()}\nlocal-hostname: ${host}\n`,
+    ...(dhcpByMac ? { 'network-config': NETWORK_BY_MAC } : {}),
   });
 }

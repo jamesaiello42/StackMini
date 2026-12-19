@@ -2,7 +2,7 @@ import './scratch-data.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { makeIso, buildUserData, buildSeed } from '../src/cloudinit.js';
+import { makeIso, buildUserData, buildSeed, ROSETTA_BINFMT } from '../src/cloudinit.js';
 import { buildArgs } from '../src/qemu.js';
 import { parseCpuTime, parseVmStat, parseMeminfo } from '../src/stats.js';
 import { macFor, parseArpDarwin, qemuNetwork } from '../src/network.js';
@@ -38,6 +38,25 @@ test('cloud-config quotes user input safely', () => {
   const keyOnly = buildUserData({ username: 'dev', sshKeys: ['ssh-ed25519 AAAA'] }, 'h');
   assert.ok(keyOnly.includes('lock_passwd: true') && keyOnly.includes('ssh_pwauth: false'));
   assert.equal(buildUserData({ customUserData: '#cloud-config\nfoo: 1\n' }, 'h'), '#cloud-config\nfoo: 1\n');
+});
+
+test('Rosetta seed: mounts the rosetta share, registers x86_64 ELF, DHCP by MAC', () => {
+  const ud = buildUserData({ username: 'dev', packages: ['qemu-guest-agent'] }, 'h', [], { rosetta: true });
+  assert.match(ud, /path: "\/etc\/systemd\/system\/media-rosetta\.mount"/);
+  assert.match(ud, /What=rosetta\n\s+Where=\/media\/rosetta\n\s+Type=virtiofs/);
+  assert.match(ud, /Requires=media-rosetta\.mount/);
+  // one runcmd list with both the Rosetta units and the guest agent
+  assert.equal(ud.match(/^runcmd:/gm).length, 1);
+  assert.match(ud, /enable, --now, media-rosetta\.mount, rosetta-binfmt\.service/);
+  assert.match(ud, /enable, --now, qemu-guest-agent/);
+  assert.equal(ROSETTA_BINFMT, ':rosetta:M::\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x3e\\x00:'
+    + '\\xff\\xff\\xff\\xff\\xff\\xfe\\xfe\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff:/media/rosetta/rosetta:CF');
+  assert.ok(ud.includes(ROSETTA_BINFMT));
+  // without Rosetta: nothing of it
+  assert.doesNotMatch(buildUserData({ username: 'dev' }, 'h'), /rosetta|write_files/);
+  const iso = buildSeed({ username: 'dev' }, { id: 'ab12', hostname: 'x', rosetta: true, dhcpByMac: true }).toString('latin1');
+  assert.ok(iso.includes('NETWORK-CONFIG;1') && iso.includes('dhcp-identifier: mac'));
+  assert.ok(!buildSeed({ username: 'dev' }, { id: 'ab12', hostname: 'x' }).toString('latin1').includes('NETWORK-CONFIG'));
 });
 
 test('seed hostname is sanitized', () => {
