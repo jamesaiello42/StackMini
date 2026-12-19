@@ -1919,6 +1919,8 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 const TLS = tlsOptions({ dataDir: DATA_DIR });
 const server = TLS ? https.createServer({ cert: TLS.cert, key: TLS.key }, app) : http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
+// the runner token goes in a header, not the URL, so it can't end up in a log line
+const RUNNER_WS = { headers: { authorization: `Bearer ${RUNNER_TOKEN}` } };
 server.on('upgrade', (req, socket, head) => {
   const sm = req.url.match(/^\/ws\/share\/([\w-]{43})(\/audio)?(?:\?|$)/);
   if (sm) return shareUpgrade(req, socket, head, sm[1], sm[2] ? 'audio' : 'vnc');
@@ -1930,8 +1932,8 @@ server.on('upgrade', (req, socket, head) => {
   }
   wss.handleUpgrade(req, socket, head, (client) => {
     const head = Math.max(0, Math.min(3, parseInt(new URL(req.url, 'http://x').searchParams.get('head'), 10) || 0));
-    const upstreamUrl = RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${m[1] === 'audio' ? 'audio' : 'vnc'}?engine=${vm.engine}&head=${head}&token=${encodeURIComponent(RUNNER_TOKEN)}`;
-    const upstream = new WebSocket(upstreamUrl);
+    const upstreamUrl = RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${m[1] === 'audio' ? 'audio' : 'vnc'}?engine=${vm.engine}&head=${head}`;
+    const upstream = new WebSocket(upstreamUrl, RUNNER_WS);
     const pending = [];
     upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
     upstream.on('message', (d, isBinary) => client.readyState === 1 && client.send(d, { binary: isBinary }));
@@ -1956,7 +1958,7 @@ function shareUpgrade(req, socket, head, token, kind = 'vnc') {
     shareSockets.get(share.id).add(client);
     client.vmmAudio = kind === 'audio';
     const filter = new RfbInputFilter({ viewOnly: share.perm === 'view' });
-    const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${kind}?engine=${vm.engine}&head=0&token=${encodeURIComponent(RUNNER_TOKEN)}`);
+    const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${kind}?engine=${vm.engine}&head=0`, RUNNER_WS);
     const pending = [];
     upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
     upstream.on('message', (d, isBinary) => client.readyState === 1 && client.send(d, { binary: isBinary }));

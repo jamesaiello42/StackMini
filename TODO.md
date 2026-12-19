@@ -18,10 +18,10 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 - [x] macOS install cut off by a runner restart shows as failed and can be retried (07c6827)
 
 - [x] Share links: a link to use one machine for a limited time (view only, console, or with power buttons), tested on the Ubuntu VM from a browser that wasn't signed in: locked VM, start from the link, typing, view-only input dropped, revoke and expiry disconnect
+- [x] Console "Type clipboard" typed into an Ubuntu 26.04 console: a line with every Shift symbol, capitals and a backslash arrived identical (checked with cmp in the guest)
 - [x] macOS VM through Tart: install from Apple's latest restore image, Setup Assistant, console, screen picture (43f34f0), network with a VPN on the Mac (f1d0a8d), snapshot taken, restored (same MAC address, same IP) and booted
 
 ## To test
 
-- [ ] Console "Type clipboard" typed into Linux in the browser (needs a signed-in browser)
 - [ ] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes
 - [ ] Live migration: needs community testing (requires two Macs)
