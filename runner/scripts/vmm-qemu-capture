@@ -79,6 +79,6 @@ RC=0
 "$BIN" "$@" "${DROP[@]}" || RC=$?
 
 # Files and sockets QEMU created while it was root (QMP, VNC, guest agent, pid file, logs)
-# go back to the user so VM Manager can use them.
+# go back to the user so StackMini can use them.
 find "$VM_DIR" -maxdepth 1 -user 0 -exec chown -h "$USER_ID:$GROUP_ID" {} +
 exit "$RC"

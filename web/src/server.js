@@ -636,7 +636,7 @@ app.post('/api/vms/quick', wrap(async (req, res) => {
   if (!bridged && b.sshPort && used.has(`tcp:${sshPort}`)) throw bad(`Port ${sshPort} is already forwarded by another VM`);
   const ci = { ...(b.cloudInit || {}) };
   {
-    // the guest agent lets VM Manager copy files in and out, mount shared folders and read a bridged VM's IP
+    // the guest agent lets StackMini copy files in and out, mount shared folders and read a bridged VM's IP
     const pk = Array.isArray(ci.packages) ? ci.packages : String(ci.packages || '').split(/[\s,]+/).filter(Boolean);
     ci.packages = [...new Set([...pk, 'qemu-guest-agent'])];
   }
@@ -1332,7 +1332,7 @@ app.post('/api/fs/mkdir', wrap(async (req, res) => {
   res.json(await runner('POST', '/api/fs/mkdir', { parent: String(req.body?.parent || ''), name: String(req.body?.name || '') }));
 }));
 
-// ---------- live migration to another Mac running VM Manager ----------
+// ---------- live migration to another Mac running StackMini ----------
 // The source's web app drives it: it asks the destination's web app (with an API token made
 // there) to get ready, has its runner copy disks + memory straight to the destination's QEMU
 // (TLS with a one-time key), then tells the destination it's done.
@@ -1376,7 +1376,7 @@ app.post('/api/vms/:id/migrate', wrap(async (req, res) => {
   if (vm.migration?.state === 'running') throw bad('This VM is already being migrated', 409);
   const b = req.body || {};
   let base;
-  try { base = new URL(String(b.url || '')); } catch { throw bad('Enter the other Mac\'s VM Manager address, like http://mac-mini.local:8080'); }
+  try { base = new URL(String(b.url || '')); } catch { throw bad('Enter the other Mac\'s StackMini address, like http://mac-mini.local:8080'); }
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) throw bad('The address must start with http:// or https://');
   const token = String(b.token || '');
   if (!/^vmm_[\w-]+$/.test(token)) throw bad('Enter an API token made on the other Mac (Settings → API tokens)');
@@ -1386,7 +1386,7 @@ app.post('/api/vms/:id/migrate', wrap(async (req, res) => {
   const target = `${base.protocol}//${base.host}`;
   // the destination must not be this Mac
   const here = await remote(target, token, 'GET', '/api/host', null, 15000);
-  if (!here.connected) throw bad('VM Manager on the other Mac can\'t reach its runner', 502);
+  if (!here.connected) throw bad('StackMini on the other Mac can\'t reach its runner', 502);
   const mine = await runner('GET', '/api/info');
   if (here.hostname && mine.hostname && here.hostname === mine.hostname && here.dataDir === mine.dataDir) throw bad('That address is this Mac');
   vm.migration = { state: 'running', to: target, phase: 'preparing', startedAt: new Date().toISOString() };
@@ -1753,7 +1753,7 @@ async function onBoot() {
 
 server.listen(PORT, LISTEN_HOST, () => {
   onBoot();
-  console.log(`VM Manager web UI on ${TLS ? 'https' : 'http'}://${LISTEN_HOST}:${PORT}  (runner: ${RUNNER_URL})`);
+  console.log(`StackMini web UI on ${TLS ? 'https' : 'http'}://${LISTEN_HOST}:${PORT}  (runner: ${RUNNER_URL})`);
   if (TLS) console.log(`HTTPS: ${TLS.source} certificate, SHA-256 fingerprint ${TLS.fingerprint}`);
   if (!RUNNER_TOKEN) console.warn('WARNING: RUNNER_TOKEN is not set; the runner will reject requests.');
 });

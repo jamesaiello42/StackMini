@@ -71,7 +71,7 @@ sudo launchctl bootstrap system "$PLIST"
 
 for _ in $(seq 1 20); do [ -S "$SOCK" ] && break; sleep 0.5; done
 if [ -S "$SOCK" ]; then
-  echo "==> Done. In VM Manager, pick Network → Bridged ($IFACE) for any VM."
+  echo "==> Done. In StackMini, pick Network → Bridged ($IFACE) for any VM."
 else
   echo "!!  The service didn't create $SOCK yet. Check /var/log/socket_vmnet.$IFACE.log"
   exit 1

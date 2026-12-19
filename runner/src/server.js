@@ -1,4 +1,4 @@
-// VM Manager runner: a small native service that actually starts VMs.
+// StackMini runner: a small native service that actually starts VMs.
 // The web app (usually in Docker) calls it over HTTP with a shared token.
 import http from 'node:http';
 import net from 'node:net';
@@ -418,7 +418,7 @@ server.on('upgrade', (req, socket, head) => {
 
 server.listen(PORT, BIND, () => {
   const i = info();
-  console.log(`VM Manager runner listening on http://${BIND}:${PORT}`);
+  console.log(`StackMini runner listening on http://${BIND}:${PORT}`);
   console.log(`  data dir: ${DATA_DIR}`);
   console.log(`  host: ${i.platform}/${i.hostArch}, accel: aarch64=${i.accel.aarch64} x86_64=${i.accel.x86_64}`);
   console.log(`  qemu: ${i.engines.qemu.available ? Object.keys(i.engines.qemu.binaries).join(', ') : 'NOT FOUND'}; tart: ${i.engines.tart.available ? 'yes' : 'no'}; swtpm: ${i.engines.qemu.swtpm ? 'yes' : 'no'}`);

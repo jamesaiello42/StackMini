@@ -1,6 +1,6 @@
 {
-  "name": "VM Manager",
-  "short_name": "VM Manager",
+  "name": "StackMini",
+  "short_name": "StackMini",
   "description": "Run and manage virtual machines on your Mac",
   "start_url": "/",
   "scope": "/",

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **New name: StackMini.** The app, page title, Home Screen name and docs now say StackMini (was VM Manager); the GitHub repository is `StackMini`. The data folder, `VMM_*` settings, the runner's service name and file names stay the same, so nothing needs migrating.
+- **ISO catalog:** Ubuntu 26.04 LTS (server for ARM64 and x86-64, desktop for x86-64, and the cloud image for Quick create). Fix: the catalog picks the newest point release (26.04.1 over 26.04); the digits in `arm64` used to count as a version.
+- **Express 5 and Node 26:** the web server runs on Express 5 and the web container on Node 26 LTS.
 - **Recently deleted:** deleting a VM moves it to a trash for 7 days (a rename on the same drive, so it's instant) instead of erasing it. Restore or erase it in **Settings → Recently deleted**, which also shows how much space it uses; the runner erases items older than 7 days at start and daily. **Delete permanently** in the delete dialog (or `DELETE /api/vms/:id?permanent=1`) still erases right away. macOS (Tart) VMs are always deleted permanently.
 - **Audit log:** deletes (to the trash and permanent), restores, live migrations that delete the source, snapshot rollbacks and deletes, extra-disk removals and backup deletes are logged to the web log and to `audit.log` in the data folder, with the VM, the time and who did it (web session or API token name, and IP).
 - **Windows local account:** new Windows VMs can skip the Microsoft account. **Local account (skip Microsoft account)** in the create form (on by default) adds an `autounattend.xml` to the `VMM-DRIVERS` disc that creates a local administrator (name and optional password), names the computer after the VM and hides the online account and Wi-Fi screens; the other Setup screens stay interactive. Only the name is saved in the VM list.

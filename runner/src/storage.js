@@ -25,7 +25,7 @@ export function freeBytes(dir) {
 }
 
 /**
- * A folder VM Manager may store VMs or images in. It's created if its parent exists (so an
+ * A folder StackMini may store VMs or images in. It's created if its parent exists (so an
  * unplugged drive gives a clear error instead of a folder on the Mac's own disk).
  * Returns { path (real path), freeBytes }.
  */
@@ -190,7 +190,7 @@ export function ensureVmDir(id, opts) {
 }
 
 function writeMarker(id, dir) {
-  try { fs.writeFileSync(path.join(dir, MARKER), JSON.stringify({ id, note: 'This folder is a VM Manager virtual machine.' }) + '\n'); } catch {}
+  try { fs.writeFileSync(path.join(dir, MARKER), JSON.stringify({ id, note: 'This folder is a StackMini virtual machine.' }) + '\n'); } catch {}
 }
 export function markerId(dir) {
   try { return JSON.parse(fs.readFileSync(path.join(dir, MARKER), 'utf8')).id; } catch { return null; }

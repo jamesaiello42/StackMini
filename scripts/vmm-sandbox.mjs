@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// vmm-sandbox: run a command on the current folder in a throwaway VM Manager sandbox VM.
+// vmm-sandbox: run a command on the current folder in a throwaway StackMini sandbox VM.
 // Prints the output as it runs and exits with the command's exit code, so AI coding tools
 // (and you) can use it as a safe test command. Needs Node 18+ and nothing else.
 //
@@ -7,7 +7,7 @@
 //   node vmm-sandbox.mjs [options] -- <command…>
 //
 // Options:
-//   --template NAME     sandbox template (default: the one set in VM Manager, or the first)
+//   --template NAME     sandbox template (default: the one set in StackMini, or the first)
 //   --dir PATH          project folder (default: the current folder)
 //   --git URL           clone this repository instead of copying a folder
 //   --ref REF           branch, tag or commit for --git
@@ -47,7 +47,7 @@ if (!command) usage();
 const base = (process.env.VMM_URL || 'http://localhost:8080').replace(/\/$/, '');
 const token = process.env.VMM_TOKEN;
 if (!token) {
-  process.stderr.write('vmm-sandbox: set VMM_TOKEN to an API token (VM Manager → Settings & API)\n');
+  process.stderr.write('vmm-sandbox: set VMM_TOKEN to an API token (StackMini → Settings & API)\n');
   process.exit(125);
 }
 if (process.env.VMM_INSECURE === '1') process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'; // self-signed HTTPS
@@ -62,7 +62,7 @@ async function api(method, url, body) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (e) {
-    throw new Error(`can't reach VM Manager at ${base}: ${e.cause?.message || e.message}`);
+    throw new Error(`can't reach StackMini at ${base}: ${e.cause?.message || e.message}`);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -91,7 +91,7 @@ try {
     const log = await api('GET', `/api/sandbox/runs/${run.id}/log?from=${from}`);
     if (log.text) {
       from = log.next;
-      // VM Manager's own progress lines start with ▸; the rest is the command's output
+      // StackMini's own progress lines start with ▸; the rest is the command's output
       for (const line of log.text.split(/(?<=\n)/)) {
         if (line.startsWith('▸ ')) { info(line.slice(2).trimEnd()); if (line.startsWith('▸ Running as')) inCommand = true; }
         else if (inCommand) process.stdout.write(line);
