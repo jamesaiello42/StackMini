@@ -14,13 +14,19 @@ const MIN_W = 640, MIN_H = 480, MAX_W = 5120, MAX_H = 2880;
  *  Retina screens, smaller text), 'WxH' (fixed), 'keep'.
  *  box: the console area in CSS pixels; dpr: window.devicePixelRatio.
  */
-export function targetSize(mode, box, dpr = 1) {
+export function targetSize(mode, box, dpr = 1, keepShape = true) {
   let w, h;
   if (mode === 'fit' || mode === 'fit-hidpi') {
     const k = mode === 'fit-hidpi' ? Math.max(1, Math.min(3, dpr || 1)) : 1;
     w = Math.floor((box?.w || 0) * k);
     h = Math.floor((box?.h || 0) * k);
     if (!(w > 0 && h > 0)) return null;
+    // a phone held upright is narrower than any guest allows: grow both sides, so the VM keeps
+    // the window's shape and fills it, instead of a wide picture with empty space below
+    if (keepShape && w < MIN_W && h >= w) {
+      h = Math.round(h * (MIN_W / w));
+      w = MIN_W;
+    }
   } else {
     const m = /^(\d{3,4})x(\d{3,4})$/.exec(String(mode || ''));
     if (!m) return null;
@@ -72,6 +78,17 @@ export function initResize({ select, hint, RFB, getRfb, screen, info, isZoomed =
     if (mode.startsWith('fit') && isZoomed()) return;
     const t = targetSize(mode, box(), window.devicePixelRatio);
     if (!t || (t.w === rfb._fbWidth && t.h === rfb._fbHeight)) return;
+    send(rfb, t);
+    // a guest may refuse a size taller than it started with (a Linux text console can't grow):
+    // then ask for the narrowest size the window allows instead of keeping the old one
+    const plain = targetSize(mode, box(), window.devicePixelRatio, false);
+    if (plain && (plain.w !== t.w || plain.h !== t.h)) {
+      setTimeout(() => {
+        if (getRfb() === rfb && select.value === mode && (rfb._fbWidth !== t.w || rfb._fbHeight !== t.h)) send(rfb, plain);
+      }, 1500);
+    }
+  }
+  function send(rfb, t) {
     try {
       RFB.messages.setDesktopSize(rfb._sock, t.w, t.h, rfb._screenID, rfb._screenFlags);
     } catch { /* the connection closed meanwhile */ }

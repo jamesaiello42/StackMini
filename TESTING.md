@@ -45,5 +45,6 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | Encryption | Encrypt (refused while it had snapshots, with a clear message), lock, start refused, wrong password refused, unlock, boot | ✅ | | Password never in any log |
 | API tokens | Create, list (no secret), use (list, pause), a token can't make tokens, bad token 401, revoke → 401 | ✅ | | |
 | Audit log | Deletes, restores, snapshot deletes, share opens logged with source and IP | 🔧 | 502dab0 | Token create/revoke and encrypt/decrypt/password changes weren't logged; now they are (never the secret) |
+| Console at phone width (375 px) | Bar, ⋯ More menu, keyboard/mouse buttons, VM follows the window in portrait | 🔧 | PHONEFIX | Portrait asked for 640 × 756, a wide picture with empty space below; now asks for the window's shape (640 × 1290), falling back to 640 × 756 when the guest can't grow (Linux text console) |
 | Live migration | | 🙋 | | Needs a second Mac |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
