@@ -28,6 +28,11 @@ Results: ✅ works · 🔧 fixed (commit) · ⏳ not tested yet · 🙋 needs Ja
 | Pause / resume, suspend / resume | SSH stops answering while paused; file written before suspend is there after resume | ✅ | | |
 | Network cable unplug / replug | SSH stops, comes back | ✅ | | |
 | CPU, RAM, disk size, extra disk, 4 network cards | Changed while shut down; `nproc`, `free`, `lsblk`, `ip link` in the VM | ✅ | | Changing hardware while running is refused with a clear message |
-| Internal network between two VMs | Two VMs on "lab" with static addresses ping each other; still works after a runner restart | 🔧 | INTFIX | Never worked on a Mac: QEMU's multicast sockets can't send on macOS. Now a small hub in the runner |
+| Internal network between two VMs | Two VMs on "lab" with static addresses ping each other; still works after a runner restart | 🔧 | be234ce | Never worked on a Mac: QEMU's multicast sockets can't send on macOS. Now a small hub in the runner |
+| CPU limit | 50% cap on a 3-vCPU VM with 3 busy loops: QEMU used about 150% of 300% | ✅ | | |
+| Shared folders (read-write and read-only) | Mounted through the guest agent; file both ways; read-only refuses writes | ✅ | | |
+| Guest agent and file copy | 3 MB upload and download, checksums match | ✅ | | |
+| USB pass-through | Host device list only | 🙋 | | Needs a spare USB stick: the only devices are James's SSD, mouse and keyboard |
+| Scheduled backup | Daily schedule set a minute in the past; ran by itself as a live backup | ✅ | | Uses the TZ in .env (America/Chicago) |
 | Live migration | | 🙋 | | Needs a second Mac |
 | Phone layout on a real iPhone | | 🙋 | | Needs James's iPhone |
