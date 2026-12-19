@@ -122,6 +122,8 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 **macOS guests:** choose a fresh install from Apple's restore image (about 15 GB, 20 to 40 minutes) or a prebuilt Cirrus Labs image (`admin`/`admin`). Apple's license allows at most two macOS VMs running at once. Tart is free for personal use; check its license for other uses.
 
+**macOS VM without network?** In NAT mode a macOS VM gets its address from the Mac's own DHCP server (`bootpd`). VPN apps that filter local traffic, such as NordVPN (with the VPN on or **Invisibility on LAN** on), can block it: the VM then picks a `169.254.x.x` address and has no internet, and its card shows **no network** after 3 minutes. Allow local network traffic in the VPN app or pause it; the VM asks again within a few minutes. Linux and Windows VMs aren't affected, because QEMU hands out their addresses itself.
+
 **Snapshots of macOS VMs** are APFS copy-on-write clones in Tart's storage (`~/.tart/vms/vmm-<id>.snap.<name>`): instant, and they take no space until the VM changes. Take, restore and delete them while the VM is shut down. Restoring keeps the VM's MAC address, so it gets the same IP.
 
 **Snapshots** are stored inside each qcow2 disk, with the UEFI variables saved next to them. A disk added after a snapshot keeps its contents when you restore it.
