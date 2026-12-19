@@ -935,8 +935,10 @@ test('share links: guest gets one VM only, view-only input never reaches the VM,
   await api('POST', `/api/vms/${vm.id}/start`);
   // the fake runner's console: records what reaches the "VM"
   const got = [];
+  const upgrades = [];
   const wss = new WebSocketServer({ noServer: true });
   runner.on('upgrade', (req, socket, head) => wss.handleUpgrade(req, socket, head, (ws) => {
+    upgrades.push({ url: req.url, auth: req.headers.authorization });
     ws.on('message', (d) => got.push(Buffer.from(d)));
   }));
 
@@ -970,6 +972,9 @@ test('share links: guest gets one VM only, view-only input never reaches the VM,
   // console: input from a view-only guest is dropped on the server
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/share/${token}`, { headers: { cookie: guest } });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
+  await waitFor(() => upgrades.length > 0);
+  assert.equal(upgrades[0].auth, `Bearer ${TOKEN}`, 'the runner token goes in a header');
+  assert.doesNotMatch(upgrades[0].url, /token=/, 'and never in the URL');
   const hand = Buffer.concat([Buffer.from('RFB 003.008\n'), Buffer.from([1, 1])]);
   ws.send(hand);
   ws.send(Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61])); // key
