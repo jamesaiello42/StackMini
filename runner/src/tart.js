@@ -7,6 +7,8 @@ import { buildSeed } from './cloudinit.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import dgram from 'node:dgram';
+import os from 'node:os';
 import { removeVmDir } from './storage.js';
 import { vncScreenshot } from './vncshot.js';
 import { which, run, vmDir, pidAlive, readPid, tailFile, sleep, hostArch, dataPath } from './util.js';
@@ -26,11 +28,45 @@ export function tartInfo() {
 const vmName = (id) => `vmm-${id}`;
 const ipCache = new Map();
 
-function tartIp(id, network) {
+/** The /24 (or smaller) around the Mac's IPv4 address on a network interface, as host addresses. */
+export function lanAddresses(iface, ifaces = os.networkInterfaces()) {
+  const a = (ifaces[iface] || []).find((x) => x.family === 'IPv4' && !x.internal);
+  if (!a) return [];
+  const n = (ip) => ip.split('.').reduce((v, o) => v * 256 + Number(o), 0);
+  const mask = Math.max(n(a.netmask), n('255.255.255.0')); // never sweep more than 254 addresses
+  const net = n(a.address) & mask, size = 2 ** 32 - mask;
+  const out = [];
+  for (let h = (net >>> 0) + 1; h < (net >>> 0) + size - 1; h++) {
+    if (h !== n(a.address)) out.push([h >>> 24, (h >>> 16) & 255, (h >>> 8) & 255, h & 255].join('.'));
+  }
+  return out;
+}
+
+const arpNudged = new Map(); // iface -> last time
+/**
+ * A bridged Linux VM gets its address from the router, and `tart ip --resolver=arp` only finds it
+ * once the Mac's ARP table has it. macOS guests announce themselves (Bonjour); a Linux server stays
+ * quiet. Sending one tiny UDP packet to every address of the /24 makes the Mac ask (ARP) for each,
+ * which fills the table. At most every 30 seconds per interface, only while an address is missing.
+ */
+function nudgeArp(iface) {
+  if (Date.now() - (arpNudged.get(iface) || 0) < 30_000) return;
+  arpNudged.set(iface, Date.now());
+  const sock = dgram.createSocket('udp4');
+  sock.on('error', () => sock.close());
+  const msg = Buffer.alloc(1);
+  const list = lanAddresses(iface);
+  let left = list.length;
+  if (!left) return sock.close();
+  for (const ip of list) sock.send(msg, 9, ip, () => { if (--left === 0) sock.close(); }); // 9 = discard
+}
+
+function tartIp(id, network, { iface, linux } = {}) {
   const c = ipCache.get(id) || { ip: null, at: 0, busy: false };
   ipCache.set(id, c);
   if (!c.busy && Date.now() - c.at > (c.ip ? 30_000 : 5_000)) {
     c.busy = true;
+    if (network === 'bridged' && linux && !c.ip && iface) { try { nudgeArp(iface); } catch {} }
     run(which('tart'), ['ip', vmName(id), ...(network === 'bridged' ? ['--resolver=arp'] : [])], { timeout: 4000 })
       .then(({ stdout }) => Object.assign(c, { ip: stdout.trim().split('\n')[0] || null }))
       .catch(() => {})
@@ -52,6 +88,10 @@ function paths(id) {
 }
 
 const isLinux = (spec) => spec.os === 'linux';
+/** Whether Tart's VM is a Linux one, from its config.json (stop() only has the id). */
+function linuxVm(id) {
+  try { return JSON.parse(fs.readFileSync(path.join(tartVmDir(vmName(id)), 'config.json'), 'utf8')).os === 'linux'; } catch { return false; }
+}
 /** Tart's own folder for a VM (disk.img, config.json). */
 const tartVmDir = (name) => path.join(process.env.TART_HOME || path.join(process.env.HOME || '', '.tart'), 'vms', name);
 
@@ -187,7 +227,8 @@ export async function start(spec) {
     if (sh.path.includes(':')) throw Object.assign(new Error(`Tart can't share a folder whose path contains ":" (${sh.path})`), { status: 400 });
     runArgs.push(`--dir=${sh.tag}:${checkSharePath(sh.path)}${sh.readonly ? ':ro' : ''}`);
   }
-  fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: spec.network?.mode === 'bridged' ? 'bridged' : 'nat' }));
+  const bridged = spec.network?.mode === 'bridged';
+  fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: bridged ? 'bridged' : 'nat', ...(bridged ? { iface: spec.network.iface || 'en0' } : {}) }));
   ipCache.delete(spec.id);
   const child = spawn(which('tart'), runArgs, {
     stdio: ['ignore', out, out],
@@ -201,6 +242,10 @@ export async function start(spec) {
     if (!pidAlive(child.pid)) throw new Error('tart run exited: ' + tailFile(p.runLog, 2000));
     await sleep(200);
   }
+  // Virtualization.framework's VNC server only starts copying the screen when its first viewer
+  // connects. A Linux text console draws once at boot and then only changes where you type, so a
+  // console opened later would stay black. Connect once now, before the guest draws its login.
+  if (isLinux(spec) && vncInfo(spec.id)) screenshot(spec.id).catch(() => {});
   return { ok: true, accel: 'Virtualization.framework' };
 }
 
@@ -221,9 +266,9 @@ export function status(id) {
   const pid = readPid(p.pid);
   const running = pidAlive(pid);
   const st = readState(p) || { state: 'missing' };
-  let network = 'nat';
-  try { network = JSON.parse(fs.readFileSync(path.join(p.dir, 'net.json'), 'utf8')).mode; } catch {}
-  const ip = running ? tartIp(id, network) : null;
+  let network = 'nat', iface = null;
+  try { ({ mode: network, iface = null } = JSON.parse(fs.readFileSync(path.join(p.dir, 'net.json'), 'utf8'))); } catch {}
+  const ip = running ? tartIp(id, network, { iface, linux: linuxVm(id) }) : null;
   let upMs = 0;
   try { if (running) upMs = Date.now() - fs.statSync(p.pid).mtimeMs; } catch {}
   return {
@@ -245,6 +290,12 @@ export async function stop(id, { force = false } = {}) {
   if (!st.running) return { ok: true, already: true };
   if (force) {
     try { process.kill(st.pid, 'SIGKILL'); } catch {}
+  } else if (linuxVm(id)) {
+    // `tart stop` turns a Linux VM off at once, and writes not yet on disk are lost. SIGUSR2 makes
+    // `tart run` ask the guest to shut down (the power button), which syncs its disks first.
+    try { process.kill(st.pid, 'SIGUSR2'); } catch {}
+    for (let i = 0; i < 120 && pidAlive(st.pid); i++) await sleep(500);
+    if (pidAlive(st.pid)) await run(which('tart'), ['stop', vmName(id), '--timeout', '5']).catch(() => process.kill(st.pid, 'SIGTERM'));
   } else {
     await run(which('tart'), ['stop', vmName(id), '--timeout', '60']).catch(() => process.kill(st.pid, 'SIGTERM'));
   }

@@ -172,6 +172,9 @@ const X86_64_MAGIC = '\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00
 const X86_64_MASK = '\\xff\\xff\\xff\\xff\\xff\\xfe\\xfe\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff';
 export const ROSETTA_BINFMT = `:rosetta:M::${X86_64_MAGIC}:${X86_64_MASK}:/media/rosetta/rosetta:CF`;
 const ROSETTA_FILES = {
+  // the console's login screen shows the VM's address (agetty fills in \4 and updates it), which
+  // is how to find a bridged VM that the Mac hasn't seen on the network yet
+  '/etc/issue.d/stackmini-ip.issue': 'IP address: \\4',
   '/etc/rosetta-binfmt': ROSETTA_BINFMT,
   '/etc/systemd/system/media-rosetta.mount': [
     '[Unit]', 'Description=Rosetta from the Mac (runs x86_64 programs)',
