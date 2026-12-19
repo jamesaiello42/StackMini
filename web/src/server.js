@@ -103,9 +103,10 @@ function canResize(vm) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta } = vm;
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta, rdp } = vm;
   return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     screen: screen || null,
+    rdp: rdp?.enabled ? { enabled: true, port: rdp.port } : { enabled: false },
     portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
     gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
     disks: (disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })),
@@ -694,6 +695,18 @@ function validateVm(input, existing = {}) {
       if (vm.tpm) throw bad('Linux VMs with Rosetta have no TPM');
     }
   }
+  if (input.rdp !== undefined) {
+    const on = typeof input.rdp === 'object' && input.rdp !== null ? !!input.rdp.enabled : !!input.rdp;
+    vm.rdp = on ? { enabled: true, port: vm.rdp?.port || null } : { enabled: false };
+  }
+  if (vm.rdp?.enabled) {
+    // Remote Desktop: a forward from the Mac's loopback (127.0.0.1 only) to the guest's 3389
+    if (vm.os !== 'windows' || (vm.engine && vm.engine !== 'qemu')) throw bad('Remote Desktop is for Windows VMs');
+    if ((vm.network?.mode || 'nat') !== 'nat') throw bad('Remote Desktop needs the NAT network for now (it reaches the VM through a forward on this Mac)');
+    const used = usedHostPorts(existing.id);
+    for (const f of vm.portForwards || []) used.add(`${f.proto || 'tcp'}:${f.host}`); // and this VM's own
+    if (!vm.rdp.port || used.has(`tcp:${vm.rdp.port}`)) vm.rdp = { enabled: true, port: freePort(33890, used) };
+  }
   if (vm.gpu3d && vm.gpu3d !== 'off') {
     if (vm.engine !== 'qemu') throw bad('3D acceleration is for QEMU VMs');
     if (vm.os === 'windows' && vm.gpu3d === 'opengl') throw bad('Windows VMs use the "vulkan" or "neptune" 3D mode (they come with the viogpu3d driver)');
@@ -734,7 +747,10 @@ function validateCloudInit(ci) {
 }
 
 function usedHostPorts(exceptId) {
-  return new Set(db.vms.filter((v) => v.id !== exceptId).flatMap((v) => (v.portForwards || []).map((f) => `${f.proto}:${f.host}`)));
+  return new Set(db.vms.filter((v) => v.id !== exceptId).flatMap((v) => [
+    ...(v.portForwards || []).map((f) => `${f.proto}:${f.host}`),
+    ...(v.rdp?.enabled && v.rdp.port ? [`tcp:${v.rdp.port}`] : []),
+  ]));
 }
 function freePort(start, used, proto = 'tcp') {
   let p = start;
@@ -1240,7 +1256,7 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   const { engine, arch, os, sourceImage, cloudInit, rosetta, ...changes } = req.body || {};
   if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
   const next = validateVm(changes, vm);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen']
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp']
     .some((k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]));
   // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
   for (const sh of next.shares || []) {
@@ -1886,6 +1902,28 @@ app.post('/api/vms/:id/shares/:tag/mount', wrap(async (req, res) => {
   if (!sh) throw bad('no such shared folder', 404);
   const mountpoint = String(req.body?.mountpoint || `/mnt/${sh.tag}`);
   res.json(await runner('POST', `/api/vms/${vm.id}/shares/mount`, { tag: sh.tag, mountpoint, readonly: sh.readonly }, 60000));
+}));
+// Remote Desktop (Windows): status, turning it on in Windows, and a .rdp file for this Mac
+app.get('/api/vms/:id/rdp', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  if (vm.os !== 'windows') throw bad('Remote Desktop is for Windows VMs');
+  res.json({ enabled: !!vm.rdp?.enabled, port: vm.rdp?.enabled ? vm.rdp.port : null, ...(await runner('GET', `/api/vms/${vm.id}/rdp`, null, 30000)) });
+}));
+app.post('/api/vms/:id/rdp/enable', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  if (vm.os !== 'windows') throw bad('Remote Desktop is for Windows VMs');
+  const r = await runner('POST', `/api/vms/${vm.id}/rdp/enable`, {}, 90000);
+  audit(req, 'rdp-enable', vm, { edition: r.edition });
+  res.json(r);
+}));
+app.get('/api/vms/:id/rdp/file', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  if (!vm.rdp?.enabled) throw bad('Turn on Remote Desktop for this VM first');
+  const user = String(req.query.user || vm.localAccount?.name || '').replace(/[^\w.\-@\\ ]/g, '').slice(0, 64);
+  const { file } = await runner('GET', `/api/rdp-file?port=${vm.rdp.port}&user=${encodeURIComponent(user)}`);
+  res.setHeader('content-type', 'application/x-rdp');
+  res.setHeader('content-disposition', `attachment; filename="${vm.name.replace(/[^\w.\-]+/g, '_')}.rdp"`);
+  res.send(file);
 }));
 // Windows 3D driver (viogpu3d), installed through the guest agent
 app.get('/api/vms/:id/gpu-driver', wrap(async (req, res) => {

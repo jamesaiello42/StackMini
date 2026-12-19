@@ -14,6 +14,7 @@ import { gpu3dInfo, gpu3dOf, gpuDevice, gpuDisplay, gpuEnv } from './gpu3d.js';
 import { macFor, qemuNetwork, netdevFor, bridgedIp, forgetIp, internalHub, restoreInternalHubs } from './network.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
 import { windowsDriversDisc, saveUnattend } from './windrivers.js';
+import { rdpForward, rdpPort } from './rdp.js';
 import { moveToTrash } from './trash.js';
 
 const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
@@ -324,7 +325,7 @@ function forwardsString(spec) {
     const h = parseInt(f.host, 10), g = parseInt(f.guest, 10);
     if (h > 0 && h < 65536 && g > 0 && g < 65536) out += `,hostfwd=${proto}::${h}-:${g}`;
   }
-  return out;
+  return out + rdpForward(spec); // Remote Desktop: on the Mac's loopback only
 }
 
 /** How many monitors the VM gets (2-4 need the VirtIO display, without 3D). */
@@ -609,7 +610,7 @@ export async function start(spec, { paused = false, incoming = null } = {}) {
   }
   fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(args.filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S' || /^tls-creds-psk,/.test(x) || (x === '-object' && /^tls-creds-psk,/.test(args[i + 1] || ''))))), bin: path.basename(bin) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
-  fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null }));
+  fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec) }));
   forgetIp(spec.id);
   // the password reaches QEMU through a 0600 file that's deleted once QEMU has opened the disks
   if (encrypted) fs.writeFileSync(keyFile, password, { mode: 0o600 });

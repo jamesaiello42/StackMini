@@ -18,6 +18,7 @@ import * as backup from './backup.js';
 import * as ga from './guestagent.js';
 import * as usb from './usb.js';
 import * as gpu3d from './gpu3d.js';
+import * as rdp from './rdp.js';
 import * as sandbox from './sandbox.js';
 import * as storage from './storage.js';
 import * as isos from './isos.js';
@@ -267,6 +268,35 @@ const routes = [
       if (body.reboot) await a.cmd('guest-shutdown', { mode: 'reboot' }, 2000).catch(() => {}); // never replies on success
       return { ok: true, package: pkg.name, sha256: pkg.sha256, rebooting: !!body.reboot, output: r.out.trim().slice(-2000) };
     });
+  }],
+  // ---- Remote Desktop for Windows VMs (forward on the Mac's loopback; see RDP-PLAN.md) ----
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/rdp$/, async (m) => {
+    const running = qemu.status(m[1]).running;
+    const target = running ? rdp.rdpTarget(qemu.paths(m[1]).net) : null;
+    const out = { running, forward: target ? target.port : null, reachable: target ? await rdp.probe(target) : false, windows: null };
+    if (running) {
+      out.windows = await agentDo(m[1], async (a, info) => {
+        if (info.os !== 'windows') return null;
+        return rdp.parseRdpOutput((await ga.powershell(a, rdp.STATUS_SCRIPT, { timeoutMs: 20000 })).out);
+      }).catch(() => null); // no agent: the forward check above still says whether RDP answers
+    }
+    return out;
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/rdp\/enable$/, (m) => agentDo(m[1], async (a, info) => {
+    if (info.os !== 'windows') throw Object.assign(new Error('Remote Desktop is for Windows VMs'), { status: 400 });
+    const r = await ga.powershell(a, rdp.ENABLE_SCRIPT, { timeoutMs: 60000 });
+    const st = rdp.parseRdpOutput(r.out);
+    if (st.home) throw Object.assign(new Error(`This VM runs Windows ${/^Core/.test(st.edition || '') ? 'Home' : st.edition}, which can't be a Remote Desktop host. Windows Pro, Enterprise and Education can.`), { status: 409 });
+    if (r.code !== 0 || !st.on) throw Object.assign(new Error(`Turning on Remote Desktop failed: ${(r.err || r.out).trim().slice(-600)}`), { status: 500 });
+    return { ok: true, ...st };
+  })],
+  // only text for the user's own RDP client; nothing is connected here
+  ['GET', /^\/api\/rdp-file$/, (m, req, url) => {
+    try {
+      return { file: rdp.rdpFile({ port: parseInt(url.searchParams.get('port'), 10), user: url.searchParams.get('user') || '' }) };
+    } catch (e) {
+      throw Object.assign(e, { status: 400 });
+    }
   }],
   // ---- USB passthrough (QEMU) ----
   ['GET', /^\/api\/usb\/devices$/, () => usb.listHostUsb()],
