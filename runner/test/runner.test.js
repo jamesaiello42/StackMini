@@ -1115,9 +1115,9 @@ test('Remote Desktop tunnel: Guacamole instructions, fixed connect parameters, o
   assert.deepEqual(p.push('e,2.😀😀;'), [['name', '😀😀']]);
   assert.throws(() => new Parser().push('x.y;'), /bad Guacamole/);
   // only the VM's own forward; certificate checks stay on (never ignore-cert)
-  const names = ['VERSION_1_5_0', 'hostname', 'port', 'username', 'password', 'security', 'ignore-cert', 'cert-fingerprints', 'enable-drive', 'unknown'];
+  const names = ['VERSION_1_5_0', 'hostname', 'port', 'username', 'password', 'security', 'ignore-cert', 'cert-fingerprints', 'enable-drive', 'enable-wallpaper', 'unknown'];
   const v = connectArgs(names, { host: 'host.docker.internal', port: 33890, username: 'me', password: 'pw', fingerprints: 'sha256:aa' });
-  assert.deepEqual(v, ['VERSION_1_5_0', 'host.docker.internal', '33890', 'me', 'pw', 'nla', '', 'sha256:aa', '', '']);
+  assert.deepEqual(v, ['VERSION_1_5_0', 'host.docker.internal', '33890', 'me', 'pw', 'nla', '', 'sha256:aa', '', 'true', '']);
   let t = 0;
   const tk = new Tickets({ now: () => t });
   const id = tk.create('vm1', { username: 'me' });

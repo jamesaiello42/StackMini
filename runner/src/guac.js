@@ -68,6 +68,8 @@ export function connectArgs(argNames, { host, port, username, password, domain, 
     height: String(height || 800),
     dpi: String(dpi || 96),
     'resize-method': 'display-update',
+    // show the user's Windows wallpaper (guacd leaves it off by default to save bandwidth)
+    'enable-wallpaper': 'true',
     'enable-drive': '',
     'enable-printing': '',
     'disable-audio': '',
