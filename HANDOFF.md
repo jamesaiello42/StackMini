@@ -42,8 +42,21 @@ For the next item, change "item 1" to "item 2", and so on.
    correction level L, versions 1 to 4 are enough for a URL with the code). Show it on the code
    panel, encoding `<origin>/#/settings?code=ABCD-EFGH`, and fill the code in from that link on
    the Settings card. Test the encoder against a known QR in `web/test/`.
-3. **Windows Remote Desktop in the browser.** See `RDP-PLAN.md`. It waits on James because guacd
-   is in locked Docker files.
+3. **Windows Remote Desktop in the browser.** Follow `RDP-PLAN.md` (option A, guacd). The locked
+   parts are done: guacd runs on the Mac on 127.0.0.1:4822 (after James reruns
+   `runner/scripts/install-macos.sh`) and `guacamole-common-js` is in `web/package.json`. Still to
+   build, in this order, each with tests:
+   - the runner's `/api/vms/:id/rdp/tunnel` WebSocket to guacd, connecting only to that VM's own
+     RDP forward, with the guest certificate pinned on first use (`runner/src/server.js`, a new
+     `runner/src/rdp.js`);
+   - the web app's proxy for it, for the owner and for share links with console or power access
+     (`web/src/server.js`);
+   - an **RDP** tab in `web/public/console.html` using guacamole-common-js (serve it from
+     `node_modules` like noVNC);
+   - **Remember password for this VM: James said yes.** Seal it with `crypt.js` (locked: write the
+     change, ask James to unlock and review), store it in the runner next to the VM, add a
+     **Forget saved password** button, never give it to share links.
+   Test on a copy of a Windows VM in the scratch setup, never on James's.
 4. **Page is 15 px too wide at 390 px on a VM's page.** The Settings form and a link stick out
    (`#settings`, `#backup-card`). Fix it in the phone section of `web/public/styles.css`.
 5. **"To test" in `TODO.md`:** the phone layout on a real iPhone, and live migration between two

@@ -23,8 +23,8 @@ if ! command -v brew >/dev/null 2>&1; then
 fi
 BREW_PREFIX="$(brew --prefix)"
 
-echo "==> Installing QEMU, Node.js and swtpm (Homebrew)…"
-for pkg in qemu node swtpm; do
+echo "==> Installing QEMU, Node.js, swtpm and guacd (Homebrew)…"
+for pkg in qemu node swtpm guacamole-server; do
   brew list --formula "$pkg" >/dev/null 2>&1 || brew install "$pkg"
 done
 if [ "$(uname -m)" = "arm64" ]; then
@@ -79,6 +79,43 @@ for _ in $(seq 1 20); do
   if curl -fsS "http://127.0.0.1:${RUNNER_PORT:-7070}/healthz" >/dev/null 2>&1; then ok=1; break; fi
   sleep 1
 done
+# guacd (Apache Guacamole) turns a VM's Remote Desktop into something the browser can show.
+# It listens on this Mac only (127.0.0.1:4822); the runner is the only one that talks to it.
+GUACD_LABEL="com.vmmanager.guacd"
+GUACD_PLIST="$HOME/Library/LaunchAgents/$GUACD_LABEL.plist"
+GUACD_LOG="$HOME/Library/Logs/vm-manager-guacd.log"
+if [ -x "$BREW_PREFIX/sbin/guacd" ]; then
+  cat > "$GUACD_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$GUACD_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$BREW_PREFIX/sbin/guacd</string>
+    <string>-f</string>
+    <string>-b</string>
+    <string>127.0.0.1</string>
+    <string>-l</string>
+    <string>4822</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$GUACD_LOG</string>
+  <key>StandardErrorPath</key><string>$GUACD_LOG</string>
+</dict>
+</plist>
+EOF
+  chmod 600 "$GUACD_PLIST"
+  echo "==> Starting guacd (Remote Desktop in the browser)…"
+  launchctl bootout "gui/$(id -u)/$GUACD_LABEL" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$GUACD_PLIST"
+  launchctl kickstart -k "gui/$(id -u)/$GUACD_LABEL" >/dev/null 2>&1 || true
+else
+  echo "   guacd isn't installed (brew install guacamole-server failed?); Remote Desktop in the browser will be unavailable."
+fi
+
 if [ -n "$ok" ]; then
   echo "==> Runner is running. Log: $LOG"
 else
