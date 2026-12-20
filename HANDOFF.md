@@ -60,11 +60,13 @@ For the next item, change "item 1" to "item 2", and so on.
      logged) and WebSocket `/ws/rdp/:id?ticket=` relayed to the runner.
 
    Still to build, in this order:
-   1. **Pin the guest's certificate.** `rdp.pinnedFingerprints()` reads `rdp-cert.json`
-      (`{"fingerprints":["sha256:aa:bb:…"]}`) in the VM's folder. Until that file exists, guacd
-      refuses Windows' self-signed certificate. Write the code that records it on the first
-      connect: an X.224 connection request to the forward, then TLS, then the peer certificate's
-      SHA-256. Show the fingerprint to the user once. Don't add `ignore-cert`.
+   1. ~~Pin the guest's certificate.~~ **Done.** The first ticket reads Windows' Remote Desktop
+      certificate inside the guest through the guest agent (`rdp.CERT_SCRIPT`, SHA-256 of
+      `Cert:\LocalMachine\Remote Desktop`) and saves it to `rdp-cert.json` (0600) in the VM's
+      folder. guacd gets it as `cert-fingerprints`. The runner never accepts an unverified
+      certificate. Without the guest agent, the ticket is refused with a clear message.
+      Not yet checked against a real Windows VM: if guacd's fingerprint format differs, fix
+      `parseCertOutput()`.
    2. **An RDP tab in `web/public/console.html`.** Serve
       `node_modules/guacamole-common-js/dist/…` like noVNC. Add a sign-in box with user name and
       password, POST it for a ticket, then use `new Guacamole.WebSocketTunnel('/ws/rdp/<id>')`
