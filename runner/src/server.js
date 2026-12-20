@@ -19,9 +19,11 @@ import * as ga from './guestagent.js';
 import * as usb from './usb.js';
 import * as gpu3d from './gpu3d.js';
 import * as rdp from './rdp.js';
+import { makeKeychain } from './keychain.js';
 import * as guac from './guac.js';
 
 const rdpTickets = new guac.Tickets();
+const keychain = makeKeychain();
 import * as sandbox from './sandbox.js';
 import * as storage from './storage.js';
 import * as isos from './isos.js';
@@ -326,7 +328,24 @@ const routes = [
     }
     const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : '');
     const num = (v, lo, hi, d) => (Number.isInteger(v) && v >= lo && v <= hi ? v : d);
-    return { ticket: rdpTickets.create(m[1], { username: str(b.username, 256), password: str(b.password, 512), domain: str(b.domain, 256), width: num(b.width, 320, 7680, 1280), height: num(b.height, 240, 4320, 800), dpi: num(b.dpi, 48, 300, 96) }) };
+    let cred = { username: str(b.username, 256), password: str(b.password, 512), domain: str(b.domain, 256) };
+    // "Remember password": the owner's sign-in from the Mac's Keychain (the web app never asks for it from a share link)
+    if (b.useSaved === true) {
+      cred = await keychain.load(m[1]);
+      if (!cred) throw Object.assign(new Error('There is no saved password for this VM any more. Type it in.'), { status: 409 });
+    } else if (b.remember === true) {
+      await keychain.save(m[1], cred);
+    }
+    return { ticket: rdpTickets.create(m[1], { ...cred, width: num(b.width, 320, 7680, 1280), height: num(b.height, 240, 4320, 800), dpi: num(b.dpi, 48, 300, 96) }), remembered: b.remember === true && b.useSaved !== true };
+  }],
+  // the saved Remote Desktop sign-in: whether there is one, and its user name (never the password)
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/rdp\/saved$/, async (m) => {
+    const c = await keychain.load(m[1]).catch(() => null);
+    return { available: keychain.available, username: c ? c.username : null };
+  }],
+  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/rdp\/saved$/, async (m) => {
+    await keychain.forget(m[1]);
+    return { ok: true };
   }],
   ['GET', /^\/api\/rdp-file$/, (m, req, url) => {
     try {
@@ -341,7 +360,11 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/usb\/attach$/, async (m, req) => usb.attachUsb(qemu.paths(m[1]).qmp, await readJson(req))],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/usb\/detach$/, async (m, req) => usb.detachUsb(qemu.paths(m[1]).qmp, (await readJson(req)).id)],
   ['POST', /^\/api\/shares\/check$/, async (m, req) => ({ ok: true, path: qemu.checkSharePath((await readJson(req)).path) })],
-  ['DELETE', /^\/api\/vms\/([a-z0-9]+)$/, (m, req, url) => engineOf(url.searchParams.get('engine')).remove(m[1])],
+  ['DELETE', /^\/api\/vms\/([a-z0-9]+)$/, async (m, req, url) => {
+    const r = await engineOf(url.searchParams.get('engine')).remove(m[1]);
+    await keychain.forget(m[1]).catch(() => {}); // a deleted VM's saved Remote Desktop password goes too
+    return r;
+  }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/trash$/, async (m, req) => {
     const b = await readJson(req);
     if (b.engine === 'tart') throw Object.assign(new Error('macOS VMs live in Tart\'s own storage and can\'t go to Recently deleted; delete them permanently'), { status: 400 });

@@ -1450,6 +1450,22 @@ test('Remote Desktop tickets: password in the body only, Windows VMs with RDP on
   const lx = await (await api('POST', '/api/vms', { name: 'rdp-tk-lx', os: 'linux', arch: 'aarch64' })).json();
   assert.equal((await api('POST', `/api/vms/${lx.id}/rdp/ticket`, {})).status, 409);
   assert.ok(!fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8').includes('pw-not-in-logs-123'));
+  // "Remember password": only true/false go to the runner, which keeps the password in the Keychain
+  assert.equal((await api('POST', `/api/vms/${vm.id}/rdp/ticket`, { username: 'me', password: 'pw-remember-456', remember: true })).status, 200);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/rdp/ticket`]), { username: 'me', password: 'pw-remember-456', remember: true });
+  assert.equal((await api('POST', `/api/vms/${vm.id}/rdp/ticket`, { useSaved: true, remember: true })).status, 200);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/rdp/ticket`]), { useSaved: true });
+  assert.equal((await api('POST', `/api/vms/${vm.id}/rdp/ticket`, { username: 'me', password: 'x', remember: 'yes', useSaved: 1 })).status, 200);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/rdp/ticket`]), { username: 'me', password: 'x' }, 'only real booleans count');
+  const saved = await api('GET', `/api/vms/${vm.id}/rdp/saved`);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), { available: false, username: null });
+  assert.equal((await api('DELETE', `/api/vms/${vm.id}/rdp/saved`)).status, 200);
+  assert.ok(calls.includes(`DELETE /api/vms/${vm.id}/rdp/saved`));
+  const alog = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8');
+  assert.match(alog, new RegExp(`"action":"rdp-open","vmId":"${vm.id}","vmName":"rdp-tk","user":"\\(saved\\)","saved":true`));
+  assert.match(alog, new RegExp(`"action":"rdp-forget","vmId":"${vm.id}"`));
+  assert.ok(!alog.includes('pw-remember-456'));
 });
 
 test('Remote Desktop from my network: off by default, its own audited switch, signed-in browser only', async () => {
@@ -1499,6 +1515,11 @@ test('Remote Desktop through share links: console and full-use links only, the g
   let r = await con.g('POST', `/api/share/${con.token}/rdp/ticket`, { username: 'guest', password: 'guest-pw-not-logged' });
   assert.equal(r.status, 200);
   assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/rdp/ticket`]), { username: 'guest', password: 'guest-pw-not-logged' });
+  // a share link can never use or change the owner's saved password
+  assert.equal((await con.g('POST', `/api/share/${con.token}/rdp/ticket`, { useSaved: true, remember: true, username: 'guest', password: 'p2' })).status, 200);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/rdp/ticket`]), { username: 'guest', password: 'p2' });
+  assert.equal((await con.g('GET', `/api/vms/${vm.id}/rdp/saved`)).status, 401, 'the saved-password routes need the owner');
+  assert.equal((await con.g('DELETE', `/api/vms/${vm.id}/rdp/saved`)).status, 401);
   assert.equal((await fetch(`${BASE}/api/share/${con.token}/rdp/ticket`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-vmm': '1' }, body: '{}' })).status, 403, 'needs the visit cookie');
   const log = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8');
   assert.match(log, new RegExp(`"action":"share-rdp-open","vmId":"${vm.id}","vmName":"rdp-share","shareId":"[^"]+","user":"guest"`));

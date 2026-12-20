@@ -26,7 +26,7 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 
 ## Planned (in this order)
 
-- [x] Windows Remote Desktop in the browser: guacd, certificate pinned through the guest agent, sign-in tested on Windows 11 Pro ARM64 at phone and desktop sizes (PR #30). Share links (console and full-use) can open it too. Still to build: "Remember password for this VM" (HANDOFF.md item 3)
+- [x] Windows Remote Desktop in the browser: guacd, certificate pinned through the guest agent, sign-in tested on Windows 11 Pro ARM64 at phone and desktop sizes (PR #30). Share links (console and full-use) can open it too. "Remember password" in the Mac's Keychain is built; still to try on the real Mac (HANDOFF.md item 3)
 - [x] x86 programs without slow full emulation, the way Parallels does it. James's pick: Rosetta for Linux (Linux ARM VMs run x86_64 Linux binaries and `linux/amd64` containers through Apple's Rosetta, via Tart/Virtualization.framework), plus a note in the Windows flow that Windows on ARM runs x64 apps itself (Prism). Full x86_64 VMs (QEMU TCG) stay, labelled "Emulated (slow)"
   - Done in PR #16: Quick create → **x86 apps (Rosetta)**. Tested in a scratch copy: x86_64 programs and `linux/amd64` containers run through Rosetta, console, graceful Stop, bridged network. Still to test: NAT with the Mac's VPN off
 - [ ] Windows 10, 7 and XP through x86 emulation (slow, lowest priority, always last). Built in #22 and #23: a Windows version picker, older PC hardware with built-in drivers for 7 and XP, Hyper-V hints, and benchmarks (no other setting made it faster). Still to do: full installs of Windows 10, 7 and XP; 7 and XP need their ISOs uploaded

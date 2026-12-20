@@ -103,9 +103,14 @@ For the next item, change "item 1" to "item 2", and so on.
         `rdp-cert.json` appears, then mouse, keyboard, fit to window, and 390 px.
       - Done: CI was green and PR #30 was squash-merged.
       Earlier note: test with `docker-compose up -d guacd`. Check desktop and 390 px.
-   - **Remember password for this VM: James said yes.** Seal it with `crypt.js` (locked: write the
-     change, ask James to unlock and review), store it in the runner next to the VM, add a
-     **Forget saved password** button, never give it to share links.
+   - **Remember password for this VM: built (branch `claude/rdp-keychain`).** James chose the
+     macOS login Keychain over `crypt.js` (no locked files change). `runner/src/keychain.js` runs
+     `security`: the add command goes through `security -i` on stdin with the secret hex-encoded,
+     so it never shows in `ps`. **Connect as …** and **Forget saved password** on `rdp.html`;
+     share-link tickets never pass `useSaved`/`remember`. Not yet tried on the real Mac: tick
+     Remember, connect, reload, use **Connect as …**, then **Forget**, and check Keychain Access
+     (search `StackMini-RDP`). A local model can check the page with `screencapture -x /tmp/x.png`
+     and read the image.
    Test on a copy of a Windows VM in the scratch setup, never on James's.
 3b. **Done (branch `claude/rdp-lan`, 2026-12-20): "Allow Remote Desktop from my network"**, per Windows VM. Not yet tried from a second device. James asked for it: useful on
    his home network. Off by default.

@@ -1176,3 +1176,54 @@ test('a QEMU VM with no folder reports no location (the runner marks it missing,
   assert.ok('location' in st);
   assert.equal(st.location, null);
 });
+
+test('Remote Desktop "Remember password": Keychain item through `security`, never on a command line', async () => {
+  const { makeKeychain, addCommand, decodeSecret, encodeSecret, SERVICE } = await import('../src/keychain.js');
+  // a stand-in for macOS's `security`: keeps items in a JSON file and logs every command line
+  const dir = fs.mkdtempSync('/tmp/keychain-');
+  const bin = `${dir}/security`;
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('fs');
+const db = ${JSON.stringify(dir)} + '/items.json', log = ${JSON.stringify(dir)} + '/argv.log';
+const items = fs.existsSync(db) ? JSON.parse(fs.readFileSync(db, 'utf8')) : {};
+fs.appendFileSync(log, JSON.stringify(process.argv.slice(2)) + '\\n');
+const flag = (a, f) => a[a.indexOf(f) + 1];
+const doCmd = (a) => {
+  const key = flag(a, '-s') + '/' + flag(a, '-a');
+  if (a[0] === 'add-generic-password') { if (items[key] && !a.includes('-U')) return 45; items[key] = Buffer.from(flag(a, '-X'), 'hex').toString(); return 0; }
+  if (a[0] === 'find-generic-password') { if (!(key in items)) return 44; process.stdout.write(items[key] + '\\n'); return 0; }
+  if (a[0] === 'delete-generic-password') { if (!(key in items)) return 44; delete items[key]; return 0; }
+  return 1;
+};
+let code;
+if (process.argv[2] === '-i') { for (const line of fs.readFileSync(0, 'utf8').split('\\n').filter(Boolean)) doCmd(line.trim().split(/\\s+/)); code = 0; }
+else code = doCmd(process.argv.slice(2));
+fs.writeFileSync(db, JSON.stringify(items));
+process.exit(code);
+`, { mode: 0o755 });
+  const kc = makeKeychain({ bin, platform: 'darwin' });
+  assert.equal(kc.available, true);
+  assert.equal(await kc.load('abcd1234'), null);
+  const cred = { username: 'james', domain: '', password: 'p@ss "word" $(rm -rf /) ;\n é' };
+  await kc.save('abcd1234', cred);
+  assert.deepEqual(await kc.load('abcd1234'), cred);
+  await kc.save('abcd1234', { ...cred, password: 'second' }); // replaces
+  assert.equal((await kc.load('abcd1234')).password, 'second');
+  assert.equal(await kc.load('other999'), null, 'one item per VM');
+  await kc.forget('abcd1234');
+  assert.equal(await kc.load('abcd1234'), null);
+  await kc.forget('abcd1234'); // already gone: fine
+  const argv = fs.readFileSync(`${dir}/argv.log`, 'utf8');
+  assert.ok(!argv.includes('second') && !argv.includes('p@ss') && !argv.includes(Buffer.from(encodeSecret(cred)).toString('hex')), 'the password never goes on a command line');
+  // the -i line holds only the service, the VM id and hex: nothing `security` could misread
+  assert.match(addCommand('abcd1234', cred), new RegExp(`^add-generic-password -U -s ${SERVICE} -l ${SERVICE} -a vm-abcd1234 -X [0-9a-f]+\\n$`));
+  assert.throws(() => addCommand('../x y', cred), /bad VM id/);
+  await assert.rejects(kc.save('abcd1234', { username: 'james', password: '' }), /Type the user name and password/);
+  assert.equal(decodeSecret('not ours'), null);
+  // not on a Mac: nothing is saved, and saving says why
+  const linux = makeKeychain({ bin, platform: 'linux' });
+  assert.equal(linux.available, false);
+  assert.equal(await linux.load('abcd1234'), null);
+  await assert.rejects(linux.save('abcd1234', cred), (e) => e.status === 501);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

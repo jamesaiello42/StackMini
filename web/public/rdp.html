@@ -11,11 +11,17 @@
     <form id="rdp-form" class="login-card">
       <div class="brand big"><span class="logo"></span>Remote Desktop</div>
       <div class="hint" id="rdp-vm"></div>
+      <div id="rdp-saved" class="hidden">
+        <button class="btn primary wide" type="button" id="rdp-use-saved">Connect as <span id="rdp-saved-user"></span></button>
+        <button class="btn wide" type="button" id="rdp-forget">Forget saved password</button>
+        <div class="hint">Or sign in as someone else:</div>
+      </div>
       <label>Windows user name<input name="username" autocomplete="username" required autofocus></label>
       <label>Password<input name="password" type="password" autocomplete="current-password"></label>
+      <label class="check hidden" id="rdp-remember-row"><input type="checkbox" name="remember"> Remember password in this Mac's Keychain</label>
       <div class="error" id="rdp-error"></div>
       <button class="btn primary wide" type="submit">Connect</button>
-      <div class="hint">The password goes to Windows once and isn't saved.</div>
+      <div class="hint" id="rdp-note">The password goes to Windows once and isn't saved.</div>
     </form>
   </div>
   <div id="rdp-screen" class="rdp-screen hidden"></div>

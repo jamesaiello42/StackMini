@@ -401,3 +401,4 @@ nav .short { display: none; }
 .rdp-screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
 .rdp-screen > div { flex: none; }
 .btn[aria-disabled="true"] { pointer-events: none; opacity: .5; }
+#rdp-saved { display: flex; flex-direction: column; gap: 10px; }
