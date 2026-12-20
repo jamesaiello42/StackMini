@@ -43,8 +43,9 @@ For the next item, change "item 1" to "item 2", and so on.
    panel, encoding `<origin>/#/settings?code=ABCD-EFGH`, and fill the code in from that link on
    the Settings card. Test the encoder against a known QR in `web/test/`.
 3. **Windows Remote Desktop in the browser.** Follow `RDP-PLAN.md` (option A, guacd). The locked
-   parts are done: guacd runs on the Mac on 127.0.0.1:4822 (after James reruns
-   `runner/scripts/install-macos.sh`) and `guacamole-common-js` is in `web/package.json`. Still to
+   parts are done: guacd runs in Docker (`docker-compose.yml`, service `guacd`, on 127.0.0.1:4822;
+   start it with `docker-compose up -d guacd`), it reaches VMs at `host.docker.internal`, and
+   `guacamole-common-js` is in `web/package.json`. Still to
    build, in this order, each with tests:
    - the runner's `/api/vms/:id/rdp/tunnel` WebSocket to guacd, connecting only to that VM's own
      RDP forward, with the guest certificate pinned on first use (`runner/src/server.js`, a new
