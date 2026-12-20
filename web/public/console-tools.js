@@ -210,7 +210,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
   async function typeText(text) {
     const rfb = getRfb();
     if (!text || !rfb) return;
-    await typeInto(rfb, text);
+    await typeInto(rfb, text, { slow: !!info?.emulated });
   }
 
   // guest -> host

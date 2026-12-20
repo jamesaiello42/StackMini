@@ -397,6 +397,16 @@ test('sound: validated, off unless chosen, needs the VM stopped to change', asyn
   assert.equal(c.audio, true);
 });
 
+test('console info: an emulated VM (x86-64 on an ARM64 Mac) says so, so typing slows down', async () => {
+  const x = await (await api('POST', '/api/vms', { name: 'emu-x64', os: 'windows', arch: 'x86_64' })).json();
+  const a = await (await api('POST', '/api/vms', { name: 'native-arm', os: 'windows', arch: 'aarch64' })).json();
+  const cx = await (await api('GET', `/api/vms/${x.id}/console`)).json();
+  const ca = await (await api('GET', `/api/vms/${a.id}/console`)).json();
+  assert.equal(cx.arch, 'x86_64');
+  assert.equal(cx.emulated, true);
+  assert.equal(ca.emulated, false);
+});
+
 test('shared folders: validated, checked on the host, need the VM stopped', async () => {
   const vm = await (await api('POST', '/api/vms', { name: 'sh1', os: 'linux' })).json();
   for (const shares of [
@@ -896,6 +906,13 @@ test('console typing: shifted characters press Shift with the right physical key
   const downs = sent.filter((e) => e[2]).map((e) => e[1]);
   assert.deepEqual(downs, ['KeyA', 'ShiftLeft', 'Semicolon', 'ShiftLeft', 'KeyB', 'ShiftLeft', 'Quote', 'ShiftLeft', 'Slash']);
   assert.equal(sent.filter((e) => e[1] === 'ShiftLeft' && e[2]).length, sent.filter((e) => e[1] === 'ShiftLeft' && !e[2]).length);
+  // an emulated guest gets each key held and more time between keys, with the same key presses
+  const slow = [], at = [];
+  const t0 = Date.now();
+  await typeInto({ sendKey: (...a) => { slow.push(a); at.push(Date.now() - t0); } }, 'ab', { slow: true });
+  assert.deepEqual(slow, [...keyEvents('a'), ...keyEvents('b')]);
+  assert.ok(at[1] - at[0] >= 25, `key held ${at[1] - at[0]} ms`);
+  assert.ok(at[2] - at[1] >= 45, `gap ${at[2] - at[1]} ms`);
 });
 
 test('Windows local account: only the name is saved, the password goes to the runner once', async () => {
@@ -1307,6 +1324,11 @@ test('console: the VM follows the window (VirtIO GPU), or says where its size is
   assert.equal(cannotResize({ engine: 'qemu', os: 'linux' }, true), null);
   assert.match(cannotResize({ engine: 'tart', os: 'macos' }, false), /settings/);
   assert.match(cannotResize({ engine: 'qemu', os: 'windows' }, false), /firmware/);
+  assert.match(cannotResize({ engine: 'qemu', os: 'windows', arch: 'aarch64' }, false), /ramfb/);
+  // x86-64 Windows has no ramfb: its size is set in Windows
+  const x64 = cannotResize({ engine: 'qemu', os: 'windows', arch: 'x86_64' }, false);
+  assert.match(x64, /Display resolution/);
+  assert.doesNotMatch(x64, /ramfb|ARM/);
   assert.match(cannotResize({ engine: 'qemu', os: 'linux' }, false), /VirtIO GPU/);
   // QEMU's VNC offers SetDesktopSize for every display: the server says which ones follow it
   const mk = async (body) => (await (await api('POST', '/api/vms', { arch: 'aarch64', diskGB: 8, ...body })).json()).id;
