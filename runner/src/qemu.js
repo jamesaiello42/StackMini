@@ -13,7 +13,7 @@ import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
 import { gpu3dInfo, gpu3dOf, gpuDevice, gpuDisplay, gpuEnv } from './gpu3d.js';
 import { macFor, qemuNetwork, netdevFor, bridgedIp, forgetIp, internalHub, restoreInternalHubs } from './network.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
-import { windowsDriversDisc, saveUnattend } from './windrivers.js';
+import { windowsDriversDisc, saveUnattend, legacyWindows } from './windrivers.js';
 import { rdpForward, rdpPort } from './rdp.js';
 import { moveToTrash } from './trash.js';
 
@@ -353,6 +353,9 @@ export function buildArgs(spec, ctx) {
   const arch = spec.arch;
   const isArm = arch === 'aarch64';
   const isWin = spec.os === 'windows';
+  // Windows 7 and XP have no drivers for q35's AHCI (XP), NVMe, xHCI or VirtIO, and won't
+  // start from UEFI: they get an older PC (i440FX, BIOS, IDE, USB 1.1 tablet) instead
+  const legacy = legacyWindows(spec);
   const cpus = Math.max(1, Math.min(64, parseInt(spec.cpus, 10) || 2));
   const mem = Math.max(256, Math.min(262144, parseInt(spec.memoryMB, 10) || 2048));
   const a = [];
@@ -364,9 +367,12 @@ export function buildArgs(spec, ctx) {
   const g3d = ctx.gpu3d || null; // experimental 3D: { mode, display, hostmemMB }
   const inWindow = g3d?.display === 'window';
   // with sound on, x86 VMs also get the PC speaker (old games and BIOS beeps)
-  a.push('-machine', isArm ? 'virt' : audio ? 'q35,pcspk-audiodev=snd0' : 'q35');
+  const board = legacy ? 'pc' : 'q35';
+  a.push('-machine', isArm ? 'virt' : audio ? `${board},pcspk-audiodev=snd0` : board);
   a.push('-accel', accel === 'tcg' ? 'tcg,thread=multi' : accel);
-  a.push('-cpu', accel === 'tcg' ? 'max' : 'host');
+  // emulated: 'max' for current systems; a CPU of their own time for 7 (Nehalem) and XP
+  // (32-bit Core Duo), whose kernels don't know today's CPU features. Same speed (TESTING.md)
+  a.push('-cpu', accel !== 'tcg' ? 'host' : legacy === 'xp' ? 'coreduo' : legacy ? 'Nehalem' : 'max');
   a.push('-smp', String(cpus), '-m', String(mem));
   a.push('-pidfile', p.pid, '-qmp', `unix:${p.qmp},server=on,wait=off`);
   // Sound goes to the "none" backend (no speakers on the host) and is captured by the VNC
@@ -392,7 +398,10 @@ export function buildArgs(spec, ctx) {
 
   // input: USB tablet gives an absolute pointer, which is what a web console needs
   // 15 USB2 + 15 USB3 ports (default is 4 each), so passed-through devices have room
-  a.push('-device', 'qemu-xhci,id=xhci,p2=15,p3=15', '-device', 'usb-kbd,bus=xhci.0', '-device', 'usb-tablet,bus=xhci.0');
+  a.push('-device', 'qemu-xhci,id=xhci,p2=15,p3=15');
+  // 7 and XP have no USB 3 driver: the tablet goes on a USB 1.1 controller, the keyboard is PS/2
+  if (legacy) a.push('-device', 'piix3-usb-uhci,id=uhci', '-device', 'usb-tablet,bus=uhci.0');
+  else a.push('-device', 'usb-kbd,bus=xhci.0', '-device', 'usb-tablet,bus=xhci.0');
   // USB devices that attach whenever the VM starts (QEMU waits for them if unplugged)
   a.push(...persistentUsbArgs(spec.usb));
 
@@ -401,7 +410,7 @@ export function buildArgs(spec, ctx) {
   const heads = monitorsOf(spec);
   if (display === 'gl') a.push('-device', gpuDevice(g3d, arch));
   else if (display === 'ramfb') a.push('-device', 'ramfb');
-  else if (display === 'std') a.push('-device', isArm ? 'bochs-display' : 'VGA');
+  else if (display === 'std') a.push('-device', isArm ? 'bochs-display' : legacy === 'xp' ? 'cirrus-vga' : 'VGA'); // XP has a Cirrus driver, no Bochs one
   else if (heads > 1) {
     // several monitors: one VirtIO GPU with N outputs, and a VNC server for each extra output
     a.push('-device', `${isArm ? 'virtio-gpu-pci' : 'virtio-vga'},id=video0,max_outputs=${heads}${screenProps(spec)}`);
@@ -411,6 +420,7 @@ export function buildArgs(spec, ctx) {
   // sound card
   if (audio === 'hda') a.push('-device', 'intel-hda,id=snd', '-device', 'hda-output,bus=snd.0,audiodev=snd0');
   else if (audio === 'usb') a.push('-device', 'usb-audio,bus=xhci.0,audiodev=snd0');
+  else if (audio === 'ac97') a.push('-device', 'AC97,audiodev=snd0');
 
   // disk
   const cdFirst = !!spec.bootFromCd && !!spec.iso && !spec.sourceImage;
@@ -418,7 +428,12 @@ export function buildArgs(spec, ctx) {
   const enc = ctx.keyFile ? `,encrypt.key-secret=${crypt.KEY_ID}` : '';
   if (ctx.keyFile) a.push('-object', `secret,id=${crypt.KEY_ID},file=${ctx.keyFile}`);
   a.push('-drive', `if=none,id=hd0,file=${p.disk},format=qcow2,discard=unmap,cache=writeback${enc}`);
-  if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') {
+  // IDE on 7/XP: the disk is the primary master, an extra disk the primary slave, the CDs
+  // the secondary channel
+  if (legacy && (spec.disks || []).length > 1) throw Object.assign(new Error(`Windows ${legacy === 'xp' ? 'XP' : '7'} VMs use IDE, which has room for one extra disk`), { status: 400 });
+  if (legacy) {
+    a.push('-device', `ide-hd,bus=ide.0,unit=0,drive=hd0,bootindex=${diskIdx}`);
+  } else if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') {
     a.push('-device', `nvme,drive=hd0,serial=vmm${spec.id},bootindex=${diskIdx}`);
   } else {
     a.push('-device', `virtio-blk-pci,drive=hd0,bootindex=${diskIdx}`);
@@ -428,13 +443,14 @@ export function buildArgs(spec, ctx) {
     if (!DISK_ID_RE.test(d.id)) throw new Error(`bad disk id: ${d.id}`);
     const drive = `hd-${d.id}`;
     a.push('-drive', `if=none,id=${drive},file=${extraDiskFile(spec.id, d.id)},format=qcow2,discard=unmap,cache=writeback${enc}`);
-    if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') a.push('-device', `nvme,drive=${drive},serial=vmm${spec.id}${d.id}`);
+    if (legacy) a.push('-device', `ide-hd,bus=ide.0,unit=1,drive=${drive}`);
+    else if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') a.push('-device', `nvme,drive=${drive},serial=vmm${spec.id}${d.id}`);
     else a.push('-device', `virtio-blk-pci,drive=${drive}`);
   }
 
   // CD-ROMs. The installer (cd0) and extra (cd1) drives always exist, empty if no disc is in
   // them, so discs can be changed or ejected while the VM runs. cd2 is the cloud-init disc.
-  const cdBus = spec.cdBus || (isWin ? 'usb' : isArm ? 'scsi' : 'ide');
+  const cdBus = legacy ? 'ide' : spec.cdBus || (isWin ? 'usb' : isArm ? 'scsi' : 'ide');
   const cds = [
     { file: spec.iso ? dataPath(spec.iso) : null, boot: cdFirst ? 0 : 2 },
     { file: spec.extraIso ? dataPath(spec.extraIso) : null, boot: null },
@@ -448,14 +464,19 @@ export function buildArgs(spec, ctx) {
     const bi = cd.boot == null ? '' : `,bootindex=${cd.boot}`;
     if (cdBus === 'usb') a.push('-device', `usb-storage,bus=xhci.0,drive=cd${i},removable=on${bi}`);
     else if (cdBus === 'scsi') a.push('-device', `scsi-cd,bus=scsi0.0,drive=cd${i}${bi}`);
-    else a.push('-device', `ide-cd,bus=ide.${i + 1},drive=cd${i}${bi}`);
+    else if (legacy) {
+      if (i > 1) throw new Error('Windows 7/XP VMs have room for two CDs');
+      a.push('-device', `ide-cd,bus=ide.1,unit=${i},drive=cd${i}${bi}`);
+    } else a.push('-device', `ide-cd,bus=ide.${i + 1},drive=cd${i}${bi}`);
   });
 
+  // network cards with drivers in the box: e1000e for 10/11, e1000 for 7, RTL8139 for XP
+  const defaultNic = legacy === 'xp' ? 'rtl8139' : legacy ? 'e1000' : isWin && !isArm ? 'e1000e' : 'virtio-net-pci';
   // network: NAT with port forwards, or bridged onto the LAN
   const netw = ctx.net || qemuNetwork(spec, forwardsString(spec));
   if (netw.netdev) {
     a.push('-netdev', netw.netdev);
-    const nic = spec.nic || (isWin && !isArm ? 'e1000e' : 'virtio-net-pci');
+    const nic = spec.nic || defaultNic;
     a.push('-device', `${nic},netdev=net0,mac=${macFor(spec.id)}`);
   } else if (!(spec.nics || []).length) {
     a.push('-nic', 'none'); // no network card at all
@@ -465,7 +486,7 @@ export function buildArgs(spec, ctx) {
   extra.forEach((n, i) => {
     if (!n.netdev) return;
     a.push('-netdev', n.netdev);
-    const model = NIC_MODELS.includes(spec.nics[i].model) ? spec.nics[i].model : (spec.nic || (isWin && !isArm ? 'e1000e' : 'virtio-net-pci'));
+    const model = NIC_MODELS.includes(spec.nics[i].model) ? spec.nics[i].model : (spec.nic || defaultNic);
     a.push('-device', `${model},netdev=net${i + 1},mac=${macFor(`${spec.id}:${i + 1}`)}`);
   });
 
@@ -1399,6 +1420,8 @@ export function audioDevice(spec) {
   if (mode === 'hda' || mode === 'usb') return mode;
   // auto: HD Audio has inbox drivers on x86 Windows and Linux; Windows on ARM ships the
   // USB Audio class driver, so ARM Windows gets USB audio
+  // XP has no HD Audio driver but does have one for the Intel AC'97
+  if (legacyWindows(spec) === 'xp') return 'ac97';
   return spec.arch === 'aarch64' && spec.os === 'windows' ? 'usb' : 'hda';
 }
 
