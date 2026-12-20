@@ -86,6 +86,18 @@ For the next item, change "item 1" to "item 2", and so on.
      change, ask James to unlock and review), store it in the runner next to the VM, add a
      **Forget saved password** button, never give it to share links.
    Test on a copy of a Windows VM in the scratch setup, never on James's.
+3b. **"Allow Remote Desktop from my network"**, per Windows VM. James asked for it: useful on
+   his home network. Off by default.
+   - When on, that VM's RDP forward listens on the Mac's LAN address instead of 127.0.0.1, so
+     normal RDP apps (Windows App, mstsc) on other devices can connect. Never `0.0.0.0` by
+     default.
+   - The VM's page shows the exact address and port to use, and warns that Windows' own password
+     and Network Level Authentication are then the only protection.
+   - Turning it off closes the port right away (QEMU `hostfwd_remove`/`hostfwd_add` through QMP,
+     or the next start if that isn't possible: say which).
+   - Files: `runner/src/rdp.js` (`rdpForward`), `runner/src/network.js`, the VM's Remote Desktop
+     card in `web/public/app.js`, and validation in `web/src/server.js`.
+   - Test that the port is closed on the LAN while the switch is off. Audit-log every change.
 4. **Page is 15 px too wide at 390 px on a VM's page.** The Settings form and a link stick out
    (`#settings`, `#backup-card`). Fix it in the phone section of `web/public/styles.css`.
 5. **"To test" in `TODO.md`:** the phone layout on a real iPhone, and live migration between two
