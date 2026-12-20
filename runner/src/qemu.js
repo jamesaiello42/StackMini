@@ -348,6 +348,48 @@ export function extraNetworks(spec) {
   return (spec.nics || []).slice(0, 3).map((n, i) => netdevFor(n, `net${i + 1}`, '', spec.id));
 }
 
+const SHARE_SLOT0 = 0x17; // PCI slots 0x17-0x1e: free on both q35 (ICH9 is at 0x1f) and virt
+export const MAX_SHARES = 8;
+
+/** Each shared folder with its fixed slot (0-7): its saved one, else the first free one. */
+export function shareSlots(shares = []) {
+  const used = new Set();
+  const out = (shares || []).map((sh) => {
+    const ok = Number.isInteger(sh.slot) && sh.slot >= 0 && sh.slot < MAX_SHARES && !used.has(sh.slot);
+    if (ok) used.add(sh.slot);
+    return { sh, slot: ok ? sh.slot : null };
+  });
+  for (const o of out) {
+    if (o.slot != null) continue;
+    let k = 0;
+    while (used.has(k)) k++;
+    if (k >= MAX_SHARES) throw Object.assign(new Error(`up to ${MAX_SHARES} shared folders`), { status: 400 });
+    used.add(k);
+    o.slot = k;
+  }
+  return out;
+}
+
+/** Shared folders removed while the VM runs ([{tag, slot}]): see buildArgs. */
+export function removedShares(id) {
+  try { return JSON.parse(fs.readFileSync(path.join(paths(id).dir, 'removed-shares.json'), 'utf8')).filter((g) => Number.isInteger(g.slot) && /^[\w-]{1,31}$/.test(g.tag)); } catch { return []; }
+}
+export function setRemovedShares(id, list) {
+  const f = path.join(paths(id).dir, 'removed-shares.json');
+  if (list.length) fs.writeFileSync(f, JSON.stringify(list));
+  else fs.rmSync(f, { force: true });
+}
+
+/** The hardware without its shared folders: what must stay the same to change them live. */
+export function baseArgsHash(args) {
+  const keep = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '-fsdev' || (args[i] === '-device' && /^virtio-9p-pci,/.test(args[i + 1] || ''))) { i++; continue; }
+    keep.push(args[i]);
+  }
+  return argsHash(keep);
+}
+
 export function buildArgs(spec, ctx) {
   const { p, accel, fwCode, tpm } = ctx;
   const arch = spec.arch;
@@ -505,11 +547,20 @@ export function buildArgs(spec, ctx) {
   }
 
   // Shared folders (9p / virtio). Linux mounts them with: mount -t 9p -o trans=virtio <tag> <dir>
-  (spec.shares || []).forEach((sh, i) => {
+  // Each share keeps its own PCI slot (0x17 + its slot number), so adding or removing one
+  // doesn't move any other device: that is what lets a running VM change them (sharesLive)
+  const slots = shareSlots(spec.shares);
+  // a folder removed while the VM ran: QEMU can't drop its device until the VM restarts (the
+  // saved memory has a place for it), so until then it points at an empty, read-only folder
+  for (const g of ctx.ghostShares || []) {
+    if (!slots.some((x) => x.slot === g.slot)) slots.push({ sh: { tag: g.tag, path: ctx.emptyShare, readonly: true }, slot: g.slot });
+  }
+  slots.sort((x, y) => x.slot - y.slot);
+  for (const { sh, slot } of slots) {
     const hostPath = String(sh.path).replace(/,/g, ',,'); // QEMU option syntax: a literal comma is ",,"
-    a.push('-fsdev', `local,id=fs${i},path=${hostPath},security_model=mapped-xattr${sh.readonly ? ',readonly=on' : ''}`,
-      '-device', `virtio-9p-pci,fsdev=fs${i},mount_tag=${sh.tag}`);
-  });
+    a.push('-fsdev', `local,id=fs${slot},path=${hostPath},security_model=mapped-xattr${sh.readonly ? ',readonly=on' : ''}`,
+      '-device', `virtio-9p-pci,id=share${slot},fsdev=fs${slot},mount_tag=${sh.tag},addr=0x${(SHARE_SLOT0 + slot).toString(16)}`);
+  }
 
   if (tpm) {
     a.push('-chardev', `socket,id=chrtpm,path=${p.tpmSock}`, '-tpmdev', 'emulator,id=tpm0,chardev=chrtpm');
@@ -519,7 +570,7 @@ export function buildArgs(spec, ctx) {
   return a;
 }
 
-export async function start(spec, { paused = false, incoming = null } = {}) {
+export async function start(spec, { paused = false, incoming = null, shareChange = false } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
   const g3d = gpu3dOf(spec);
@@ -592,14 +643,21 @@ export async function start(spec, { paused = false, incoming = null } = {}) {
   let drivers = {};
   if (!fs.existsSync(p.state) && !incoming) drivers = await windowsDriversDisc(spec, p.dir).catch((e) => ({ warning: `Couldn't prepare the VirtIO drivers for Windows Setup: ${e.message}` }));
   else if (spec.os === 'windows' && spec.iso && spec.bootFromCd !== false && fs.existsSync(path.join(p.dir, 'win-drivers.iso'))) drivers = { file: path.join(p.dir, 'win-drivers.iso') }; // same devices as when it was saved
-  const args = buildArgs(spec, { p, accel, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent: vdagentSupported(bin), gpu3d: g3d, platform: process.platform, keyFile: encrypted ? keyFile : null });
+  // shared folders removed while the VM ran stay as empty devices until it really restarts
+  const ghostShares = fs.existsSync(p.state) || shareChange ? removedShares(spec.id) : [];
+  if (!fs.existsSync(p.state) && !shareChange) setRemovedShares(spec.id, []);
+  const emptyShare = path.join(p.dir, 'removed-share');
+  if (ghostShares.length) fs.mkdirSync(emptyShare, { recursive: true, mode: 0o500 });
+  const args = buildArgs(spec, { p, accel, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent: vdagentSupported(bin), gpu3d: g3d, platform: process.platform, keyFile: encrypted ? keyFile : null });
   // Suspended earlier: load the saved memory instead of booting. The hardware must be exactly
   // what it was when the VM was suspended, or QEMU can't load the state.
   const resuming = fs.existsSync(p.state);
   if (resuming) {
     let saved = null;
     try { saved = JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')); } catch {}
-    if (!saved || saved.argsHash !== argsHash(args) || saved.bin !== path.basename(bin)) {
+    // a live shared-folder change (sharesLive) may differ in its shared folders only
+    const same = shareChange ? saved?.baseHash && saved.baseHash === baseArgsHash(args) : saved?.argsHash === argsHash(args);
+    if (!saved || !same || saved.bin !== path.basename(bin)) {
       throw Object.assign(new Error("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh."), { status: 409 });
     }
     args.push('-incoming', `file:${p.state}`);
@@ -632,7 +690,8 @@ export async function start(spec, { paused = false, incoming = null } = {}) {
       usbCapture = true;
     }
   }
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(args.filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S' || /^tls-creds-psk,/.test(x) || (x === '-object' && /^tls-creds-psk,/.test(args[i + 1] || ''))))), bin: path.basename(bin) }));
+  const plainArgs = args.filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S' || /^tls-creds-psk,/.test(x) || (x === '-object' && /^tls-creds-psk,/.test(args[i + 1] || ''))));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), bin: path.basename(bin) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec) }));
   forgetIp(spec.id);
@@ -792,16 +851,21 @@ export async function suspend(id) {
 
 /** After QEMU has loaded a saved state: start the guest and drop the state file. */
 async function finishResume(p) {
+  let loaded = false;
   for (let i = 0; i < 600; i++) {
     const st = await qmp(p.qmp, 'query-status').catch(() => null);
     if (st && st.status !== 'inmigrate') {
       if (st.status === 'paused' || st.status === 'prelaunch' || st.status === 'postmigrate') await qmp(p.qmp, 'cont');
+      loaded = true;
       break;
     }
     const m = await qmp(p.qmp, 'query-migrate').catch(() => null);
     if (m?.status === 'failed') throw new Error(`Couldn't load the saved state: ${m['error-desc'] || 'failed'}`);
+    // QEMU quit while loading (it rejected the state): keep the saved state for another try
+    if (!st && i > 20 && !pidAlive(readPid(p.pid))) throw new Error("QEMU stopped while loading the saved state. It's kept, so nothing is lost.");
     await sleep(100);
   }
+  if (!loaded) throw new Error("The saved state didn't load in time. It's kept, so nothing is lost.");
   discardState(p);
 }
 

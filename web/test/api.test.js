@@ -382,6 +382,11 @@ test('sound: validated, off unless chosen, needs the VM stopped to change', asyn
   let r = await api('POST', '/api/vms', { name: 's2', os: 'linux' });
   const lin = await r.json();
   assert.ok(!lin.audio || lin.audio === 'off', 'Linux VMs have no sound card unless chosen');
+  fs.writeFileSync(path.join(dataDir, 'isos', 'ubuntu-26.04.1-desktop-arm64.iso'), 'x');
+  r = await api('POST', '/api/vms', { name: 's2d', os: 'linux', iso: 'ubuntu-26.04.1-desktop-arm64.iso' });
+  assert.equal((await r.json()).audio, 'auto', 'a Linux desktop ISO brings a sound card');
+  r = await api('POST', '/api/vms', { name: 's2e', os: 'linux', iso: 'ubuntu-26.04.1-desktop-arm64.iso', audio: 'off' });
+  assert.equal((await r.json()).audio, 'off', 'unless sound was turned off');
   r = await api('POST', '/api/vms', { name: 's3', os: 'windows' });
   assert.equal((await r.json()).audio, 'auto', 'new Windows VMs get sound');
   await api('POST', `/api/vms/${lin.id}/start`);
@@ -402,15 +407,44 @@ test('shared folders: validated, checked on the host, need the VM stopped', asyn
     Array.from({ length: 9 }, (_, i) => ({ tag: `t${i}`, path: '/x' })),
   ]) assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { shares })).status, 400, JSON.stringify(shares));
   const r = await api('PATCH', `/api/vms/${vm.id}`, { shares: [{ tag: 'code', path: '/Users/me/code', readonly: true }] });
-  assert.deepEqual((await r.json()).shares, [{ tag: 'code', path: '/Users/me/code', readonly: true }]);
+  assert.deepEqual((await r.json()).shares, [{ tag: 'code', path: '/Users/me/code', readonly: true, slot: 0 }]);
   assert.ok(calls.includes('POST /api/shares/check'), 'the runner checks the folder exists');
+  // Windows VMs (and macOS ones) still need to be stopped; Linux VMs change them live (next test)
+  const win = await (await api('POST', '/api/vms', { name: 'sh1w', os: 'windows' })).json();
+  await api('PATCH', `/api/vms/${win.id}`, { shares: [{ tag: 'code', path: '/Users/me/code' }] });
+  await api('POST', `/api/vms/${win.id}/start`);
+  assert.equal((await api('PATCH', `/api/vms/${win.id}`, { shares: [] })).status, 409);
+  await api('POST', `/api/vms/${win.id}/stop`);
   await api('POST', `/api/vms/${vm.id}/start`);
-  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { shares: [] })).status, 409);
   assert.equal((await api('POST', `/api/vms/${vm.id}/shares/code/mount`, {})).status, 200);
   assert.equal((await api('POST', `/api/vms/${vm.id}/shares/nope/mount`, {})).status, 404);
   const c = await (await api('GET', `/api/vms/${vm.id}/console`)).json();
   assert.equal(c.clipboard, true);
   assert.equal(c.files, true);
+  await api('POST', `/api/vms/${vm.id}/stop`);
+});
+
+test('shared folders: a running Linux VM changes them live, each keeping its slot', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'sh2', os: 'linux' })).json();
+  await api('PATCH', `/api/vms/${vm.id}`, { shares: [{ tag: 'code', path: '/Users/me/code', readonly: true }] });
+  // a share keeps its PCI slot; a new one takes the first free slot
+  let sh = (await (await api('PATCH', `/api/vms/${vm.id}`, { shares: [{ tag: 'docs', path: '/Users/me/docs' }, { tag: 'code', path: '/Users/me/code', readonly: true }] })).json()).shares;
+  assert.deepEqual(sh.map((x) => [x.tag, x.slot]), [['docs', 1], ['code', 0]]);
+  sh = (await (await api('PATCH', `/api/vms/${vm.id}`, { shares: [{ tag: 'code', path: '/Users/me/code', readonly: true }] })).json()).shares;
+  assert.deepEqual(sh.map((x) => [x.tag, x.slot]), [['code', 0]]);
+  await api('POST', `/api/vms/${vm.id}/start`);
+  // running: the runner changes them live, with the old and the new folders
+  const r = await api('PATCH', `/api/vms/${vm.id}`, { shares: [{ tag: 'code', path: '/Users/me/code', readonly: true }, { tag: 'docs', path: '/Users/me/docs' }] });
+  assert.equal(r.status, 200);
+  const sent = JSON.parse(bodies[`POST /api/vms/${vm.id}/shares/live`]);
+  assert.deepEqual(sent.oldShares.map((x) => x.tag), ['code']);
+  assert.deepEqual(sent.spec.shares.map((x) => [x.tag, x.slot]), [['code', 0], ['docs', 1]]);
+  // only the order changed: nothing to do live
+  const before = calls.filter((c) => c.endsWith('/shares/live')).length;
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { shares: [{ tag: 'code', path: '/Users/me/code', readonly: true }, { tag: 'docs', path: '/Users/me/docs' }] })).status, 200);
+  assert.equal(calls.filter((c) => c.endsWith('/shares/live')).length, before);
+  // other hardware still needs the VM stopped
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { cpus: 3 })).status, 409);
   await api('POST', `/api/vms/${vm.id}/stop`);
 });
 
@@ -1295,4 +1329,45 @@ test('the generated admin password is never printed to the log', () => {
   for (const line of src.split('\n').filter((l) => /console\.(log|error|warn)\(/.test(l))) {
     assert.ok(!/\$\{\s*ADMIN_PASSWORD\s*\}/.test(line), `logs the password: ${line.trim()}`);
   }
+});
+
+test('console size: one console sets it, the next in line gets it, share links never take it from an admin', async () => {
+  const { SizeOwners } = await import('../src/sizeowner.js');
+  const o = new SizeOwners();
+  o.join('vm1', 'macclient01', { kind: 'admin', label: 'a Mac' });
+  o.join('vm1', 'phoneclient1', { kind: 'admin', label: 'an iPhone' });
+  assert.equal(o.state('vm1', 'macclient01').owner, true, 'the first console sets the size');
+  assert.equal(o.state('vm1', 'phoneclient1').owner, false);
+  assert.equal(o.state('vm1', 'phoneclient1').ownerLabel, 'a Mac');
+  assert.equal(o.take('vm1', 'phoneclient1'), true, 'another admin console can take over');
+  assert.equal(o.isOwner('vm1', 'macclient01'), false);
+  o.join('vm1', 'guestclient1', { kind: 'share', shareId: 's1', label: 'Sam' });
+  assert.equal(o.take('vm1', 'guestclient1'), false, 'a share link cannot take it from an admin');
+  assert.equal(o.state('vm1', 'guestclient1').canTake, false);
+  // a reconnect (new connection before the old one closed) keeps the place
+  o.join('vm1', 'phoneclient1', { kind: 'admin' });
+  o.leave('vm1', 'phoneclient1');
+  assert.equal(o.isOwner('vm1', 'phoneclient1'), true);
+  o.leave('vm1', 'phoneclient1');
+  assert.equal(o.isOwner('vm1', 'macclient01'), true, 'passes to the longest-connected admin console');
+  o.leave('vm1', 'macclient01');
+  assert.equal(o.isOwner('vm1', 'guestclient1'), true, 'with no admin left, the share link gets it');
+  o.leave('vm1', 'guestclient1');
+  assert.equal(o.state('vm1', 'nobody1234').consoles, 0);
+  o.join('vm1', 'bad id!', { kind: 'admin' });
+  assert.equal(o.state('vm1', 'x').consoles, 0, 'malformed ids are ignored');
+  // a share console that doesn't own the size has its resize requests dropped
+  const { RfbInputFilter } = await import('../src/shares.js');
+  let own = false;
+  const f = new RfbInputFilter({ viewOnly: false, dropResize: () => !own });
+  const hello = Buffer.concat([Buffer.from('RFB 003.008\n'), Buffer.from([1]), Buffer.from([1])]);
+  const resize = Buffer.alloc(24); resize[0] = 251; resize[6] = 1;
+  const key = Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x41]);
+  let out = f.push(Buffer.concat([hello, resize, key]));
+  assert.equal(out.pass.length, 4, 'handshake and key pass, the resize is dropped');
+  own = true;
+  out = f.push(resize);
+  assert.equal(out.pass.length, 1, 'the size owner can resize');
+  const r = await api('GET', '/api/vms/nosuchvm/console-size?client=abcdefgh1');
+  assert.equal(r.status, 404);
 });

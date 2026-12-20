@@ -185,7 +185,7 @@ test('clipboard channel only when QEMU supports it; shared folders as 9p', () =>
   assert.match(on, /virtserialport,bus=vser0\.0,chardev=vdagent0,name=com\.redhat\.spice\.0/);
   assert.doesNotMatch(args({ os: 'linux', arch: 'x86_64', clipboard: false }, { vdagent: true }), /vdagent/);
   const sh = args({ os: 'linux', arch: 'aarch64', shares: [{ tag: 'code', path: '/Users/me/my,code' }, { tag: 'ro', path: '/x', readonly: true }] });
-  assert.match(sh, /-fsdev local,id=fs0,path=\/Users\/me\/my,,code,security_model=mapped-xattr -device virtio-9p-pci,fsdev=fs0,mount_tag=code/);
+  assert.match(sh, /-fsdev local,id=fs0,path=\/Users\/me\/my,,code,security_model=mapped-xattr -device virtio-9p-pci,id=share0,fsdev=fs0,mount_tag=code,addr=0x17/);
   assert.match(sh, /id=fs1,path=\/x,security_model=mapped-xattr,readonly=on/);
 });
 
@@ -1070,4 +1070,36 @@ test('Windows 7 and XP get an older PC: i440FX, BIOS, IDE, USB 1.1 tablet, inbox
   assert.equal(legacyWindows({ ...win, winVersion: 'xp' }), 'xp');
   assert.equal(legacyWindows({ ...win, arch: 'aarch64', winVersion: '7' }), null);
   assert.equal(legacyWindows({ os: 'linux', arch: 'x86_64', winVersion: '7' }), null);
+});
+
+test('shared folders keep their PCI slot, and only they may differ when changed live', async () => {
+  const { shareSlots, baseArgsHash, argsHash } = await import('../src/qemu.js');
+  const a = args({ os: 'linux', arch: 'aarch64', shares: [{ tag: 'b', path: '/x', slot: 3 }, { tag: 'a', path: '/y' }] });
+  assert.match(a, /virtio-9p-pci,id=share3,fsdev=fs3,mount_tag=b,addr=0x1a/);
+  assert.match(a, /virtio-9p-pci,id=share0,fsdev=fs0,mount_tag=a,addr=0x17/, 'a share without a slot takes the first free one');
+  assert.deepEqual(shareSlots([{ slot: 1 }, { slot: 1 }, {}]).map((x) => x.slot), [1, 0, 2], 'a duplicate slot is reassigned');
+  assert.throws(() => shareSlots(Array.from({ length: 9 }, () => ({}))), /up to 8/);
+  const build = (shares) => buildArgs({ id: 'abcd1234', name: 'vm', cpus: 2, memoryMB: 2048, os: 'linux', arch: 'aarch64', shares }, { p, accel: 'hvf', fwCode: '/fw/code.fd', tpm: false });
+  const one = build([{ tag: 'a', path: '/y', slot: 0 }]);
+  const two = build([{ tag: 'a', path: '/y', slot: 0 }, { tag: 'b', path: '/x', slot: 1 }]);
+  assert.notEqual(argsHash(one), argsHash(two));
+  assert.equal(baseArgsHash(one), baseArgsHash(two), 'adding a share changes nothing else');
+  const more = buildArgs({ id: 'abcd1234', name: 'vm', cpus: 4, memoryMB: 2048, os: 'linux', arch: 'aarch64', shares: [] }, { p, accel: 'hvf', fwCode: '/fw/code.fd', tpm: false });
+  assert.notEqual(baseArgsHash(one), baseArgsHash(more), 'other hardware still counts');
+  const { cannotChangeLive, planSlots } = await import('../src/liveshares.js');
+  // removing a folder leaves its device (and slot) until restart; a new folder goes elsewhere
+  const A = { tag: 'a', path: '/a', slot: 0 }, B = { tag: 'b', path: '/b', slot: 1 };
+  let plan = planSlots([A], [A, B], []);
+  assert.deepEqual(plan.ghosts, [{ tag: 'b', slot: 1 }]);
+  plan = planSlots([A, { tag: 'c', path: '/c', slot: 1 }], [A], plan.ghosts);
+  assert.deepEqual(plan.shares.map((x) => [x.tag, x.slot]), [['a', 0], ['c', 2]], "c can't take b's place");
+  assert.deepEqual(plan.ghosts, [{ tag: 'b', slot: 1 }]);
+  plan = planSlots([A, { tag: 'b', path: '/b2', slot: 3 }], [A], [{ tag: 'b', slot: 1 }]);
+  assert.deepEqual(plan.shares.map((x) => [x.tag, x.slot]), [['a', 0], ['b', 1]], 'a folder with the same name moves back into its place');
+  assert.deepEqual(plan.ghosts, []);
+  const full = Array.from({ length: 8 }, (_, i) => ({ tag: `g${i}`, slot: i }));
+  assert.throws(() => planSlots([{ tag: 'new', path: '/n' }], [], full), /restart/);
+  assert.match(cannotChangeLive({ id: 'abcd1234', engine: 'tart', os: 'linux' }), /Tart/);
+  assert.match(cannotChangeLive({ id: 'abcd1234', engine: 'qemu', os: 'windows' }), /Windows/);
+  assert.equal(cannotChangeLive({ id: 'abcd1234', engine: 'qemu', os: 'linux' }), null);
 });

@@ -916,6 +916,8 @@ function archHint(root, os) {
       const cpus = $('[name=cpus]', root), mem = $('[name=memoryGB]', root), h = state.host || {};
       if (cpus && Number(cpus.value) < 4 && (h.cpus || 8) >= 8) cpus.value = 4;
       if (mem && Number(mem.value) < 8 && (h.memoryMB || 0) >= 16384) mem.value = 8;
+      const snd = $('[name=audio]', root); // a desktop has sound
+      if (snd && snd.value === 'off') snd.value = 'auto';
     }
   };
   const update = () => {
@@ -1289,10 +1291,22 @@ function sharesCard(vm) {
          <code>\\\\${smbHost}\\FolderName</code> in Windows Explorer. For single files, drag them onto the console.`
       : `Quick Create VMs mount them at <code>/mnt/&lt;name&gt;</code> on first boot. Otherwise click <b>Mount in VM</b> (needs the guest agent), or run
          <code>sudo mount -t 9p -o trans=virtio,version=9p2000.L &lt;name&gt; /mnt/&lt;name&gt;</code>.`;
-  const stoppedOnly = running ? 'disabled title="Shut the VM down to change shared folders"' : '';
+  // a running Linux VM (QEMU) can change them live: StackMini saves its memory, adds or removes
+  // the folder and carries on (a few seconds' pause); others need the VM shut down
+  const liveWhy = mac ? 'macOS and Rosetta VMs get their shared folders when they start'
+    : win ? 'Windows VMs get their shared folders when they start'
+      : vm.status?.encryption?.encrypted ? "encrypted VMs can't save their memory to disk, which a live change needs"
+        : (vm.gpu3d || 'off') !== 'off' ? "VMs with 3D acceleration can't save their memory to disk, which a live change needs" : null;
+  const suspended = !!vm.status?.suspended;
+  const locked = suspended || (running && liveWhy);
+  const stoppedOnly = locked ? `disabled title="${suspended ? 'Start the VM first' : `Shut the VM down to change shared folders: ${liveWhy}`}"` : '';
+  const liveNote = running && !liveWhy
+    ? '<div class="hint">The VM is running: adding or removing a folder pauses it for a few seconds while StackMini saves its memory, then it carries on. New folders are mounted at <code>/mnt/&lt;name&gt;</code>. Needs the guest agent.</div>'
+    : running ? `<div class="hint">Shut the VM down to change shared folders: ${liveWhy}.</div>` : '';
   return `<div class="card stack" id="shares-card">
     <h2 class="u-h2">Shared folders</h2>
     <div class="hint">Folders on the host that this VM can open directly. ${howTo}</div>
+    ${liveNote}
     ${shares.length ? `<table><tbody>${shares.map((sh) => `<tr>
       <td><b class="mono">${esc(sh.tag)}</b>${sh.readonly ? ' <span class="tag">read-only</span>' : ''}<div class="hint mono u-break-all">${esc(sh.path)}</div></td>
       <td class="u-right u-nowrap">
@@ -1300,9 +1314,9 @@ function sharesCard(vm) {
         <button class="btn small danger" data-unshare="${esc(sh.tag)}" ${stoppedOnly}>Remove</button></td></tr>`).join('')}</tbody></table>`
       : '<div class="hint">No shared folders yet.</div>'}
     <div class="share-add">
-      <input name="share-tag" placeholder="Name, e.g. projects" maxlength="31" ${running ? 'disabled' : ''}>
-      <input name="share-path" placeholder="Folder on the host, e.g. /Users/you/Projects" data-browse="dir" data-browse-title="Folder to share with the VM" ${running ? 'disabled' : ''}>
-      <label class="check"><input type="checkbox" name="share-ro" ${running ? 'disabled' : ''}> Read-only</label>
+      <input name="share-tag" placeholder="Name, e.g. projects" maxlength="31" ${locked ? 'disabled' : ''}>
+      <input name="share-path" placeholder="Folder on the host, e.g. /Users/you/Projects" data-browse="dir" data-browse-title="Folder to share with the VM" ${locked ? 'disabled' : ''}>
+      <label class="check"><input type="checkbox" name="share-ro" ${locked ? 'disabled' : ''}> Read-only</label>
       <button class="btn small primary" id="share-add" ${stoppedOnly}>Add folder</button>
     </div>
   </div>`;
@@ -1311,18 +1325,26 @@ function sharesCard(vm) {
 function bindShares(v, vm, id) {
   const card = $('#shares-card', v);
   if (!card) return;
+  const running = !!vm.status?.running;
   const save = async (btn, shares, msg) => {
-    const r = await act(btn, () => api('PATCH', `/api/vms/${id}`, { shares }), msg);
-    if (r) viewVm(id);
+    const r = await act(btn, () => api('PATCH', `/api/vms/${id}`, { shares }), null);
+    if (!r) return viewVm(id);
+    const live = r.sharesLive;
+    if (live?.warning) toast(live.warning, 'err');
+    else if (live) {
+      const added = (live.added || []).map((a) => (a.error ? `${a.tag}: ${a.error}` : `${a.tag} at ${a.mountpoint}`));
+      toast(`${added.length ? `Mounted ${added.join(', ')}` : 'Shared folder removed'} (VM paused ${live.seconds} s)`, added.some((x) => /: /.test(x)) ? 'err' : 'ok');
+    } else toast(msg, 'ok');
+    viewVm(id);
   };
   $('#share-add', card).onclick = (e) => {
     const tag = $('[name=share-tag]', card).value.trim();
     const p = $('[name=share-path]', card).value.trim();
     if (!tag || !p) return toast('Enter a name and a folder path', 'err');
-    save(e.target, [...(vm.shares || []), { tag, path: p, readonly: $('[name=share-ro]', card).checked }], 'Shared folder added. Start the VM to use it');
+    save(e.target, [...(vm.shares || []), { tag, path: p, readonly: $('[name=share-ro]', card).checked }], running ? 'Shared folder added' : 'Shared folder added. Start the VM to use it');
   };
   $$('[data-unshare]', card).forEach((b) => (b.onclick = () => {
-    if (!confirm(`Stop sharing "${b.dataset.unshare}" with this VM? The folder itself is not touched.`)) return;
+    if (!confirm(`Stop sharing "${b.dataset.unshare}" with this VM? The folder itself is not touched.${running ? ' The VM pauses for a few seconds; programs using the folder must be closed first.' : ''}`)) return;
     save(b, (vm.shares || []).filter((x) => x.tag !== b.dataset.unshare), 'Shared folder removed');
   }));
   $$('[data-mount]', card).forEach((b) => (b.onclick = async () => {
