@@ -67,7 +67,12 @@ For the next item, change "item 1" to "item 2", and so on.
       certificate. Without the guest agent, the ticket is refused with a clear message.
       Not yet checked against a real Windows VM: if guacd's fingerprint format differs, fix
       `parseCertOutput()`.
-   2. **An RDP tab in `web/public/console.html`.** Serve
+   2. **Done as its own page, not a console tab:** `web/public/rdp.html` + `rdp.js`, opened by
+      **Open in the browser** on the VM's Remote Desktop card. It has a sign-in box, POSTs for
+      a ticket, then runs `Guacamole.WebSocketTunnel('/ws/rdp/<id>')`, with mouse, touch,
+      keyboard and scale-to-window. guacamole-common-js is served from `/vendor/guacamole`. Not
+      yet tried against a real Windows VM. The original plan follows, for reference:
+      **An RDP tab in `web/public/console.html`.** Serve
       `node_modules/guacamole-common-js/dist/…` like noVNC. Add a sign-in box with user name and
       password, POST it for a ticket, then use `new Guacamole.WebSocketTunnel('/ws/rdp/<id>')`
       with `connect('ticket=…')`, and hook up the mouse and keyboard. Restart the web app after
