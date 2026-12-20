@@ -230,7 +230,7 @@
       rfb = new RFB($('#screen'), `${proto}://${location.host}${wsPath('console')}?client=${sizeClient}${head ? `&head=${head}` : ''}`,
         c.password ? { credentials: { password: c.password } } : {});
       rfb.viewOnly = viewOnly();
-      rfb.scaleViewport = $('#scale').checked || sizer.mode === 'fit-hidpi' || !sizeOwner?.owner;
+      rfb.scaleViewport = $('#scale').checked || sizer.mode === 'fit-hidpi' || (!head && !sizeOwner?.owner);
       tools.attach(rfb);
       applyQuality();
       $('#sound-box').classList.toggle('hidden', !(c.audio || c.audioOff) || head > 0);
@@ -241,7 +241,7 @@
       }
       rfb.resizeSession = false;
       rfb.focusOnClick = !viewOnly();
-      rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); if (!touch && !viewOnly()) rfb.focus(); touch?.refresh(); showTip(); sizer.connected(); });
+      rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); if (!touch && !viewOnly()) rfb.focus(); touch?.refresh(); showTip(); sizer.connected(); if (!head) pollSizeOwner(); });
       rfb.addEventListener('disconnect', (e) => {
         rfb = null;
         if (ended) return;
@@ -384,7 +384,7 @@
       $('#rec').textContent = '⏹ Stop recording';
       $('#rec').classList.add('on');
     };
-    $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked || sizer.mode === 'fit-hidpi' || !sizeOwner.owner; };
+    $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked || sizer.mode === 'fit-hidpi' || (!head && !sizeOwner.owner); };
     // iPhone Safari has no fullscreen for pages: hide the button (Add to Home Screen gives full screen)
     if (!document.documentElement.requestFullscreen) $('#fs').classList.add('hidden');
     $('#fs').onclick = () => document.documentElement.requestFullscreen?.();
@@ -479,7 +479,8 @@
     // Several consoles on one VM (a phone and a Mac): only one sets the VM's size, the server
     // says which. The others scale the picture to their own window.
     var sizeClient = Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => (x % 36).toString(36)).join('');
-    var sizeOwner = { owner: true, timer: null };
+    // not the owner until the server says so: a second console must not resize the VM first
+    var sizeOwner = { owner: false, timer: null };
     function showSizeOwner(st) {
       const wasOwner = sizeOwner.owner;
       sizeOwner.owner = !!st.owner;
@@ -509,6 +510,7 @@
       else $('#size-owner-text').textContent = st.error || 'Could not take over';
     };
     setTimeout(pollSizeOwner, 1500);
+    window.vmmSizeOwner = sizeOwner; // for debugging
     const sizer = initResize({
       select: $('#vmsize'), hint: $('#vmsize-hint'), RFB, getRfb: () => rfb, screen: $('#screen'),
       info: () => lastInfo, isZoomed: () => (touch?.zoom || 1) > 1.01, canSend: () => !viewOnly() && !head && sizeOwner.owner,
@@ -516,7 +518,7 @@
       onHidpi: (on) => {
         // a HiDPI size is bigger than the window: the picture has to be scaled down to fit
         $('#scale').disabled = on;
-        if (rfb) rfb.scaleViewport = on || $('#scale').checked || !sizeOwner.owner;
+        if (rfb) rfb.scaleViewport = on || $('#scale').checked || (!head && !sizeOwner.owner);
       },
     });
     // ---------- phones and tablets: mouse/touch modes, gestures, zoom ----------
