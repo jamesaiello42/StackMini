@@ -931,6 +931,21 @@ test('ISO catalog: the newest point release wins, whatever digits the architectu
   assert.equal(newest(['alpine-virt-3.25.1-aarch64.iso', 'alpine-virt-3.9.0-aarch64.iso']), 'alpine-virt-3.25.1-aarch64.iso');
 });
 
+test('ISO catalog: every Linux ISO for x86-64 has an ARM64 one too, listed first', async () => {
+  // An x86-64 desktop on Apple Silicon is emulated and many times slower, so the
+  // native ISO must exist and come before it
+  const { CATALOG } = await import('../src/catalog.js');
+  for (const [i, c] of CATALOG.entries()) {
+    if (c.os !== 'linux' || c.arch !== 'x86_64') continue;
+    const arm = CATALOG.findIndex((o) => o.name === c.name && o.arch === 'aarch64');
+    assert.ok(arm >= 0, `${c.name} has an ARM64 ISO`);
+    assert.ok(arm < i, `${c.name}: ARM64 comes first`);
+  }
+  const ubuntu = CATALOG.find((c) => c.id === 'ubuntu-2604-desktop-arm64');
+  assert.ok(ubuntu.resolve.pattern.test('ubuntu-26.04.1-desktop-arm64.iso'));
+  assert.ok(!ubuntu.resolve.pattern.test('ubuntu-26.04.1-desktop-amd64.iso'));
+});
+
 test('share links: store checks time, opens and revoking; only the hash is kept', async () => {
   const { ShareStore } = await import('../src/shares.js');
   let now = Date.parse('2026-06-01T12:00:00Z');
