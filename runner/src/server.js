@@ -19,6 +19,9 @@ import * as ga from './guestagent.js';
 import * as usb from './usb.js';
 import * as gpu3d from './gpu3d.js';
 import * as rdp from './rdp.js';
+import * as guac from './guac.js';
+
+const rdpTickets = new guac.Tickets();
 import * as sandbox from './sandbox.js';
 import * as storage from './storage.js';
 import * as isos from './isos.js';
@@ -114,7 +117,13 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/resume$/, (m) => qemu.resume(m[1])],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, (m) => qemu.suspend(m[1])],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, (m) => qemu.discardSuspend(m[1])],
-  ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => ({ ...engineOf(url.searchParams.get('engine')).status(m[1]), backup: backup.activeJob(m[1]), migration: migrate.progressOf(m[1]) })],
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => {
+    const st = engineOf(url.searchParams.get('engine')).status(m[1]);
+    // a QEMU VM with no folder at all (deleted, or not made yet) isn't just "off": say so. A VM on
+    // an unplugged drive still has its link, so it isn't "missing".
+    if ('location' in st && st.location === null && !st.running) st.missing = true;
+    return { ...st, backup: backup.activeJob(m[1]), migration: migrate.progressOf(m[1]) };
+  }],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/log$/, (m, req, url) => engineOf(url.searchParams.get('engine')).log(m[1])],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, (m, req, url) => engineOf(url.searchParams.get('engine')).listSnapshots(m[1])],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, async (m, req, url) => {
@@ -298,6 +307,22 @@ const routes = [
     return { ok: true, ...st };
   })],
   // only text for the user's own RDP client; nothing is connected here
+  // a one-time ticket for the browser's RDP tunnel; the password stays in memory for 60 s at most
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/rdp\/ticket$/, async (m, req) => {
+    const b = await readJson(req);
+    if (!rdp.rdpTarget(qemu.paths(m[1]).net) || !qemu.status(m[1]).running) throw Object.assign(new Error('Remote Desktop is off for this VM, or the VM is not running'), { status: 409 });
+    // first use: pin the guest's Remote Desktop certificate, read inside Windows by the guest agent
+    const dir = qemu.paths(m[1]).dir;
+    if (!rdp.pinnedFingerprints(dir)) {
+      const fp = await agentDo(m[1], async (a) => rdp.parseCertOutput((await ga.powershell(a, rdp.CERT_SCRIPT, { timeoutMs: 20000 })).out))
+        .catch(() => null);
+      if (!fp) throw Object.assign(new Error("StackMini couldn't read Windows' Remote Desktop certificate through the guest agent (install the virtio-win guest tools in Windows), so it can't check who it's talking to. Use the Windows App on the Mac instead."), { status: 409 });
+      rdp.savePinned(dir, fp);
+    }
+    const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : '');
+    const num = (v, lo, hi, d) => (Number.isInteger(v) && v >= lo && v <= hi ? v : d);
+    return { ticket: rdpTickets.create(m[1], { username: str(b.username, 256), password: str(b.password, 512), domain: str(b.domain, 256), width: num(b.width, 320, 7680, 1280), height: num(b.height, 240, 4320, 800), dpi: num(b.dpi, 48, 300, 96) }) };
+  }],
   ['GET', /^\/api\/rdp-file$/, (m, req, url) => {
     try {
       return { file: rdp.rdpFile({ port: parseInt(url.searchParams.get('port'), 10), user: url.searchParams.get('user') || '' }) };
@@ -409,15 +434,70 @@ const server = http.createServer(async (req, res) => {
   send(404, { error: 'not found' });
 });
 
+// Remote Desktop in the browser: WebSocket <-> guacd, which speaks RDP to this VM's own forward.
+// The runner does guacd's handshake itself, so the page never chooses where it connects.
+const GUACD = { host: process.env.GUACD_HOST || '127.0.0.1', port: parseInt(process.env.GUACD_PORT || '4822', 10) };
+// guacd runs in Docker: from there, the Mac's loopback (where the forward listens) is host.docker.internal
+const RDP_HOST_FOR_GUACD = process.env.RDP_HOST_FOR_GUACD || 'host.docker.internal';
+function rdpTunnel(req, socket, head, id, url) {
+  const conn = rdpTickets.take(url.searchParams.get('ticket'), id);
+  const target = conn && rdp.rdpTarget(qemu.paths(id).net);
+  if (!target) {
+    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+    return socket.destroy();
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    const tcp = net.connect(GUACD.port, GUACD.host);
+    const parser = new guac.Parser();
+    let ready = false;
+    const fail = (msg) => {
+      if (ws.readyState === 1) ws.send(guac.encode('error', msg, '519'));
+      ws.close();
+      tcp.destroy();
+    };
+    tcp.setEncoding('utf8');
+    tcp.on('connect', () => tcp.write(guac.encode('select', 'rdp')));
+    tcp.on('data', (text) => {
+      if (ready) return ws.readyState === 1 && ws.send(text);
+      let ins;
+      try { ins = parser.push(text); } catch { return fail('Remote Desktop gateway sent something unexpected'); }
+      for (const [op, ...args] of ins) {
+        if (op === 'args') {
+          tcp.write(guac.encode('size', conn.width || 1280, conn.height || 800, conn.dpi || 96)
+            + guac.encode('audio') + guac.encode('video') + guac.encode('image', 'image/png', 'image/jpeg', 'image/webp')
+            + guac.encode('connect', ...guac.connectArgs(args, { ...conn, host: RDP_HOST_FOR_GUACD, port: target.port, fingerprints: rdp.pinnedFingerprints(qemu.paths(id).dir) })));
+        } else if (op === 'ready') {
+          ready = true;
+          // guacamole-common-js's WebSocketTunnel expects the tunnel's id first
+          ws.send(guac.encode('', crypto.randomUUID()));
+          const rest = parser.buf;
+          parser.buf = '';
+          if (rest) ws.send(rest);
+        } else if (op === 'error') return fail(args[0] || 'Remote Desktop failed');
+      }
+    });
+    tcp.on('error', () => fail("Can't reach the Remote Desktop gateway (guacd). Start it with: docker-compose up -d guacd"));
+    tcp.on('close', () => ws.close());
+    ws.on('message', (d) => {
+      const s = d.toString();
+      // the client's keep-alive ping on the internal channel is answered here, not sent on
+      if (s.startsWith('0.,4.ping,')) return ws.send(s);
+      if (ready) tcp.write(s);
+    });
+    ws.on('close', () => tcp.destroy());
+  });
+}
+
 // VNC console: WebSocket <-> the VM's VNC server (unix socket for QEMU, TCP for Tart)
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://runner');
-  const m = url.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/(vnc|audio)$/);
+  const m = url.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/(vnc|audio|rdp)$/);
   if (!m || !authorized(req, url)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     return socket.destroy();
   }
+  if (m[2] === 'rdp') return rdpTunnel(req, socket, head, m[1], url);
   let target;
   try {
     target = engineOf(url.searchParams.get('engine')).consoleTarget(m[1], { head: m[2] === 'vnc' ? url.searchParams.get('head') : 0 });

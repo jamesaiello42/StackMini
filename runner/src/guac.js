@@ -1,0 +1,96 @@
+// Remote Desktop in the browser: the runner's side of the Guacamole protocol (see RDP-PLAN.md).
+//
+// The page runs guacamole-common-js. Its WebSocket reaches the runner (through the web app);
+// the runner opens a TCP connection to guacd (127.0.0.1:4822, a Docker container), does the
+// Guacamole handshake itself with fixed parameters (only this VM's own RDP forward, never an
+// address from the page), then relays instructions both ways.
+//
+// Credentials never travel in a URL: the page first asks for a one-time ticket (POST, the
+// password in the body), then opens the WebSocket with ?ticket=. Tickets live in memory only,
+// for 60 seconds, and work once.
+import crypto from 'node:crypto';
+
+/** One Guacamole instruction: "4.size,4.1024,3.768;" (lengths count Unicode code points). */
+export function encode(opcode, ...args) {
+  return [opcode, ...args].map((a) => {
+    const s = String(a ?? '');
+    return `${[...s].length}.${s}`;
+  }).join(',') + ';';
+}
+
+/** Splits a stream of text into instructions ([opcode, ...args]), however it arrives in pieces. */
+export class Parser {
+  constructor() { this.buf = ''; }
+  push(text) {
+    this.buf += text;
+    const out = [];
+    for (;;) {
+      const parts = [];
+      let i = 0;
+      let done = false;
+      while (i < this.buf.length) {
+        const dot = this.buf.indexOf('.', i);
+        if (dot < 0) break;
+        const len = Number(this.buf.slice(i, dot));
+        if (!Number.isInteger(len) || len < 0 || dot - i > 9) throw new Error('bad Guacamole instruction');
+        // length is in code points: walk that many
+        let j = dot + 1;
+        for (let n = 0; n < len && j < this.buf.length; n++) j += this.buf.codePointAt(j) > 0xffff ? 2 : 1;
+        if (j >= this.buf.length) break;
+        parts.push(this.buf.slice(dot + 1, j));
+        const sep = this.buf[j];
+        i = j + 1;
+        if (sep === ';') { done = true; break; }
+        if (sep !== ',') throw new Error('bad Guacamole instruction');
+      }
+      if (!done) return out;
+      out.push(parts);
+      this.buf = this.buf.slice(i);
+    }
+  }
+}
+
+/**
+ * The values for guacd's "connect", in the order its "args" asked for them. Only the
+ * parameters below are ever set; everything else stays empty (guacd's defaults).
+ */
+export function connectArgs(argNames, { host, port, username, password, domain, width, height, dpi, fingerprints }) {
+  const values = {
+    hostname: host,
+    port: String(port),
+    username: username || '',
+    password: password || '',
+    domain: domain || '',
+    security: 'nla',
+    // the guest's own certificate, pinned (never ignore-cert)
+    'cert-fingerprints': fingerprints || '',
+    width: String(width || 1280),
+    height: String(height || 800),
+    dpi: String(dpi || 96),
+    // on a resize, guacd reconnects at the new size (Windows keeps the session). The live
+    // "display-update" method didn't resize Windows 11 ARM through guacd 1.6.0 (2026-12-20).
+    'resize-method': 'reconnect',
+    // show the user's Windows wallpaper (guacd leaves it off by default to save bandwidth)
+    'enable-wallpaper': 'true',
+    'enable-drive': '',
+    'enable-printing': '',
+    'disable-audio': '',
+  };
+  return argNames.map((name, i) => (i === 0 && /^VERSION_/.test(name) ? name : values[name] ?? ''));
+}
+
+export class Tickets {
+  constructor({ now = () => Date.now(), ttlMs = 60_000 } = {}) { Object.assign(this, { now, ttlMs, map: new Map() }); }
+  create(vmId, conn) {
+    for (const [k, t] of this.map) if (t.exp <= this.now()) this.map.delete(k);
+    const id = crypto.randomBytes(24).toString('base64url');
+    this.map.set(id, { vmId, conn, exp: this.now() + this.ttlMs });
+    return id;
+  }
+  /** The connection details for this VM's ticket, once; null when unknown, used, expired or for another VM. */
+  take(id, vmId) {
+    const t = this.map.get(String(id || ''));
+    this.map.delete(String(id || ''));
+    return t && t.vmId === vmId && t.exp > this.now() ? t.conn : null;
+  }
+}

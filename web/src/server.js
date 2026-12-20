@@ -2044,6 +2044,17 @@ app.get('/api/vms/:id/rdp', wrap(async (req, res) => {
   if (vm.os !== 'windows') throw bad('Remote Desktop is for Windows VMs');
   res.json({ enabled: !!vm.rdp?.enabled, port: vm.rdp?.enabled ? vm.rdp.port : null, ...(await runner('GET', `/api/vms/${vm.id}/rdp`, null, 30000)) });
 }));
+// a one-time ticket for the browser's Remote Desktop: the Windows password goes in this body,
+// never in a URL, and the runner keeps it in memory for a minute at most. Never logged.
+app.post('/api/vms/:id/rdp/ticket', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  if (vm.os !== 'windows' || !vm.rdp?.enabled) throw bad('Turn on Remote Desktop for this VM first', 409);
+  if (req.viaToken) throw bad('Remote Desktop opens from a signed-in browser', 403);
+  const { username, password, domain, width, height, dpi } = req.body || {};
+  const r = await runner('POST', `/api/vms/${vm.id}/rdp/ticket`, { username, password, domain, width, height, dpi });
+  audit(req, 'rdp-open', vm, { user: typeof username === 'string' ? username.slice(0, 64) : '' });
+  res.json({ ticket: r.ticket });
+}));
 app.post('/api/vms/:id/rdp/enable', wrap(async (req, res) => {
   const vm = qemuVm(req);
   if (vm.os !== 'windows') throw bad('Remote Desktop is for Windows VMs');
@@ -2110,6 +2121,7 @@ app.use((err, req, res, next) => {
 
 // ---------- static frontend ----------
 app.use('/vendor/novnc', express.static(path.join(__dirname, '..', 'node_modules', '@novnc', 'novnc')));
+app.use('/vendor/guacamole', express.static(path.join(__dirname, '..', 'node_modules', 'guacamole-common-js', 'dist', 'esm')));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // ---------- console WebSocket proxy: browser <-> web app <-> runner <-> VM VNC ----------
@@ -2121,12 +2133,13 @@ const RUNNER_WS = { headers: { authorization: `Bearer ${RUNNER_TOKEN}` } };
 server.on('upgrade', (req, socket, head) => {
   const sm = req.url.match(/^\/ws\/share\/([\w-]{43})(\/audio)?(?:\?|$)/);
   if (sm) return shareUpgrade(req, socket, head, sm[1], sm[2] ? 'audio' : 'vnc');
-  const m = req.url.match(/^\/ws\/(console|audio)\/([a-z0-9]+)/);
+  const m = req.url.match(/^\/ws\/(console|audio|rdp)\/([a-z0-9]+)/);
   const vm = m && findVm(m[2]);
   if (!vm || !validSession(req) || !sameOrigin(req)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     return socket.destroy();
   }
+  if (m[1] === 'rdp') return rdpUpgrade(req, socket, head, vm);
   wss.handleUpgrade(req, socket, head, (client) => {
     const params = new URL(req.url, 'http://x').searchParams;
     const head = Math.max(0, Math.min(3, parseInt(params.get('head'), 10) || 0));
@@ -2147,6 +2160,26 @@ server.on('upgrade', (req, socket, head) => {
     client.on('close', () => upstream.close());
   });
 });
+
+// Remote Desktop in the browser (owner only for now): text frames relayed to the runner's tunnel,
+// which talks to guacd. The ticket was made by POST /api/vms/:id/rdp/ticket a moment before.
+function rdpUpgrade(req, socket, head, vm) {
+  const ticket = new URL(req.url, 'http://x').searchParams.get('ticket') || '';
+  if (!/^[\w-]{32}$/.test(ticket)) {
+    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+    return socket.destroy();
+  }
+  wss.handleUpgrade(req, socket, head, (client) => {
+    const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/rdp?ticket=${ticket}`, RUNNER_WS);
+    const pending = [];
+    upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
+    upstream.on('message', (d) => client.readyState === 1 && client.send(d.toString()));
+    upstream.on('close', () => client.close());
+    upstream.on('error', () => client.close(1011, 'Remote Desktop unavailable'));
+    client.on('message', (d) => (upstream.readyState === 1 ? upstream.send(d.toString()) : pending.push(d.toString())));
+    client.on('close', () => upstream.close());
+  });
+}
 
 // A share guest's console: checked like every share request, filtered (view-only drops input
 // here, not just in the page), and closed when the link ends or is turned off.

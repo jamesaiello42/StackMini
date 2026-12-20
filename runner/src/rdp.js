@@ -35,6 +35,38 @@ export function rdpTarget(netFile) {
   }
 }
 
+/**
+ * The guest's pinned RDP certificate fingerprint(s), for guacd's cert-fingerprints
+ * ("sha256:aa:bb:…"), from rdp-cert.json in the VM's folder. Empty until it's been pinned:
+ * guacd then refuses the guest's self-signed certificate (certificate checks stay on).
+ */
+export function pinnedFingerprints(vmDir) {
+  try {
+    const list = JSON.parse(fs.readFileSync(`${vmDir}/rdp-cert.json`, 'utf8')).fingerprints;
+    return (Array.isArray(list) ? list : []).filter((f) => /^sha256:[0-9a-f]{2}(:[0-9a-f]{2}){31}$/i.test(f)).join(',');
+  } catch {
+    return '';
+  }
+}
+
+// The certificate Windows' Remote Desktop uses, read inside the guest through the guest agent
+// (a trusted channel), so the runner never has to accept an unverified certificate to learn it.
+export const CERT_SCRIPT = [
+  "$c = Get-ChildItem 'Cert:\\LocalMachine\\Remote Desktop' | Sort-Object NotAfter -Descending | Select-Object -First 1",
+  "if ($c) { $h = [Security.Cryptography.SHA256]::Create().ComputeHash($c.RawData); Write-Output ('CERT:' + (($h | ForEach-Object { $_.ToString('x2') }) -join ':')) } else { Write-Output 'CERT:none' }",
+].join('; ');
+
+/** "CERT:aa:bb:…" from CERT_SCRIPT -> "sha256:aa:bb:…", or null. */
+export function parseCertOutput(out = '') {
+  const m = String(out).match(/CERT:([0-9a-f]{2}(?::[0-9a-f]{2}){31})/i);
+  return m ? `sha256:${m[1].toLowerCase()}` : null;
+}
+
+/** Pin it: rdp-cert.json in the VM's folder, read by pinnedFingerprints(). */
+export function savePinned(vmDir, fingerprint) {
+  fs.writeFileSync(`${vmDir}/rdp-cert.json`, JSON.stringify({ fingerprints: [fingerprint], pinnedAt: new Date().toISOString() }), { mode: 0o600 });
+}
+
 /** Does something answer on host:port? (Windows' RDP service, once it's on and booted) */
 export function probe({ host, port }, timeoutMs = 1500) {
   return new Promise((resolve) => {

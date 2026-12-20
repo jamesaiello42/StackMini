@@ -45,19 +45,81 @@ For the next item, change "item 1" to "item 2", and so on.
 3. **Windows Remote Desktop in the browser.** Follow `RDP-PLAN.md` (option A, guacd). The locked
    parts are done: guacd runs in Docker (`docker-compose.yml`, service `guacd`, on 127.0.0.1:4822;
    start it with `docker-compose up -d guacd`), it reaches VMs at `host.docker.internal`, and
-   `guacamole-common-js` is in `web/package.json`. Still to
-   build, in this order, each with tests:
-   - the runner's `/api/vms/:id/rdp/tunnel` WebSocket to guacd, connecting only to that VM's own
-     RDP forward, with the guest certificate pinned on first use (`runner/src/server.js`, a new
-     `runner/src/rdp.js`);
-   - the web app's proxy for it, for the owner and for share links with console or power access
-     (`web/src/server.js`);
-   - an **RDP** tab in `web/public/console.html` using guacamole-common-js (serve it from
-     `node_modules` like noVNC);
+   `guacamole-common-js` is in `web/package.json`.
+
+   **Where it stopped (2026-12-20, draft PR "RDP in the browser (WIP)", branch
+   `claude/rdp-tunnel-…`).** Done, and signed in to a real Windows VM through guacd on 2026-12-20
+   (step 4 below):
+   - `runner/src/guac.js`: Guacamole protocol encoder and parser, `connectArgs()`, which sets
+     only fixed parameters with `security=nla` and never `ignore-cert`, and one-time `Tickets`
+     that last 60 s.
+   - Runner: `POST /api/vms/:id/rdp/ticket` takes the user name and password and returns a
+     ticket. WebSocket `/api/vms/:id/rdp?ticket=` connects to guacd at 127.0.0.1:4822, does the
+     handshake to this VM's own forward at `host.docker.internal:<port>`, sends the tunnel UUID
+     that guacamole-common-js expects, then relays text both ways.
+   - Web: `POST /api/vms/:id/rdp/ticket` (owner only, CSRF, audit `rdp-open`, password never
+     logged) and WebSocket `/ws/rdp/:id?ticket=` relayed to the runner.
+
+   Still to build, in this order:
+   1. ~~Pin the guest's certificate.~~ **Done.** The first ticket reads Windows' Remote Desktop
+      certificate inside the guest through the guest agent (`rdp.CERT_SCRIPT`, SHA-256 of
+      `Cert:\LocalMachine\Remote Desktop`) and saves it to `rdp-cert.json` (0600) in the VM's
+      folder. guacd gets it as `cert-fingerprints`. The runner never accepts an unverified
+      certificate. Without the guest agent, the ticket is refused with a clear message.
+      Checked on rdp-test (2026-12-20): guacd accepted the pinned fingerprint.
+   2. **Done as its own page, not a console tab:** `web/public/rdp.html` + `rdp.js`, opened by
+      **Open in the browser** on the VM's Remote Desktop card. It has a sign-in box, POSTs for
+      a ticket, then runs `Guacamole.WebSocketTunnel('/ws/rdp/<id>')`, with mouse, touch,
+      keyboard and scale-to-window. guacamole-common-js is served from `/vendor/guacamole`. Not
+      yet tried against a real Windows VM. The original plan follows, for reference:
+      **An RDP tab in `web/public/console.html`.** Serve
+      `node_modules/guacamole-common-js/dist/…` like noVNC. Add a sign-in box with user name and
+      password, POST it for a ticket, then use `new Guacamole.WebSocketTunnel('/ws/rdp/<id>')`
+      with `connect('ticket=…')`, and hook up the mouse and keyboard. Restart the web app after
+      editing `console.html`, because of the CSP hash.
+   3. **Share links with console or power access.** Put a ticket route under
+      `/api/share/:token/` and a `/ws/share/:token/rdp` path. Never give a share link the saved
+      password.
+   4. **A real test.** 2026-12-20: **sign-in works.** James signed in as `tester` on rdp-test in
+      the browser and reached the desktop, with the wallpaper on (`enable-wallpaper`). Two fixes
+      it needed: guacd's container had a read-only home folder, and FreeRDP then failed every
+      sign-in with "Security negotiation failed (wrong security type?)". `docker-compose.yml` now
+      gives it a private tmpfs at `/home/guacd` (James approved the locked-file change). The
+      x64 qemu-ga MSI fails on Windows 11 ARM64 (VSS/COM+ 80110401): README has the
+      `msiexec /a` + `sc.exe create` workaround. Checked the same day at 390 × 844, 844 × 390 and
+      1000 × 700: sign-in box fits, mouse and keyboard work, and the desktop fills the window.
+      Resizing uses guacd's `reconnect` method, because `display-update` left Windows at its
+      first size. Next: mark PR #30 ready. Setup notes from the start of the test: guacd is running (James started it) and
+      can be reached only on 127.0.0.1:4822. A scratch VM **rdp-test** (`d4b025fa`) is
+      installing Windows 11 Pro ARM, with a local account `tester` and Remote Desktop on, in
+      the scratch StackMini at http://127.0.0.1:13080 (data:
+      `/private/tmp/claude-501/s/977284832334/scratchpad/demo`, user `demo`, password in `pw`,
+      Windows password in `guestpw`). That StackMini runs this branch. The license was
+      accepted with James's OK. The install was at 48% when I stopped. Next:
+      - At the desktop, install the guest agent from the attached virtio-win disc. ARM64
+        `vioserial\w11\ARM64` (Device Manager → update driver), then the x64 agent the way
+        README describes (the MSI itself fails on ARM64), which runs under Windows' x64
+        emulation. Check that `qga.sock` answers.
+      - VM page → Remote Desktop → **Open in the browser**, sign in as `tester`. Check
+        `rdp-cert.json` appears, then mouse, keyboard, fit to window, and 390 px.
+      - If it works and CI is green, mark PR #30 ready and squash-merge it.
+      Earlier note: test with `docker-compose up -d guacd`. Check desktop and 390 px.
    - **Remember password for this VM: James said yes.** Seal it with `crypt.js` (locked: write the
      change, ask James to unlock and review), store it in the runner next to the VM, add a
      **Forget saved password** button, never give it to share links.
    Test on a copy of a Windows VM in the scratch setup, never on James's.
+3b. **"Allow Remote Desktop from my network"**, per Windows VM. James asked for it: useful on
+   his home network. Off by default.
+   - When on, that VM's RDP forward listens on the Mac's LAN address instead of 127.0.0.1, so
+     normal RDP apps (Windows App, mstsc) on other devices can connect. Never `0.0.0.0` by
+     default.
+   - The VM's page shows the exact address and port to use, and warns that Windows' own password
+     and Network Level Authentication are then the only protection.
+   - Turning it off closes the port right away (QEMU `hostfwd_remove`/`hostfwd_add` through QMP,
+     or the next start if that isn't possible: say which).
+   - Files: `runner/src/rdp.js` (`rdpForward`), `runner/src/network.js`, the VM's Remote Desktop
+     card in `web/public/app.js`, and validation in `web/src/server.js`.
+   - Test that the port is closed on the LAN while the switch is off. Audit-log every change.
 4. **Page is 15 px too wide at 390 px on a VM's page.** The Settings form and a link stick out
    (`#settings`, `#backup-card`). Fix it in the phone section of `web/public/styles.css`.
 5. **"To test" in `TODO.md`:** the phone layout on a real iPhone, and live migration between two
