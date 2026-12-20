@@ -93,7 +93,7 @@ For the next item, change "item 1" to "item 2", and so on.
       can be reached only on 127.0.0.1:4822. A scratch VM **rdp-test** (`d4b025fa`) is
       installing Windows 11 Pro ARM, with a local account `tester` and Remote Desktop on, in
       the scratch StackMini at http://127.0.0.1:13080 (data:
-      `$S/demo`, user `demo`, password in `pw`,
+      `$S/data`, see **Scratch copy** below, user `demo`, password in `pw`,
       Windows password in `guestpw`). That StackMini runs this branch. The license was
       accepted with James's OK. The install was at 48% when I stopped. Next:
       - At the desktop, install the guest agent from the attached virtio-win disc. ARM64
@@ -168,7 +168,8 @@ For the next item, change "item 1" to "item 2", and so on.
 - James's VMs and everything in `~/VMManager` or another VM folder. Don't start, stop or delete
   his VMs to "test". Reading their status is fine.
 - `.env`, keys, tokens and passwords. Never log or commit them.
-- Don't make the GitHub repo public. Don't accept licenses or terms for James.
+- The GitHub repo is public. Never commit personal details: host names, private paths, IP
+  addresses, product keys or anything from James's own VMs. Don't accept licenses or terms for James.
 
 ## Gotchas
 
@@ -177,7 +178,7 @@ For the next item, change "item 1" to "item 2", and so on.
   - Git prints `error: non-monotonic index .git/objects/pack/._pack-….idx` on every command. It's
     harmless. Deleting that file is James's call.
   - Ignore `._*` files everywhere.
-- **VPN.** NordVPN's "Invisibility on LAN" blocks the Mac's DHCP, so these VMs get no network:
+- **VPN.** A VPN app that filters local traffic (such as an "Invisibility on LAN" setting) blocks the Mac's DHCP, so these VMs get no network:
   - macOS VMs (Tart)
   - Linux VMs with Rosetta, unless they're bridged
 
