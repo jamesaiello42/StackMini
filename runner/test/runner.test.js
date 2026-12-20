@@ -989,18 +989,18 @@ test('a VM on another drive keeps its sockets in the data folder (ExFAT and FAT 
 
 test('lanAddresses: the /24 around the Mac, never more, without the Mac itself', () => {
   const ifs = (address, netmask) => ({ en1: [{ family: 'IPv6', address: 'fe80::1', internal: false }, { family: 'IPv4', address, netmask, internal: false }] });
-  const l = lanAddresses('en1', ifs('192.168.1.111', '255.255.255.0'));
+  const l = lanAddresses('en1', ifs('192.168.1.50', '255.255.255.0'));
   assert.equal(l.length, 253);
   assert.equal(l[0], '192.168.1.1');
   assert.equal(l.at(-1), '192.168.1.254');
-  assert.ok(!l.includes('192.168.1.111'));
+  assert.ok(!l.includes('192.168.1.50'));
   // a /16 is cut down to the Mac's /24
   const big = lanAddresses('en1', ifs('10.5.7.9', '255.255.0.0'));
   assert.equal(big.length, 253);
   assert.ok(big.every((a) => a.startsWith('10.5.7.')));
   // a /30: just the other host
   assert.deepEqual(lanAddresses('en1', ifs('172.16.0.1', '255.255.255.252')), ['172.16.0.2']);
-  assert.deepEqual(lanAddresses('en9', ifs('192.168.1.111', '255.255.255.0')), []);
+  assert.deepEqual(lanAddresses('en9', ifs('192.168.1.50', '255.255.255.0')), []);
 });
 
 test('Remote Desktop: a forward on the Mac\'s loopback only, for Windows VMs on NAT', async () => {

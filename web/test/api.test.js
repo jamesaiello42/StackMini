@@ -1148,7 +1148,7 @@ test('share links: QR codes pick the smallest version and refuse text that is to
   const { qrMatrix, qrSvg } = await import('../public/qr.js');
   // sizes 21 (version 1) to 57 (version 10); checked by decoding in a browser when written
   assert.equal(qrMatrix('hello').length, 21);
-  assert.equal(qrMatrix(`http://192.168.1.111:8080/share/${'A'.repeat(43)}`).length, 33, 'a LAN share link fits version 4');
+  assert.equal(qrMatrix(`http://192.168.1.50:8080/share/${'A'.repeat(43)}`).length, 33, 'a LAN share link fits version 4');
   assert.equal(qrMatrix('x'.repeat(271)).length, 57);
   assert.throws(() => qrMatrix('x'.repeat(272)), /Too long/);
   const m = qrMatrix('finder check');
