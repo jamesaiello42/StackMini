@@ -58,6 +58,13 @@ export class Parser {
 export const AUDIO_TYPES = ['audio/L8', 'audio/L16'];
 
 /**
+ * Picture formats the page draws. Every browser decodes PNG and JPEG quickly; WebP is left out
+ * while browser sessions freezing ("User is not responding" in guacd's log: the page stopped
+ * confirming frames) is looked into (2026-12-20).
+ */
+export const IMAGE_TYPES = ['image/png', 'image/jpeg'];
+
+/**
  * The values for guacd's "connect", in the order its "args" asked for them. Only the
  * parameters below are ever set; everything else stays empty (guacd's defaults).
  */
