@@ -26,17 +26,45 @@ function fit() {
   if (w && h) d.scale(Math.min(window.innerWidth / w, window.innerHeight / h));
 }
 
-$('#rdp-form').addEventListener('submit', async (e) => {
+// "Remember password" (the VM's own page only, never a share link): the runner keeps it in the
+// Mac's Keychain, and this page only ever sees the saved user name
+const savedUrl = `/api/vms/${encodeURIComponent(vmId)}/rdp/saved`;
+async function loadSaved() {
+  if (share || !vmId) return;
+  const s = await fetch(savedUrl, { headers: { 'x-vmm': '1' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!s) return;
+  $('#rdp-remember-row').classList.toggle('hidden', !s.available);
+  if (s.available) $('#rdp-note').textContent = "Unless you tick Remember, the password goes to Windows once and isn't saved.";
+  $('#rdp-saved').classList.toggle('hidden', !s.username);
+  $('#rdp-saved-user').textContent = s.username || '';
+  $('#rdp-form').username.required = !s.username;
+}
+loadSaved();
+
+$('#rdp-forget').addEventListener('click', async () => {
+  const r = await fetch(savedUrl, { method: 'DELETE', headers: { 'x-vmm': '1' } }).catch(() => null);
+  const body = r ? await r.json().catch(() => ({})) : {};
+  $('#rdp-error').textContent = r && r.ok ? '' : body.error || "Couldn't reach StackMini.";
+  loadSaved();
+});
+$('#rdp-use-saved').addEventListener('click', () => connect({ useSaved: true }));
+
+$('#rdp-form').addEventListener('submit', (e) => {
   e.preventDefault();
-  $('#rdp-error').textContent = '';
   const f = new FormData(e.target);
+  if (!f.get('username')) return showError('Type the Windows user name.');
+  connect({ username: f.get('username'), password: f.get('password'), ...(!share && f.get('remember') ? { remember: true } : {}) });
+  e.target.password.value = '';
+});
+
+async function connect(sign) {
+  $('#rdp-error').textContent = '';
   const ratio = window.devicePixelRatio || 1;
   const r = await fetch(ticketUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-vmm': '1' },
-    body: JSON.stringify({ username: f.get('username'), password: f.get('password'), width: Math.round(window.innerWidth), height: Math.round(window.innerHeight), dpi: Math.round(96 * ratio) }),
+    body: JSON.stringify({ ...sign, width: Math.round(window.innerWidth), height: Math.round(window.innerHeight), dpi: Math.round(96 * ratio) }),
   }).catch(() => null);
-  e.target.password.value = '';
   const body = r ? await r.json().catch(() => ({})) : {};
   if (r && r.status === 401) return showError('Sign in to StackMini first, then come back to this page.');
   if (share && r && r.status === 403 && !body.error) return showError('Open the share link again, then come back to this page.');
@@ -62,7 +90,7 @@ $('#rdp-form').addEventListener('submit', async (e) => {
   const keyboard = new Guacamole.Keyboard(document);
   keyboard.onkeydown = (k) => client.sendKeyEvent(1, k);
   keyboard.onkeyup = (k) => client.sendKeyEvent(0, k);
-});
+}
 
 // guacd reconnects at the new size, so ask once the window has stopped changing
 let resizeTimer = null;

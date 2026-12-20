@@ -358,6 +358,7 @@ app.get('/api/share/:token', shareRoute(async (req, res, vm, share) => {
 const shareRdpAllowed = (vm, share) => share.perm !== 'view' && vm.engine === 'qemu' && vm.os === 'windows' && !!vm.rdp?.enabled;
 app.post('/api/share/:token/rdp/ticket', shareRoute(async (req, res, vm, share) => {
   if (!shareRdpAllowed(vm, share)) return res.status(403).json({ error: share.perm === 'view' ? 'This link is view only.' : 'Remote Desktop is off for this machine.' });
+  // only these fields go on: never useSaved or remember, so a share link can't use or change the owner's saved password
   const { username, password, domain, width, height, dpi } = req.body || {};
   const r = await runner('POST', `/api/vms/${vm.id}/rdp/ticket`, { username, password, domain, width, height, dpi });
   audit(req, 'share-rdp-open', vm, { shareId: share.id, user: typeof username === 'string' ? username.slice(0, 64) : '' });
@@ -2064,9 +2065,25 @@ app.post('/api/vms/:id/rdp/ticket', wrap(async (req, res) => {
   if (vm.os !== 'windows' || !vm.rdp?.enabled) throw bad('Turn on Remote Desktop for this VM first', 409);
   if (req.viaToken) throw bad('Remote Desktop opens from a signed-in browser', 403);
   const { username, password, domain, width, height, dpi } = req.body || {};
-  const r = await runner('POST', `/api/vms/${vm.id}/rdp/ticket`, { username, password, domain, width, height, dpi });
-  audit(req, 'rdp-open', vm, { user: typeof username === 'string' ? username.slice(0, 64) : '' });
+  // "Remember password": kept in the Mac's Keychain by the runner; only true/false cross here
+  const useSaved = req.body?.useSaved === true, remember = !useSaved && req.body?.remember === true;
+  const r = await runner('POST', `/api/vms/${vm.id}/rdp/ticket`, { username, password, domain, width, height, dpi, ...(useSaved ? { useSaved } : {}), ...(remember ? { remember } : {}) });
+  audit(req, 'rdp-open', vm, { user: useSaved ? '(saved)' : typeof username === 'string' ? username.slice(0, 64) : '', ...(useSaved ? { saved: true } : {}), ...(remember ? { remembered: true } : {}) });
   res.json({ ticket: r.ticket });
+}));
+// the saved Remote Desktop sign-in: its user name only, never the password
+app.get('/api/vms/:id/rdp/saved', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  if (vm.os !== 'windows') throw bad('Remote Desktop is for Windows VMs');
+  const r = await runner('GET', `/api/vms/${vm.id}/rdp/saved`);
+  res.json({ available: !!r.available, username: typeof r.username === 'string' ? r.username : null });
+}));
+app.delete('/api/vms/:id/rdp/saved', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  if (req.viaToken) throw bad('The saved Remote Desktop password is removed from a signed-in browser', 403);
+  await runner('DELETE', `/api/vms/${vm.id}/rdp/saved`);
+  audit(req, 'rdp-forget', vm, {});
+  res.json({ ok: true });
 }));
 app.post('/api/vms/:id/rdp/enable', wrap(async (req, res) => {
   const vm = qemuVm(req);

@@ -204,7 +204,8 @@ Decisions James needs to make before code:
    `"guacamole-common-js": "^1.5.0"` to `dependencies` (between `express` and `ws`) and
    regenerate the lock file in `web/`. No Dockerfile, compose or CSP change is needed: it is
    served from `node_modules` like noVNC.
-3. ~~A yes or no on "Remember password for this VM"~~ **Decided 2026-12-20: James said YES.**
+3. ~~A yes or no on "Remember password for this VM"~~ **Decided 2026-12-20: James said YES**, and then chose the macOS
+   login Keychain instead of `crypt.js` (built in `runner/src/keychain.js`; the note below is the old plan).
    Build it as described under Security: the password is sealed with `crypt.js` and kept by the
    runner next to the VM (with the VM's own key when the VM is encrypted, so it's unreadable while
    it's locked); a **Forget saved password** button on the VM's page; share links never get it
