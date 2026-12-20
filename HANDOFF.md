@@ -31,43 +31,17 @@ For the next item, change "item 1" to "item 2", and so on.
 
 ## What's left, in order
 
-1. **Finish the Windows 7 and XP installs (test only).**
-   - Two scratch VMs are parked at their license screens: `test-win7` (a9f4cb0b) and `test-xp`
-     (99754a7f).
-   - Accepting a license is James's own step. Don't press F8 or tick the box for him.
-   - Once he has accepted, skip the product key. If XP won't go on without a key, stop and tell
-     him.
-   - Then record these in `TESTING.md` and in the README's "Tested guest operating systems"
-     table:
-     - setup time
-     - network: e1000 for 7, rtl8139 for XP
-     - display
-     - sound: HDA for 7, AC97 for XP
-     - mouse
-   - Files: `runner/src/windrivers.js` (`legacyWindows()`), `runner/src/qemu.js` (`buildArgs`),
-     and the `WIN_LEGACY` defaults in `web/public/app.js`.
-   - Fix any preset bug you find with a test in `runner/test/runner.test.js`.
-2. **"Sign in with a code"** (TV-style device login). New feature, not started.
-   - On a new device, the login page offers "Sign in with a code". It shows an 8-character code
-     like `ABCD-EFGH` (no 0/O/1/I/L) and a QR code, and waits for approval (long-poll or SSE).
-   - On a signed-in device, "Sign in another device" appears in the header menu and in Settings.
-     You type the code there. It shows the other device's browser, OS and IP, with Approve and
-     Deny buttons. Approval gives the new device a normal session.
-   - Rules:
-     - Codes last 5 minutes and work once. Store them hashed.
-     - Rate-limit making codes and entering codes.
-     - Only an admin can approve; share-link guests can't.
-     - CSRF header on approve.
-     - Audit log for create, approve, deny and expire, but never log the code itself.
-     - The session is bound to the current password like every other session.
-     - Setting "Allow sign-in with a code" is OFF by default. When it's off, the endpoints return
-       404 and the login page hides the option.
-   - Files: `web/src/server.js` (routes, audit) and `web/public/app.js` / `index.html` (pages).
-     You also need sessions from `web/src/security.js`, **which is locked**: write down exactly
-     what it needs and ask James. Don't work around it.
-   - No new packages. The QR code must be drawn without a library, or shown as text only.
-   - Tests go in `web/test/api.test.js`. Check the page on a desktop and at 390 px.
-   - Add a README section.
+1. **Windows XP needs a product key.** Windows 7 was installed in scratch and works (see TESTING.md).
+   The XP disc James has is volume-license media: Setup won't go past the product key without one.
+   Wait for James to give you a key or a retail disc. Never use a key from the internet. The scratch
+   VM `test-xp` (99754a7f) is parked at that screen. Then record network (RTL8139), display (Cirrus),
+   sound (AC97) and mouse in TESTING.md and the README table.
+2. **Sign in with a code: a QR code.** The feature is done (`web/src/devicelogin.js`, routes in
+   `web/src/server.js`, page in `web/public/app.js`, `index.html`). The QR code was left out: no
+   package may be added, so it needs a small QR encoder written by hand (byte mode, error
+   correction level L, versions 1 to 4 are enough for a URL with the code). Show it on the code
+   panel, encoding `<origin>/#/settings?code=ABCD-EFGH`, and fill the code in from that link on
+   the Settings card. Test the encoder against a known QR in `web/test/`.
 3. **Windows Remote Desktop in the browser.** See `RDP-PLAN.md`. It waits on James because guacd
    is in locked Docker files.
 4. **Page is 15 px too wide at 390 px on a VM's page.** The Settings form and a link stick out

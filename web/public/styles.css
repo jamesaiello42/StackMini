@@ -95,6 +95,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 
 /* login */
 .login { min-height: 100vh; display: grid; place-items: center; }
+.device-code { font: 600 32px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 3px; text-align: center; padding: 10px 0; user-select: all; }
 .login-card { width: 340px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 28px; display: flex; flex-direction: column; gap: 14px; }
 
 /* cards */
