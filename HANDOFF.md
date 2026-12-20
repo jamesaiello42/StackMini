@@ -86,8 +86,10 @@ For the next item, change "item 1" to "item 2", and so on.
       sign-in with "Security negotiation failed (wrong security type?)". `docker-compose.yml` now
       gives it a private tmpfs at `/home/guacd` (James approved the locked-file change). The
       x64 qemu-ga MSI fails on Windows 11 ARM64 (VSS/COM+ 80110401): README has the
-      `msiexec /a` + `sc.exe create` workaround. Still to check by hand: mouse, keyboard, fit to
-      window and 390 px. Then mark PR #30 ready. Setup notes from the start of the test: guacd is running (James started it) and
+      `msiexec /a` + `sc.exe create` workaround. Checked the same day at 390 × 844, 844 × 390 and
+      1000 × 700: sign-in box fits, mouse and keyboard work, and the desktop fills the window.
+      Resizing uses guacd's `reconnect` method, because `display-update` left Windows at its
+      first size. Next: mark PR #30 ready. Setup notes from the start of the test: guacd is running (James started it) and
       can be reached only on 127.0.0.1:4822. A scratch VM **rdp-test** (`d4b025fa`) is
       installing Windows 11 Pro ARM, with a local account `tester` and Remote Desktop on, in
       the scratch StackMini at http://127.0.0.1:13080 (data:
