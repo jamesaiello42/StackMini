@@ -1570,6 +1570,8 @@ test('Remote Desktop page and its Guacamole client are served, with no inline sc
   assert.match(await js.text(), /export default Guacamole/);
   const page = await fetch(`${BASE}/rdp.js`);
   assert.equal(page.status, 200);
-  // the vendor ImageDecoder path freezes the picture; the page must switch it off
-  assert.match(await page.text(), /delete window\.ImageDecoder/);
+  const src = await page.text();
+  // a dropped or silent link must end in a message, not a frozen picture
+  assert.match(src, /tunnel\.onerror = /);
+  assert.match(src, /took over this session/);
 });

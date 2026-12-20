@@ -2,17 +2,6 @@
 // (see RDP-PLAN.md). The password goes in a POST for a one-time ticket, never in a URL.
 import Guacamole from '/vendor/guacamole/guacamole-common.js';
 
-// guacamole-common-js 1.6 decodes screen updates with the browser's ImageDecoder when it has one
-// (Chrome, Brave, Edge). That path never closes its frames and has no error handler, so one failed
-// decode blocks the display queue for good: the picture freezes, the page stops acknowledging
-// frames and guacd drops the session ("User is not responding"). Without ImageDecoder the library
-// uses its older data-URI path, which has neither problem. Guacamole checks at draw time.
-try {
-  delete window.ImageDecoder;
-} catch {
-  // a browser that won't let it go keeps the default path
-}
-
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 // opened from a share link's console (?share=<token>): the link's own routes, checked on the server
@@ -93,7 +82,19 @@ async function connect(sign) {
   screen.replaceChildren(c.getDisplay().getElement());
   $('#rdp-login').classList.add('hidden');
   screen.classList.remove('hidden');
-  c.onerror = (err) => { if (client === c) showError(err?.message || 'Remote Desktop stopped.'); };
+  // guacd's reason, in words: the most common one is Windows' one-session-per-user rule
+  const why = (err) => (/other connection/i.test(err?.message || '')
+    ? 'Another Remote Desktop window took over this session. Connect again here to take it back.'
+    : err?.message || 'Remote Desktop stopped.');
+  c.onerror = (err) => { if (client === c) showError(why(err)); };
+  // Guacamole.Client doesn't watch its own tunnel: when the link to StackMini drops or goes
+  // quiet for 15 s, only the tunnel knows. Say so instead of leaving a frozen picture.
+  tunnel.onerror = (status) => {
+    if (client !== c) return;
+    client = null;
+    c.disconnect();
+    showError(`The link to StackMini dropped (${status?.message || 'no reason given'}). Connect again to carry on where you left off.`);
+  };
   // when the connection ends (guacd gave up, Windows signed out, the network dropped), say so
   // instead of leaving a frozen picture on screen
   c.onstatechange = (state) => {
