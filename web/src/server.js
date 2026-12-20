@@ -621,6 +621,18 @@ function validateVm(input, existing = {}) {
       if (!p.startsWith('/') || p.length > 1024 || p.split('/').includes('..') || /[\u0000-\u001f]/.test(p)) throw bad(`Shared folder path must be absolute: ${p || '(empty)'}`);
       return { tag, path: p, readonly: !!sh.readonly };
     });
+    // each share keeps its PCI slot (0-7) for as long as it exists, so the others never move
+    // (that is what lets a running VM add or remove one: see runner/src/liveshares.js)
+    const prev = new Map((existing.shares || []).filter((o) => Number.isInteger(o.slot)).map((o) => [o.tag, o.slot]));
+    const used = new Set();
+    for (const sh of vm.shares) if (prev.has(sh.tag) && !used.has(prev.get(sh.tag))) { sh.slot = prev.get(sh.tag); used.add(sh.slot); }
+    for (const sh of vm.shares) {
+      if (Number.isInteger(sh.slot)) continue;
+      let k = 0;
+      while (used.has(k)) k++;
+      sh.slot = k;
+      used.add(k);
+    }
   }
   if (input.tpm !== undefined) vm.tpm = !!input.tpm;
   if (input.secureBoot !== undefined) vm.secureBoot = input.secureBoot === null || input.secureBoot === 'auto' ? undefined : !!input.secureBoot;
@@ -1270,14 +1282,29 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   const { engine, arch, os, sourceImage, cloudInit, rosetta, ...changes } = req.body || {};
   if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
   const next = validateVm(changes, vm);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion']
-    .some((k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]));
+  const changed = (k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]);
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion']
+    .some(changed);
+  // shared folders can change while a Linux VM runs (the runner says when they can't)
+  const sharesChanged = changed('shares') && JSON.stringify((next.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly])) !== JSON.stringify((vm.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly]));
   // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
   for (const sh of next.shares || []) {
     if (!(vm.shares || []).some((o) => o.path === sh.path)) await runner('POST', '/api/shares/check', { path: sh.path });
   }
   const st = await withStatus(vm);
   if (hwChanged && st.status.running) throw bad('Stop the VM before changing its hardware', 409);
+  if (sharesChanged && st.status.suspended) throw bad('This VM is suspended. Start it (or discard its saved state) before you change its shared folders.', 409);
+  if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
+  if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
+  let live = null;
+  if (sharesChanged && st.status.running) {
+    if (vm.engine !== 'qemu') throw bad("macOS and Rosetta VMs (Tart) get their shared folders when they start. Shut the VM down to change them.", 409);
+    if (vm.os === 'windows') throw bad('Windows has no driver for this kind of shared folder. Shut the VM down to change them.', 409);
+    live = await runner('POST', `/api/vms/${vm.id}/shares/live`, { spec: specFor({ ...vm, ...next }), oldShares: specFor(vm).shares }, 6 * 60e3);
+    audit(req, 'shares-live', vm, { added: (live.added || []).map((a) => a.tag), removed: live.removed || [] });
+    // the runner may move a new folder to another slot (a removed one's stays taken until restart)
+    for (const sh of next.shares || []) if (Number.isInteger(live.slots?.[sh.tag])) sh.slot = live.slots[sh.tag];
+  }
   const mediaChanged = ['iso', 'extraIso'].filter((k) => changes[k] !== undefined && (next[k] || null) !== (vm[k] || null));
   const usbChanged = changes.usb !== undefined && JSON.stringify(next.usb) !== JSON.stringify(vm.usb);
   if (st.status.suspended && (hwChanged || mediaChanged.length || usbChanged)) {
@@ -1297,7 +1324,7 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   if (next.diskGB > vm.diskGB && vm.engine === 'qemu') await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: next.diskGB });
   Object.assign(vm, next);
   saveDb();
-  res.json(await withStatus(vm));
+  res.json({ ...(await withStatus(vm)), ...(live?.changed ? { sharesLive: live } : {}) });
 }));
 
 // ---------- extra disks ----------

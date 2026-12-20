@@ -24,6 +24,7 @@ import * as storage from './storage.js';
 import * as isos from './isos.js';
 import * as appliance from './appliance.js';
 import * as trash from './trash.js';
+import * as liveShares from './liveshares.js';
 
 const PORT = parseInt(process.env.RUNNER_PORT || '7070', 10);
 const BIND = process.env.RUNNER_BIND || '127.0.0.1';
@@ -243,6 +244,12 @@ const routes = [
     agentDo(m[1], (a, info) => ga.list(a, info, url.searchParams.get('path') || info.downloads))],
   ['PUT', /^\/api\/vms\/([a-z0-9]+)\/files$/, (m, req, url) =>
     agentDo(m[1], (a, info) => ga.writeFile(a, info, url.searchParams.get('dir') || info.downloads, url.searchParams.get('name'), req))],
+  // add or remove shared folders while the VM runs (see liveshares.js)
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/live$/, async (m, req) => {
+    const body = await readJson(req);
+    const spec = { ...(body.spec || {}), id: m[1] };
+    return liveShares.sharesLive(spec, body.oldShares || [], agentDo);
+  }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/mount$/, async (m, req) => {
     const body = await readJson(req);
     return agentDo(m[1], (a, info) => ga.mountShare(a, info, body));
