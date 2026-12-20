@@ -103,8 +103,8 @@ function canResize(vm) {
 
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta, rdp } = vm;
-  return { id, name, engine, os, arch, cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta, rdp, winVersion } = vm;
+  return { id, name, engine, os, arch, ...(winVersion ? { winVersion } : {}), cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     screen: screen || null,
     rdp: rdp?.enabled ? { enabled: true, port: rdp.port } : { enabled: false },
     portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
@@ -638,6 +638,16 @@ function validateVm(input, existing = {}) {
     });
   }
   if (input.bootMenu !== undefined) vm.bootMenu = !!input.bootMenu;
+  // Windows 7 and XP run on an older emulated PC (BIOS, IDE; see runner/src/qemu.js)
+  oneOf('winVersion', ['11', '10', '7', 'xp']);
+  if (['7', 'xp'].includes(vm.winVersion) && vm.os === 'windows') {
+    if (!vm.arch && input.arch === undefined) vm.arch = 'x86_64';
+    if (vm.arch !== 'x86_64') throw bad('Windows 7 and XP need the x86-64 CPU type');
+    if ((vm.disks || []).length > 1) throw bad('Windows 7 and XP VMs use IDE, which has room for one extra disk');
+    vm.firmware = 'bios';
+    vm.tpm = false;
+    delete vm.secureBoot;
+  }
   int('monitors', 1, 4);
   int('cpuCap', 10, 100);
   oneOf('cpuPriority', ['normal', 'low']);
@@ -849,7 +859,8 @@ app.post('/api/vms', wrap(async (req, res) => {
   vm.id = crypto.randomBytes(4).toString('hex');
   vm.createdAt = new Date().toISOString();
   // only the name is saved; the password goes to the runner once, for the setup answer file
-  const account = os === 'windows' && !vm.sourceImage ? cleanLocalAccount(req.body?.localAccount) : null;
+  // 7 and XP don't read this answer file (their Setup asks for the account itself)
+  const account = os === 'windows' && !vm.sourceImage && !['7', 'xp'].includes(vm.winVersion) ? cleanLocalAccount(req.body?.localAccount) : null;
   if (account) vm.localAccount = { name: account.name };
   if (vm.sourceImage) {
     // converting an imported disk can take minutes: do it in the background
@@ -1256,7 +1267,7 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   const { engine, arch, os, sourceImage, cloudInit, rosetta, ...changes } = req.body || {};
   if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
   const next = validateVm(changes, vm);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp']
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion']
     .some((k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]));
   // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
   for (const sh of next.shares || []) {

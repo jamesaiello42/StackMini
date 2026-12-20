@@ -897,6 +897,12 @@ function isoArchFromName(name) {
   return null;
 }
 
+// Windows 7 and XP: smaller defaults (both are emulated on Apple Silicon; XP is 32-bit)
+const WIN_LEGACY = {
+  7: { cpus: 2, memoryMB: 4096, diskGB: 40 },
+  xp: { cpus: 1, memoryMB: 1024, diskGB: 16, audio: 'auto' },
+};
+
 function archHint(root, os) {
   const el = $('[name=arch]', root), hint = $('#arch-hint', root), iso = $('[name=iso]', root);
   if (!el || !hint) return;
@@ -938,6 +944,7 @@ async function newVmModal(presetOs = 'linux') {
   const qemuOk = host.engines?.qemu?.available;
   let os = presetOs;
   let src = 'iso';
+  let winVer = '11'; // Windows version: 7 and XP get older emulated PC hardware
   const m = modal('New machine', '<div id="wizard"></div>',
     `<label class="check u-mr-auto"><input type="checkbox" id="start-now" checked> Start after creating</label>
      <button class="btn" data-close>Cancel</button><button class="btn primary" id="create">Create machine</button>`);
@@ -946,9 +953,11 @@ async function newVmModal(presetOs = 'linux') {
   const draw = () => {
     const p = { ...state.catalog.profiles[os] };
     const vm = { ...p, os, arch: host.hostArch || 'aarch64', bootFromCd: true, portForwards: [] };
+    const legacyWin = os === 'windows' && WIN_LEGACY[winVer];
+    if (legacyWin) Object.assign(vm, legacyWin, { arch: 'x86_64', firmware: 'bios', tpm: false });
     const options = [
       ['linux', 'Linux', 'Ubuntu, Debian, Fedora…', qemuOk],
-      ['windows', 'Windows', 'Windows 11 / 10', qemuOk],
+      ['windows', 'Windows', 'Windows 11, 10, 7, XP', qemuOk],
       ['macos', 'macOS', 'Apple Silicon only', tartOk],
       ['other', 'Other', 'BSD, any ISO', qemuOk],
     ];
@@ -957,7 +966,7 @@ async function newVmModal(presetOs = 'linux') {
         <div class="os-badge os-${k}">${OS_ICON[k]}</div>${l}<small>${s}</small></div>`).join('')}</div>
       ${!host.connected ? `<div class="warn">The runner on your Mac isn't reachable, so machines can't be created yet. See the Host page.</div>` : ''}
       ${os === 'macos' && !tartOk ? `<div class="warn">macOS guests need an Apple Silicon Mac with Tart installed on the host (<code>brew install openai/tools/tart</code>), then restart the runner.</div>` : ''}
-      <label>Name<input name="name" placeholder="${os === 'windows' ? 'Windows 11' : os === 'macos' ? 'macOS Sandbox' : 'ubuntu-server'}" maxlength="64"></label>
+      <label>Name<input name="name" placeholder="${os === 'windows' ? `Windows ${winVer === 'xp' ? 'XP' : winVer}` : os === 'macos' ? 'macOS Sandbox' : 'ubuntu-server'}" maxlength="64"></label>
       ${os !== 'macos' ? `<div class="seg" id="src-seg"><button type="button" class="${src === 'iso' ? 'on' : ''}" data-src="iso">Install from ISO</button><button type="button" class="${src === 'disk' ? 'on' : ''}" data-src="disk">Import existing disk</button></div>
       ${src === 'disk' ? `<label>Disk image (qcow2, img, vmdk, vdi, vhdx, raw; upload it in the library first)<select name="sourceImage">${isoOptions(null, { none: 'Choose a disk image…', kind: 'disk' })}</select></label>
         <div class="hint">The image is copied and converted to this VM's own disk, so the original stays untouched. Great for bringing over VMs from UTM, VirtualBox or Parallels (pick the matching CPU architecture).</div>` : ''}` : ''}
@@ -967,10 +976,12 @@ async function newVmModal(presetOs = 'linux') {
           <label class="check"><input type="radio" name="tsrc" value="image"> Prebuilt image from Cirrus Labs (faster; user <code>admin</code> / password <code>admin</code>)</label>
           <label>Image<input name="timage" value="ghcr.io/cirruslabs/macos-sequoia-base:latest"></label>
         </div>` : ''}
-      ${os === 'windows' ? `<div class="info">Windows tips: download the ISO from Microsoft and upload it in the ISO library. Add the <b>VirtIO drivers</b> ISO for networking.
+      ${os === 'windows' ? `${legacyWin ? '' : `<div class="info">Windows tips: download the ISO from Microsoft and upload it in the ISO library. Add the <b>VirtIO drivers</b> ISO for networking.
         If setup says the PC doesn't meet requirements, press Shift+F10 and run <code>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1</code> (same for BypassSecureBootCheck and BypassRAMCheck), then go back.
-        To skip the online account without the option below, press Shift+F10 at the network screen and run <code>start ms-cxh:localonly</code>.</div>
-      ${src === 'iso' ? `<label class="check"><input type="checkbox" name="localAccount" checked> Local account (skip Microsoft account)</label>
+        To skip the online account without the option below, press Shift+F10 at the network screen and run <code>start ms-cxh:localonly</code>.</div>`}
+      <label>Windows version<select name="winVersion">${[['11', 'Windows 11'], ['10', 'Windows 10'], ['7', 'Windows 7 (x86-64, emulated)'], ['xp', 'Windows XP (emulated)']].map(([v, l]) => `<option value="${v}" ${v === winVer ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${legacyWin ? `<div class="hint">Windows ${winVer === 'xp' ? 'XP' : '7'} gets an older PC it has drivers for: BIOS, IDE disk, ${winVer === 'xp' ? 'RTL8139 network, Cirrus display and AC97 sound' : 'Intel e1000 network and HD Audio'}, USB 1.1 mouse. Setup asks for the account itself. On Apple Silicon it is emulated, so expect it to be slow. <b>Windows 11 on ARM is much faster</b>, and runs most x64 apps itself (its built-in Prism emulation).</div>` : ''}
+      ${src === 'iso' && !legacyWin ? `<label class="check"><input type="checkbox" name="localAccount" checked> Local account (skip Microsoft account)</label>
       <div class="grid3" id="local-account-fields">
         <label>Windows user name<input name="localUser" value="user" maxlength="20" autocomplete="off"></label>
         <label>Password (optional)<input name="localPassword" type="password" maxlength="127" autocomplete="new-password"></label>
@@ -985,6 +996,8 @@ async function newVmModal(presetOs = 'linux') {
       el.onclick = () => { if (!el.classList.contains('disabled')) { os = el.dataset.os; draw(); } };
     });
     $$('[data-src]', m.root).forEach((b) => (b.onclick = () => { src = b.dataset.src; draw(); }));
+    const verSel = $('[name=winVersion]', m.root);
+    if (verSel) verSel.onchange = () => { winVer = verSel.value; draw(); };
     const localBox = $('[name=localAccount]', m.root);
     if (localBox) {
       const sync = () => ['#local-account-fields', '#local-account-hint'].forEach((sel) => $(sel, m.root).classList.toggle('hidden', !localBox.checked));
@@ -1016,6 +1029,7 @@ async function newVmModal(presetOs = 'linux') {
   $('#create', m.root).onclick = async (e) => {
     const name = $('[name=name]', m.root).value.trim() || $('[name=name]', m.root).placeholder;
     const body = { name, os, ...readHardware(m.root) };
+    if (os === 'windows') body.winVersion = winVer;
     const loc = $('[name=location]', m.root)?.value.trim();
     if (loc) body.location = loc;
     if (src === 'disk' && os !== 'macos') {

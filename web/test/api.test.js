@@ -266,6 +266,24 @@ test('x86 apps (Rosetta): a Linux VM on Tart, with its limits', async () => {
   await api('DELETE', `/api/vms/${vm.id}`);
 });
 
+test('Windows 7 and XP: x86-64 only, BIOS, no TPM, no answer file', async () => {
+  let r = await api('POST', '/api/vms', { name: 'xp-box', os: 'windows', winVersion: 'xp', tpm: true, firmware: 'uefi', localAccount: { name: 'joe' } });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  assert.equal(vm.arch, 'x86_64', 'XP takes the x86-64 CPU type by itself');
+  assert.equal(vm.firmware, 'bios');
+  assert.equal(vm.tpm, false);
+  assert.equal(vm.localAccount, undefined, "XP's Setup doesn't read the answer file");
+  r = await api('POST', '/api/vms', { name: 'seven-arm', os: 'windows', arch: 'aarch64', winVersion: '7' });
+  assert.equal(r.status, 400);
+  r = await api('POST', '/api/vms', { name: 'win-95', os: 'windows', arch: 'x86_64', winVersion: '95' });
+  assert.equal(r.status, 400);
+  r = await api('POST', '/api/vms', { name: 'ten-box', os: 'windows', arch: 'x86_64', winVersion: '10' });
+  const ten = await r.json();
+  assert.equal(ten.winVersion, '10');
+  assert.equal(ten.firmware, 'uefi', 'Windows 10 keeps UEFI');
+});
+
 test('Remote Desktop: Windows on NAT only, a free loopback port, kept across edits', async () => {
   let r = await api('POST', '/api/vms', { name: 'rdp-win', os: 'windows', arch: 'aarch64', rdp: { enabled: true }, portForwards: [{ proto: 'tcp', host: 33890, guest: 80 }] });
   const vm = await r.json();
