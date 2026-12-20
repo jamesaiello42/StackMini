@@ -359,7 +359,7 @@ What has really been installed and run on StackMini, on an Apple Silicon Mac min
 | macOS 26 | ARM64 | Tart (Virtualization.framework) | ✅ fresh install from Apple's restore image | ⚠️ a VPN's "invisible on LAN" setting blocks DHCP (the app says so) | ✅ console, screen picture | — | Works with notes | 2026-12-18 | Snapshots (shut down) and restore work |
 | Windows 10 22H2 | x86-64 | TCG emulated | ⚠️ Setup reached in about 30 s; full install not run | ⏳ | ✅ Setup on screen | ⏳ | Slow | 2026-12-19 | Windows 11 on ARM is much faster on Apple Silicon |
 | Windows 7 Professional SP1 (32-bit) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, e1000) | ✅ full install, product key skipped, about 17 min from boot to desktop | ✅ e1000 found during Setup | ✅ console, 800×600 | ✅ HD Audio (volume icon, no error) | Works (slow) | 2026-12-20 | 2 vCPU, 3 GB. Mouse (USB tablet) worked from the first screen |
-| Windows XP Professional SP3 (volume license) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, RTL8139, Cirrus, AC97) | ⚠️ text Setup, format and file copy fine, about 13 min to the product key; VL media needs a key to go on | ⏳ | ✅ Setup on screen (Cirrus) | ⏳ | Needs a key | 2026-12-20 | Mouse worked in graphical Setup. A retail or OEM XP disc, or a VL key, is needed to finish |
+| Windows XP Professional SP3 (volume license) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, RTL8139, Cirrus, AC97) | ✅ about 13 min to the product key; VL media needs a key (James entered his) | ✅ RTL8139, internet works | ✅ Cirrus | ✅ AC97 sound | Works (slow) | 2026-12-20 | Sound and internet checked by James at the desktop |
 
 ## 🤖 REST API
 
