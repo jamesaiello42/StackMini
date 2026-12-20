@@ -22,7 +22,15 @@
       <label>Password<input name="password" type="password" autocomplete="current-password" required autofocus></label>
       <div class="error" id="login-error"></div>
       <button class="btn primary wide" type="submit">Sign in</button>
+      <button class="btn ghost wide hidden" type="button" id="code-login">Sign in with a code</button>
     </form>
+    <div id="code-panel" class="login-card hidden">
+      <div class="brand big"><span class="logo"></span>StackMini</div>
+      <div>On a device that's already signed in, open <b>Settings</b> → <b>Sign in another device</b> and enter:</div>
+      <div class="device-code" id="device-code" aria-live="polite"></div>
+      <div class="hint" id="code-status"></div>
+      <button class="btn ghost wide" type="button" id="code-cancel">Use the password instead</button>
+    </div>
   </div>
 
   <div id="app" class="hidden">

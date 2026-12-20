@@ -317,7 +317,102 @@ function showLogin() {
   $('#app').classList.add('hidden');
   $('#login').classList.remove('hidden');
   clearInterval(state.timer);
+  // "Sign in with a code" is offered only when it's turned on (the server answers 404 otherwise)
+  fetch('/api/device-login').then((r) => $('#code-login').classList.toggle('hidden', !r.ok)).catch(() => {});
 }
+
+// ---------------- sign in with a code (the new device) ----------------
+const codeLogin = { run: 0 };
+function showCodeForm(on) {
+  $('#login-form').classList.toggle('hidden', on);
+  $('#code-panel').classList.toggle('hidden', !on);
+  if (!on) codeLogin.run++;
+}
+$('#code-login').addEventListener('click', async () => {
+  $('#login-error').textContent = '';
+  let r;
+  try {
+    r = await api('POST', '/api/device-login/start', {});
+  } catch (err) {
+    $('#login-error').textContent = err.message;
+    return;
+  }
+  showCodeForm(true);
+  const run = ++codeLogin.run;
+  $('#device-code').textContent = r.code;
+  const until = Date.now() + r.expiresIn * 1000;
+  const waiting = () => {
+    const m = Math.max(0, Math.round((until - Date.now()) / 60000));
+    $('#code-status').textContent = `Waiting for approval… The code works for ${m || 'less than 1'} more minute${m === 1 ? '' : 's'}.`;
+  };
+  waiting();
+  while (codeLogin.run === run) {
+    const p = await api('POST', '/api/device-login/poll', { poll: r.poll }).catch(() => ({ state: 'error' }));
+    if (codeLogin.run !== run) return;
+    if (p.state === 'approved') {
+      showCodeForm(false);
+      return boot();
+    }
+    if (p.state === 'denied' || p.state === 'expired') {
+      $('#code-status').textContent = p.state === 'denied' ? 'The sign-in was denied.' : 'The code expired. Ask for a new one.';
+      $('#device-code').textContent = '';
+      return;
+    }
+    if (p.state === 'error') await new Promise((ok) => setTimeout(ok, 3000));
+    waiting();
+  }
+});
+$('#code-cancel').addEventListener('click', () => showCodeForm(false));
+
+// ---------------- sign in another device (the signed-in side, in Settings) ----------------
+function deviceLoginCard() {
+  return `<div class="card stack" id="device-login-card">
+    <h2 class="u-h2">Sign in another device</h2>
+    <label class="check"><input type="checkbox" name="device-login"> Allow sign-in with a code</label>
+    <div class="hint">When this is on, the sign-in page offers <b>Sign in with a code</b>. Enter the code it shows here, check which device asks, and approve it. Codes last 5 minutes and work once. Only approve a device you're holding yourself.</div>
+    <form class="share-add" id="device-code-form">
+      <input name="code" placeholder="ABCD-EFGH" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code from the other device">
+      <button class="btn small primary">Look up</button>
+    </form>
+    <div id="device-request"></div>
+  </div>`;
+}
+
+function bindDeviceLogin(v) {
+  const card = $('#device-login-card', v);
+  if (!card) return;
+  const box = $('[name=device-login]', card);
+  const form = $('#device-code-form', card);
+  const sync = (on) => {
+    box.checked = on;
+    form.classList.toggle('hidden', !on);
+  };
+  api('GET', '/api/settings').then((st) => sync(!!st.deviceLogin)).catch(() => {});
+  box.onchange = async () => {
+    const r = await act(null, () => api('PUT', '/api/settings', { deviceLogin: box.checked }), box.checked ? 'Sign-in with a code is on' : 'Sign-in with a code is off');
+    sync(r ? !!r.deviceLogin : !box.checked);
+  };
+  const out = $('#device-request', card);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const code = form.code.value.trim();
+    const r = await act($('button', form), () => api('POST', '/api/device-login/lookup', { code }));
+    if (!r) return;
+    out.innerHTML = `<div class="info stack u-gap8">
+      <div><b>${esc(r.device)}</b> at <span class="mono">${esc(r.ip)}</span> wants to sign in as you.</div>
+      <div class="hint">Asked at ${esc(new Date(r.createdAt).toLocaleTimeString())}. Approve only if this is your device.</div>
+      <div class="row u-gap8"><button class="btn small primary" data-decide="1">Approve</button><button class="btn small danger" data-decide="0">Deny</button></div></div>`;
+    $$('[data-decide]', out).forEach((b) => (b.onclick = async () => {
+      const yes = b.dataset.decide === '1';
+      const d = await act(b, () => api('POST', '/api/device-login/approve', { code, approve: yes }), yes ? 'Device signed in' : 'Sign-in denied');
+      if (d !== undefined) {
+        out.textContent = '';
+        form.code.value = '';
+      }
+    }));
+  };
+}
+
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
@@ -2548,6 +2643,11 @@ async function viewSettings() {
     render();
   };
   render();
+  const first = $('.card', v);
+  if (first) {
+    first.insertAdjacentHTML('beforebegin', deviceLoginCard());
+    bindDeviceLogin(v);
+  }
 }
 
 // ---------------- host ----------------
