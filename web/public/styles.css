@@ -395,3 +395,9 @@ nav .short { display: none; }
 .share-qr svg { display: block; width: 180px; height: 180px; border-radius: 8px; }
 .pill.warn { color: #e0a040; border-color: rgba(224,160,64,.4); }
 .share-msg main { max-width: 420px; margin: 18vh auto; padding: 24px; text-align: center; }
+
+/* Remote Desktop in the browser (rdp.html) */
+.rdp-page { margin: 0; overflow: hidden; background: #000; }
+.rdp-screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+.rdp-screen > div { flex: none; }
+.btn[aria-disabled="true"] { pointer-events: none; opacity: .5; }

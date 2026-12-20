@@ -1451,3 +1451,13 @@ test('Remote Desktop tickets: password in the body only, Windows VMs with RDP on
   assert.equal((await api('POST', `/api/vms/${lx.id}/rdp/ticket`, {})).status, 409);
   assert.ok(!fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8').includes('pw-not-in-logs-123'));
 });
+
+test('Remote Desktop page and its Guacamole client are served, with no inline script', async () => {
+  const html = await (await fetch(`${BASE}/rdp.html`)).text();
+  assert.match(html, /<script type="module" src="\/rdp.js">/);
+  assert.ok(!/<script>(?!\s*<\/script>)/.test(html), 'no inline script (CSP)');
+  const js = await fetch(`${BASE}/vendor/guacamole/guacamole-common.js`);
+  assert.equal(js.status, 200);
+  assert.match(await js.text(), /export default Guacamole/);
+  assert.equal((await fetch(`${BASE}/rdp.js`)).status, 200);
+});

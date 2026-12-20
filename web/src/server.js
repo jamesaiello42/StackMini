@@ -2121,6 +2121,7 @@ app.use((err, req, res, next) => {
 
 // ---------- static frontend ----------
 app.use('/vendor/novnc', express.static(path.join(__dirname, '..', 'node_modules', '@novnc', 'novnc')));
+app.use('/vendor/guacamole', express.static(path.join(__dirname, '..', 'node_modules', 'guacamole-common-js', 'dist', 'esm')));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // ---------- console WebSocket proxy: browser <-> web app <-> runner <-> VM VNC ----------

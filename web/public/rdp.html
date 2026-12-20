@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Remote Desktop · StackMini</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="rdp-page">
+  <div id="rdp-login" class="login">
+    <form id="rdp-form" class="login-card">
+      <div class="brand big"><span class="logo"></span>Remote Desktop</div>
+      <div class="hint" id="rdp-vm"></div>
+      <label>Windows user name<input name="username" autocomplete="username" required autofocus></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password"></label>
+      <div class="error" id="rdp-error"></div>
+      <button class="btn primary wide" type="submit">Connect</button>
+      <div class="hint">The password goes to Windows once and isn't saved.</div>
+    </form>
+  </div>
+  <div id="rdp-screen" class="rdp-screen hidden"></div>
+  <script type="module" src="/rdp.js"></script>
+</body>
+</html>

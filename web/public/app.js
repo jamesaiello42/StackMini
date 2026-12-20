@@ -1553,7 +1553,8 @@ function rdpCard(vm) {
     ${!nat ? '<div class="hint">Remote Desktop needs the NAT network for now.</div>' : on
       ? `<div class="hint">Forward: <span class="mono">127.0.0.1:${esc(vm.rdp.port)}</span> on this Mac → port 3389 in Windows.</div>
         <div id="rdp-status" class="hint">${running ? 'Checking…' : 'Start the VM to check it.'}</div>
-        <div class="btn-row"><a class="btn small primary" href="/api/vms/${esc(vm.id)}/rdp/file" download>Download .rdp file</a>
+        <div class="btn-row"><a class="btn small primary" href="/rdp.html?vm=${encodeURIComponent(vm.id)}" target="_blank" rel="noopener" ${running ? '' : 'aria-disabled="true" tabindex="-1"'}>Open in the browser</a>
+          <a class="btn small" href="/api/vms/${esc(vm.id)}/rdp/file" download>Download .rdp file</a>
           <button class="btn small" id="rdp-enable" ${running ? '' : 'disabled'}>Turn on in Windows</button>
           <button class="btn small" id="rdp-check" ${running ? '' : 'disabled'}>Check again</button>
           <button class="btn small" id="rdp-off" ${running ? 'disabled title="Shut the VM down first"' : ''}>Turn off</button></div>`
