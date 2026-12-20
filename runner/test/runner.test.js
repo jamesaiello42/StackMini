@@ -1135,3 +1135,16 @@ test('Remote Desktop tunnel: Guacamole instructions, fixed connect parameters, o
   fs.writeFileSync(`${dir}/rdp-cert.json`, JSON.stringify({ fingerprints: [fp, 'sha256:bad', 'x;y'] }));
   assert.equal(pinnedFingerprints(dir), fp);
 });
+
+test('Remote Desktop certificate: read inside Windows, pinned for guacd', async () => {
+  const { parseCertOutput, savePinned, pinnedFingerprints, CERT_SCRIPT } = await import('../src/rdp.js');
+  assert.ok(CERT_SCRIPT.includes("Cert:\\LocalMachine\\Remote Desktop"));
+  const hex = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join(':');
+  assert.equal(parseCertOutput(`noise\r\nCERT:${hex.toUpperCase()}\r\n`), `sha256:${hex}`);
+  assert.equal(parseCertOutput('CERT:none'), null);
+  assert.equal(parseCertOutput('CERT:aa:bb'), null);
+  const dir = fs.mkdtempSync('/tmp/rdppin-');
+  savePinned(dir, `sha256:${hex}`);
+  assert.equal(pinnedFingerprints(dir), `sha256:${hex}`);
+  assert.equal(fs.statSync(`${dir}/rdp-cert.json`).mode & 0o777, 0o600);
+});

@@ -305,6 +305,14 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/rdp\/ticket$/, async (m, req) => {
     const b = await readJson(req);
     if (!rdp.rdpTarget(qemu.paths(m[1]).net) || !qemu.status(m[1]).running) throw Object.assign(new Error('Remote Desktop is off for this VM, or the VM is not running'), { status: 409 });
+    // first use: pin the guest's Remote Desktop certificate, read inside Windows by the guest agent
+    const dir = qemu.paths(m[1]).dir;
+    if (!rdp.pinnedFingerprints(dir)) {
+      const fp = await agentDo(m[1], async (a) => rdp.parseCertOutput((await ga.powershell(a, rdp.CERT_SCRIPT, { timeoutMs: 20000 })).out))
+        .catch(() => null);
+      if (!fp) throw Object.assign(new Error("StackMini couldn't read Windows' Remote Desktop certificate through the guest agent (install the virtio-win guest tools in Windows), so it can't check who it's talking to. Use the Windows App on the Mac instead."), { status: 409 });
+      rdp.savePinned(dir, fp);
+    }
     const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : '');
     const num = (v, lo, hi, d) => (Number.isInteger(v) && v >= lo && v <= hi ? v : d);
     return { ticket: rdpTickets.create(m[1], { username: str(b.username, 256), password: str(b.password, 512), domain: str(b.domain, 256), width: num(b.width, 320, 7680, 1280), height: num(b.height, 240, 4320, 800), dpi: num(b.dpi, 48, 300, 96) }) };
