@@ -2,6 +2,17 @@
 // (see RDP-PLAN.md). The password goes in a POST for a one-time ticket, never in a URL.
 import Guacamole from '/vendor/guacamole/guacamole-common.js';
 
+// guacamole-common-js 1.6 decodes screen updates with the browser's ImageDecoder when it has one
+// (Chrome, Brave, Edge). That path never closes its frames and has no error handler, so one failed
+// decode blocks the display queue for good: the picture freezes, the page stops acknowledging
+// frames and guacd drops the session ("User is not responding"). Without ImageDecoder the library
+// uses its older data-URI path, which has neither problem. Guacamole checks at draw time.
+try {
+  delete window.ImageDecoder;
+} catch {
+  // a browser that won't let it go keeps the default path
+}
+
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 // opened from a share link's console (?share=<token>): the link's own routes, checked on the server
