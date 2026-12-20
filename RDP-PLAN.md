@@ -211,11 +211,28 @@ Decisions James needs to make before code:
    and always ask for a Windows password. `crypt.js` is locked: write the change, then ask James
    to unlock and review it.
 
-**Done 2026-12-20 (PR "guacd and the Guacamole JS client"):** items 1 and 2 above.
-`install-macos.sh` installs `guacamole-server` and the `com.vmmanager.guacd` LaunchAgent
-(`guacd -f -b 127.0.0.1 -l 4822`, log `~/Library/Logs/vm-manager-guacd.log`); `web/package.json`
-has `guacamole-common-js` (1.6.0 in the lock file). James runs `install-macos.sh` again to start
-guacd. Everything else for the RDP tab is unlocked code.
+**Done 2026-12-20:** items 1 and 2 above, changed after a first try.
+- **guacd runs in Docker.** Homebrew has no guacd package (`guacamole-server` doesn't exist
+  there), so `docker-compose.yml` has a `guacd` service from Apache's image
+  `guacamole/guacd:1.6.0`:
+  - published on `127.0.0.1:4822` only;
+  - read-only, all capabilities dropped, `no-new-privileges`;
+  - `restart: unless-stopped`.
+
+  `install-macos.sh` no longer mentions guacd, apart from removing the LaunchAgent the first try
+  could have left behind.
+- **How guacd reaches a VM.** Docker here is Colima. guacd reaches a VM's Remote Desktop forward
+  at `host.docker.internal`, mapped to `host-gateway`, which is the same route the web app
+  already uses to reach the runner on the Mac's `127.0.0.1:7070`.
+  - Colima's user-mode network delivers that traffic to the Mac's loopback, so the forward can
+    stay bound to `127.0.0.1` and is never reachable from the LAN.
+  - The runner passes `hostname=host.docker.internal` and the VM's forward port to guacd, never
+    an address from the page.
+  - Not yet tested with a real Windows VM. Check it in the scratch setup when building the
+    tunnel.
+- `web/package.json` has `guacamole-common-js` (1.6.0 in the lock file).
+
+Everything else for the RDP tab is unlocked code.
 
 With those, the rest is unlocked code: the runner's `/api/vms/:id/rdp/tunnel` WebSocket that
 speaks the Guacamole handshake to guacd with fixed parameters (the VM's own forward only,
