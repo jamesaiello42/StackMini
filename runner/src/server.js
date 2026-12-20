@@ -492,7 +492,7 @@ function rdpTunnel(req, socket, head, id, url) {
       for (const [op, ...args] of ins) {
         if (op === 'args') {
           tcp.write(guac.encode('size', conn.width || 1280, conn.height || 800, conn.dpi || 96)
-            + guac.encode('audio', ...guac.AUDIO_TYPES) + guac.encode('video') + guac.encode('image', 'image/png', 'image/jpeg', 'image/webp')
+            + guac.encode('audio', ...guac.AUDIO_TYPES) + guac.encode('video') + guac.encode('image', ...guac.IMAGE_TYPES)
             + guac.encode('connect', ...guac.connectArgs(args, { ...conn, host: RDP_HOST_FOR_GUACD, port: target.port, fingerprints: rdp.pinnedFingerprints(qemu.paths(id).dir) })));
         } else if (op === 'ready') {
           ready = true;

@@ -1153,7 +1153,10 @@ test('shared folders keep their PCI slot, and only they may differ when changed 
 });
 
 test('Remote Desktop tunnel: Guacamole instructions, fixed connect parameters, one-time tickets', async () => {
-  const { encode, Parser, connectArgs, Tickets, AUDIO_TYPES } = await import('../src/guac.js');
+  const { encode, Parser, connectArgs, Tickets, AUDIO_TYPES, IMAGE_TYPES } = await import('../src/guac.js');
+  // pictures in formats every browser decodes quickly; WebP left out while freezes are looked into
+  assert.deepEqual(IMAGE_TYPES, ['image/png', 'image/jpeg']);
+  assert.match(fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8'), /guac\.encode\('image', \.\.\.guac\.IMAGE_TYPES\)/);
   // the handshake offers the formats the page plays, or guacd sends no sound at all
   assert.deepEqual(AUDIO_TYPES, ['audio/L8', 'audio/L16']);
   assert.equal(encode('audio', ...AUDIO_TYPES), '5.audio,8.audio/L8,9.audio/L16;');

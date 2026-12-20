@@ -70,31 +70,52 @@ async function connect(sign) {
   if (share && r && r.status === 403 && !body.error) return showError('Open the share link again, then come back to this page.');
   if (!r || !r.ok) return showError(body.error || "Couldn't reach StackMini.");
 
+  // one connection per page: close the last one first, or its keys and screen updates linger
+  const old = client;
+  client = null;
+  old?.disconnect();
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const tunnel = new Guacamole.WebSocketTunnel(`${proto}//${location.host}${tunnelUrl}`);
-  client = new Guacamole.Client(tunnel);
+  const c = new Guacamole.Client(tunnel);
+  client = c;
   const screen = $('#rdp-screen');
-  screen.replaceChildren(client.getDisplay().getElement());
+  screen.replaceChildren(c.getDisplay().getElement());
   $('#rdp-login').classList.add('hidden');
   screen.classList.remove('hidden');
-  client.onerror = (err) => showError(err?.message || 'Remote Desktop stopped.');
-  client.getDisplay().onresize = fit;
-  client.connect(`ticket=${encodeURIComponent(body.ticket)}`);
+  c.onerror = (err) => { if (client === c) showError(err?.message || 'Remote Desktop stopped.'); };
+  // when the connection ends (guacd gave up, Windows signed out, the network dropped), say so
+  // instead of leaving a frozen picture on screen
+  c.onstatechange = (state) => {
+    if (client !== c || state !== Guacamole.Client.State.DISCONNECTED) return;
+    client = null;
+    if ($('#rdp-login').classList.contains('hidden')) showError('Remote Desktop disconnected. Connect again to carry on where you left off.');
+  };
+  c.getDisplay().onresize = fit;
+  c.connect(`ticket=${encodeURIComponent(body.ticket)}`);
 
-  // mouse and touch go to Windows, at the screen's scale
-  const mouse = new Guacamole.Mouse(client.getDisplay().getElement());
-  const send = (state) => client.sendMouseState(state, true);
+  // mouse and touch go to Windows, at the screen's scale (this display element is new each time)
+  const mouse = new Guacamole.Mouse(c.getDisplay().getElement());
+  const send = (state) => c.sendMouseState(state, true);
   mouse.onEach(['mousedown', 'mouseup', 'mousemove'], (ev) => send(ev.state));
-  const touch = new Guacamole.Mouse.Touchscreen(client.getDisplay().getElement());
+  const touch = new Guacamole.Mouse.Touchscreen(c.getDisplay().getElement());
   touch.onEach(['mousedown', 'mouseup', 'mousemove'], (ev) => send(ev.state));
-  // sound plays through Web Audio, which a browser may keep paused until the person clicks or types
-  const resumeSound = () => Guacamole.AudioContextFactory.getAudioContext()?.resume?.().catch(() => {});
   resumeSound();
-  for (const ev of ['pointerdown', 'keydown', 'touchstart']) document.addEventListener(ev, resumeSound, { passive: true });
-  const keyboard = new Guacamole.Keyboard(document);
-  keyboard.onkeydown = (k) => client.sendKeyEvent(1, k);
-  keyboard.onkeyup = (k) => client.sendKeyEvent(0, k);
 }
+
+// set up once per page, for whichever connection is current
+// sound plays through Web Audio, which a browser may keep paused until the person clicks or types
+const resumeSound = () => Guacamole.AudioContextFactory.getAudioContext()?.resume?.().catch(() => {});
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) document.addEventListener(ev, resumeSound, { passive: true });
+// keys go to Windows only while connected (returning false keeps them from the browser);
+// on the sign-in form they type into the form as usual (true lets them through)
+const keyboard = new Guacamole.Keyboard(document);
+const keysOn = () => !!client && $('#rdp-login').classList.contains('hidden');
+keyboard.onkeydown = (k) => {
+  if (!keysOn()) return true;
+  client.sendKeyEvent(1, k);
+  return false;
+};
+keyboard.onkeyup = (k) => { if (keysOn()) client.sendKeyEvent(0, k); };
 
 // guacd reconnects at the new size, so ask once the window has stopped changing
 let resizeTimer = null;
