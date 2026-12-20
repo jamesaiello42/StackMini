@@ -612,7 +612,12 @@ test('Windows local account: answer file for OOBE only, per CPU, escaped, part o
   assert.doesNotMatch(arm, /amd64/);
   assert.match(unattendXml('x86_64', { name: 'vmtest' }), /processorArchitecture="amd64"/);
   // only the account questions: language, edition, license and disk stay interactive
-  assert.doesNotMatch(arm, /DiskConfiguration|ImageInstall|AcceptEula|HideEULAPage|ProductKey|SetupUILanguage|UILanguage/);
+  assert.doesNotMatch(arm, /DiskConfiguration|ImageInstall|AcceptEula|HideEULAPage|SetupUILanguage|UILanguage/);
+  // the product key stays on its usual page: an empty key that Setup always asks for. Without this
+  // block Windows 10 Setup stops with "cannot read the <ProductKey> setting" (2026-12-20)
+  for (const xml of [arm, unattendXml('x86_64', { name: 'vmtest' })]) {
+    assert.match(xml, /<settings pass="windowsPE">[\s\S]*<UserData>\s*<ProductKey>\s*<Key><\/Key>\s*<WillShowUI>Always<\/WillShowUI>\s*<\/ProductKey>\s*<\/UserData>[\s\S]*<settings pass="specialize">/);
+  }
   // Setup only uses an autounattend.xml from a disc when it has a windowsPE pass
   assert.match(arm, /<settings pass="windowsPE">[\s\S]*<OptIn>false<\/OptIn>[\s\S]*<\/settings>\s*<settings pass="specialize">/);
   assert.match(arm, /<settings pass="oobeSystem">/);
