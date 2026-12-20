@@ -1103,3 +1103,56 @@ test('shared folders keep their PCI slot, and only they may differ when changed 
   assert.match(cannotChangeLive({ id: 'abcd1234', engine: 'qemu', os: 'windows' }), /Windows/);
   assert.equal(cannotChangeLive({ id: 'abcd1234', engine: 'qemu', os: 'linux' }), null);
 });
+
+test('Remote Desktop tunnel: Guacamole instructions, fixed connect parameters, one-time tickets', async () => {
+  const { encode, Parser, connectArgs, Tickets } = await import('../src/guac.js');
+  assert.equal(encode('size', 1024, 768), '4.size,4.1024,3.768;');
+  assert.equal(encode('', 'abc'), '0.,3.abc;');
+  assert.equal(encode('name', 'héllo 😀'), '4.name,7.héllo 😀;', 'lengths count code points');
+  const p = new Parser();
+  assert.deepEqual(p.push('4.args,13.VERSION_1_5_0,8.hos'), []);
+  assert.deepEqual(p.push('tname,4.port;5.ready,1.x;4.nam'), [['args', 'VERSION_1_5_0', 'hostname', 'port'], ['ready', 'x']]);
+  assert.deepEqual(p.push('e,2.😀😀;'), [['name', '😀😀']]);
+  assert.throws(() => new Parser().push('x.y;'), /bad Guacamole/);
+  // only the VM's own forward; certificate checks stay on (never ignore-cert)
+  const names = ['VERSION_1_5_0', 'hostname', 'port', 'username', 'password', 'security', 'ignore-cert', 'cert-fingerprints', 'enable-drive', 'enable-wallpaper', 'resize-method', 'unknown'];
+  const v = connectArgs(names, { host: 'host.docker.internal', port: 33890, username: 'me', password: 'pw', fingerprints: 'sha256:aa' });
+  assert.deepEqual(v, ['VERSION_1_5_0', 'host.docker.internal', '33890', 'me', 'pw', 'nla', '', 'sha256:aa', '', 'true', 'reconnect', '']);
+  let t = 0;
+  const tk = new Tickets({ now: () => t });
+  const id = tk.create('vm1', { username: 'me' });
+  assert.equal(tk.take(id, 'vm2'), null, 'another VM');
+  const id2 = tk.create('vm1', { username: 'me' });
+  assert.deepEqual(tk.take(id2, 'vm1'), { username: 'me' });
+  assert.equal(tk.take(id2, 'vm1'), null, 'once only');
+  const id3 = tk.create('vm1', {});
+  t += 61_000;
+  assert.equal(tk.take(id3, 'vm1'), null, 'expired');
+  const { pinnedFingerprints } = await import('../src/rdp.js');
+  const dir = fs.mkdtempSync('/tmp/rdpcert-');
+  assert.equal(pinnedFingerprints(dir), '');
+  const fp = 'sha256:' + Array.from({ length: 32 }, () => 'ab').join(':');
+  fs.writeFileSync(`${dir}/rdp-cert.json`, JSON.stringify({ fingerprints: [fp, 'sha256:bad', 'x;y'] }));
+  assert.equal(pinnedFingerprints(dir), fp);
+});
+
+test('Remote Desktop certificate: read inside Windows, pinned for guacd', async () => {
+  const { parseCertOutput, savePinned, pinnedFingerprints, CERT_SCRIPT } = await import('../src/rdp.js');
+  assert.ok(CERT_SCRIPT.includes("Cert:\\LocalMachine\\Remote Desktop"));
+  const hex = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join(':');
+  assert.equal(parseCertOutput(`noise\r\nCERT:${hex.toUpperCase()}\r\n`), `sha256:${hex}`);
+  assert.equal(parseCertOutput('CERT:none'), null);
+  assert.equal(parseCertOutput('CERT:aa:bb'), null);
+  const dir = fs.mkdtempSync('/tmp/rdppin-');
+  savePinned(dir, `sha256:${hex}`);
+  assert.equal(pinnedFingerprints(dir), `sha256:${hex}`);
+  assert.equal(fs.statSync(`${dir}/rdp-cert.json`).mode & 0o777, 0o600);
+});
+
+test('a QEMU VM with no folder reports no location (the runner marks it missing, not just off)', async () => {
+  const qemu = await import('../src/qemu.js');
+  const st = qemu.status('nosuchvm0');
+  assert.equal(st.running, false);
+  assert.ok('location' in st);
+  assert.equal(st.location, null);
+});
