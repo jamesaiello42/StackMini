@@ -166,7 +166,8 @@ For the next item, change "item 1" to "item 2", and so on.
 - James's VMs and everything in `~/VMManager` or another VM folder. Don't start, stop or delete
   his VMs to "test". Reading their status is fine.
 - `.env`, keys, tokens and passwords. Never log or commit them.
-- Don't make the GitHub repo public. Don't accept licenses or terms for James.
+- Treat the GitHub repo as public (it's private for now). Never commit personal details: host names, private paths, IP
+  addresses, product keys or anything from James's own VMs. Don't accept licenses or terms for James.
 
 ## Gotchas
 
@@ -175,7 +176,7 @@ For the next item, change "item 1" to "item 2", and so on.
   - Git prints `error: non-monotonic index .git/objects/pack/._pack-….idx` on every command. It's
     harmless. Deleting that file is James's call.
   - Ignore `._*` files everywhere.
-- **VPN.** NordVPN's "Invisibility on LAN" blocks the Mac's DHCP, so these VMs get no network:
+- **VPN.** A VPN app that filters local traffic (such as an "Invisibility on LAN" setting) blocks the Mac's DHCP, so these VMs get no network:
   - macOS VMs (Tart)
   - Linux VMs with Rosetta, unless they're bridged
 
