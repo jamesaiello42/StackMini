@@ -116,7 +116,10 @@ export function computerName(vmName) {
  * Wi-Fi screens. Language, edition,
  * license and disk stay interactive. Setup ignores an autounattend.xml on a disc that has no
  * windowsPE pass ("does not meet criteria to be used for this unattend pass" in setupact.log),
- * so it has one that only turns off sending diagnostics to Microsoft.
+ * so it has one that turns off sending diagnostics to Microsoft and leaves the product key to the
+ * person: an empty key shown "Always". Without that UserData block, Windows 10 Setup stops at once
+ * with "Windows cannot read the <ProductKey> setting from the unattend answer file" (tested
+ * 2026-12-20, Windows 10 x64); with it, Setup opens on its usual product key page.
  */
 export function unattendXml(arch, { name, password = '' }, vmName = null, { rdp = false } = {}) {
   const problem = localAccountProblem(name);
@@ -132,6 +135,12 @@ export function unattendXml(arch, { name, password = '' }, vmName = null, { rdp 
       <Diagnostics>
         <OptIn>false</OptIn>
       </Diagnostics>
+      <UserData>
+        <ProductKey>
+          <Key></Key>
+          <WillShowUI>Always</WillShowUI>
+        </ProductKey>
+      </UserData>
     </component>
   </settings>
   <settings pass="specialize">
