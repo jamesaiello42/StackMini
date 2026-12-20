@@ -204,7 +204,18 @@ Decisions James needs to make before code:
    `"guacamole-common-js": "^1.5.0"` to `dependencies` (between `express` and `ws`) and
    regenerate the lock file in `web/`. No Dockerfile, compose or CSP change is needed: it is
    served from `node_modules` like noVNC.
-3. A yes or no on **"Remember password for this VM"** (the plan works without it).
+3. ~~A yes or no on "Remember password for this VM"~~ **Decided 2026-12-20: James said YES.**
+   Build it as described under Security: the password is sealed with `crypt.js` and kept by the
+   runner next to the VM (with the VM's own key when the VM is encrypted, so it's unreadable while
+   it's locked); a **Forget saved password** button on the VM's page; share links never get it
+   and always ask for a Windows password. `crypt.js` is locked: write the change, then ask James
+   to unlock and review it.
+
+**Done 2026-12-20 (PR "guacd and the Guacamole JS client"):** items 1 and 2 above.
+`install-macos.sh` installs `guacamole-server` and the `com.vmmanager.guacd` LaunchAgent
+(`guacd -f -b 127.0.0.1 -l 4822`, log `~/Library/Logs/vm-manager-guacd.log`); `web/package.json`
+has `guacamole-common-js` (1.6.0 in the lock file). James runs `install-macos.sh` again to start
+guacd. Everything else for the RDP tab is unlocked code.
 
 With those, the rest is unlocked code: the runner's `/api/vms/:id/rdp/tunnel` WebSocket that
 speaks the Guacamole handshake to guacd with fixed parameters (the VM's own forward only,
