@@ -80,8 +80,21 @@ For the next item, change "item 1" to "item 2", and so on.
    3. **Share links with console or power access.** Put a ticket route under
       `/api/share/:token/` and a `/ws/share/:token/rdp` path. Never give a share link the saved
       password.
-   4. **A real test.** Use a copy of a Windows VM in scratch, with Remote Desktop on, and
-      `docker-compose up -d guacd`. Check desktop and 390 px.
+   4. **A real test.** Started 2026-12-20, not finished. guacd is running (James started it) and
+      can be reached only on 127.0.0.1:4822. A scratch VM **rdp-test** (`d4b025fa`) is
+      installing Windows 11 Pro ARM, with a local account `tester` and Remote Desktop on, in
+      the scratch StackMini at http://127.0.0.1:13080 (data:
+      `/private/tmp/claude-501/s/977284832334/scratchpad/demo`, user `demo`, password in `pw`,
+      Windows password in `guestpw`). That StackMini runs this branch. The license was
+      accepted with James's OK. The install was at 48% when I stopped. Next:
+      - At the desktop, install the guest agent from the attached virtio-win disc. ARM64
+        `vioserial\w11\ARM64` (Device Manager → update driver), then
+        `guest-agent\qemu-ga-x86_64.msi`, which runs under Windows' x64 emulation. Check
+        that `qga.sock` answers.
+      - VM page → Remote Desktop → **Open in the browser**, sign in as `tester`. Check
+        `rdp-cert.json` appears, then mouse, keyboard, fit to window, and 390 px.
+      - If it works and CI is green, mark PR #30 ready and squash-merge it.
+      Earlier note: test with `docker-compose up -d guacd`. Check desktop and 390 px.
    - **Remember password for this VM: James said yes.** Seal it with `crypt.js` (locked: write the
      change, ask James to unlock and review), store it in the runner next to the VM, add a
      **Forget saved password** button, never give it to share links.
