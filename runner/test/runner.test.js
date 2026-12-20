@@ -1028,6 +1028,26 @@ test('Remote Desktop: a forward on the Mac\'s loopback only, for Windows VMs on 
   assert.match(ENABLE_SCRIPT, /UserAuthentication -Value 1/, 'Network Level Authentication stays on');
 });
 
+test('Remote Desktop from my network: the Mac\'s private LAN address only, opened through the monitor', async () => {
+  const { lanAddress, lanForwardCommand } = await import('../src/rdp.js');
+  const v4 = (address, internal = false) => ({ family: 'IPv4', address, internal });
+  // en0 before en1 (numeric order), loopback, VPN (utun), bridges and public addresses skipped
+  assert.equal(lanAddress({ lo0: [v4('127.0.0.1', true)], utun3: [v4('10.8.0.2')], bridge100: [v4('192.168.64.1')],
+    en10: [v4('192.168.9.9')], en1: [v4('192.168.1.50')], en0: [{ family: 'IPv6', address: 'fe80::1', internal: false }] }), '192.168.1.50');
+  assert.equal(lanAddress({ en0: [v4('8.8.8.8')], en1: [v4('172.20.1.4')] }), '172.20.1.4');
+  assert.equal(lanAddress({ en0: [v4('203.0.113.5')], lo0: [v4('127.0.0.1', true)] }), null, 'no home network: nothing opens');
+  assert.equal(lanAddress({}), null);
+  assert.equal(lanForwardCommand('add', '192.168.1.50', 33890), 'hostfwd_add net0 tcp:192.168.1.50:33890-:3389');
+  assert.equal(lanForwardCommand('remove', '192.168.1.50', 33890), 'hostfwd_remove net0 tcp:192.168.1.50:33890');
+  for (const [a, port] of [['0.0.0.0', 33890], ['8.8.8.8', 33890], ['192.168.1.50 info', 33890], ['192.168.1.50', 22], ['192.168.1.50', '33890; quit']]) {
+    assert.throws(() => lanForwardCommand('add', a, port), /bad Remote Desktop network address/, `${a} ${port}`);
+  }
+  // the command line keeps only the loopback forward: the LAN one is added live after start
+  const a = args({ os: 'windows', arch: 'aarch64', rdp: { enabled: true, port: 33890, lan: true } });
+  assert.match(a, /hostfwd=tcp:127\.0\.0\.1:33890-:3389/);
+  assert.doesNotMatch(a, /hostfwd=tcp:(?!127\.0\.0\.1)[\d.]+:33890/);
+});
+
 test('unattended Setup turns on Remote Desktop only when asked', async () => {
   const { unattendXml } = await import('../src/windrivers.js');
   const on = unattendXml('aarch64', { name: 'vmtest' }, 'win', { rdp: true });

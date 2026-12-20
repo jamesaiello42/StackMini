@@ -7,6 +7,7 @@
 // an address a request names.
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 
 export const RDP_GUEST_PORT = 3389;
 const validPort = (p) => Number.isInteger(p) && p > 1023 && p < 65536;
@@ -23,6 +24,39 @@ export function rdpPort(spec) {
 export function rdpForward(spec) {
   const port = rdpPort(spec);
   return port ? `,hostfwd=tcp:127.0.0.1:${port}-:${RDP_GUEST_PORT}` : '';
+}
+
+const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+const PRIVATE_V4 = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
+
+/**
+ * "Allow Remote Desktop from my network": the Mac's own address on the home network, i.e. the
+ * first private IPv4 address of a Wi-Fi or Ethernet interface (en0 before en1). Never 0.0.0.0,
+ * and never a VPN, bridge or public address. Null when the Mac isn't on such a network.
+ */
+export function lanAddress(ifaces = os.networkInterfaces()) {
+  const names = Object.keys(ifaces).filter((n) => /^(en|eth|wl)\d/.test(n)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  for (const name of names) {
+    const a = (ifaces[name] || []).find((x) => (x.family === 'IPv4' || x.family === 4) && !x.internal && IPV4.test(x.address) && PRIVATE_V4.test(x.address));
+    if (a) return a.address;
+  }
+  return null;
+}
+
+/** QEMU monitor commands that open or close the LAN forward ("hostfwd_add"/"hostfwd_remove"). */
+export function lanForwardCommand(op, address, port) {
+  if (!IPV4.test(String(address)) || !PRIVATE_V4.test(String(address)) || !validPort(port)) throw new Error('bad Remote Desktop network address');
+  return op === 'add' ? `hostfwd_add net0 tcp:${address}:${port}-:${RDP_GUEST_PORT}` : `hostfwd_remove net0 tcp:${address}:${port}`;
+}
+
+/** The LAN address a running VM's Remote Desktop is open on (net.json), or null. */
+export function rdpLanOf(netFile) {
+  try {
+    const a = JSON.parse(fs.readFileSync(netFile, 'utf8')).rdpLan;
+    return typeof a === 'string' && IPV4.test(a) ? a : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The forward a running VM was started with (written to net.json at start), or null. */

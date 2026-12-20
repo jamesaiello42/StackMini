@@ -106,7 +106,7 @@ For the next item, change "item 1" to "item 2", and so on.
      change, ask James to unlock and review), store it in the runner next to the VM, add a
      **Forget saved password** button, never give it to share links.
    Test on a copy of a Windows VM in the scratch setup, never on James's.
-3b. **"Allow Remote Desktop from my network"**, per Windows VM. James asked for it: useful on
+3b. **Done (branch `claude/rdp-lan`, 2026-12-20): "Allow Remote Desktop from my network"**, per Windows VM. Not yet tried from a second device. James asked for it: useful on
    his home network. Off by default.
    - When on, that VM's RDP forward listens on the Mac's LAN address instead of 127.0.0.1, so
      normal RDP apps (Windows App, mstsc) on other devices can connect. Never `0.0.0.0` by
