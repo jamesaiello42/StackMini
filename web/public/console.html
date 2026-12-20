@@ -473,7 +473,7 @@
       let text;
       try { text = await navigator.clipboard.readText(); } catch { text = prompt('Text to type into the VM:'); }
       if (!text || !rfb) return;
-      await typeInto(rfb, text);
+      await typeInto(rfb, text, { slow: !!lastInfo?.emulated });
     };
     // ---------- VM screen size: follow the window, a fixed size, or keep it ----------
     // (view-only links can't change it: it would change the owner's screen too)

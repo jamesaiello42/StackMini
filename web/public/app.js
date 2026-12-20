@@ -987,7 +987,8 @@ function readHardware(root) {
 
 // The CPU an installer ISO is for, from its file name (ubuntu-…-desktop-amd64.iso), or null
 function isoArchFromName(name) {
-  if (/(^|[-_.+])(amd64|x86_64|x64)([-_.+]|$)/i.test(name || '')) return 'x86_64';
+  // Microsoft names its ISOs Win10_22H2_English_x64v1.iso: "x64" can end in a version (v1)
+  if (/(^|[-_.+])(amd64|x86_64|x64)(v\d+)?([-_.+]|$)/i.test(name || '')) return 'x86_64';
   if (/(^|[-_.+])(arm64|aarch64)([-_.+]|$)/i.test(name || '')) return 'aarch64';
   return null;
 }
