@@ -1484,6 +1484,40 @@ test('Remote Desktop from my network: off by default, its own audited switch, si
   assert.equal((await api('POST', `/api/vms/${lx.id}/rdp/lan`, { on: true })).status, 409);
 });
 
+test('Remote Desktop through share links: console and full-use links only, the guest signs in themselves, audited', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'rdp-share', os: 'windows', arch: 'aarch64', rdp: { enabled: true } })).json();
+  const open = async (perm) => {
+    const made = await (await api('POST', `/api/vms/${vm.id}/shares`, { minutes: 30, perm })).json();
+    const token = made.path.split('/').pop();
+    const r = await fetch(`${BASE}/share/${token}`);
+    const guest = r.headers.get('set-cookie').split(';')[0];
+    const g = (method, url, body) => fetch(BASE + url, { method, headers: { cookie: guest, 'x-vmm': '1', 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    return { token, g, guest };
+  };
+  const con = await open('use');
+  assert.equal((await (await con.g('GET', `/api/share/${con.token}`)).json()).rdp, true);
+  let r = await con.g('POST', `/api/share/${con.token}/rdp/ticket`, { username: 'guest', password: 'guest-pw-not-logged' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/rdp/ticket`]), { username: 'guest', password: 'guest-pw-not-logged' });
+  assert.equal((await fetch(`${BASE}/api/share/${con.token}/rdp/ticket`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-vmm': '1' }, body: '{}' })).status, 403, 'needs the visit cookie');
+  const log = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8');
+  assert.match(log, new RegExp(`"action":"share-rdp-open","vmId":"${vm.id}","vmName":"rdp-share","shareId":"[^"]+","user":"guest"`));
+  assert.ok(!log.includes('guest-pw-not-logged'));
+  const view = await open('view');
+  assert.equal((await (await view.g('GET', `/api/share/${view.token}`)).json()).rdp, false);
+  assert.equal((await view.g('POST', `/api/share/${view.token}/rdp/ticket`, { username: 'guest', password: 'x' })).status, 403);
+  // a guest's Remote Desktop socket needs the link's visit cookie and a well-formed ticket
+  const { WebSocket } = await import('ws');
+  const noCookie = new WebSocket(`ws://127.0.0.1:${PORT}/ws/share/${con.token}/rdp?ticket=${'a'.repeat(32)}`);
+  await assert.rejects(new Promise((res, rej) => { noCookie.on('open', res); noCookie.on('error', rej); }), 'needs the visit cookie');
+  const viewWs = new WebSocket(`ws://127.0.0.1:${PORT}/ws/share/${view.token}/rdp?ticket=${'a'.repeat(32)}`, { headers: { cookie: view.guest } });
+  await assert.rejects(new Promise((res, rej) => { viewWs.on('open', res); viewWs.on('error', rej); }), 'not for view-only links');
+  // with Remote Desktop off for the VM, links don't offer it
+  await api('PATCH', `/api/vms/${vm.id}`, { rdp: { enabled: false } });
+  assert.equal((await (await con.g('GET', `/api/share/${con.token}`)).json()).rdp, false);
+  assert.equal((await con.g('POST', `/api/share/${con.token}/rdp/ticket`, {})).status, 403);
+});
+
 test('Remote Desktop page and its Guacamole client are served, with no inline script', async () => {
   const html = await (await fetch(`${BASE}/rdp.html`)).text();
   assert.match(html, /<script type="module" src="\/rdp.js">/);

@@ -3,8 +3,13 @@
 import Guacamole from '/vendor/guacamole/guacamole-common.js';
 
 const $ = (s) => document.querySelector(s);
-const vmId = new URLSearchParams(location.search).get('vm') || '';
-$('#rdp-vm').textContent = vmId ? `VM ${vmId}` : 'No VM chosen';
+const params = new URLSearchParams(location.search);
+// opened from a share link's console (?share=<token>): the link's own routes, checked on the server
+const share = /^[\w-]{43}$/.test(params.get('share') || '') ? params.get('share') : null;
+const vmId = share ? '' : params.get('vm') || '';
+$('#rdp-vm').textContent = share ? 'Shared machine' : vmId ? `VM ${vmId}` : 'No VM chosen';
+const ticketUrl = share ? `/api/share/${share}/rdp/ticket` : `/api/vms/${encodeURIComponent(vmId)}/rdp/ticket`;
+const tunnelUrl = share ? `/ws/share/${share}/rdp` : `/ws/rdp/${encodeURIComponent(vmId)}`;
 
 let client = null;
 
@@ -26,7 +31,7 @@ $('#rdp-form').addEventListener('submit', async (e) => {
   $('#rdp-error').textContent = '';
   const f = new FormData(e.target);
   const ratio = window.devicePixelRatio || 1;
-  const r = await fetch(`/api/vms/${encodeURIComponent(vmId)}/rdp/ticket`, {
+  const r = await fetch(ticketUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-vmm': '1' },
     body: JSON.stringify({ username: f.get('username'), password: f.get('password'), width: Math.round(window.innerWidth), height: Math.round(window.innerHeight), dpi: Math.round(96 * ratio) }),
@@ -34,10 +39,11 @@ $('#rdp-form').addEventListener('submit', async (e) => {
   e.target.password.value = '';
   const body = r ? await r.json().catch(() => ({})) : {};
   if (r && r.status === 401) return showError('Sign in to StackMini first, then come back to this page.');
+  if (share && r && r.status === 403 && !body.error) return showError('Open the share link again, then come back to this page.');
   if (!r || !r.ok) return showError(body.error || "Couldn't reach StackMini.");
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const tunnel = new Guacamole.WebSocketTunnel(`${proto}//${location.host}/ws/rdp/${encodeURIComponent(vmId)}`);
+  const tunnel = new Guacamole.WebSocketTunnel(`${proto}//${location.host}${tunnelUrl}`);
   client = new Guacamole.Client(tunnel);
   const screen = $('#rdp-screen');
   screen.replaceChildren(client.getDisplay().getElement());

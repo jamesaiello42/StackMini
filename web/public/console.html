@@ -27,6 +27,7 @@
     <button class="btn small keep more-only" id="more" aria-expanded="false" aria-label="More controls">⋯</button>
     <span id="monitors" class="u-iflex u-gap6"></span>
     <span class="pill hidden" id="perm"></span>
+    <a class="btn small hidden" id="share-rdp" target="_blank" rel="noopener" title="Windows' own remote screen: sign in with a Windows account">🖥 Remote Desktop</a>
     <span id="power" class="hidden u-iflex u-gap6">
       <button class="btn small" data-act="start">▶ Start</button>
       <button class="btn small" data-act="stop">⏻ Shut down</button>
@@ -152,6 +153,8 @@
       $('#perm').textContent = share.perm === 'view' ? 'View only' : share.perm === 'power' ? 'Full use' : 'Console';
       $('#perm').classList.remove('hidden');
       $('#power').classList.toggle('hidden', share.perm !== 'power');
+      $('#share-rdp').classList.toggle('hidden', !share.rdp);
+      if (share.rdp) $('#share-rdp').href = `/rdp.html?share=${shareToken}`;
       $('#vmsize').classList.toggle('hidden', share.perm === 'view');
       $('[data-act=start]').disabled = share.running;
       $('[data-act=stop]').disabled = $('[data-act=reset]').disabled = !share.running;

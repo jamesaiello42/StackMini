@@ -77,7 +77,8 @@ For the next item, change "item 1" to "item 2", and so on.
       password, POST it for a ticket, then use `new Guacamole.WebSocketTunnel('/ws/rdp/<id>')`
       with `connect('ticket=…')`, and hook up the mouse and keyboard. Restart the web app after
       editing `console.html`, because of the CSP hash.
-   3. **Share links with console or power access.** Put a ticket route under
+   3. **Done (2026-12-20):** share links with console or power access (`POST /api/share/:token/rdp/ticket`,
+      `/ws/share/:token/rdp`, a button in the share console). The original note: put a ticket route under
       `/api/share/:token/` and a `/ws/share/:token/rdp` path. Never give a share link the saved
       password.
    4. **A real test.** 2026-12-20: **sign-in works.** James signed in as `tester` on rdp-test in
