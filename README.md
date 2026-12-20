@@ -112,7 +112,7 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 ## 📖 Usage tips
 
-**Pick ARM64 images on Apple Silicon.** They run at near-native speed. x86-64 images work too, but they're emulated and roughly 5 to 20× slower.
+**Pick ARM64 images on Apple Silicon.** They run at near-native speed. x86-64 images work too, but they're emulated and roughly 5 to 20× slower. A desktop (GNOME, KDE) suffers most. The image library has ARM64 ISOs of Ubuntu Desktop, Fedora Workstation and Debian. A new VM takes the CPU type of the ISO you pick, and it gets at least 4 vCPUs and 8 GB for a desktop ISO.
 
 **Quick create** downloads the cloud image once and caches it in the image library. The VM's SSH command appears on its card, for example `ssh -p 2222 dev@mac-mini.local`. Allow about 30 seconds after the first boot for cloud-init to finish.
 
@@ -337,6 +337,24 @@ aider --auto-test --test-cmd "node ~/vm-manager/scripts/vmm-sandbox.mjs --quiet 
   - **🖱 Mouse mode** (default), like RealVNC Viewer: drag to move the pointer, tap to click, double-tap and drag to drag, two-finger tap to right-click, two-finger drag to scroll, three-finger tap to middle-click.
   - **👆 Touch mode:** tap to click where you touch, hold to right-click, drag to drag, two-finger drag to scroll.
   - **Pinch to zoom** in either mode to read small text. The zoom button (for example **2.5× ✕**) zooms back out.
+
+## 🧪 Tested guest operating systems
+
+What has really been installed and run on StackMini, on an Apple Silicon Mac mini. Feature-by-feature results are in [TESTING.md](TESTING.md). **When you test a guest OS, update its row here** (or add one), with the date.
+
+| OS and version | Architecture | How it runs | Install | Network | Console and resize | Guest agent | Status | Last tested | Notes |
+|---|---|---|---|---|---|---|---|---|---|
+| Windows 11 (build 26300) | ARM64 | HVF native | ✅ ISO, local account, TPM, Secure Boot | ✅ VirtIO (drivers disc during Setup) | ✅ console; ⚠️ fixed size, 800×600 to 1024×768 (ramfb) | ⏳ | Works with notes | 2026-12-18 | The VirtIO GPU display hangs at "Start boot option": keep ramfb. x64 apps run through Windows' own Prism emulation |
+| Ubuntu Server 26.04 | ARM64 | HVF native | ✅ ISO from the catalog | ✅ NAT, port forwards | ✅ follows the window (VirtIO GPU) | ✅ file copy, shared folders | Works | 2026-12-18 | |
+| Ubuntu 26.04 cloud image (Quick create) | ARM64 | HVF native | ✅ cloud-init, SSH key | ✅ SSH through the forwarded port | ✅ | ✅ | Works | 2026-12-19 | Ready in about 40 s |
+| Ubuntu 26.04 with Xfce | ARM64 | HVF native | ✅ Xfce added to the cloud image | ✅ | ✅ desktop, follows the window | ✅ | Works | 2026-12-19 | The desktop in the README screenshots |
+| Ubuntu Desktop 26.04.1 | ARM64 | HVF native | ✅ live installer reached | ✅ | ✅ | ⏳ | Works with notes | 2026-12-20 | Installer on screen 91 s after start (4 vCPU, 8 GB). Full install not run yet |
+| Ubuntu Desktop 26.04.1 | x86-64 | TCG emulated | ⚠️ live session very slow | ✅ | ✅ | ⏳ | Slow | 2026-12-20 | Login screen after 7.5 min, no installer after 15 min (4 vCPU, 8 GB). Use the ARM64 ISO |
+| Ubuntu 26.04 with Rosetta (Quick create, x86 apps) | ARM64 | Tart (Virtualization.framework) + Rosetta | ✅ cloud-init | ✅ bridged; ⚠️ NAT gets no address while the Mac's VPN is on | ✅ text console | — | Works with notes | 2026-12-19 | x86_64 programs and `linux/amd64` containers 1.4–1.6× the native time |
+| macOS 26 | ARM64 | Tart (Virtualization.framework) | ✅ fresh install from Apple's restore image | ⚠️ a VPN's "invisible on LAN" setting blocks DHCP (the app says so) | ✅ console, screen picture | — | Works with notes | 2026-12-18 | Snapshots (shut down) and restore work |
+| Windows 10 22H2 | x86-64 | TCG emulated | ⏳ Setup reached in about 30 s | ⏳ | ⏳ | ⏳ | Untested | 2026-12-19 | Planned preset. Windows 11 ARM64 is much faster on Apple Silicon |
+| Windows 7 | x86-64 | TCG emulated | ⏳ | ⏳ | ⏳ | ⏳ | Untested | | Planned |
+| Windows XP | x86 (32-bit) | TCG emulated | ⏳ | ⏳ | ⏳ | ⏳ | Untested | | Planned |
 
 ## 🤖 REST API
 

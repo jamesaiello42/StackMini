@@ -890,11 +890,33 @@ function readHardware(root) {
   return out;
 }
 
+// The CPU an installer ISO is for, from its file name (ubuntu-…-desktop-amd64.iso), or null
+function isoArchFromName(name) {
+  if (/(^|[-_.+])(amd64|x86_64|x64)([-_.+]|$)/i.test(name || '')) return 'x86_64';
+  if (/(^|[-_.+])(arm64|aarch64)([-_.+]|$)/i.test(name || '')) return 'aarch64';
+  return null;
+}
+
 function archHint(root, os) {
-  const el = $('[name=arch]', root), hint = $('#arch-hint', root);
+  const el = $('[name=arch]', root), hint = $('#arch-hint', root), iso = $('[name=iso]', root);
   if (!el || !hint) return;
+  // A new VM follows its ISO's CPU: an amd64 ISO can't boot in an ARM64 VM (and the other way round)
+  const followIso = () => {
+    const a = isoArchFromName(iso?.value);
+    const opt = a && !el.disabled && $(`option[value=${a}]`, el);
+    if (opt && !opt.disabled && el.value !== a) el.value = a;
+    // A desktop installer (GNOME, KDE) crawls on 2 vCPUs and 4 GB: give it at least 4 and 8
+    if (/desktop|workstation/i.test(iso?.value || '')) {
+      const cpus = $('[name=cpus]', root), mem = $('[name=memoryGB]', root), h = state.host || {};
+      if (cpus && Number(cpus.value) < 4 && (h.cpus || 8) >= 8) cpus.value = 4;
+      if (mem && Number(mem.value) < 8 && (h.memoryMB || 0) >= 16384) mem.value = 8;
+    }
+  };
   const update = () => {
     const native = (state.host?.accel?.[el.value] || 'tcg') !== 'tcg';
+    // Emulated Linux is slowest of all on a desktop ISO; most distros ship one for ARM64 too
+    const armIso = os === 'linux' && !native && el.value === 'x86_64' && state.host?.hostArch === 'aarch64'
+      ? ' <b>Ubuntu Desktop, Fedora Workstation and Debian have ARM64 ISOs</b> in the ISO library: they run natively, many times faster than an emulated x86-64 desktop.' : '';
     // Windows on ARM runs x64 programs itself (Prism), much faster than an emulated x64 Windows
     const prism = os === 'windows' && state.host?.hostArch === 'aarch64'
       ? ' <b>Windows on ARM runs most x64 apps itself</b> (its built-in Prism emulation), so pick ARM64 unless you really need an x64 Windows.' : '';
@@ -902,9 +924,10 @@ function archHint(root, os) {
       ? 'Runs natively with hardware acceleration. Use installer ISOs built for this architecture.'
       : el.value === state.host?.hostArch
         ? '<span class="u-amber">No hardware acceleration is available on this host, so the VM will be emulated and slow.</span>'
-        : `<span class="u-amber">This architecture will be fully emulated and will run much slower.</span> Use it only for ISOs that don't exist for ${ARCH_LABEL[state.host?.hostArch] || 'your Mac'}.`) + prism;
+        : `<span class="u-amber">This architecture will be fully emulated and will run much slower.</span> Use it only for ISOs that don't exist for ${ARCH_LABEL[state.host?.hostArch] || 'your Mac'}.`) + prism + armIso;
   };
   el.onchange = update;
+  if (iso && !el.disabled) iso.addEventListener('change', () => { followIso(); update(); });
   update();
 }
 
@@ -980,8 +1003,10 @@ async function newVmModal(presetOs = 'linux') {
     // pick a matching ISO automatically
     const isoSel = $('[name=iso]', m.root);
     if (isoSel && !isoSel.value) {
-      const guess = state.isos.find((i) => /win/i.test(i.name) === (os === 'windows') && !/virtio/i.test(i.name));
-      if (guess) isoSel.value = guess.name;
+      const fits = state.isos.filter((i) => /\.iso$/i.test(i.name) && /win/i.test(i.name) === (os === 'windows') && !/virtio/i.test(i.name));
+      // prefer an ISO for this Mac's own CPU, so the VM runs natively
+      const guess = fits.find((i) => isoArchFromName(i.name) === (host.hostArch || 'aarch64')) || fits[0];
+      if (guess) { isoSel.value = guess.name; isoSel.dispatchEvent(new Event('change')); }
     }
     const drv = $('[name=extraIso]', m.root);
     if (drv) { const v = state.isos.find((i) => /virtio/i.test(i.name)); if (v) drv.value = v.name; }
