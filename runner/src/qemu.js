@@ -372,7 +372,10 @@ export function buildArgs(spec, ctx) {
   a.push('-accel', accel === 'tcg' ? 'tcg,thread=multi' : accel);
   // emulated: 'max' for current systems; a CPU of their own time for 7 (Nehalem) and XP
   // (32-bit Core Duo), whose kernels don't know today's CPU features. Same speed (TESTING.md)
-  a.push('-cpu', accel !== 'tcg' ? 'host' : legacy === 'xp' ? 'coreduo' : legacy ? 'Nehalem' : 'max');
+  // Windows 7 and later also get Hyper-V hints (relaxed timing, virtual APIC, spinlock
+  // yield), which save the emulated guest some work; XP doesn't know them
+  const hv = isWin && legacy !== 'xp' ? ',hv-relaxed,hv-vapic,hv-spinlocks=0x1fff' : '';
+  a.push('-cpu', accel !== 'tcg' ? 'host' : (legacy === 'xp' ? 'coreduo' : legacy ? 'Nehalem' : 'max') + hv);
   a.push('-smp', String(cpus), '-m', String(mem));
   a.push('-pidfile', p.pid, '-qmp', `unix:${p.qmp},server=on,wait=off`);
   // Sound goes to the "none" backend (no speakers on the host) and is captured by the VNC
