@@ -10,6 +10,7 @@ import { CATALOG, PROFILES, CLOUD_IMAGES, resolveEntry, resolveCloudImage } from
 import { backupDue } from './schedule.js';
 import { LoginLimiter, minutesText, tlsOptions } from './security.js';
 import { ShareStore, RfbInputFilter, RateLimiter } from './shares.js';
+import { DeviceCodes } from './devicelogin.js';
 import { contentSecurityPolicy } from './csp.js';
 import { sha512crypt, isSha512Crypt } from './sha512crypt.js';
 import { SizeOwners, CLIENT_RE } from './sizeowner.js';
@@ -230,14 +231,51 @@ app.post('/api/login', wrap(async (req, res) => {
     throw bad('Wrong username or password', 401);
   }
   loginLimiter.succeed(ip);
-  res.cookie('vmm_session', makeSession(), { httpOnly: true, sameSite: 'strict', maxAge: 7 * 24 * 3600 * 1000,
-    secure: req.secure || req.headers['x-forwarded-proto'] === 'https' });
+  res.cookie('vmm_session', makeSession(), sessionCookie(req));
   res.json({ ok: true, user: ADMIN_USER });
 }));
 app.post('/api/logout', (req, res) => {
   res.clearCookie('vmm_session');
   res.json({ ok: true });
 });
+
+// ---------- sign in with a code (new device side: no session yet) ----------
+// Off unless turned on in Settings; while off, every endpoint answers 404.
+const deviceLoginOn = () => db.settings.deviceLogin === true;
+const deviceCodes = new DeviceCodes({ onExpire: (e) => audit(null, 'device-code-expire', null, { device: e.device, requestIp: e.ip }) });
+setInterval(() => deviceCodes.sweep(), 30_000).unref();
+const codeCreateLimiter = new RateLimiter({ limit: 10, windowMs: 10 * 60_000 });
+const codeEntryLimiter = new RateLimiter({ limit: 10, windowMs: 60_000 });
+const sessionCookie = (req) => ({ httpOnly: true, sameSite: 'strict', maxAge: 7 * 24 * 3600 * 1000, secure: req.secure || req.headers['x-forwarded-proto'] === 'https' });
+const deviceRoute = (fn) => wrap(async (req, res) => {
+  if (!deviceLoginOn()) return res.status(404).json({ error: 'not found' });
+  if (req.method !== 'GET' && req.headers['x-vmm'] !== '1') return res.status(403).json({ error: 'missing x-vmm header' });
+  return fn(req, res);
+});
+app.get('/api/device-login', deviceRoute(async (req, res) => res.json({ enabled: true })));
+app.post('/api/device-login/start', deviceRoute(async (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || '?';
+  if (!codeCreateLimiter.allow(ip)) throw bad('Too many sign-in codes from this device. Try again in a few minutes.', 429);
+  const r = deviceCodes.create({ ip, ua: req.headers['user-agent'] });
+  audit(req, 'device-code-create', null, { device: deviceCodes.find(r.code).device });
+  res.json({ code: r.code, poll: r.poll, expiresIn: Math.round((r.expiresAt - Date.now()) / 1000) });
+}));
+// long poll: answers as soon as the code is approved or denied, or after 25 s
+app.post('/api/device-login/poll', deviceRoute(async (req, res) => {
+  const poll = String(req.body?.poll || '');
+  let gone = false;
+  req.on('close', () => { gone = true; });
+  for (let i = 0; i < 25 && !gone; i++) {
+    const st = deviceCodes.status(poll);
+    if (st === 'approved') {
+      res.cookie('vmm_session', makeSession(), sessionCookie(req));
+      return res.json({ state: 'approved', user: ADMIN_USER });
+    }
+    if (st !== 'waiting') return res.json({ state: st });
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  res.json({ state: 'waiting' });
+}));
 
 // ---------- share links (guest side: no login, one VM, until the link ends) ----------
 const shares = new ShareStore(path.join(DATA_DIR, 'shares.json'));
@@ -389,6 +427,25 @@ app.use('/api', (req, res, next) => {
 });
 
 app.get('/api/me', (req, res) => res.json({ user: ADMIN_USER }));
+
+// ---------- sign in with a code (signed-in side: look the code up, then approve or deny) ----------
+const deviceAdmin = (fn) => deviceRoute(async (req, res) => {
+  if (req.viaToken) throw bad('Approve sign-ins from a signed-in browser, not with an API token', 403);
+  const ip = req.ip || req.socket.remoteAddress || '?';
+  if (!codeEntryLimiter.allow(ip)) throw bad('Too many codes tried. Wait a minute.', 429);
+  const e = deviceCodes.find(req.body?.code);
+  if (!e) throw bad('No device is waiting with that code. Codes last 5 minutes and work once.', 404);
+  return fn(req, res, e);
+});
+app.post('/api/device-login/lookup', deviceAdmin(async (req, res, e) => {
+  res.json({ device: e.device, ip: e.ip, createdAt: new Date(e.createdAt).toISOString(), expiresIn: Math.max(0, Math.round((e.expiresAt - Date.now()) / 1000)) });
+}));
+app.post('/api/device-login/approve', deviceAdmin(async (req, res, e) => {
+  const approve = req.body?.approve === true;
+  deviceCodes.decide(req.body.code, approve);
+  audit(req, approve ? 'device-code-approve' : 'device-code-deny', null, { device: e.device, requestIp: e.ip });
+  res.json({ ok: true, approved: approve });
+}));
 
 // ---------- share links (owner side) ----------
 app.get('/api/shares', (req, res) => {
@@ -1203,7 +1260,7 @@ app.post('/api/backups/restore', wrap(async (req, res) => {
 }));
 
 app.get('/api/settings', wrap(async (req, res) => {
-  res.json({ backupDir: await ensureBackupDir(), compress: db.settings.compress !== false, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  res.json({ backupDir: await ensureBackupDir(), compress: db.settings.compress !== false, deviceLogin: deviceLoginOn(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 }));
 app.put('/api/settings', wrap(async (req, res) => {
   const b = req.body || {};
@@ -1214,8 +1271,12 @@ app.put('/api/settings', wrap(async (req, res) => {
     db.settings.backupDir = dir || undefined;
   }
   if (b.compress !== undefined) db.settings.compress = !!b.compress;
+  if (b.deviceLogin !== undefined) {
+    db.settings.deviceLogin = b.deviceLogin === true;
+    audit(req, db.settings.deviceLogin ? 'device-login-on' : 'device-login-off', null);
+  }
   saveDb();
-  res.json({ ok: true, backupDir: await ensureBackupDir(), compress: db.settings.compress !== false });
+  res.json({ ok: true, backupDir: await ensureBackupDir(), compress: db.settings.compress !== false, deviceLogin: deviceLoginOn() });
 }));
 app.post('/api/settings/check-backup-dir', wrap(async (req, res) => {
   res.json(await runner('POST', '/api/backups/check', { dest: String(req.body?.dest || '') }));

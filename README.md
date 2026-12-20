@@ -358,8 +358,8 @@ What has really been installed and run on StackMini, on an Apple Silicon Mac min
 | Ubuntu 26.04 with Rosetta (Quick create, x86 apps) | ARM64 | Tart (Virtualization.framework) + Rosetta | ✅ cloud-init | ✅ bridged; ⚠️ NAT gets no address while the Mac's VPN is on | ✅ text console | — | Works with notes | 2026-12-19 | x86_64 programs and `linux/amd64` containers 1.4–1.6× the native time |
 | macOS 26 | ARM64 | Tart (Virtualization.framework) | ✅ fresh install from Apple's restore image | ⚠️ a VPN's "invisible on LAN" setting blocks DHCP (the app says so) | ✅ console, screen picture | — | Works with notes | 2026-12-18 | Snapshots (shut down) and restore work |
 | Windows 10 22H2 | x86-64 | TCG emulated | ⚠️ Setup reached in about 30 s; full install not run | ⏳ | ✅ Setup on screen | ⏳ | Slow | 2026-12-19 | Windows 11 on ARM is much faster on Apple Silicon |
-| Windows 7 | x86-64 | TCG emulated (older PC: BIOS, IDE, e1000) | ⏳ no Windows 7 ISO tested | ⏳ | ⏳ | ⏳ | Untested | 2026-12-20 | Its hardware boots the Windows 10 ISO to Setup in about 60 s, mouse working |
-| Windows XP | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, RTL8139, Cirrus, AC97) | ⏳ no XP ISO tested | ⏳ | ⏳ | ⏳ | Untested | 2026-12-20 | QEMU starts with its hardware and boots the CD; needs a real XP ISO to test |
+| Windows 7 Professional SP1 (32-bit) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, e1000) | ✅ full install, product key skipped, about 17 min from boot to desktop | ✅ e1000 found during Setup | ✅ console, 800×600 | ✅ HD Audio (volume icon, no error) | Works (slow) | 2026-12-20 | 2 vCPU, 3 GB. Mouse (USB tablet) worked from the first screen |
+| Windows XP Professional SP3 (volume license) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, RTL8139, Cirrus, AC97) | ⚠️ text Setup, format and file copy fine, about 13 min to the product key; VL media needs a key to go on | ⏳ | ✅ Setup on screen (Cirrus) | ⏳ | Needs a key | 2026-12-20 | Mouse worked in graphical Setup. A retail or OEM XP disc, or a VL key, is needed to finish |
 
 ## 🤖 REST API
 
@@ -477,6 +477,8 @@ StackMini is a lightweight manager for a Mac (or Linux box), not a datacenter pl
 *Proxmox is a trademark of Proxmox Server Solutions GmbH. StackMini is an independent project and is not affiliated with or endorsed by Proxmox.*
 
 ## 🔒 Security
+
+**Sign in with a code.** Turn on **Settings → Sign in another device → Allow sign-in with a code** (off by default). The sign-in page then offers **Sign in with a code**: the new device shows a code like `ABCD-EFGH`. On a device that's already signed in, type it under **Settings → Sign in another device**, check which device asks (browser, system and IP address), then **Approve** or **Deny**. The new device gets an ordinary session. Codes last 5 minutes, work once and are stored only as hashes. Making codes and entering them are rate-limited. Only a signed-in browser can approve (not an API token or a share link). Each code made, approved, denied or expired goes to the audit log, without the code. While the setting is off, every endpoint answers 404 and the sign-in page doesn't show the option.
 
 Login uses a signed, httpOnly session cookie. Requests that change anything also need a custom header (CSRF protection). API tokens are stored hashed. The runner only accepts requests that carry the shared token and listens on localhost by default. StackMini is meant for a trusted network; for remote access use a VPN such as Tailscale rather than exposing the port. See [SECURITY.md](SECURITY.md).
 
