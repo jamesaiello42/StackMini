@@ -1148,3 +1148,11 @@ test('Remote Desktop certificate: read inside Windows, pinned for guacd', async 
   assert.equal(pinnedFingerprints(dir), `sha256:${hex}`);
   assert.equal(fs.statSync(`${dir}/rdp-cert.json`).mode & 0o777, 0o600);
 });
+
+test('a QEMU VM with no folder reports no location (the runner marks it missing, not just off)', async () => {
+  const qemu = await import('../src/qemu.js');
+  const st = qemu.status('nosuchvm0');
+  assert.equal(st.running, false);
+  assert.ok('location' in st);
+  assert.equal(st.location, null);
+});

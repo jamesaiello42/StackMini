@@ -117,7 +117,13 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/resume$/, (m) => qemu.resume(m[1])],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, (m) => qemu.suspend(m[1])],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, (m) => qemu.discardSuspend(m[1])],
-  ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => ({ ...engineOf(url.searchParams.get('engine')).status(m[1]), backup: backup.activeJob(m[1]), migration: migrate.progressOf(m[1]) })],
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => {
+    const st = engineOf(url.searchParams.get('engine')).status(m[1]);
+    // a QEMU VM with no folder at all (deleted, or not made yet) isn't just "off": say so. A VM on
+    // an unplugged drive still has its link, so it isn't "missing".
+    if ('location' in st && st.location === null && !st.running) st.missing = true;
+    return { ...st, backup: backup.activeJob(m[1]), migration: migrate.progressOf(m[1]) };
+  }],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/log$/, (m, req, url) => engineOf(url.searchParams.get('engine')).log(m[1])],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, (m, req, url) => engineOf(url.searchParams.get('engine')).listSnapshots(m[1])],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, async (m, req, url) => {
