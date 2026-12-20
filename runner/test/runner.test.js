@@ -650,7 +650,30 @@ test('Windows local account: answer file for OOBE only, per CPU, escaped, part o
   const none = discStamp('/x/virtio-win.iso', st, 'aarch64', null);
   assert.notDeepEqual(a, b);
   assert.notDeepEqual(a, none);
-  assert.deepEqual(none, { src: 'virtio-win.iso', size: 10, mtimeMs: 5, arch: 'aarch64' });
+  // ARM64 discs now carry the guest agent installer, so discs built before it are rebuilt
+  assert.deepEqual(none, { src: 'virtio-win.iso', size: 10, mtimeMs: 5, arch: 'aarch64', guestAgent: 1 });
+  assert.deepEqual(discStamp('/x/virtio-win.iso', st, 'x86_64', null), { src: 'virtio-win.iso', size: 10, mtimeMs: 5, arch: 'x86_64' });
+});
+
+test('Windows on ARM: the answer file installs the x64 guest agent at first sign-in', async () => {
+  const { unattendXml, GA_FIRST_LOGON, GA_SCRIPT, GA_SCRIPT_TEXT, GA_MSI } = await import('../src/windrivers.js');
+  const arm = unattendXml('aarch64', { name: 'vmtest' });
+  // in oobeSystem, before OOBE, escaped for XML, finding the drivers disc by the script on it
+  assert.match(arm, /<settings pass="oobeSystem">[\s\S]*<FirstLogonCommands>[\s\S]*<Order>1<\/Order>[\s\S]*<CommandLine>powershell\.exe -NoProfile -ExecutionPolicy Bypass -Command &quot;[^<]*stackmini-guest-agent\.ps1[^<]*&quot;<\/CommandLine>[\s\S]*<\/FirstLogonCommands>\s*<OOBE>/);
+  assert.ok(GA_FIRST_LOGON.includes(`'${GA_SCRIPT}'`));
+  assert.doesNotMatch(arm.match(/<CommandLine>[^<]*<\/CommandLine>/)[0], /[^&]&[^aq]/, 'no bare & in XML');
+  // x64 Windows gets the agent from virtio-win's own installer: no first-sign-in command
+  assert.doesNotMatch(unattendXml('x86_64', { name: 'vmtest' }), /FirstLogonCommands/);
+  // the script: the README's steps (msiexec /a, a service), idempotent, logged, Windows line ends
+  assert.equal(GA_MSI, 'guest-agent/qemu-ga-x86_64.msi');
+  assert.match(GA_SCRIPT_TEXT, /Get-Service -Name qemu-ga -ErrorAction SilentlyContinue\) \{[^}]*return \}/);
+  assert.match(GA_SCRIPT_TEXT, /msiexec\.exe -Wait -PassThru -ArgumentList @\('\/a', [^\r]*'TARGETDIR="' \+ \$dir[^\r]*'\/qn'\)/);
+  assert.match(GA_SCRIPT_TEXT, /\$dir = 'C:\\qga'/);
+  assert.match(GA_SCRIPT_TEXT, /Join-Path \$PSScriptRoot 'guest-agent\\qemu-ga-x86_64\.msi'/);
+  assert.match(GA_SCRIPT_TEXT, /New-Service -Name qemu-ga [^\r]*-BinaryPathName \('"' \+ \$exe \+ '" -d'\) -StartupType Automatic/);
+  assert.match(GA_SCRIPT_TEXT, /Start-Service -Name qemu-ga/);
+  assert.match(GA_SCRIPT_TEXT, /Start-Transcript -Path \(Join-Path \$dir 'stackmini-install\.log'\)/);
+  assert.ok(GA_SCRIPT_TEXT.split('\n').slice(0, -1).every((l) => l.endsWith('\r')), 'CRLF line ends');
 });
 
 test('Windows local account: the computer is named after the VM (NetBIOS rules)', async () => {

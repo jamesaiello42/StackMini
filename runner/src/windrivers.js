@@ -18,6 +18,35 @@ export const DRIVERS_ISO = 'win-drivers.iso';
 // Setup reads an answer file with this name from the root of any removable disc
 export const UNATTEND = 'autounattend.xml';
 
+// ---------- guest agent on Windows on ARM ----------
+// virtio-win has no ARM64 guest agent, and its x64 MSI rolls back on Windows on ARM (its VSS
+// provider can't register through COM+). The x64 agent itself runs under Windows' emulation, so
+// an ARM64 drivers disc carries the MSI and this script, and the answer file runs it at first
+// sign-in: it unpacks the MSI's files without its setup steps and makes the agent a service.
+export const GA_MSI = 'guest-agent/qemu-ga-x86_64.msi';
+export const GA_SCRIPT = 'stackmini-guest-agent.ps1';
+export const GA_SCRIPT_TEXT = [
+  '# Added by StackMini: installs the QEMU guest agent on Windows on ARM (see README, "Guest agent on Windows 11 ARM64").',
+  "$ErrorActionPreference = 'Stop'",
+  "$dir = 'C:\\qga'",
+  "New-Item -ItemType Directory -Force -Path $dir | Out-Null",
+  "Start-Transcript -Path (Join-Path $dir 'stackmini-install.log') -Append | Out-Null",
+  'try {',
+  "  if (Get-Service -Name qemu-ga -ErrorAction SilentlyContinue) { Write-Output 'qemu-ga is already installed'; return }",
+  "  $msi = Join-Path $PSScriptRoot 'guest-agent\\qemu-ga-x86_64.msi'",
+  "  $p = Start-Process -FilePath msiexec.exe -Wait -PassThru -ArgumentList @('/a', ('\"' + $msi + '\"'), ('TARGETDIR=\"' + $dir + '\"'), '/qn')",
+  "  if ($p.ExitCode -ne 0) { throw \"msiexec /a failed with $($p.ExitCode)\" }",
+  "  $exe = (Get-ChildItem -Path $dir -Recurse -Filter qemu-ga.exe | Select-Object -First 1).FullName",
+  "  if (-not $exe) { throw 'qemu-ga.exe not found after unpacking' }",
+  "  New-Service -Name qemu-ga -DisplayName 'QEMU Guest Agent' -BinaryPathName ('\"' + $exe + '\" -d') -StartupType Automatic | Out-Null",
+  '  Start-Service -Name qemu-ga',
+  "  Write-Output \"qemu-ga installed: $exe\"",
+  '} finally { Stop-Transcript | Out-Null }',
+  '',
+].join('\r\n');
+// the answer file's first-sign-in command: find the drivers disc by the script on it, run it
+export const GA_FIRST_LOGON = `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "foreach ($d in Get-PSDrive -PSProvider FileSystem) { $f = Join-Path $d.Root '${GA_SCRIPT}'; if (Test-Path $f) { & $f; break } }"`;
+
 const tarBin = () => which('bsdtar') || (process.platform === 'darwin' ? '/usr/bin/tar' : null);
 
 /** The virtio-win ISO to take drivers from: the VM's drivers disc, else one in the library. */
@@ -164,7 +193,14 @@ export function unattendXml(arch, { name, password = '' }, vmName = null, { rdp 
     </component>` : ''}
   </settings>
   <settings pass="oobeSystem">
-    ${comp('Microsoft-Windows-Shell-Setup')}
+    ${comp('Microsoft-Windows-Shell-Setup')}${arch === 'aarch64' ? `
+      <FirstLogonCommands>
+        <SynchronousCommand wcm:action="add">
+          <Order>1</Order>
+          <Description>StackMini: install the QEMU guest agent</Description>
+          <CommandLine>${xmlEsc(GA_FIRST_LOGON)}</CommandLine>
+        </SynchronousCommand>
+      </FirstLogonCommands>` : ''}
       <OOBE>
         <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
         <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
@@ -210,6 +246,7 @@ export function saveUnattend(spec, vmDirPath) {
 /** What the cached drivers disc was built from; any change rebuilds it. */
 export function discStamp(src, st, arch, unattend) {
   return { src: path.basename(src), size: st.size, mtimeMs: Math.round(st.mtimeMs), arch,
+    ...(arch === 'aarch64' ? { guestAgent: 1 } : {}), // ARM64 discs carry the guest agent installer
     ...(unattend ? { unattend: crypto.createHash('sha256').update(unattend).digest('hex') } : {}) };
 }
 
@@ -253,7 +290,9 @@ export async function windowsDriversDisc(spec, vmDirPath) {
   if (!dirs.some((d) => /^netkvm\//i.test(d))) {
     return { warning: `${path.basename(src)} has no ${ARCH_DIR[spec.arch] || spec.arch} network driver, so Windows Setup won't have network. Download the latest "VirtIO drivers for Windows".` };
   }
-  const targets = linkTargets((await run(tar, ['-tvf', src])).stdout.split('\n'), dirs);
+  // Windows on ARM: the x64 guest agent and the script that installs it at first sign-in
+  const ga = spec.arch === 'aarch64' && listing.some((f) => f.replace(/^\.\//, '') === GA_MSI);
+  const targets = linkTargets((await run(tar, ['-tvf', src])).stdout.split('\n'), ga ? [...dirs, 'guest-agent'] : dirs);
   const tmp = path.join(vmDirPath, '.win-drivers-tmp');
   await clearDir(tmp);
   const stage = path.join(tmp, 'stage');
@@ -262,12 +301,17 @@ export async function windowsDriversDisc(spec, vmDirPath) {
   fs.mkdirSync(stage, { recursive: true });
   fs.mkdirSync(dest, { recursive: true });
   try {
-    await run(tar, ['-xf', src, '-C', stage, ...dirs.map((d) => `${d}/`), ...targets]);
+    await run(tar, ['-xf', src, '-C', stage, ...dirs.map((d) => `${d}/`), ...(ga ? [GA_MSI] : []), ...targets]);
     // files on the ISO are read-only: make the copies movable and deletable again
     await run('chmod', ['-R', 'u+w', stage]);
     for (const d of dirs) {
       fs.mkdirSync(path.dirname(path.join(dest, d)), { recursive: true });
       fs.renameSync(path.join(stage, d), path.join(dest, d));
+    }
+    if (ga) {
+      fs.mkdirSync(path.join(disc, path.dirname(GA_MSI)), { recursive: true });
+      fs.renameSync(path.join(stage, GA_MSI), path.join(disc, GA_MSI));
+      fs.writeFileSync(path.join(disc, GA_SCRIPT), GA_SCRIPT_TEXT);
     }
     if (unattend) fs.writeFileSync(path.join(disc, UNATTEND), unattend, { mode: 0o600 });
     fs.writeFileSync(path.join(disc, 'README.txt'), `VirtIO drivers for Windows (${ARCH_DIR[spec.arch]}), from ${path.basename(src)}.\r\nWindows Setup loads them from $WinPEDriver$ automatically. Added by StackMini.\r\n`);
