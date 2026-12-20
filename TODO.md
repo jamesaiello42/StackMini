@@ -41,3 +41,4 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 
 - [ ] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes
 - [ ] Live migration: tested and fixed between two StackMinis on one Mac (guest crash after arriving, and a VM that had arrived couldn't move on); between two real Macs still needs community testing
+- [ ] Windows on ARM guest agent installed at first sign-in (branch claude/win-arm-guest-agent): try a fresh Windows 11 ARM64 install with a local account and check `qga.sock` answers
