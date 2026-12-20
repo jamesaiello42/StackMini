@@ -31,7 +31,7 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
   - Done in PR #16: Quick create → **x86 apps (Rosetta)**. Tested in a scratch copy: x86_64 programs and `linux/amd64` containers run through Rosetta, console, graceful Stop, bridged network. Still to test: NAT with the Mac's VPN off
 - [ ] Windows 10, 7 and XP through x86 emulation (slow, lowest priority, always last). Built in #22 and #23: a Windows version picker, older PC hardware with built-in drivers for 7 and XP, Hyper-V hints, and benchmarks (no other setting made it faster). Still to do: full installs of Windows 10, 7 and XP; 7 and XP need their ISOs uploaded
 
-- [ ] Windows VMs: "Allow Remote Desktop from my network" (off by default). The VM's RDP forward then listens on the Mac's LAN address, not 127.0.0.1, so RDP apps on other devices can connect. Show the address and port, warn that Windows' password and NLA are the only protection, never bind 0.0.0.0 by default, and close the port as soon as it's turned off (HANDOFF.md item 3b)
+- [x] Windows VMs: "Allow Remote Desktop from my network" (off by default): the Mac's private LAN address only, opened and closed live through QEMU's monitor, address and warning on the card, audited. Still to try on a second device on the LAN
 
 ## Future (not now)
 

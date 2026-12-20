@@ -108,7 +108,7 @@ function specFor(vm) {
     diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta, rdp, winVersion } = vm;
   return { id, name, engine, os, arch, ...(winVersion ? { winVersion } : {}), cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     screen: screen || null,
-    rdp: rdp?.enabled ? { enabled: true, port: rdp.port } : { enabled: false },
+    rdp: rdp?.enabled ? { enabled: true, port: rdp.port, ...(rdp.lan ? { lan: true } : {}) } : { enabled: false },
     portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
     gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
     disks: (disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })),
@@ -777,7 +777,8 @@ function validateVm(input, existing = {}) {
   }
   if (input.rdp !== undefined) {
     const on = typeof input.rdp === 'object' && input.rdp !== null ? !!input.rdp.enabled : !!input.rdp;
-    vm.rdp = on ? { enabled: true, port: vm.rdp?.port || null } : { enabled: false };
+    // "from my network" is changed only by POST /api/vms/:id/rdp/lan (audited), never here
+    vm.rdp = on ? { enabled: true, port: vm.rdp?.port || null, ...(vm.rdp?.lan ? { lan: true } : {}) } : { enabled: false };
   }
   if (vm.rdp?.enabled) {
     // Remote Desktop: a forward from the Mac's loopback (127.0.0.1 only) to the guest's 3389
@@ -785,7 +786,7 @@ function validateVm(input, existing = {}) {
     if ((vm.network?.mode || 'nat') !== 'nat') throw bad('Remote Desktop needs the NAT network for now (it reaches the VM through a forward on this Mac)');
     const used = usedHostPorts(existing.id);
     for (const f of vm.portForwards || []) used.add(`${f.proto || 'tcp'}:${f.host}`); // and this VM's own
-    if (!vm.rdp.port || used.has(`tcp:${vm.rdp.port}`)) vm.rdp = { enabled: true, port: freePort(33890, used) };
+    if (!vm.rdp.port || used.has(`tcp:${vm.rdp.port}`)) vm.rdp = { ...vm.rdp, enabled: true, port: freePort(33890, used) };
   }
   if (vm.gpu3d && vm.gpu3d !== 'off') {
     if (vm.engine !== 'qemu') throw bad('3D acceleration is for QEMU VMs');
@@ -2042,7 +2043,7 @@ app.post('/api/vms/:id/shares/:tag/mount', wrap(async (req, res) => {
 app.get('/api/vms/:id/rdp', wrap(async (req, res) => {
   const vm = qemuVm(req);
   if (vm.os !== 'windows') throw bad('Remote Desktop is for Windows VMs');
-  res.json({ enabled: !!vm.rdp?.enabled, port: vm.rdp?.enabled ? vm.rdp.port : null, ...(await runner('GET', `/api/vms/${vm.id}/rdp`, null, 30000)) });
+  res.json({ enabled: !!vm.rdp?.enabled, port: vm.rdp?.enabled ? vm.rdp.port : null, lan: !!vm.rdp?.lan, ...(await runner('GET', `/api/vms/${vm.id}/rdp`, null, 30000)) });
 }));
 // a one-time ticket for the browser's Remote Desktop: the Windows password goes in this body,
 // never in a URL, and the runner keeps it in memory for a minute at most. Never logged.
@@ -2061,6 +2062,27 @@ app.post('/api/vms/:id/rdp/enable', wrap(async (req, res) => {
   const r = await runner('POST', `/api/vms/${vm.id}/rdp/enable`, {}, 90000);
   audit(req, 'rdp-enable', vm, { edition: r.edition });
   res.json(r);
+}));
+// "Allow Remote Desktop from my network": the VM's forward also listens on the Mac's LAN address,
+// so RDP apps on other devices can connect. Off by default; Windows' password and NLA are then the
+// only protection. Signed-in browser only, audited, and closed at once on a running VM.
+app.post('/api/vms/:id/rdp/lan', wrap(async (req, res) => {
+  const vm = qemuVm(req);
+  if (vm.os !== 'windows' || !vm.rdp?.enabled) throw bad('Turn on Remote Desktop for this VM first', 409);
+  if (req.viaToken) throw bad('Remote Desktop from your network is changed from a signed-in browser', 403);
+  if (typeof req.body?.on !== 'boolean') throw bad('on must be true or false');
+  const on = req.body.on;
+  vm.rdp = on ? { ...vm.rdp, lan: true } : { enabled: true, port: vm.rdp.port };
+  saveDb();
+  let r = { live: false, address: null };
+  try {
+    r = await runner('POST', `/api/vms/${vm.id}/rdp/lan`, { on });
+  } catch (e) {
+    audit(req, on ? 'rdp-lan-on' : 'rdp-lan-off', vm, { port: vm.rdp.port, error: e.message.slice(0, 200) });
+    throw e;
+  }
+  audit(req, on ? 'rdp-lan-on' : 'rdp-lan-off', vm, { port: vm.rdp.port, address: r.address || null, live: !!r.live });
+  res.json({ lan: on, port: vm.rdp.port, address: r.address || null, live: !!r.live });
 }));
 app.get('/api/vms/:id/rdp/file', wrap(async (req, res) => {
   const vm = qemuVm(req);

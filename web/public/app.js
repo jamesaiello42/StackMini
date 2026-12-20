@@ -1549,7 +1549,7 @@ function rdpCard(vm) {
   return `<div class="card stack" id="rdp-card">
     <h2 class="u-h2">Remote Desktop</h2>
     <div class="hint">Windows' own remote screen: sharper text, resizes to your window, clipboard and sound. Needs Windows Pro, Enterprise or Education and an account with a password.
-      StackMini forwards it to <b>this Mac only</b> (127.0.0.1), never to your network. Open it with Microsoft's <a href="https://apps.apple.com/app/windows-app/id1295203466" target="_blank" rel="noopener">Windows App</a> on this Mac. Remote Desktop inside the browser console is planned (see RDP-PLAN.md).</div>
+      StackMini forwards it to <b>this Mac</b> (127.0.0.1); your network can reach it only if you allow that below. Open it in the browser, or with Microsoft's <a href="https://apps.apple.com/app/windows-app/id1295203466" target="_blank" rel="noopener">Windows App</a>.</div>
     ${!nat ? '<div class="hint">Remote Desktop needs the NAT network for now.</div>' : on
       ? `<div class="hint">Forward: <span class="mono">127.0.0.1:${esc(vm.rdp.port)}</span> on this Mac → port 3389 in Windows.</div>
         <div id="rdp-status" class="hint">${running ? 'Checking…' : 'Start the VM to check it.'}</div>
@@ -1557,7 +1557,12 @@ function rdpCard(vm) {
           <a class="btn small" href="/api/vms/${esc(vm.id)}/rdp/file" download>Download .rdp file</a>
           <button class="btn small" id="rdp-enable" ${running ? '' : 'disabled'}>Turn on in Windows</button>
           <button class="btn small" id="rdp-check" ${running ? '' : 'disabled'}>Check again</button>
-          <button class="btn small" id="rdp-off" ${running ? 'disabled title="Shut the VM down first"' : ''}>Turn off</button></div>`
+          <button class="btn small" id="rdp-off" ${running ? 'disabled title="Shut the VM down first"' : ''}>Turn off</button></div>
+        <label class="check"><input type="checkbox" id="rdp-lan" ${vm.rdp.lan ? 'checked' : ''}> Allow Remote Desktop from my network</label>
+        <div class="hint" id="rdp-lan-info">${vm.rdp.lan
+          ? `Devices on your network can connect${running ? '' : ' once the VM starts'}. ${running ? 'Checking the address…' : ''}`
+          : 'Off: only this Mac can connect. When on, RDP apps on your other devices (Windows App, mstsc) can connect to this Mac\u2019s network address.'}</div>
+        ${vm.rdp.lan ? '<div class="hint">⚠️ Windows\u2019 own password and Network Level Authentication are then the only protection. Use a strong Windows password, and only turn this on at home.</div>' : ''}`
       : `<div class="btn-row"><button class="btn small primary" id="rdp-on" ${running ? 'disabled' : ''}>Turn on Remote Desktop</button></div>
         ${running ? '<div class="hint">Shut the VM down to turn it on (it adds a forward to the VM\u2019s network card).</div>' : ''}`}
   </div>`;
@@ -1572,6 +1577,18 @@ function bindRdp(v, vm, id) {
   };
   if ($('#rdp-on', card)) $('#rdp-on', card).onclick = toggle(true);
   if ($('#rdp-off', card)) $('#rdp-off', card).onclick = toggle(false);
+  const lan = $('#rdp-lan', card);
+  if (lan) lan.onchange = async () => {
+    const on = lan.checked;
+    lan.disabled = true;
+    try {
+      const r = await api('POST', `/api/vms/${id}/rdp/lan`, { on });
+      toast(on ? (r.address ? `Open on your network at ${r.address}:${r.port}` : 'Opens on your network when the VM starts') : 'Closed to your network: only this Mac can connect');
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+    viewVm(id);
+  };
   const status = $('#rdp-status', card);
   if (!status || !vm.status?.running) return;
   const check = async () => {
@@ -1579,6 +1596,12 @@ function bindRdp(v, vm, id) {
     try {
       const s = await api('GET', `/api/vms/${id}/rdp`);
       const w = s.windows;
+      const lanInfo = $('#rdp-lan-info', card);
+      if (lanInfo && s.lan) {
+        lanInfo.innerHTML = s.lanAddress
+          ? `Devices on your network connect to <span class="mono">${esc(s.lanAddress)}:${esc(s.forward)}</span>. If macOS asks whether QEMU may accept incoming connections, allow it.`
+          : 'Not open on your network right now (the Mac had no Wi-Fi or Ethernet address when it tried). Untick and tick again to retry.';
+      }
       status.innerHTML = s.reachable
         ? '✅ Remote Desktop answers. Open the .rdp file and sign in with your Windows account.'
         : w?.home

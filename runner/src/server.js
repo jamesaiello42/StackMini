@@ -289,7 +289,7 @@ const routes = [
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/rdp$/, async (m) => {
     const running = qemu.status(m[1]).running;
     const target = running ? rdp.rdpTarget(qemu.paths(m[1]).net) : null;
-    const out = { running, forward: target ? target.port : null, reachable: target ? await rdp.probe(target) : false, windows: null };
+    const out = { running, forward: target ? target.port : null, reachable: target ? await rdp.probe(target) : false, windows: null, lanAddress: running ? rdp.rdpLanOf(qemu.paths(m[1]).net) : null };
     if (running) {
       out.windows = await agentDo(m[1], async (a, info) => {
         if (info.os !== 'windows') return null;
@@ -306,6 +306,11 @@ const routes = [
     if (r.code !== 0 || !st.on) throw Object.assign(new Error(`Turning on Remote Desktop failed: ${(r.err || r.out).trim().slice(-600)}`), { status: 500 });
     return { ok: true, ...st };
   })],
+  // "Allow Remote Desktop from my network": open or close the LAN forward of a running VM
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/rdp\/lan$/, async (m, req) => {
+    const b = await readJson(req);
+    return qemu.setRdpLan(m[1], b.on === true);
+  }],
   // only text for the user's own RDP client; nothing is connected here
   // a one-time ticket for the browser's RDP tunnel; the password stays in memory for 60 s at most
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/rdp\/ticket$/, async (m, req) => {

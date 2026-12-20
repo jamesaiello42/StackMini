@@ -1452,6 +1452,38 @@ test('Remote Desktop tickets: password in the body only, Windows VMs with RDP on
   assert.ok(!fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8').includes('pw-not-in-logs-123'));
 });
 
+test('Remote Desktop from my network: off by default, its own audited switch, signed-in browser only', async () => {
+  let vm = await (await api('POST', '/api/vms', { name: 'rdp-lan', os: 'windows', arch: 'aarch64', rdp: { enabled: true, lan: true } })).json();
+  assert.equal(vm.rdp.lan, undefined, 'creating or editing a VM never opens it to the network');
+  await api('PATCH', `/api/vms/${vm.id}`, { rdp: { enabled: true, lan: true } });
+  assert.equal((await (await api('GET', `/api/vms/${vm.id}`)).json()).rdp.lan, undefined);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/rdp/lan`, { on: 'yes' })).status, 400);
+  assert.equal((await fetch(`${BASE}/api/vms/${vm.id}/rdp/lan`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{"on":true}' })).status, 403, 'CSRF header needed');
+  let r = await api('POST', `/api/vms/${vm.id}/rdp/lan`, { on: true });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/rdp/lan`]), { on: true });
+  vm = await (await api('GET', `/api/vms/${vm.id}`)).json();
+  assert.equal(vm.rdp.lan, true);
+  const port = vm.rdp.port;
+  // a settings change keeps it, and the runner gets it in the VM's spec
+  await api('PATCH', `/api/vms/${vm.id}`, { cpus: 2 });
+  assert.equal((await (await api('GET', `/api/vms/${vm.id}`)).json()).rdp.lan, true);
+  r = await api('POST', `/api/vms/${vm.id}/rdp/lan`, { on: false });
+  assert.equal(r.status, 200);
+  vm = await (await api('GET', `/api/vms/${vm.id}`)).json();
+  assert.deepEqual(vm.rdp, { enabled: true, port });
+  const log = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8');
+  assert.match(log, new RegExp(`"action":"rdp-lan-on","vmId":"${vm.id}"`));
+  assert.match(log, new RegExp(`"action":"rdp-lan-off","vmId":"${vm.id}"`));
+  // turning Remote Desktop off forgets it; Linux VMs and RDP-off VMs can't have it
+  await api('POST', `/api/vms/${vm.id}/rdp/lan`, { on: true });
+  await api('PATCH', `/api/vms/${vm.id}`, { rdp: { enabled: false } });
+  await api('PATCH', `/api/vms/${vm.id}`, { rdp: { enabled: true } });
+  assert.equal((await (await api('GET', `/api/vms/${vm.id}`)).json()).rdp.lan, undefined);
+  const lx = await (await api('POST', '/api/vms', { name: 'rdp-lan-lx', os: 'linux', arch: 'aarch64' })).json();
+  assert.equal((await api('POST', `/api/vms/${lx.id}/rdp/lan`, { on: true })).status, 409);
+});
+
 test('Remote Desktop page and its Guacamole client are served, with no inline script', async () => {
   const html = await (await fetch(`${BASE}/rdp.html`)).text();
   assert.match(html, /<script type="module" src="\/rdp.js">/);

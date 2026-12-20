@@ -14,7 +14,7 @@ import { gpu3dInfo, gpu3dOf, gpuDevice, gpuDisplay, gpuEnv } from './gpu3d.js';
 import { macFor, qemuNetwork, netdevFor, bridgedIp, forgetIp, internalHub, restoreInternalHubs } from './network.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
 import { windowsDriversDisc, saveUnattend, legacyWindows } from './windrivers.js';
-import { rdpForward, rdpPort } from './rdp.js';
+import { rdpForward, rdpPort, lanAddress, lanForwardCommand } from './rdp.js';
 import { moveToTrash } from './trash.js';
 
 const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
@@ -709,6 +709,11 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   if (!resuming && !paused && !incoming) pressBootKey(spec).catch(() => {});
   const cpu = applyCpuLimits(spec);
   if (cpu.warning && !warning) warning = cpu.warning;
+  // "Allow Remote Desktop from my network": opened through the monitor, not the command line, so
+  // the Mac's address (which DHCP can change) never changes the VM's saved-state checks
+  if (spec.rdp?.lan && rdpPort(spec) && !incoming) {
+    try { await setRdpLan(spec.id, true); } catch (e) { if (!warning) warning = `Remote Desktop from your network isn't open: ${e.message}`; }
+  }
   return { ok: true, accel, tpm, usbCapture, ...(resuming ? { resumed: true } : {}), ...(g3d ? { gpu3d: g3d } : {}), ...(warning ? { warning } : {}) };
 }
 
@@ -1174,6 +1179,32 @@ export async function setLink(id, up) {
   if (up) fs.rmSync(p.linkDown, { force: true });
   else fs.writeFileSync(p.linkDown, '');
   return { ok: true, cableConnected: !!up };
+}
+
+// ---------- Remote Desktop from the home network (live) ----------
+/**
+ * Open or close a running VM's Remote Desktop forward on the Mac's LAN address, live through
+ * QEMU's monitor. The loopback forward (127.0.0.1) always stays. Closing takes effect at once.
+ * A VM that isn't running gets it at its next start (live: false).
+ */
+export async function setRdpLan(id, on) {
+  const p = paths(id);
+  let net = null;
+  try { net = JSON.parse(fs.readFileSync(p.net, 'utf8')); } catch {}
+  if (!status(id).running || !net?.rdp) return { ok: true, live: false, address: null };
+  const hmp = (line) => qmp(p.qmp, 'human-monitor-command', { 'command-line': line }).then((o) => String(o || '').trim());
+  if (net.rdpLan) {
+    await hmp(lanForwardCommand('remove', net.rdpLan, net.rdp));
+    net = { ...net, rdpLan: null };
+    fs.writeFileSync(p.net, JSON.stringify(net));
+  }
+  if (!on) return { ok: true, live: true, address: null };
+  const address = lanAddress();
+  if (!address) throw err409('This Mac has no address on a home network (Wi-Fi or Ethernet) right now');
+  const out = await hmp(lanForwardCommand('add', address, net.rdp));
+  if (out) throw err409(`QEMU couldn't open ${address}:${net.rdp}: ${out.slice(0, 200)}`);
+  fs.writeFileSync(p.net, JSON.stringify({ ...net, rdpLan: address }));
+  return { ok: true, live: true, address, port: net.rdp };
 }
 
 // ---------- "Press any key to boot from CD or DVD" ----------
