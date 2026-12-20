@@ -1043,12 +1043,13 @@ test('Windows 7 and XP get an older PC: i440FX, BIOS, IDE, USB 1.1 tablet, inbox
   const win = { os: 'windows', arch: 'x86_64', firmware: 'bios' };
   const ten = args({ ...win, winVersion: '10' }, { accel: 'tcg' });
   assert.match(ten, /-machine q35/);
-  assert.match(ten, /-cpu max/);
+  assert.match(ten, /-cpu max,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff /);
+  assert.match(args({ os: 'linux', arch: 'x86_64' }, { accel: 'tcg' }), /-cpu max /, 'no Hyper-V hints for Linux');
   assert.match(ten, /usb-tablet,bus=xhci\.0/);
   assert.match(ten, /e1000e,netdev=net0/);
   const seven = args({ ...win, winVersion: '7', disks: [{ id: 'd1' }] }, { accel: 'tcg' });
   assert.match(seven, /-machine pc( |$)/);
-  assert.match(seven, /-cpu Nehalem/);
+  assert.match(seven, /-cpu Nehalem,hv-relaxed/);
   assert.match(seven, /-device ide-hd,bus=ide\.0,unit=0,drive=hd0/);
   assert.match(seven, /-device ide-hd,bus=ide\.0,unit=1,drive=hd-d1/);
   assert.match(seven, /ide-cd,bus=ide\.1,unit=0,drive=cd0/);
@@ -1059,7 +1060,7 @@ test('Windows 7 and XP get an older PC: i440FX, BIOS, IDE, USB 1.1 tablet, inbox
   assert.match(seven, /-device VGA/);
   const xp = args({ ...win, winVersion: 'xp', audio: 'auto' }, { accel: 'tcg' });
   assert.match(xp, /-machine pc,pcspk-audiodev=snd0/);
-  assert.match(xp, /-cpu coreduo/);
+  assert.match(xp, /-cpu coreduo /, 'XP gets no Hyper-V hints');
   assert.match(xp, /-device rtl8139,netdev=net0/);
   assert.match(xp, /-device cirrus-vga/);
   assert.match(xp, /-device AC97,audiodev=snd0/);
