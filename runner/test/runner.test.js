@@ -1036,3 +1036,37 @@ test('unattended Setup turns on Remote Desktop only when asked', async () => {
   const off = unattendXml('aarch64', { name: 'vmtest' }, 'win');
   assert.doesNotMatch(off, /TerminalServices|netsh/);
 });
+
+test('Windows 7 and XP get an older PC: i440FX, BIOS, IDE, USB 1.1 tablet, inbox drivers', async () => {
+  const { audioDevice } = await import('../src/qemu.js');
+  const { legacyWindows } = await import('../src/windrivers.js');
+  const win = { os: 'windows', arch: 'x86_64', firmware: 'bios' };
+  const ten = args({ ...win, winVersion: '10' }, { accel: 'tcg' });
+  assert.match(ten, /-machine q35/);
+  assert.match(ten, /-cpu max/);
+  assert.match(ten, /usb-tablet,bus=xhci\.0/);
+  assert.match(ten, /e1000e,netdev=net0/);
+  const seven = args({ ...win, winVersion: '7', disks: [{ id: 'd1' }] }, { accel: 'tcg' });
+  assert.match(seven, /-machine pc( |$)/);
+  assert.match(seven, /-cpu Nehalem/);
+  assert.match(seven, /-device ide-hd,bus=ide\.0,unit=0,drive=hd0/);
+  assert.match(seven, /-device ide-hd,bus=ide\.0,unit=1,drive=hd-d1/);
+  assert.match(seven, /ide-cd,bus=ide\.1,unit=0,drive=cd0/);
+  assert.match(seven, /ide-cd,bus=ide\.1,unit=1,drive=cd1/);
+  assert.match(seven, /piix3-usb-uhci,id=uhci -device usb-tablet,bus=uhci\.0/);
+  assert.doesNotMatch(seven, /usb-kbd|nvme|usb-storage|if=pflash/);
+  assert.match(seven, /-device e1000,netdev=net0/);
+  assert.match(seven, /-device VGA/);
+  const xp = args({ ...win, winVersion: 'xp', audio: 'auto' }, { accel: 'tcg' });
+  assert.match(xp, /-machine pc,pcspk-audiodev=snd0/);
+  assert.match(xp, /-cpu coreduo/);
+  assert.match(xp, /-device rtl8139,netdev=net0/);
+  assert.match(xp, /-device cirrus-vga/);
+  assert.match(xp, /-device AC97,audiodev=snd0/);
+  assert.equal(audioDevice({ ...win, winVersion: '7', audio: 'auto' }), 'hda');
+  assert.match(args({ ...win, winVersion: '7' }, { accel: 'hvf' }), /-cpu host/, 'an Intel Mac runs it natively');
+  assert.throws(() => args({ ...win, winVersion: 'xp', disks: [{ id: 'd1' }, { id: 'd2' }] }), /one extra disk/);
+  assert.equal(legacyWindows({ ...win, winVersion: 'xp' }), 'xp');
+  assert.equal(legacyWindows({ ...win, arch: 'aarch64', winVersion: '7' }), null);
+  assert.equal(legacyWindows({ os: 'linux', arch: 'x86_64', winVersion: '7' }), null);
+});
