@@ -51,6 +51,13 @@ export class Parser {
 }
 
 /**
+ * The sound formats the browser page plays (guacamole-common-js's raw PCM player). guacd only
+ * sends a session's sound when the handshake's "audio" lists a format it can use: an empty
+ * list meant browser Remote Desktop had no sound (found 2026-12-20, Windows 11 ARM64).
+ */
+export const AUDIO_TYPES = ['audio/L8', 'audio/L16'];
+
+/**
  * The values for guacd's "connect", in the order its "args" asked for them. Only the
  * parameters below are ever set; everything else stays empty (guacd's defaults).
  */

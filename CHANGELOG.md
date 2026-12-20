@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: **browser Remote Desktop had no sound.** The runner's handshake with guacd now lists the sound formats the page plays (raw PCM), and the page wakes the browser's audio on your first click or key press. Restart the runner after updating.
 - Fix: **Windows 10 with "Local account"** stopped at once in Setup ("Windows cannot read the <ProductKey> setting from the unattend answer file"). The answer file now leaves an empty product key that Setup always asks for, so Setup opens on its usual product key page.
 - Fixes from a full Windows 10 x64 install: **Type it into the VM** and **Paste** type more slowly on emulated VMs (x86-64 on Apple Silicon), which dropped and repeated characters; the console's display hint no longer talks about Windows on ARM's ramfb on x86-64 Windows (it points to Windows' own Display resolution); and picking Microsoft's `Win10_…_x64v1.iso` in **New machine** now switches the CPU to x86-64.
 - **Remember the Windows password for Remote Desktop** (macOS): tick **Remember password in this Mac's Keychain** on the sign-in page. Next time the page offers **Connect as …** and **Forget saved password**. It's kept in your login Keychain (`StackMini-RDP`), never in a file or log, removed when the VM is deleted permanently, and share links never use it.

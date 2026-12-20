@@ -87,6 +87,10 @@ async function connect(sign) {
   mouse.onEach(['mousedown', 'mouseup', 'mousemove'], (ev) => send(ev.state));
   const touch = new Guacamole.Mouse.Touchscreen(client.getDisplay().getElement());
   touch.onEach(['mousedown', 'mouseup', 'mousemove'], (ev) => send(ev.state));
+  // sound plays through Web Audio, which a browser may keep paused until the person clicks or types
+  const resumeSound = () => Guacamole.AudioContextFactory.getAudioContext()?.resume?.().catch(() => {});
+  resumeSound();
+  for (const ev of ['pointerdown', 'keydown', 'touchstart']) document.addEventListener(ev, resumeSound, { passive: true });
   const keyboard = new Guacamole.Keyboard(document);
   keyboard.onkeydown = (k) => client.sendKeyEvent(1, k);
   keyboard.onkeyup = (k) => client.sendKeyEvent(0, k);
