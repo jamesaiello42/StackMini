@@ -31,7 +31,7 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
   - Done in PR #16: Quick create → **x86 apps (Rosetta)**. Tested in a scratch copy: x86_64 programs and `linux/amd64` containers run through Rosetta, console, graceful Stop, bridged network. Still to test: NAT with the Mac's VPN off
 - [ ] Windows 10, 7 and XP through x86 emulation (slow, lowest priority, always last). Built in #22 and #23: a Windows version picker, older PC hardware with built-in drivers for 7 and XP, Hyper-V hints, and benchmarks (no other setting made it faster). Full installs of 7, XP and 10 done (TESTING.md). Still to fix from the Windows 10 test: the console's Type button drops characters on slow guests, the ramfb hint shows on x86-64, and picking an x64 ISO doesn't switch the CPU from ARM64
 
-- [x] Windows VMs: "Allow Remote Desktop from my network" (off by default): the Mac's private LAN address only, opened and closed live through QEMU's monitor, address and warning on the card, audited. Still to try on a second device on the LAN
+- [x] Windows VMs: "Allow Remote Desktop from my network" (off by default): the Mac's private LAN address only, opened and closed live through QEMU's monitor, address and warning on the card, audited. Tried from an iPhone (works with the Mac's VPN off; README says what to check)
 
 ## Future (not now)
 
