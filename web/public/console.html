@@ -49,6 +49,7 @@
     <label class="check u-fs13" title="Scale the picture to the window (or show it pixel for pixel)"><input type="checkbox" id="scale" checked> Scale to window</label>
     <select id="vmsize" aria-label="VM screen size"></select>
     <span id="vmsize-hint" class="hidden"></span>
+    <span id="size-owner" class="hidden u-iflex u-items-center u-gap6 u-fs13"><span id="size-owner-text"></span><button class="btn small" id="size-take" title="Make the VM follow this window instead">Take over</button></span>
     <button class="btn small" id="fs">Fullscreen</button>
     <button class="btn small" id="reconnect">Reconnect</button>
   </div>
@@ -226,13 +227,18 @@
       }
       overlay('');
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      rfb = new RFB($('#screen'), `${proto}://${location.host}${wsPath('console')}${head ? `?head=${head}` : ''}`,
+      rfb = new RFB($('#screen'), `${proto}://${location.host}${wsPath('console')}?client=${sizeClient}${head ? `&head=${head}` : ''}`,
         c.password ? { credentials: { password: c.password } } : {});
       rfb.viewOnly = viewOnly();
-      rfb.scaleViewport = $('#scale').checked || sizer.mode === 'fit-hidpi';
+      rfb.scaleViewport = $('#scale').checked || sizer.mode === 'fit-hidpi' || !sizeOwner?.owner;
       tools.attach(rfb);
       applyQuality();
-      $('#sound-box').classList.toggle('hidden', !c.audio || head > 0);
+      $('#sound-box').classList.toggle('hidden', !(c.audio || c.audioOff) || head > 0);
+      if (c.audioOff) {
+        $('#sound').disabled = true;
+        $('#sound').textContent = '🔇 No sound card';
+        $('#sound').title = "This VM has no sound card. Set Sound to On under the VM's Hardware settings, then restart it.";
+      }
       rfb.resizeSession = false;
       rfb.focusOnClick = !viewOnly();
       rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); if (!touch && !viewOnly()) rfb.focus(); touch?.refresh(); showTip(); sizer.connected(); });
@@ -378,7 +384,7 @@
       $('#rec').textContent = '⏹ Stop recording';
       $('#rec').classList.add('on');
     };
-    $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked || sizer.mode === 'fit-hidpi'; };
+    $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked || sizer.mode === 'fit-hidpi' || !sizeOwner.owner; };
     // iPhone Safari has no fullscreen for pages: hide the button (Add to Home Screen gives full screen)
     if (!document.documentElement.requestFullscreen) $('#fs').classList.add('hidden');
     $('#fs').onclick = () => document.documentElement.requestFullscreen?.();
@@ -470,14 +476,47 @@
     // (view-only links can't change it: it would change the owner's screen too)
     var lastInfo = null;
     if (head) $('#vmsize').classList.add('hidden'); // extra monitors follow the main one
+    // Several consoles on one VM (a phone and a Mac): only one sets the VM's size, the server
+    // says which. The others scale the picture to their own window.
+    var sizeClient = Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => (x % 36).toString(36)).join('');
+    var sizeOwner = { owner: true, timer: null };
+    function showSizeOwner(st) {
+      const wasOwner = sizeOwner.owner;
+      sizeOwner.owner = !!st.owner;
+      const others = !st.owner && st.consoles > 1 && !viewOnly();
+      $('#size-owner').classList.toggle('hidden', !others);
+      if (others) {
+        $('#size-owner-text').textContent = `Size set by ${st.ownerKind === 'share' ? (st.ownerLabel || 'a share link') : (st.ownerLabel || 'another device')}`;
+        $('#size-take').classList.toggle('hidden', !st.canTake);
+      }
+      if (rfb) rfb.scaleViewport = !sizeOwner.owner || $('#scale').checked || sizer.mode === 'fit-hidpi';
+      if (sizeOwner.owner && !wasOwner) sizer.refresh(); // got it back: follow this window again
+    }
+    async function pollSizeOwner() {
+      clearTimeout(sizeOwner.timer);
+      if (rfb && !head) {
+        try {
+          const r = await fetch(`${apiBase}/console-size?client=${sizeClient}`);
+          if (r.ok) showSizeOwner(await r.json());
+        } catch { /* try again next time */ }
+      }
+      sizeOwner.timer = setTimeout(pollSizeOwner, document.hidden ? 10000 : 2500);
+    }
+    $('#size-take').onclick = async () => {
+      const r = await fetch(`${apiBase}/console-size`, { method: 'POST', headers: { 'x-vmm': '1', 'content-type': 'application/json' }, body: JSON.stringify({ client: sizeClient }) });
+      const st = await r.json().catch(() => ({}));
+      if (r.ok) showSizeOwner(st);
+      else $('#size-owner-text').textContent = st.error || 'Could not take over';
+    };
+    setTimeout(pollSizeOwner, 1500);
     const sizer = initResize({
       select: $('#vmsize'), hint: $('#vmsize-hint'), RFB, getRfb: () => rfb, screen: $('#screen'),
-      info: () => lastInfo, isZoomed: () => (touch?.zoom || 1) > 1.01, canSend: () => !viewOnly() && !head,
+      info: () => lastInfo, isZoomed: () => (touch?.zoom || 1) > 1.01, canSend: () => !viewOnly() && !head && sizeOwner.owner,
       key: shareToken ? `share-${shareToken.slice(0, 8)}` : `${id}-${head}`,
       onHidpi: (on) => {
         // a HiDPI size is bigger than the window: the picture has to be scaled down to fit
         $('#scale').disabled = on;
-        if (rfb) rfb.scaleViewport = on || $('#scale').checked;
+        if (rfb) rfb.scaleViewport = on || $('#scale').checked || !sizeOwner.owner;
       },
     });
     // ---------- phones and tablets: mouse/touch modes, gestures, zoom ----------

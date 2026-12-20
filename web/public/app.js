@@ -916,6 +916,8 @@ function archHint(root, os) {
       const cpus = $('[name=cpus]', root), mem = $('[name=memoryGB]', root), h = state.host || {};
       if (cpus && Number(cpus.value) < 4 && (h.cpus || 8) >= 8) cpus.value = 4;
       if (mem && Number(mem.value) < 8 && (h.memoryMB || 0) >= 16384) mem.value = 8;
+      const snd = $('[name=audio]', root); // a desktop has sound
+      if (snd && snd.value === 'off') snd.value = 'auto';
     }
   };
   const update = () => {
