@@ -1440,3 +1440,14 @@ test('sign-in codes: no look-alike characters, expire after 5 minutes, stored on
   assert.equal(expired.length, 1);
   assert.equal(dc.status(c.poll), 'expired');
 });
+
+test('Remote Desktop tickets: password in the body only, Windows VMs with RDP on, never logged', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'rdp-tk', os: 'windows', arch: 'aarch64', rdp: { enabled: true } })).json();
+  const r = await api('POST', `/api/vms/${vm.id}/rdp/ticket`, { username: 'me', password: 'pw-not-in-logs-123' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/rdp/ticket`]), { username: 'me', password: 'pw-not-in-logs-123' });
+  assert.equal((await fetch(`${BASE}/api/vms/${vm.id}/rdp/ticket`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}' })).status, 403, 'CSRF header needed');
+  const lx = await (await api('POST', '/api/vms', { name: 'rdp-tk-lx', os: 'linux', arch: 'aarch64' })).json();
+  assert.equal((await api('POST', `/api/vms/${lx.id}/rdp/ticket`, {})).status, 409);
+  assert.ok(!fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8').includes('pw-not-in-logs-123'));
+});

@@ -45,15 +45,36 @@ For the next item, change "item 1" to "item 2", and so on.
 3. **Windows Remote Desktop in the browser.** Follow `RDP-PLAN.md` (option A, guacd). The locked
    parts are done: guacd runs in Docker (`docker-compose.yml`, service `guacd`, on 127.0.0.1:4822;
    start it with `docker-compose up -d guacd`), it reaches VMs at `host.docker.internal`, and
-   `guacamole-common-js` is in `web/package.json`. Still to
-   build, in this order, each with tests:
-   - the runner's `/api/vms/:id/rdp/tunnel` WebSocket to guacd, connecting only to that VM's own
-     RDP forward, with the guest certificate pinned on first use (`runner/src/server.js`, a new
-     `runner/src/rdp.js`);
-   - the web app's proxy for it, for the owner and for share links with console or power access
-     (`web/src/server.js`);
-   - an **RDP** tab in `web/public/console.html` using guacamole-common-js (serve it from
-     `node_modules` like noVNC);
+   `guacamole-common-js` is in `web/package.json`.
+
+   **Where it stopped (2026-12-20, draft PR "RDP in the browser (WIP)", branch
+   `claude/rdp-tunnel-…`).** Done and tested, not yet tried against a real guacd:
+   - `runner/src/guac.js`: Guacamole protocol encoder and parser, `connectArgs()`, which sets
+     only fixed parameters with `security=nla` and never `ignore-cert`, and one-time `Tickets`
+     that last 60 s.
+   - Runner: `POST /api/vms/:id/rdp/ticket` takes the user name and password and returns a
+     ticket. WebSocket `/api/vms/:id/rdp?ticket=` connects to guacd at 127.0.0.1:4822, does the
+     handshake to this VM's own forward at `host.docker.internal:<port>`, sends the tunnel UUID
+     that guacamole-common-js expects, then relays text both ways.
+   - Web: `POST /api/vms/:id/rdp/ticket` (owner only, CSRF, audit `rdp-open`, password never
+     logged) and WebSocket `/ws/rdp/:id?ticket=` relayed to the runner.
+
+   Still to build, in this order:
+   1. **Pin the guest's certificate.** `rdp.pinnedFingerprints()` reads `rdp-cert.json`
+      (`{"fingerprints":["sha256:aa:bb:…"]}`) in the VM's folder. Until that file exists, guacd
+      refuses Windows' self-signed certificate. Write the code that records it on the first
+      connect: an X.224 connection request to the forward, then TLS, then the peer certificate's
+      SHA-256. Show the fingerprint to the user once. Don't add `ignore-cert`.
+   2. **An RDP tab in `web/public/console.html`.** Serve
+      `node_modules/guacamole-common-js/dist/…` like noVNC. Add a sign-in box with user name and
+      password, POST it for a ticket, then use `new Guacamole.WebSocketTunnel('/ws/rdp/<id>')`
+      with `connect('ticket=…')`, and hook up the mouse and keyboard. Restart the web app after
+      editing `console.html`, because of the CSP hash.
+   3. **Share links with console or power access.** Put a ticket route under
+      `/api/share/:token/` and a `/ws/share/:token/rdp` path. Never give a share link the saved
+      password.
+   4. **A real test.** Use a copy of a Windows VM in scratch, with Remote Desktop on, and
+      `docker-compose up -d guacd`. Check desktop and 390 px.
    - **Remember password for this VM: James said yes.** Seal it with `crypt.js` (locked: write the
      change, ask James to unlock and review), store it in the runner next to the VM, add a
      **Forget saved password** button, never give it to share links.
