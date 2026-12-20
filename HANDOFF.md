@@ -89,20 +89,18 @@ For the next item, change "item 1" to "item 2", and so on.
       `msiexec /a` + `sc.exe create` workaround. Checked the same day at 390 × 844, 844 × 390 and
       1000 × 700: sign-in box fits, mouse and keyboard work, and the desktop fills the window.
       Resizing uses guacd's `reconnect` method, because `display-update` left Windows at its
-      first size. Next: mark PR #30 ready. Setup notes from the start of the test: guacd is running (James started it) and
-      can be reached only on 127.0.0.1:4822. A scratch VM **rdp-test** (`d4b025fa`) is
-      installing Windows 11 Pro ARM, with a local account `tester` and Remote Desktop on, in
-      the scratch StackMini at http://127.0.0.1:13080 (data:
-      `/private/tmp/claude-501/s/977284832334/scratchpad/demo`, user `demo`, password in `pw`,
-      Windows password in `guestpw`). That StackMini runs this branch. The license was
-      accepted with James's OK. The install was at 48% when I stopped. Next:
+      first size. PR #30 was merged on 2026-12-20. Setup notes from the test: guacd runs on
+      127.0.0.1:4822 only. The scratch VM **rdp-test** runs Windows 11 Pro ARM with a local
+      account `tester` and Remote Desktop on, in a scratch StackMini on 127.0.0.1:13080 (its
+      own temporary data folder, user `demo`; the passwords stay in files next to that data,
+      never in the repository). The license was accepted with James's OK. Steps that were used:
       - At the desktop, install the guest agent from the attached virtio-win disc. ARM64
         `vioserial\w11\ARM64` (Device Manager → update driver), then the x64 agent the way
         README describes (the MSI itself fails on ARM64), which runs under Windows' x64
         emulation. Check that `qga.sock` answers.
       - VM page → Remote Desktop → **Open in the browser**, sign in as `tester`. Check
         `rdp-cert.json` appears, then mouse, keyboard, fit to window, and 390 px.
-      - If it works and CI is green, mark PR #30 ready and squash-merge it.
+      - Done: CI was green and PR #30 was squash-merged.
       Earlier note: test with `docker-compose up -d guacd`. Check desktop and 390 px.
    - **Remember password for this VM: James said yes.** Seal it with `crypt.js` (locked: write the
      change, ask James to unlock and review), store it in the runner next to the VM, add a
