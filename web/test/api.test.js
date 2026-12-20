@@ -1568,5 +1568,10 @@ test('Remote Desktop page and its Guacamole client are served, with no inline sc
   const js = await fetch(`${BASE}/vendor/guacamole/guacamole-common.js`);
   assert.equal(js.status, 200);
   assert.match(await js.text(), /export default Guacamole/);
-  assert.equal((await fetch(`${BASE}/rdp.js`)).status, 200);
+  const page = await fetch(`${BASE}/rdp.js`);
+  assert.equal(page.status, 200);
+  const src = await page.text();
+  // a dropped or silent link must end in a message, not a frozen picture
+  assert.match(src, /tunnel\.onerror = /);
+  assert.match(src, /took over this session/);
 });
