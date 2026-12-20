@@ -48,7 +48,8 @@ For the next item, change "item 1" to "item 2", and so on.
    `guacamole-common-js` is in `web/package.json`.
 
    **Where it stopped (2026-12-20, draft PR "RDP in the browser (WIP)", branch
-   `claude/rdp-tunnel-…`).** Done and tested, not yet tried against a real guacd:
+   `claude/rdp-tunnel-…`).** Done, and signed in to a real Windows VM through guacd on 2026-12-20
+   (step 4 below):
    - `runner/src/guac.js`: Guacamole protocol encoder and parser, `connectArgs()`, which sets
      only fixed parameters with `security=nla` and never `ignore-cert`, and one-time `Tickets`
      that last 60 s.
@@ -65,8 +66,7 @@ For the next item, change "item 1" to "item 2", and so on.
       `Cert:\LocalMachine\Remote Desktop`) and saves it to `rdp-cert.json` (0600) in the VM's
       folder. guacd gets it as `cert-fingerprints`. The runner never accepts an unverified
       certificate. Without the guest agent, the ticket is refused with a clear message.
-      Not yet checked against a real Windows VM: if guacd's fingerprint format differs, fix
-      `parseCertOutput()`.
+      Checked on rdp-test (2026-12-20): guacd accepted the pinned fingerprint.
    2. **Done as its own page, not a console tab:** `web/public/rdp.html` + `rdp.js`, opened by
       **Open in the browser** on the VM's Remote Desktop card. It has a sign-in box, POSTs for
       a ticket, then runs `Guacamole.WebSocketTunnel('/ws/rdp/<id>')`, with mouse, touch,
@@ -80,7 +80,14 @@ For the next item, change "item 1" to "item 2", and so on.
    3. **Share links with console or power access.** Put a ticket route under
       `/api/share/:token/` and a `/ws/share/:token/rdp` path. Never give a share link the saved
       password.
-   4. **A real test.** Started 2026-12-20, not finished. guacd is running (James started it) and
+   4. **A real test.** 2026-12-20: **sign-in works.** James signed in as `tester` on rdp-test in
+      the browser and reached the desktop, with the wallpaper on (`enable-wallpaper`). Two fixes
+      it needed: guacd's container had a read-only home folder, and FreeRDP then failed every
+      sign-in with "Security negotiation failed (wrong security type?)". `docker-compose.yml` now
+      gives it a private tmpfs at `/home/guacd` (James approved the locked-file change). The
+      x64 qemu-ga MSI fails on Windows 11 ARM64 (VSS/COM+ 80110401): README has the
+      `msiexec /a` + `sc.exe create` workaround. Still to check by hand: mouse, keyboard, fit to
+      window and 390 px. Then mark PR #30 ready. Setup notes from the start of the test: guacd is running (James started it) and
       can be reached only on 127.0.0.1:4822. A scratch VM **rdp-test** (`d4b025fa`) is
       installing Windows 11 Pro ARM, with a local account `tester` and Remote Desktop on, in
       the scratch StackMini at http://127.0.0.1:13080 (data:
@@ -88,9 +95,9 @@ For the next item, change "item 1" to "item 2", and so on.
       Windows password in `guestpw`). That StackMini runs this branch. The license was
       accepted with James's OK. The install was at 48% when I stopped. Next:
       - At the desktop, install the guest agent from the attached virtio-win disc. ARM64
-        `vioserial\w11\ARM64` (Device Manager → update driver), then
-        `guest-agent\qemu-ga-x86_64.msi`, which runs under Windows' x64 emulation. Check
-        that `qga.sock` answers.
+        `vioserial\w11\ARM64` (Device Manager → update driver), then the x64 agent the way
+        README describes (the MSI itself fails on ARM64), which runs under Windows' x64
+        emulation. Check that `qga.sock` answers.
       - VM page → Remote Desktop → **Open in the browser**, sign in as `tester`. Check
         `rdp-cert.json` appears, then mouse, keyboard, fit to window, and 390 px.
       - If it works and CI is green, mark PR #30 ready and squash-merge it.
