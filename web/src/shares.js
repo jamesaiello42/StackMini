@@ -109,8 +109,9 @@ export class ShareStore {
  * connection, so nothing slips through.
  */
 export class RfbInputFilter {
-  constructor({ viewOnly }) {
+  constructor({ viewOnly, dropResize = () => false }) {
     this.viewOnly = viewOnly;
+    this.dropResize = dropResize; // another console sets the VM's size
     this.buf = Buffer.alloc(0);
     this.stage = 'version';
   }
@@ -164,7 +165,7 @@ export class RfbInputFilter {
       case 150: return need(10); // EnableContinuousUpdates
       case 248: return b.length < 9 ? null : need(9 + b[8]); // ClientFence
       case 250: return need(4, input); // XVP (shutdown/reboot)
-      case 251: return b.length < 8 ? null : need(8 + b[6] * 16, input); // SetDesktopSize
+      case 251: return b.length < 8 ? null : need(8 + b[6] * 16, input || this.dropResize()); // SetDesktopSize
       case 255: { // QEMU extensions
         if (b.length < 2) return null;
         if (b[1] === 0) return need(12, input); // extended key event

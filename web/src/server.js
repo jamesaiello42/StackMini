@@ -12,6 +12,7 @@ import { LoginLimiter, minutesText, tlsOptions } from './security.js';
 import { ShareStore, RfbInputFilter, RateLimiter } from './shares.js';
 import { contentSecurityPolicy } from './csp.js';
 import { sha512crypt, isSha512Crypt } from './sha512crypt.js';
+import { SizeOwners, CLIENT_RE } from './sizeowner.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '8080', 10);
@@ -620,6 +621,18 @@ function validateVm(input, existing = {}) {
       if (!p.startsWith('/') || p.length > 1024 || p.split('/').includes('..') || /[\u0000-\u001f]/.test(p)) throw bad(`Shared folder path must be absolute: ${p || '(empty)'}`);
       return { tag, path: p, readonly: !!sh.readonly };
     });
+    // each share keeps its PCI slot (0-7) for as long as it exists, so the others never move
+    // (that is what lets a running VM add or remove one: see runner/src/liveshares.js)
+    const prev = new Map((existing.shares || []).filter((o) => Number.isInteger(o.slot)).map((o) => [o.tag, o.slot]));
+    const used = new Set();
+    for (const sh of vm.shares) if (prev.has(sh.tag) && !used.has(prev.get(sh.tag))) { sh.slot = prev.get(sh.tag); used.add(sh.slot); }
+    for (const sh of vm.shares) {
+      if (Number.isInteger(sh.slot)) continue;
+      let k = 0;
+      while (used.has(k)) k++;
+      sh.slot = k;
+      used.add(k);
+    }
   }
   if (input.tpm !== undefined) vm.tpm = !!input.tpm;
   if (input.secureBoot !== undefined) vm.secureBoot = input.secureBoot === null || input.secureBoot === 'auto' ? undefined : !!input.secureBoot;
@@ -856,6 +869,8 @@ app.post('/api/vms', wrap(async (req, res) => {
   const base = { ...(PROFILES[os] || PROFILES.other), os, bootFromCd: true, portForwards: [] };
   const vm = validateVm(req.body || {}, base);
   vm.arch = vm.arch || 'aarch64';
+  // a Linux desktop (Ubuntu Desktop, Fedora Workstation) gets a sound card unless one was chosen
+  if (os === 'linux' && req.body?.audio === undefined && /desktop|workstation/i.test(vm.iso || '')) vm.audio = 'auto';
   vm.id = crypto.randomBytes(4).toString('hex');
   vm.createdAt = new Date().toISOString();
   // only the name is saved; the password goes to the runner once, for the setup answer file
@@ -1267,14 +1282,29 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   const { engine, arch, os, sourceImage, cloudInit, rosetta, ...changes } = req.body || {};
   if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
   const next = validateVm(changes, vm);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'shares', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion']
-    .some((k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]));
+  const changed = (k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]);
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion']
+    .some(changed);
+  // shared folders can change while a Linux VM runs (the runner says when they can't)
+  const sharesChanged = changed('shares') && JSON.stringify((next.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly])) !== JSON.stringify((vm.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly]));
   // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
   for (const sh of next.shares || []) {
     if (!(vm.shares || []).some((o) => o.path === sh.path)) await runner('POST', '/api/shares/check', { path: sh.path });
   }
   const st = await withStatus(vm);
   if (hwChanged && st.status.running) throw bad('Stop the VM before changing its hardware', 409);
+  if (sharesChanged && st.status.suspended) throw bad('This VM is suspended. Start it (or discard its saved state) before you change its shared folders.', 409);
+  if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
+  if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
+  let live = null;
+  if (sharesChanged && st.status.running) {
+    if (vm.engine !== 'qemu') throw bad("macOS and Rosetta VMs (Tart) get their shared folders when they start. Shut the VM down to change them.", 409);
+    if (vm.os === 'windows') throw bad('Windows has no driver for this kind of shared folder. Shut the VM down to change them.', 409);
+    live = await runner('POST', `/api/vms/${vm.id}/shares/live`, { spec: specFor({ ...vm, ...next }), oldShares: specFor(vm).shares }, 6 * 60e3);
+    audit(req, 'shares-live', vm, { added: (live.added || []).map((a) => a.tag), removed: live.removed || [] });
+    // the runner may move a new folder to another slot (a removed one's stays taken until restart)
+    for (const sh of next.shares || []) if (Number.isInteger(live.slots?.[sh.tag])) sh.slot = live.slots[sh.tag];
+  }
   const mediaChanged = ['iso', 'extraIso'].filter((k) => changes[k] !== undefined && (next[k] || null) !== (vm[k] || null));
   const usbChanged = changes.usb !== undefined && JSON.stringify(next.usb) !== JSON.stringify(vm.usb);
   if (st.status.suspended && (hwChanged || mediaChanged.length || usbChanged)) {
@@ -1294,7 +1324,7 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   if (next.diskGB > vm.diskGB && vm.engine === 'qemu') await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: next.diskGB });
   Object.assign(vm, next);
   saveDb();
-  res.json(await withStatus(vm));
+  res.json({ ...(await withStatus(vm)), ...(live?.changed ? { sharesLive: live } : {}) });
 }));
 
 // ---------- extra disks ----------
@@ -1474,6 +1504,37 @@ app.get('/api/vms/:id/log', wrap(async (req, res) => {
 }));
 
 // console credentials (Tart's VNC server is password-protected)
+// ---------- who sets the VM's screen size when several consoles are open ----------
+const sizeOwners = new SizeOwners();
+/** A short name for a console in the "size set by …" note: its device, from the browser. */
+function consoleLabel(req) {
+  const ua = String(req.headers['user-agent'] || '');
+  return /iPhone/.test(ua) ? 'an iPhone' : /iPad/.test(ua) ? 'an iPad' : /Android/.test(ua) ? 'an Android device' : /Macintosh/.test(ua) ? 'a Mac' : /Windows/.test(ua) ? 'a Windows PC' : 'another device';
+}
+app.get('/api/vms/:id/console-size', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('VM not found', 404);
+  res.json(sizeOwners.state(vm.id, String(req.query.client || '')));
+}));
+app.post('/api/vms/:id/console-size', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('VM not found', 404);
+  const client = String(req.body?.client || '');
+  if (!sizeOwners.adminClient(vm.id, client)) throw bad('This console isn\'t connected', 409);
+  sizeOwners.take(vm.id, client);
+  res.json(sizeOwners.state(vm.id, client));
+}));
+app.get('/api/share/:token/console-size', shareRoute(async (req, res, vm) => {
+  res.json(sizeOwners.state(vm.id, String(req.query.client || '')));
+}));
+app.post('/api/share/:token/console-size', shareRoute(async (req, res, vm, share) => {
+  const client = String(req.body?.client || '');
+  if (share.perm === 'view') return res.status(403).json({ error: 'A view-only link can\'t change the screen size.' });
+  if (!sizeOwners.shareClient(vm.id, client, share.id)) throw bad('This console isn\'t connected', 409);
+  if (!sizeOwners.take(vm.id, client)) return res.status(409).json({ error: 'The machine\'s owner is setting the screen size.', ...sizeOwners.state(vm.id, client) });
+  res.json(sizeOwners.state(vm.id, client));
+}));
+
 app.get('/api/vms/:id/console', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
@@ -1493,6 +1554,8 @@ app.get('/api/vms/:id/console', wrap(async (req, res) => {
     window: inWindow, running: !!st.running,
     monitors: vm.engine === 'qemu' && (vm.display || (vm.os === 'windows' ? 'x' : 'virtio')) === 'virtio' && (vm.gpu3d || 'off') === 'off' ? vm.monitors || 1 : 1,
     audio: vm.engine === 'qemu' && (vm.audio || 'off') !== 'off' && !inWindow,
+    // no sound card: the console still shows the button, greyed, saying how to add one
+    audioOff: vm.engine === 'qemu' && (vm.audio || 'off') === 'off' && !inWindow,
     clipboard: vm.engine === 'qemu' && vm.clipboard !== false,
     files: vm.engine === 'qemu',
     usb: vm.engine === 'qemu',
@@ -2004,7 +2067,14 @@ server.on('upgrade', (req, socket, head) => {
     return socket.destroy();
   }
   wss.handleUpgrade(req, socket, head, (client) => {
-    const head = Math.max(0, Math.min(3, parseInt(new URL(req.url, 'http://x').searchParams.get('head'), 10) || 0));
+    const params = new URL(req.url, 'http://x').searchParams;
+    const head = Math.max(0, Math.min(3, parseInt(params.get('head'), 10) || 0));
+    // the main screen's console takes part in "who sets the VM's size"
+    const sizeClient = m[1] === 'console' && head === 0 && CLIENT_RE.test(params.get('client') || '') ? params.get('client') : null;
+    if (sizeClient) {
+      sizeOwners.join(vm.id, sizeClient, { kind: 'admin', label: consoleLabel(req) });
+      client.on('close', () => sizeOwners.leave(vm.id, sizeClient));
+    }
     const upstreamUrl = RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${m[1] === 'audio' ? 'audio' : 'vnc'}?engine=${vm.engine}&head=${head}`;
     const upstream = new WebSocket(upstreamUrl, RUNNER_WS);
     const pending = [];
@@ -2030,7 +2100,13 @@ function shareUpgrade(req, socket, head, token, kind = 'vnc') {
     if (!shareSockets.has(share.id)) shareSockets.set(share.id, new Set());
     shareSockets.get(share.id).add(client);
     client.vmmAudio = kind === 'audio';
-    const filter = new RfbInputFilter({ viewOnly: share.perm === 'view' });
+    const sizeClient = kind === 'vnc' && CLIENT_RE.test(new URL(req.url, 'http://x').searchParams.get('client') || '') ? new URL(req.url, 'http://x').searchParams.get('client') : null;
+    if (sizeClient) {
+      sizeOwners.join(vm.id, sizeClient, { kind: 'share', shareId: share.id, label: share.label || 'Share link' });
+      client.on('close', () => sizeOwners.leave(vm.id, sizeClient));
+    }
+    // a share console that doesn't own the size can't change it, whatever its page sends
+    const filter = new RfbInputFilter({ viewOnly: share.perm === 'view', dropResize: () => !sizeClient || !sizeOwners.isOwner(vm.id, sizeClient) });
     const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${kind}?engine=${vm.engine}&head=0`, RUNNER_WS);
     const pending = [];
     upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
