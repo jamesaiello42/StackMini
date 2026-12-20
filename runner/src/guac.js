@@ -67,7 +67,9 @@ export function connectArgs(argNames, { host, port, username, password, domain, 
     width: String(width || 1280),
     height: String(height || 800),
     dpi: String(dpi || 96),
-    'resize-method': 'display-update',
+    // on a resize, guacd reconnects at the new size (Windows keeps the session). The live
+    // "display-update" method didn't resize Windows 11 ARM through guacd 1.6.0 (2026-12-20).
+    'resize-method': 'reconnect',
     // show the user's Windows wallpaper (guacd leaves it off by default to save bandwidth)
     'enable-wallpaper': 'true',
     'enable-drive': '',

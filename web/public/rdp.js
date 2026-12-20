@@ -58,8 +58,13 @@ $('#rdp-form').addEventListener('submit', async (e) => {
   keyboard.onkeyup = (k) => client.sendKeyEvent(0, k);
 });
 
+// guacd reconnects at the new size, so ask once the window has stopped changing
+let resizeTimer = null;
 window.addEventListener('resize', () => {
   fit();
-  if (client) client.sendSize(Math.round(window.innerWidth), Math.round(window.innerHeight));
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (client) client.sendSize(Math.round(window.innerWidth), Math.round(window.innerHeight));
+  }, 600);
 });
 window.addEventListener('beforeunload', () => client?.disconnect());
