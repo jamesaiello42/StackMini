@@ -33,7 +33,8 @@ $('#rdp-form').addEventListener('submit', async (e) => {
   }).catch(() => null);
   e.target.password.value = '';
   const body = r ? await r.json().catch(() => ({})) : {};
-  if (!r || !r.ok) return showError(body.error || (r && r.status === 401 ? 'Sign in to StackMini first.' : "Couldn't reach StackMini."));
+  if (r && r.status === 401) return showError('Sign in to StackMini first, then come back to this page.');
+  if (!r || !r.ok) return showError(body.error || "Couldn't reach StackMini.");
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const tunnel = new Guacamole.WebSocketTunnel(`${proto}//${location.host}/ws/rdp/${encodeURIComponent(vmId)}`);
