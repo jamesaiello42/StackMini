@@ -32,3 +32,20 @@ services:
       - ${VMM_DATA_DIR:?VMM_DATA_DIR missing - run ./setup.sh}:/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+  # guacd (Apache Guacamole) turns a VM's Remote Desktop into something the browser can show.
+  # Published on this Mac only; the runner is the only one that talks to it. It reaches a VM's
+  # Remote Desktop forward (on the Mac's 127.0.0.1) at host.docker.internal, the same way the
+  # web app reaches the runner.
+  guacd:
+    image: guacamole/guacd:1.6.0
+    container_name: stackmini-guacd
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:4822:4822"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
