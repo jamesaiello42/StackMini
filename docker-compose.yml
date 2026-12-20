@@ -42,7 +42,11 @@ services:
     container_name: stackmini-guacd
     restart: unless-stopped
     read_only: true
-    tmpfs: [/tmp]
+    # FreeRDP needs a writable home (its config and certificate folders). Without one, every
+    # sign-in fails with "Security negotiation failed". A private in-memory folder, emptied on restart.
+    tmpfs:
+      - /tmp
+      - /home/guacd:uid=1000,gid=1000,mode=0700
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports:

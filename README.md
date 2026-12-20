@@ -132,7 +132,18 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 **Remote Desktop (Windows Pro, Enterprise, Education).** On a Windows VM's page, **Remote Desktop → Turn on** (while it's shut down) adds a forward from `127.0.0.1:<port>` on the Mac to Windows' port 3389, on the Mac's loopback only, never on your network. New VMs with a local account get Remote Desktop turned on by Setup; for an installed VM click **Turn on in Windows** (needs the guest agent). **Download .rdp file** opens it in Microsoft's [Windows App](https://apps.apple.com/app/windows-app/id1295203466) on the Mac; sign in with a Windows account that has a password. NAT network only for now.
 
-**Remote Desktop in the browser (preview, not yet tried on a real Windows VM).** **Open in the browser** on the Remote Desktop card opens a page that signs in to Windows through guacd. guacd runs in Docker on 127.0.0.1:4822 only; start it with `docker-compose up -d guacd`. Your Windows password goes in a one-time ticket that lasts 60 seconds and is never saved or put in a URL. The first time, StackMini reads Windows' Remote Desktop certificate inside the VM through the guest agent and pins it, so certificate checks stay on; that needs the virtio-win guest tools. Owner only for now, not share links. Design: [RDP-PLAN.md](RDP-PLAN.md).
+**Remote Desktop in the browser (preview, not yet tried on a real Windows VM).** **Open in the browser** on the Remote Desktop card opens a page that signs in to Windows through guacd. guacd runs in Docker on 127.0.0.1:4822 only; start it with `docker-compose up -d guacd`. Your Windows password goes in a one-time ticket that lasts 60 seconds and is never saved or put in a URL. The first time, StackMini reads Windows' Remote Desktop certificate inside the VM through the guest agent and pins it, so certificate checks stay on; that needs the guest agent (on Windows 11 ARM64, see below). Owner only for now, not share links. Design: [RDP-PLAN.md](RDP-PLAN.md).
+
+**Guest agent on Windows 11 ARM64.** The virtio-win disc has no ARM64 guest agent, and its `guest-agent\qemu-ga-x86_64.msi` fails to install on Windows on ARM: its VSS provider can't register through COM+ (error `80110401`), so the whole MSI rolls back. The x64 agent itself runs fine under Windows' emulation. Install it without the MSI's setup steps, in an administrator PowerShell (the virtio-win disc is `E:` here):
+
+```powershell
+msiexec /a E:\guest-agent\qemu-ga-x86_64.msi TARGETDIR=C:\qga /qn
+$exe = (Get-ChildItem C:\qga -Recurse -Filter qemu-ga.exe | Select-Object -First 1).FullName
+sc.exe create qemu-ga binPath= "`"$exe`" -d" start= auto
+Start-Service qemu-ga
+```
+
+`msiexec /a` only unpacks the files; `sc.exe` makes the agent a service that starts with Windows. Without the VSS provider, the agent can't freeze Windows' file systems for a backup snapshot; everything StackMini uses it for (Remote Desktop, files, IP address, shutdown) works.
 
 **macOS guests:** choose a fresh install from Apple's restore image (about 15 GB, 20 to 40 minutes) or a prebuilt Cirrus Labs image (`admin`/`admin`). Apple's license allows at most two macOS VMs running at once. Tart is free for personal use; check its license for other uses.
 
