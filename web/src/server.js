@@ -349,7 +349,19 @@ app.get('/api/share/:token', shareRoute(async (req, res, vm, share) => {
     audio: qemu && (vm.audio || 'off') !== 'off' && !inWindow,
     clipboard: input && qemu && vm.clipboard !== false,
     files: input && qemu && !!share.files,
+    // Remote Desktop: the guest signs in to Windows themselves; the owner's password is never used
+    rdp: shareRdpAllowed(vm, share),
   });
+}));
+
+// Remote Desktop through a share link: console and full-use links, Windows VMs with it on
+const shareRdpAllowed = (vm, share) => share.perm !== 'view' && vm.engine === 'qemu' && vm.os === 'windows' && !!vm.rdp?.enabled;
+app.post('/api/share/:token/rdp/ticket', shareRoute(async (req, res, vm, share) => {
+  if (!shareRdpAllowed(vm, share)) return res.status(403).json({ error: share.perm === 'view' ? 'This link is view only.' : 'Remote Desktop is off for this machine.' });
+  const { username, password, domain, width, height, dpi } = req.body || {};
+  const r = await runner('POST', `/api/vms/${vm.id}/rdp/ticket`, { username, password, domain, width, height, dpi });
+  audit(req, 'share-rdp-open', vm, { shareId: share.id, user: typeof username === 'string' ? username.slice(0, 64) : '' });
+  res.json({ ticket: r.ticket });
 }));
 
 // file copy into and out of the VM, only for links made with "Allow file transfer"
@@ -2155,6 +2167,8 @@ const RUNNER_WS = { headers: { authorization: `Bearer ${RUNNER_TOKEN}` } };
 server.on('upgrade', (req, socket, head) => {
   const sm = req.url.match(/^\/ws\/share\/([\w-]{43})(\/audio)?(?:\?|$)/);
   if (sm) return shareUpgrade(req, socket, head, sm[1], sm[2] ? 'audio' : 'vnc');
+  const sr = req.url.match(/^\/ws\/share\/([\w-]{43})\/rdp(?:\?|$)/);
+  if (sr) return shareRdpUpgrade(req, socket, head, sr[1]);
   const m = req.url.match(/^\/ws\/(console|audio|rdp)\/([a-z0-9]+)/);
   const vm = m && findVm(m[2]);
   if (!vm || !validSession(req) || !sameOrigin(req)) {
@@ -2183,7 +2197,7 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
-// Remote Desktop in the browser (owner only for now): text frames relayed to the runner's tunnel,
+// Remote Desktop in the browser (the owner's; share links use shareRdpUpgrade): text frames relayed to the runner's tunnel,
 // which talks to guacd. The ticket was made by POST /api/vms/:id/rdp/ticket a moment before.
 function rdpUpgrade(req, socket, head, vm) {
   const ticket = new URL(req.url, 'http://x').searchParams.get('ticket') || '';
@@ -2235,6 +2249,33 @@ function shareUpgrade(req, socket, head, token, kind = 'vnc') {
       const out = filter.push(d);
       for (const b of out.pass) (upstream.readyState === 1 ? upstream.send(b) : pending.push(b));
       if (out.error) client.close(4001, 'unsupported console message');
+    });
+    client.on('close', () => { upstream.close(); shareSockets.get(share.id)?.delete(client); });
+  });
+}
+
+// A share guest's Remote Desktop: checked like every share request, and closed when the link ends
+// or is turned off (it joins the link's sockets, which revoking closes).
+function shareRdpUpgrade(req, socket, head, token) {
+  const r = shareFor(req, token);
+  const ticket = new URL(req.url, 'http://x').searchParams.get('ticket') || '';
+  if (r.error || !sameOrigin(req) || !shareRdpAllowed(r.vm, r.share) || !/^[\w-]{32}$/.test(ticket)) {
+    socket.write(`HTTP/1.1 ${r.status === 429 ? '429 Too Many Requests' : '401 Unauthorized'}\r\n\r\n`);
+    return socket.destroy();
+  }
+  const { share, vm } = r;
+  wss.handleUpgrade(req, socket, head, (client) => {
+    if (!shareSockets.has(share.id)) shareSockets.set(share.id, new Set());
+    shareSockets.get(share.id).add(client);
+    const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/rdp?ticket=${ticket}`, RUNNER_WS);
+    const pending = [];
+    upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
+    upstream.on('message', (d) => client.readyState === 1 && client.send(d.toString()));
+    upstream.on('close', () => client.close());
+    upstream.on('error', () => client.close(1011, 'Remote Desktop unavailable'));
+    client.on('message', (d) => {
+      if (shares.problem(share)) return client.close(4000, 'link ended');
+      upstream.readyState === 1 ? upstream.send(d.toString()) : pending.push(d.toString());
     });
     client.on('close', () => { upstream.close(); shareSockets.get(share.id)?.delete(client); });
   });
