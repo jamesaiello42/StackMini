@@ -100,7 +100,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
     drawer.innerHTML = `
       <div class="drawer-head"><b>🔌 USB devices</b><button class="btn small ghost" data-close>✕</button></div>
       <p class="hint">Plug a device from the host into the VM. While attached, the host can't use it.
-        Eject drives on the host first. On a Mac, devices macOS itself is using (keyboards, mice, wired Xbox controllers) need USB capture: see the USB card on the VM's page.</p>
+        Eject drives on the host first. On a Mac, drives (even ejected ones) and other devices macOS itself is using (keyboards, mice, wired Xbox controllers) need USB capture: see the USB card on the VM's page.</p>
       <div class="row u-gap6"><button class="btn small" id="usb-refresh">Refresh</button></div>
       <div id="usb-list" class="files-list"><p class="hint u-p8">Looking for devices…</p></div>
       <p class="hint">To attach a device every time the VM starts, use the USB card on the VM's page.</p>`;

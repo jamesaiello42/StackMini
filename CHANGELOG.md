@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **USB drives on a Mac:** the app and README said to eject a drive and attach it again, but macOS keeps its driver on an ejected drive, so **Attach now** still failed. They now say what works: turn on USB capture, eject the drive, tick **At every start** and restart the VM. Restart the runner after updating.
 - Fix: **a bridged Linux VM with Rosetta stayed on "looking for IP…"** when macOS hides its ARP table from the runner. StackMini now also asks your router for the VM by name; if it still finds no address after 3 minutes, the VM's page says where to look. An address the VM doesn't answer on is shown as **(not answering)**. Restart the runner after updating.
 - **Browser Remote Desktop freezes:** when a session ends (guacd's "User is not responding", a dropped network), the page now says it disconnected and shows the sign-in form again instead of a frozen picture. Connecting again closes the old connection first, so keys no longer go to old connections. Pictures come as PNG or JPEG only (WebP left out while freezes are looked into).
 - **Windows on ARM installs the guest agent by itself.** A new Windows on ARM VM with a local account gets the x64 QEMU guest agent at first sign-in (the virtio-win MSI can't install on ARM64, so the drivers disc carries it plus a script that unpacks it and makes it a service). Remote Desktop's certificate pinning, file copy, the IP address and clean shutdown then work without manual steps.

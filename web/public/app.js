@@ -1461,7 +1461,7 @@ function usbCard(vm) {
   return `<div class="card stack" id="usb-card">
     <h2 class="u-h2">USB devices</h2>
     <div class="hint">Hand a USB device plugged into the host to this VM. While the VM has it, the host can't use it.
-      Eject drives on the host first. On a Mac, devices macOS itself is using (keyboards, mice, built-in ones, wired Xbox controllers) need USB capture, explained below.</div>
+      Eject drives on the host first. On a Mac, drives (even ejected ones) and other devices macOS itself is using (keyboards, mice, built-in ones, wired Xbox controllers) need USB capture and "At every start", explained below.</div>
     <div id="usb-rows"><div class="hint">Looking for devices…</div></div>
     <div><button class="btn small" id="usb-refresh">Refresh</button></div>
   </div>`;
