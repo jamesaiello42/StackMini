@@ -5,7 +5,8 @@
 // told apart). If the device is missing, QEMU waits and attaches it when it's plugged in.
 //
 // macOS: a device that a macOS driver is using (keyboards, mice, mounted drives…) can't be
-// claimed by an unprivileged process; eject drives first. Devices with no macOS driver
+// claimed by an unprivileged process. Ejecting a drive unmounts it, but macOS's storage driver
+// keeps the device, so drives need USB capture too. Devices with no macOS driver
 // (Arduino-style boards, SDRs, smart-card readers, dongles, many phones) work as-is.
 // With USB capture enabled (scripts/enable-usb-capture-macos.sh), VMs that have saved
 // devices start through a root wrapper, so QEMU can take those devices from macOS too
@@ -293,10 +294,12 @@ export function attachFailHint(dev, platform = process.platform, capture = usbCa
   const pad = gamepadKind(dev) === 'gamepad';
   const held = dev.macosDriver ? ` (macOS driver: ${dev.macosDriver})` : '';
   const what = pad ? `macOS is using this controller${held}: macOS drives most wired game controllers itself (Xbox, PlayStation, Switch Pro).`
-    : /MassStorage/.test(dev.macosDriver || '') ? `macOS is using this drive${held}: eject it in Finder first.`
+    : /MassStorage/.test(dev.macosDriver || '') ? `macOS is using this drive${held}, and keeps it even after you eject it.`
       : /HID/.test(dev.macosDriver || '') ? `macOS is using it as a keyboard, mouse or other input device${held}.`
         : `macOS is probably using it${held}: eject it first if it's a drive.`;
+  // still eject a drive before a VM takes it, so macOS has finished writing to it
+  const eject = /MassStorage/.test(dev.macosDriver || '') ? 'eject it in Finder, ' : '';
   return capture.enabled
-    ? `QEMU couldn't open the device. ${what} Running VMs can't take devices from macOS: tick "At every start", keep it plugged in and restart the VM.`
-    : `QEMU couldn't open the device. ${what} To let VMs take devices from macOS, run ./runner/scripts/enable-usb-capture-macos.sh, tick "At every start" and restart the VM.${pad ? ' An Xbox Wireless Adapter avoids this, since macOS has no driver for it.' : ''}`;
+    ? `QEMU couldn't open the device. ${what} Running VMs can't take devices from macOS: ${eject}tick "At every start", keep it plugged in and restart the VM.`
+    : `QEMU couldn't open the device. ${what} To let VMs take devices from macOS, run ./runner/scripts/enable-usb-capture-macos.sh, ${eject}tick "At every start" and restart the VM.${pad ? ' An Xbox Wireless Adapter avoids this, since macOS has no driver for it.' : ''}`;
 }

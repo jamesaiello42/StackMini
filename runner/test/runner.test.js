@@ -922,6 +922,11 @@ test('USB on macOS: a device a macOS driver holds is found, so an attach that ca
   assert.match(pad, /macOS is using this controller \(macOS driver: AppleUserHIDDevice\)/);
   assert.match(pad, /enable-usb-capture-macos\.sh/);
   assert.match(attachFailHint({ vendorId: '04e8', productId: '4001', name: 'PSSD T7', macosDriver: 'IOUSBMassStorageInterfaceNub' }, 'darwin', off), /eject it in Finder/);
+  // ejecting alone doesn't make macOS let go of a drive: the hint must lead to capture
+  const drive = { vendorId: '0781', productId: '5567', name: 'Cruzer Blade', macosDriver: 'IOUSBMassStorageInterfaceNub' };
+  assert.match(attachFailHint(drive, 'darwin', off), /keeps it even after you eject it.*enable-usb-capture-macos\.sh, eject it in Finder, tick "At every start" and restart/);
+  assert.match(attachFailHint(drive, 'darwin', { supported: true, enabled: true }), /keeps it even after you eject it.*eject it in Finder, tick "At every start".*restart/);
+  assert.doesNotMatch(pad, /eject/);
 });
 
 test('internal network: cards on the same name hear each other through the runner hub, other names do not', async () => {
