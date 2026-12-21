@@ -132,10 +132,10 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 **Remote Desktop (Windows Pro, Enterprise, Education).** On a Windows VM's page, **Remote Desktop → Turn on** (while it's shut down) adds a forward from `127.0.0.1:<port>` on the Mac to Windows' port 3389, on the Mac's loopback only, never on your network. New VMs with a local account get Remote Desktop turned on by Setup; for an installed VM click **Turn on in Windows** (needs the guest agent). **Download .rdp file** opens it in Microsoft's [Windows App](https://apps.apple.com/app/windows-app/id1295203466) on the Mac; sign in with a Windows account that has a password. NAT network only for now.
 
-**Remote Desktop on a phone or tablet.** Open the VM's page on the phone and tap **Remote Desktop → Open in the browser**. It looks and works like Microsoft's Windows App: Windows takes the phone's shape, with a floating bar you can drag along the top and side edges.
+**Remote Desktop on a phone or tablet.** Open the VM's page on the phone and tap **Remote Desktop → Open in the browser**. Windows takes the phone's shape, with a floating bar you can drag along the top and side edges.
 
 - **Zoom:** tap to zoom in or back out; hold to choose how much. Pinching works too.
-- **Windows logo:** the session menu: **Mouse pointer** (drag moves the pointer, tap clicks, two-finger tap or hold right-clicks, double-tap and drag drags) or **Touch** (tap what you want), Start, Switch apps, Ctrl+Alt+Del, Back to StackMini, Disconnect.
+- **StackMini button** (the blue one): the session menu: **Mouse pointer** (drag moves the pointer, tap clicks, two-finger tap or hold right-clicks, double-tap and drag drags) or **Touch** (tap what you want), Start, Switch apps, Ctrl+Alt+Del, Back to StackMini, Disconnect.
 - **Keyboard:** the phone's keyboard plus Esc, Tab, Ctrl, Alt, Shift, Win, arrows and F-keys.
 
 For the whole screen without Safari's bars, add StackMini to the Home Screen and open it from there.

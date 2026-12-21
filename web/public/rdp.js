@@ -14,7 +14,7 @@ const tunnelUrl = share ? `/ws/share/${share}/rdp` : `/ws/rdp/${encodeURICompone
 
 let client = null;
 
-// phones and tablets get the Windows App style bar, touch gestures and a phone-shaped desktop
+// phones and tablets get StackMini's floating bar, touch gestures and a phone-shaped desktop
 const phone = matchMedia('(pointer: coarse)').matches ? initPhone({
   Guacamole,
   getClient: () => client,

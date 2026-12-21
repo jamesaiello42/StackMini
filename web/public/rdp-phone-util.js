@@ -9,8 +9,8 @@ export const KEYS = {
 for (let i = 1; i <= 12; i++) KEYS[`f${i}`] = 0xffbd + i;
 
 /**
- * How big a desktop to ask Windows for, given the space on the phone in CSS px. The Windows App
- * gives an iPhone's 402 px about 764 Windows pixels, so text is small but a window fits. Bigger
+ * How big a desktop to ask Windows for, given the space on the phone in CSS px. An iPhone's 402 px
+ * get about 764 Windows pixels, so text is small but a window fits. Bigger
  * screens (tablets) get their own size. Widths are multiples of 4, which RDP needs.
  */
 export function phoneDesktop(width, height) {

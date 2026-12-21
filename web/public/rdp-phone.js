@@ -1,8 +1,8 @@
-// Remote Desktop on a phone or tablet, laid out like Microsoft's Windows App for iPhone:
-// a phone-shaped Windows desktop with a small floating bar on it.
+// Remote Desktop on a phone or tablet: a phone-shaped Windows desktop with StackMini's small
+// floating bar on it.
 //
 //   zoom      tap = zoom in or back out · hold = choose how much
-//   Windows   the session menu: mouse pointer or touch, Start, Ctrl+Alt+Del, disconnect
+//   StackMini the session menu: mouse pointer or touch, Start, Ctrl+Alt+Del, disconnect
 //   keyboard  the phone's keyboard, with a row of the keys it lacks
 //
 // The bar can be dragged along the top and side edges. Gestures come from console-touch.js.
