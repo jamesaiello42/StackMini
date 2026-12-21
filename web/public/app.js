@@ -1745,7 +1745,7 @@ async function viewVm(id) {
     ${vm.template ? `<div class="info u-mb16"><b>This is a template.</b> It can't be started; deploy new VMs from it instead. Its disk is locked read-only so linked VMs stay valid.
       <div class="btn-row u-mt10"><button class="btn small primary" id="tpl-deploy">Deploy</button><button class="btn small" id="tpl-off">Convert back to a VM</button></div></div>` : ''}
     ${vm.baseTemplate ? `<div class="hint u-linked">Linked to template <a href="#/vm/${vm.baseTemplate}">${esc(state.tplName || 'template')}</a>: its disk only stores changes on top of it.</div>` : ''}
-    ${sshCommand(vm) ? `<div class="card ssh-card"><div><b>Connect over SSH</b><div class="hint">Forwarded from the host${vm.cloudInit ? `; logs in as <code>${esc(vm.cloudInit.username)}</code>` : ''}. Give cloud-init ~30s after first boot.</div></div>
+    ${sshCommand(vm) ? `<div class="card ssh-card"><div><b>Connect over SSH</b><div class="hint">${vm.network?.mode === 'bridged' || (vm.engine === 'tart' && vm.os === 'linux') ? 'At the VM\u2019s own address' : 'Forwarded from the host'}${vm.cloudInit ? `; logs in as <code>${esc(vm.cloudInit.username)}</code>` : ''}. Give cloud-init ~30s after first boot.</div></div>
       <div class="ssh-line"><code>${esc(sshCommand(vm))}</code><button class="btn small" id="copy-ssh">Copy</button></div></div>` : ''}
     <div class="grid2 u-items-start">
       <form class="card stack" id="settings">
