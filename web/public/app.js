@@ -2144,6 +2144,26 @@ const RUN_STATE = {
 };
 const fmtDur = (s) => (s == null ? '' : s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`);
 
+// The fake internet helper (web/src/fakenet.js): isolated VMs on the "fakenet" internal network
+// get fake DNS, web and mail answers, and every connection they try is logged.
+async function drawFakenet() {
+  const box = $('#sbx-fakenet');
+  if (!box) return;
+  const f = await api('GET', '/api/fake-internet').catch((e) => ({ error: e.message }));
+  const intro = `<h2 class="u-h2">Fake internet</h2>
+    <div class="hint">For isolated VMs that run files you don't trust. A small helper VM pretends to be the internet: every name resolves, web and mail servers answer with fake replies, and every connection is logged. Nothing reaches the real internet, your Mac or your home network.</div>`;
+  const body = f.error ? `<div class="hint">${esc(f.error)}</div>`
+    : f.state === 'none' ? `<div class="btn-row"><button class="btn" id="fn-setup">Set up fake internet</button></div>
+      <div class="hint">Creates an Ubuntu VM named <b>fake-internet</b>, which needs the internet once to install its tools (a few minutes), then shuts itself down.</div>`
+    : f.state === 'setting-up' ? `<div class="hint">⏳ <b>${esc(f.vm.name)}</b> is setting itself up. It shuts down by itself when done; then come back here.</div>`
+    : f.state === 'setup-done' ? `<div class="btn-row"><button class="btn primary" id="fn-finish">Finish setup</button></div>
+      <div class="hint">Moves <b>${esc(f.vm.name)}</b> to the internal network <code>${esc(f.network)}</code> and isolates it, for good.</div>`
+    : `<div class="hint">✅ Ready. To use it: start <b>${esc(f.vm.name)}</b>, and set an isolated VM's network to the internal network <code>${esc(f.network)}</code>. The VM gets an address by DHCP; the helper is <code>${esc(f.address)}</code>.</div>`;
+  box.innerHTML = intro + body;
+  if ($('#fn-setup')) $('#fn-setup').onclick = async (e) => { if (await act(e.target, () => api('POST', '/api/fake-internet'), 'Setting up the fake internet helper')) drawFakenet(); };
+  if ($('#fn-finish')) $('#fn-finish').onclick = async (e) => { if (await act(e.target, () => api('POST', '/api/fake-internet/finish'), 'Fake internet is ready')) drawFakenet(); };
+}
+
 async function viewSandbox() {
   const v = $('#view');
   v.innerHTML = '<div class="hint">Loading…</div>';
@@ -2189,6 +2209,7 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
           Options: <code>--no-internet</code>, <code>--timeout 600</code>, <code>--template NAME</code>, <code>--keep on-failure</code>, <code>--git URL --ref main</code>. ${origin.startsWith('https') ? 'With a self-signed certificate add <code>VMM_INSECURE=1</code>.' : ''}</div>
       </div>
     </div>
+    <div class="card stack u-mt16" id="sbx-fakenet"><h2 class="u-h2">Fake internet</h2><div class="hint">Loading…</div></div>
     <div class="section"><h2>Runs</h2><div class="card" id="sbx-runs"><div class="hint">Loading…</div></div></div>
     <div class="card stack hidden u-mt16" id="sbx-log-card">
       <div class="u-between u-gap8"><h2 class="u-h2" id="sbx-log-title">Log</h2>
@@ -2204,6 +2225,7 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
   };
   $('[name=srcType]', form).onchange = srcUi;
   srcUi();
+  drawFakenet();
   if ($('#sbx-default')) $('#sbx-default').onclick = (e) => act(e.target, () => api('PUT', '/api/sandbox/settings', { template: $('[name=template]', form).value }), 'Default template saved');
 
   let logRun = null;

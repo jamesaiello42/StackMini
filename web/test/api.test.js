@@ -735,6 +735,55 @@ const waitFor = async (fn, ms = 5000) => {
   return false;
 };
 
+test('fake internet: the helper sets itself up, then lives only on the fakenet network', async () => {
+  const { fakenetUserData, FAKENET_UP, INETSIM_CONF } = await import('../src/fakenet.js');
+  const ud = fakenetUserData();
+  assert.ok(ud.startsWith('#cloud-config\n'));
+  assert.match(ud, /packages: \[inetsim, dnsmasq-base, iptables, qemu-guest-agent\]/);
+  assert.match(ud, /power_state:\n  mode: poweroff/, 'it shuts down when set up');
+  assert.match(ud, /touch \/etc\/fakenet\/ready/);
+  assert.doesNotMatch(ud, /\t/, 'YAML has no tabs');
+  assert.match(FAKENET_UP, /--to-destination 10\.66\.0\.1/);
+  assert.match(FAKENET_UP, /ip_forward=0/, 'the helper never routes anything on');
+  assert.match(INETSIM_CONF, /^service_bind_address 10\.66\.0\.1$/m);
+  assert.match(INETSIM_CONF, /^dns_default_ip 10\.66\.0\.1$/m);
+
+  assert.equal((await (await api('GET', '/api/fake-internet')).json()).state, 'none');
+  assert.equal((await api('POST', '/api/fake-internet/finish')).status, 404);
+  // the Ubuntu cloud image is already in the library, so the helper doesn't wait for a download
+  for (const a of ['arm64', 'amd64']) fs.writeFileSync(path.join(dataDir, 'isos', `ubuntu-24.04-server-cloudimg-${a}.img`), 'img');
+  let r = await api('POST', '/api/fake-internet');
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  assert.deepEqual(vm.tags, ['fake-internet']);
+  assert.deepEqual(vm.portForwards, [], 'nobody logs in, so no SSH forward');
+  assert.equal(vm.network.mode, 'nat', 'it needs the internet once, to install its tools');
+  assert.equal((await api('POST', '/api/fake-internet')).status, 409, 'only one helper');
+  assert.ok(await waitFor(async () => !(await (await api('GET', `/api/vms/${vm.id}`)).json()).pending));
+  running.add(vm.id);
+  assert.equal((await (await api('GET', '/api/fake-internet')).json()).state, 'setting-up');
+  assert.equal((await api('POST', '/api/fake-internet/finish')).status, 409, 'not while it is still setting up');
+  running.delete(vm.id); // it powered itself off
+  assert.equal((await (await api('GET', '/api/fake-internet')).json()).state, 'setup-done');
+  r = await api('POST', '/api/fake-internet/finish');
+  const done = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(done));
+  assert.equal(done.isolated, true);
+  assert.equal(done.network.mode, 'internal');
+  assert.equal(done.network.name, 'fakenet');
+  const f = await (await api('GET', '/api/fake-internet')).json();
+  assert.equal(f.state, 'ready');
+  assert.equal(f.address, '10.66.0.1');
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { network: { mode: 'nat' } })).status, 400, 'it never gets real internet again');
+  r = await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', cloudInit: { username: 'dev', password: 'x' }, extra: { isolated: false, fakenet: { stage: 'ready' } } });
+  const plain = await r.json();
+  assert.equal(plain.fakenet, undefined, 'a request body can not set fields only StackMini sets');
+  await api('DELETE', `/api/vms/${plain.id}`);
+  await api('DELETE', `/api/vms/${vm.id}`);
+  for (const a of ['arm64', 'amd64']) fs.rmSync(path.join(dataDir, 'isos', `ubuntu-24.04-server-cloudimg-${a}.img`), { force: true });
+});
+
+
 test('storage locations are kept by the runner; paths are checked', async () => {
   let r = await api('PUT', '/api/storage', { vmsDir: '/Volumes/External/VMs', isoDir: '/Volumes/External/ISOs', moveIsos: true });
   assert.equal(r.status, 200);

@@ -367,6 +367,16 @@ An isolated VM is for running files you don't trust. It can't reach the Mac, you
 - **One way:** turning isolation on switches all of the above off. It can't be turned off again: delete the VM when you're done with it.
 - Turn it on with `PATCH /api/vms/:id` and `{"isolated": true}`. A button and the sandbox's file check come next.
 
+**Fake internet**
+
+Some programs only show what they do once they can reach the internet. The fake internet gives isolated VMs something to talk to without any real internet.
+
+- **What it is:** a small Ubuntu helper VM named `fake-internet` on the internal network `fakenet`. It hands out addresses by DHCP, resolves every name to itself and answers web, mail, FTP, IRC and NTP with fake replies ([INetSim](https://www.inetsim.org/)). Connections to any other address are redirected to it, and each one is logged.
+- **Set it up once:** on the **Sandbox** page click **Set up fake internet**. The helper needs the internet once to install its tools, then shuts itself down (a few minutes). Click **Finish setup**: it moves to the `fakenet` network and is isolated for good.
+- **Use it:** start `fake-internet`, then set an isolated VM's network to the internal network `fakenet`. The helper is `10.66.0.1`.
+- **Logs:** INetSim's in `/var/log/inetsim/` on the helper, and every connection attempt in its kernel log (lines starting `fakenet `). The sandbox's file check will collect them into its report.
+- **API:** `GET /api/fake-internet` (state: `none`, `setting-up`, `setup-done`, `ready`), `POST /api/fake-internet`, `POST /api/fake-internet/finish`.
+
 ### On your phone
 
 <img src="docs/screenshots/phone.png" alt="The dashboard on a phone, with the tab bar at the bottom" width="300">
