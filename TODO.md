@@ -5,7 +5,6 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 
 ## To test
 
-- [ ] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes
 - [ ] Live migration: tested and fixed between two StackMinis on one Mac (guest crash after arriving, and a VM that had arrived couldn't move on); between two real Macs still needs community testing
 - [ ] Windows on ARM guest agent installed at first sign-in (now on main): try a fresh Windows 11 ARM64 install with a local account and check `qga.sock` answers
 - [ ] Rosetta Quick create VMs on NAT with the Mac's VPN off: failed on 2026-12-21. The VM got an address but had no internet (100% ping loss) even after quitting NordVPN. Cause not confirmed: `net.inet.ip.forwarding` was 0 and NordVPN's helper and Shield extension were still loaded; the `pf` rules weren't checked. Bridged works
@@ -47,6 +46,7 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 - [x] Share links: view only, console, or with power buttons, tested from a browser that wasn't signed in: locked VM, start from the link, typing, view-only input dropped, revoke and expiry disconnect
 - [x] AI test sandbox: folder and Git URL runs, pass and fail, no internet, time limit, keep on failure, cancel, and the `vmm-sandbox.mjs` CLI's exit codes; no bugs found, Experimental label removed
 - [x] Remote Desktop "Remember password" in the Mac's Keychain (ab82ee1) and Remote Desktop sound in the browser; confirmed by James on the real Mac
+- [x] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes; James: mouse support is "good enough"
 
 ## Dropped
 
