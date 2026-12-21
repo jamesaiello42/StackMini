@@ -348,7 +348,7 @@ AI coding assistants often write code that looks right but isn't. The sandbox le
 - **Run:** on the **Sandbox** page, pick the project folder on the Mac (or a Git URL), the command (`npm test`, `pytest`, `cargo test`, `make check`…) and click **Run**. Each run gets a fresh linked clone of the template, then the log streams live and the run ends as **passed** or **failed** with the exit code. The VM is deleted afterwards.
 - **What's protected:** the code runs inside the VM, on a copy of your project. `rm -rf`, installed packages, background processes and runaway loops stay in the VM. The sandbox gets no shared folders, clipboard, USB or sound, and nothing is copied back. **No internet** also blocks access to the Mac and your home network. A time limit stops hung tests.
 - **What's copied:** the folder, minus `node_modules`, virtual environments, caches and `target` folders (the command reinstalls them inside the VM). The folder must be on the Mac where the runner runs; from another computer use a Git URL.
-- **Keep the VM** when a run fails (or always) to log in and investigate. It appears on the Machines page tagged `sandbox`.
+- **Keep the VM** when a run fails (or always) to log in and investigate. It appears on the Machines page tagged `sandbox`. A VM kept from a run with **No internet** is **isolated** (below), so it stays without internet when you start it again.
 - **From your AI tool:** `scripts/vmm-sandbox.mjs` runs the current folder in the sandbox, streams the output and exits with the test's exit code (124 on timeout, 125 if the sandbox itself failed), so any tool that runs a test command can use it. Create a token under **Settings & API**, then:
 
 ```bash
@@ -364,6 +364,16 @@ aider --auto-test --test-cmd "node ~/vm-manager/scripts/vmm-sandbox.mjs --quiet 
 ```
 
 - **Limits:** Linux templates only. Up to 2 runs at once (`VMM_SANDBOX_PARALLEL` for the runner). Projects up to 2 GB. A sandbox is a VM, not a security boundary against a determined attacker who can break out of QEMU, but it keeps ordinary mistakes off your Mac.
+
+**Isolated VMs**
+
+An isolated VM is for running files you don't trust. It can't reach the Mac, your home network or the internet, and it shares nothing with the Mac.
+
+- **Network:** "No network", or an internal network that only reaches other VMs on the same network name. NAT and bridged are refused: NAT reaches the Mac and the internet, and a bridged VM sits on your home network next to your other devices.
+- **Nothing shared:** no shared folders, USB devices, shared clipboard, sound, 3D, port forwards or Remote Desktop. Files can be copied in, but not downloaded out. Use the browser console to see the screen.
+- **Enforced twice:** the web app refuses these settings, and the runner locks the VM down again when it starts, checking QEMU's command line, so a changed setting can't loosen it.
+- **One way:** turning isolation on switches all of the above off. It can't be turned off again: delete the VM when you're done with it.
+- Turn it on with `PATCH /api/vms/:id` and `{"isolated": true}`. A button and the sandbox's file check come next.
 
 ### On your phone
 
@@ -444,6 +454,7 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 | GET | `/api/vms/:id/usb` | USB devices in a running VM (`attached` tells whether each is connected) |
 | POST | `/api/vms/:id/usb/attach`, `/api/vms/:id/usb/detach` | Live attach (`vendorId`, `productId`, optional `bus`/`addr`) or detach (`id`) |
 | PATCH | `/api/vms/:id` with `usb: [{vendorId, productId, name}]` | Devices to attach at every start |
+| PATCH | `/api/vms/:id` with `isolated: true` | Isolate the VM for untrusted files (one way; see Isolated VMs) |
 | POST | `/api/vms/:id/template` | Turn a VM into a template, or back (`on`) |
 | POST | `/api/vms/:id/deploy` | New VM from a template (`name`, `linked`, `cpus`, `memoryMB`, `diskGB`, `network`, `cloudInit`, `start`) |
 | POST | `/api/vms/:id/backup` | Back up now (live if running) |

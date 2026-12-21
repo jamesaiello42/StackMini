@@ -106,7 +106,7 @@ function canResize(vm) {
 function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
     diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta, rdp, winVersion } = vm;
-  return { id, name, engine, os, arch, ...(winVersion ? { winVersion } : {}), cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
+  return { id, name, engine, os, arch, ...(vm.isolated ? { isolated: true } : {}), ...(winVersion ? { winVersion } : {}), cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     screen: screen || null,
     rdp: rdp?.enabled ? { enabled: true, port: rdp.port, ...(rdp.lan ? { lan: true } : {}) } : { enabled: false },
     portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
@@ -807,6 +807,25 @@ function validateVm(input, existing = {}) {
     if (vm.gpu3d === 'neptune' && (vm.os !== 'windows' || vm.arch !== 'aarch64')) throw bad('Neptune (Direct3D 11) is for Windows on ARM VMs');
     if (vm.os === 'windows' && vm.arch !== 'aarch64') throw bad('3D for Windows needs a Windows on ARM (ARM64) VM');
   }
+  // Isolated VMs (for files you don't trust): no network to the Mac, LAN or internet, and
+  // nothing shared with the Mac. The runner enforces it too (runner/src/isolation.js).
+  if (input.isolated !== undefined) {
+    if (existing.isolated && !input.isolated) throw bad("An isolated VM stays isolated. Delete it when you're done with it.");
+    if (input.isolated && !existing.isolated) {
+      // turning it on switches off everything that reaches the Mac
+      Object.assign(vm, { isolated: true, shares: [], usb: [], portForwards: [], clipboard: false, audio: 'off', gpu3d: 'off', rdp: { enabled: false } });
+      if (vm.network?.mode !== 'internal') vm.network = { mode: 'none' };
+      vm.nics = (vm.nics || []).filter((n) => n.mode === 'internal');
+    }
+  }
+  if (vm.isolated) {
+    if ([vm.network || { mode: 'nat' }, ...(vm.nics || [])].some((n) => !['none', 'internal'].includes(n.mode || 'nat'))) {
+      throw bad('An isolated VM can only have "No network" or an internal network');
+    }
+    const loose = [(vm.shares || []).length && 'shared folders', (vm.usb || []).length && 'USB devices', (vm.portForwards || []).length && 'port forwards',
+      vm.clipboard !== false && 'a shared clipboard', (vm.audio || 'off') !== 'off' && 'sound', (vm.gpu3d || 'off') !== 'off' && '3D', vm.rdp?.enabled && 'Remote Desktop'].filter(Boolean);
+    if (loose.length) throw bad(`An isolated VM can't have ${loose.join(', ')}`);
+  }
   // checked against the library as last read (refreshLibrary() first); skipped if it couldn't be read
   for (const k of ['iso', 'extraIso', ...(vm.pending ? [] : ['sourceImage'])]) {
     if (input[k] !== undefined && vm[k] && library.known && !inLibrary(vm[k])) throw bad(`ISO not found: ${vm[k]}`);
@@ -1110,8 +1129,10 @@ function adoptKept(run) {
     id: k.id, name: k.name, engine: 'qemu', os: k.spec.os || 'linux', arch: k.spec.arch, cpus: k.spec.cpus, memoryMB: k.spec.memoryMB,
     diskGB: k.spec.diskGB, firmware: k.spec.firmware, tpm: k.spec.tpm, nic: k.spec.nic, display: k.spec.display,
     diskBus: k.spec.diskBus, cdBus: k.spec.cdBus, disks: tpl?.disks || [], cloudInit: k.spec.cloudInit, portForwards: [], shares: [], usb: [],
-    clipboard: false, audio: 'off', network: { mode: 'nat' }, bootFromCd: false, autostart: false,
-    baseTemplate: run.template.id, template: false, tags: ['sandbox'], backup: { schedule: 'off' },
+    // kept from a run without internet: it stays without any network (it held untrusted code)
+    clipboard: false, audio: 'off', bootFromCd: false, autostart: false,
+    ...(run.network === 'none' ? { isolated: true, network: { mode: 'none' } } : { network: { mode: 'nat' } }),
+    baseTemplate: run.template.id, template: false, tags: run.network === 'none' ? ['sandbox', 'isolated'] : ['sandbox'], backup: { schedule: 'off' },
     notes: `Kept from sandbox run ${run.id} (${run.state}).\nCommand: ${run.command}\nThe project is in /work.`,
     createdAt: new Date().toISOString(),
   });
@@ -1358,7 +1379,7 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
   if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
   const next = validateVm(changes, vm);
   const changed = (k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]);
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion']
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated']
     .some(changed);
   // shared folders can change while a Linux VM runs (the runner says when they can't)
   const sharesChanged = changed('shares') && JSON.stringify((next.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly])) !== JSON.stringify((vm.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly]));
@@ -1750,7 +1771,7 @@ app.post('/api/fs/mkdir', wrap(async (req, res) => {
 // there) to get ready, has its runner copy disks + memory straight to the destination's QEMU
 // (TLS with a one-time key), then tells the destination it's done.
 const MIGRATE_FIELDS = ['name', 'os', 'arch', 'cpus', 'memoryMB', 'diskGB', 'firmware', 'tpm', 'secureBoot', 'nic', 'display', 'diskBus', 'cdBus', 'bootMenu',
-  'nics', 'monitors', 'cpuCap', 'cpuPriority', 'network', 'audio', 'clipboard', 'portForwards', 'notes', 'screen'];
+  'nics', 'monitors', 'cpuCap', 'cpuPriority', 'network', 'audio', 'clipboard', 'portForwards', 'notes', 'screen', 'isolated'];
 
 function migrationBlocker(vm) {
   if (vm.engine !== 'qemu') return 'macOS VMs can\'t be live-migrated (Apple\'s framework doesn\'t allow it). Shut it down and use a backup or Tart to copy it.';

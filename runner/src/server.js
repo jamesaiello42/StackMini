@@ -18,6 +18,7 @@ import * as backup from './backup.js';
 import * as ga from './guestagent.js';
 import { guestMemory } from './guestmem.js';
 import * as usb from './usb.js';
+import * as isolation from './isolation.js';
 import * as gpu3d from './gpu3d.js';
 import * as rdp from './rdp.js';
 import { makeKeychain } from './keychain.js';
@@ -262,6 +263,7 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/live$/, async (m, req) => {
     const body = await readJson(req);
     const spec = { ...(body.spec || {}), id: m[1] };
+    isolation.refuseIfIsolated(qemu.paths(m[1]).dir, 'shared folders');
     return liveShares.sharesLive(spec, body.oldShares || [], agentDo);
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/mount$/, async (m, req) => {
@@ -360,7 +362,10 @@ const routes = [
   // ---- USB passthrough (QEMU) ----
   ['GET', /^\/api\/usb\/devices$/, () => usb.listHostUsb()],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/usb$/, async (m) => (qemu.status(m[1]).running ? usb.vmUsb(qemu.paths(m[1]).qmp) : [])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/usb\/attach$/, async (m, req) => usb.attachUsb(qemu.paths(m[1]).qmp, await readJson(req))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/usb\/attach$/, async (m, req) => {
+    isolation.refuseIfIsolated(qemu.paths(m[1]).dir, 'USB devices');
+    return usb.attachUsb(qemu.paths(m[1]).qmp, await readJson(req));
+  }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/usb\/detach$/, async (m, req) => usb.detachUsb(qemu.paths(m[1]).qmp, (await readJson(req)).id)],
   ['POST', /^\/api\/shares\/check$/, async (m, req) => ({ ok: true, path: qemu.checkSharePath((await readJson(req)).path) })],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)$/, async (m, req, url) => {
@@ -431,6 +436,8 @@ const server = http.createServer(async (req, res) => {
   const dl = url.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/files\/download$/);
   if (dl && req.method === 'GET') {
     try {
+      // a file out of an isolated VM could be the malware it was isolated for
+      isolation.refuseIfIsolated(qemu.paths(dl[1]).dir, 'files downloaded from it (copying files in still works)');
       await agentDo(dl[1], async (a, info) => {
         const file = url.searchParams.get('path') || '';
         const chunks = ga.readFile(a, info, file);
