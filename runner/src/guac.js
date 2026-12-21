@@ -51,6 +51,58 @@ export class Parser {
 }
 
 /**
+ * Passes guacd's output on in whole instructions only. TCP hands over arbitrary pieces; sent on
+ * as they come, a piece can end mid-instruction, and anything else put on the same WebSocket
+ * (the answer to the page's keep-alive ping) then lands inside an instruction. The page reads
+ * that as "Element terminator of instruction was not ";" nor ","" and drops the session.
+ * Lengths count code points, as in Parser.
+ */
+export class Framer {
+  constructor() {
+    this.held = ''; // received, not yet a whole instruction
+    this.at = 0; // how far into held the scan got
+    this.left = -1; // code points still to read in the current element; -1 while reading a length
+  }
+
+  /** Returns the whole instructions completed by text (may be ''); keeps the rest. */
+  push(text) {
+    const s = this.held + text;
+    let i = this.at;
+    let end = 0;
+    while (i < s.length) {
+      if (this.left < 0) {
+        const dot = s.indexOf('.', i);
+        if (dot < 0) {
+          if (s.length - i > 9) throw new Error('bad Guacamole instruction');
+          break;
+        }
+        const len = Number(s.slice(i, dot));
+        if (!Number.isInteger(len) || len < 0 || dot - i > 9 || dot === i) throw new Error('bad Guacamole instruction');
+        this.left = len;
+        i = dot + 1;
+      }
+      while (this.left > 0 && i < s.length) {
+        const c = s.charCodeAt(i);
+        if (c >= 0xd800 && c <= 0xdbff) {
+          if (i + 1 >= s.length) break; // the other half of the pair is still to come
+          i += 2;
+        } else i += 1;
+        this.left--;
+      }
+      if (this.left > 0 || i >= s.length) break;
+      const sep = s[i];
+      if (sep === ';') end = i + 1;
+      else if (sep !== ',') throw new Error('bad Guacamole instruction');
+      i += 1;
+      this.left = -1;
+    }
+    this.held = s.slice(end);
+    this.at = i - end;
+    return s.slice(0, end);
+  }
+}
+
+/**
  * The sound formats the browser page plays (guacamole-common-js's raw PCM player). guacd only
  * sends a session's sound when the handshake's "audio" lists a format it can use: an empty
  * list meant browser Remote Desktop had no sound (found 2026-12-20, Windows 11 ARM64).

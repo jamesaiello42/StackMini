@@ -1191,6 +1191,34 @@ test('Remote Desktop tunnel: Guacamole instructions, fixed connect parameters, o
   assert.equal(pinnedFingerprints(dir), fp);
 });
 
+test('Remote Desktop tunnel: guacd output goes on in whole instructions only', async () => {
+  const { encode, Framer } = await import('../src/guac.js');
+  const stream = encode('blob', '3', 'QUJD'.repeat(500)) + encode('name', 'Zoë 🎮, a;b') + encode('sync', '1797810000') + encode('end', '3');
+  // cut anywhere, even between the halves of the emoji, the output is the same whole instructions
+  for (const step of [1, 2, 3, 7, 64, 1000, stream.length]) {
+    const f = new Framer();
+    let out = '';
+    for (let i = 0; i < stream.length; i += step) {
+      const piece = f.push(stream.slice(i, i + step));
+      // every piece sent on ends exactly at an instruction's end, so a ping answer can follow it
+      if (piece) assert.equal(piece.at(-1), ';');
+      out += piece;
+    }
+    assert.equal(out, stream, `pieces of ${step}`);
+    assert.equal(f.held, '');
+  }
+  const f = new Framer();
+  assert.equal(f.push('4.sync,3.12'), '');
+  assert.equal(f.push('3;5.ready'), '4.sync,3.123;');
+  assert.throws(() => new Framer().push('4.sync:3.123;'), /bad Guacamole/);
+  assert.throws(() => new Framer().push('x.sync;'), /bad Guacamole/);
+  // the runner forwards through the framer, and passes on what came after "ready" in the same piece
+  const src = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  assert.match(src, /framer\.push\(text\)/);
+  assert.match(src, /if \(ready\) return forward\(text\)/);
+  assert.match(src, /ins\.slice\(k \+ 1\)/);
+});
+
 test('Remote Desktop certificate: read inside Windows, pinned for guacd', async () => {
   const { parseCertOutput, savePinned, pinnedFingerprints, CERT_SCRIPT } = await import('../src/rdp.js');
   assert.ok(CERT_SCRIPT.includes("Cert:\\LocalMachine\\Remote Desktop"));
