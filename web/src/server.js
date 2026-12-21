@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { CATALOG, PROFILES, CLOUD_IMAGES, resolveEntry, resolveCloudImage } from './catalog.js';
+import { FAKENET, fakenetUserData } from './fakenet.js';
 import { backupDue } from './schedule.js';
 import { LoginLimiter, minutesText, tlsOptions } from './security.js';
 import { ShareStore, RfbInputFilter, RateLimiter } from './shares.js';
@@ -987,8 +988,10 @@ app.post('/api/vms', wrap(async (req, res) => {
 }));
 
 // Quick Create: cloud image + cloud-init => a ready-to-SSH Linux VM
-app.post('/api/vms/quick', wrap(async (req, res) => {
-  const b = req.body || {};
+app.post('/api/vms/quick', wrap(async (req, res) => res.json(await quickCreate(req.body || {}, req))));
+
+/** extra: fields only StackMini itself sets (never from a request body), e.g. the fake internet helper's */
+async function quickCreate(b, req, extra = null) {
   const entry = CLOUD_IMAGES.find((c) => c.id === b.image);
   if (!entry) throw bad('Pick a cloud image');
   const location = cleanLocation(b.location);
@@ -1033,10 +1036,46 @@ app.post('/api/vms/quick', wrap(async (req, res) => {
     if (!existing) await runner('POST', '/api/isos/download', { url: target.url, name });
     vm.pending.downloadName = name;
   }
+  if (extra) Object.assign(vm, extra);
   db.vms.push(vm);
   saveDb();
   provision(vm, { start: b.start !== false, location });
-  res.json({ ...(await withStatus(vm)), ssh: noForward ? `ssh ${vm.cloudInit.username}@<vm-ip>` : `ssh -p ${sshPort} ${vm.cloudInit.username}@${hostAddress(req)}` });
+  return { ...(await withStatus(vm)), ssh: noForward ? `ssh ${vm.cloudInit.username}@<vm-ip>` : `ssh -p ${sshPort} ${vm.cloudInit.username}@${hostAddress(req)}` };
+}
+
+// ---------- fake internet: a helper VM that answers isolated VMs on the "fakenet" network ----------
+// See fakenet.js. Set up once with internet (it powers itself off when done), then "finish"
+// moves it to the internal network and isolates it for good.
+const fakenetVm = () => db.vms.find((v) => v.fakenet);
+app.get('/api/fake-internet', wrap(async (req, res) => {
+  const vm = fakenetVm();
+  if (!vm) return res.json({ state: 'none', ...FAKENET });
+  const st = await withStatus(vm);
+  const state = vm.fakenet.stage === 'ready' ? 'ready' : vm.pending || st.status?.running ? 'setting-up' : 'setup-done';
+  res.json({ state, ...FAKENET, vm: { id: vm.id, name: vm.name, running: !!st.status?.running } });
+}));
+app.post('/api/fake-internet', wrap(async (req, res) => {
+  if (fakenetVm()) throw bad('The fake internet helper already exists', 409);
+  const r = await quickCreate({
+    image: 'ubuntu-24.04', name: 'fake-internet', cpus: 1, memoryMB: 1024, diskGB: 10, network: { mode: 'nat' },
+    // nobody logs in (the cloud-config has no users); the password only satisfies Quick Create
+    cloudInit: { customUserData: fakenetUserData(), password: crypto.randomBytes(24).toString('base64url') },
+  }, req, { fakenet: { stage: 'setup' }, tags: ['fake-internet'], portForwards: [],
+    notes: 'Fake internet for isolated VMs: answers on the internal network "fakenet" (10.66.0.1). Set up once with internet; it powers itself off when done. Then click Finish setup on the Sandbox page.' });
+  res.json(r);
+}));
+app.post('/api/fake-internet/finish', wrap(async (req, res) => {
+  const vm = fakenetVm();
+  if (!vm) throw bad('Set up the fake internet helper first', 404);
+  if (vm.fakenet.stage === 'ready') return res.json(await withStatus(vm));
+  if (vm.pending) throw bad('The helper is still being created', 409);
+  const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+  if (st.running) throw bad('The helper is still setting itself up. It shuts down by itself when done (a few minutes).', 409);
+  // from now on it only ever sees the fakenet network
+  const next = validateVm({ network: { mode: 'internal', name: FAKENET.network }, isolated: true }, { ...vm, portForwards: [] });
+  Object.assign(vm, next, { fakenet: { stage: 'ready' }, autostart: false });
+  saveDb();
+  res.json(await withStatus(vm));
 }));
 
 app.post('/api/vms/:id/clone', wrap(async (req, res) => {
