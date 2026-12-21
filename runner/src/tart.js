@@ -82,7 +82,8 @@ const answersPing = (ip) => run('/sbin/ping', ['-c', '1', '-t', '2', ip], { time
 /**
  * The address the router's DNS has for a bridged VM's host name. macOS can hide its ARP table from
  * programs started by Node (`arp -an` prints nothing), and then `tart ip --resolver=arp` never
- * finds the VM. Only an address on the bridged network that answers a ping counts.
+ * finds the VM. Only an address on the bridged network counts; `answers` says whether it answered
+ * a ping (an old lease, or a VM the Mac can't reach, doesn't).
  */
 export async function ipByHostname(name, iface, { lookup = dns.lookup, ping = answersPing, ifaces } = {}) {
   if (!name || !iface) return null;
@@ -90,17 +91,20 @@ export async function ipByHostname(name, iface, { lookup = dns.lookup, ping = an
     const found = await lookup(name, { family: 4, all: true });
     const lan = lanAddresses(iface, ifaces);
     const ips = [...new Set(found.map((a) => a.address))].filter((ip) => lan.includes(ip));
-    return ips.length === 1 && await ping(ips[0]) ? ips[0] : null;
+    return ips.length === 1 ? { ip: ips[0], answers: await ping(ips[0]) } : null;
   } catch { return null; }
 }
 
+/** The VM's address as { ip }, or { ip: null, unconfirmed } when only the router says so. */
 async function findIp(id, network, { iface, linux }) {
   const bridged = network === 'bridged';
   const { stdout } = await run(which('tart'), ['ip', vmName(id), ...(bridged ? ['--resolver=arp'] : [])], { timeout: 4000 }).catch(() => ({ stdout: '' }));
   const ip = stdout.trim().split('\n')[0];
-  if (ip || !bridged || !linux) return ip || null;
+  if (ip || !bridged || !linux) return { ip: ip || null };
   const name = guestHostname(id);
-  return name && !hostnameShared(id, name) ? ipByHostname(name, iface) : null;
+  const found = name && !hostnameShared(id, name) ? await ipByHostname(name, iface) : null;
+  if (!found) return { ip: null };
+  return found.answers ? { ip: found.ip } : { ip: null, unconfirmed: found.ip };
 }
 
 function tartIp(id, network, { iface, linux } = {}) {
@@ -110,11 +114,15 @@ function tartIp(id, network, { iface, linux } = {}) {
     c.busy = true;
     if (network === 'bridged' && linux && !c.ip && iface) { try { nudgeArp(iface); } catch {} }
     findIp(id, network, { iface, linux })
-      .then((ip) => { if (ip) c.ip = ip; })
+      .then(({ ip, unconfirmed = null }) => {
+        // keep the last address when nothing was found, but not when it stopped answering
+        if (ip || unconfirmed) c.ip = ip;
+        c.unconfirmed = unconfirmed;
+      })
       .catch(() => {})
       .finally(() => Object.assign(c, { at: Date.now(), busy: false }));
   }
-  return c.ip;
+  return c;
 }
 
 function paths(id) {
@@ -310,9 +318,11 @@ export function status(id) {
   const st = readState(p) || { state: 'missing' };
   let network = 'nat', iface = null;
   try { ({ mode: network, iface = null } = JSON.parse(fs.readFileSync(path.join(p.dir, 'net.json'), 'utf8'))); } catch {}
-  const ip = running ? tartIp(id, network, { iface, linux: linuxVm(id) }) : null;
+  const { ip = null, unconfirmed = null } = running ? tartIp(id, network, { iface, linux: linuxVm(id) }) : {};
   let upMs = 0;
   try { if (running) upMs = Date.now() - fs.statSync(p.pid).mtimeMs; } catch {}
+  // A bridged VM gets its address from the router: it may well have one StackMini can't see.
+  const addressUnseen = running && network === 'bridged' && !ip && upMs > NO_ADDRESS_AFTER_MS;
   return {
     running,
     network,
@@ -320,8 +330,9 @@ export function status(id) {
     // NAT VMs get their address from macOS's own DHCP server. A VPN app that filters local
     // traffic (NordVPN, for one) can block it, and the VM then has no network at all.
     noAddress: running && network === 'nat' && !ip && upMs > NO_ADDRESS_AFTER_MS,
-    // A bridged VM gets its address from the router: it may well have one StackMini can't see.
-    addressUnseen: running && network === 'bridged' && !ip && upMs > NO_ADDRESS_AFTER_MS,
+    addressUnseen,
+    // the router's address for it, when the VM doesn't answer the Mac there
+    ipUnconfirmed: addressUnseen ? unconfirmed : null,
     pid: running ? pid : null,
     consoleReady: running && !!vncInfo(id),
     install: interrupted(id, st) ? 'error' : st.state,

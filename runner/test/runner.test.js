@@ -868,6 +868,7 @@ test('macOS (Tart): a running NAT VM with no address is flagged only after 3 min
   fs.writeFileSync(path.join(dir, 'net.json'), JSON.stringify({ mode: 'bridged' }));
   assert.equal(tart.status('tartnoip1').noAddress, false, 'bridged VMs get their address from the router');
   assert.equal(tart.status('tartnoip1').addressUnseen, true, 'but the page says so when StackMini can\'t see it');
+  assert.equal(tart.status('tartnoip1').ipUnconfirmed, null, 'no address from the router either');
   fs.utimesSync(path.join(dir, 'tart.pid'), new Date(), new Date());
   assert.equal(tart.status('tartnoip1').addressUnseen, false);
   fs.rmSync(dir, { recursive: true });
@@ -1040,9 +1041,9 @@ test('bridged Linux VM: its address from the router by host name, when the ARP t
   const by = (addresses, up = true) => ipByHostname('my-vm', 'en1', {
     ifaces, ping: async (ip) => { asked.push(ip); return up; }, lookup: async () => addresses.map((address) => ({ address, family: 4 })),
   });
-  assert.equal(await by(['192.168.1.179']), '192.168.1.179');
+  assert.deepEqual(await by(['192.168.1.179']), { ip: '192.168.1.179', answers: true });
   assert.deepEqual(asked, ['192.168.1.179']);
-  assert.equal(await by(['192.168.1.179'], false), null, 'an old lease that nobody answers on');
+  assert.deepEqual(await by(['192.168.1.179'], false), { ip: '192.168.1.179', answers: false }, 'an old lease, or a VM the Mac can\'t reach: never passed off as confirmed');
   assert.equal(await by(['203.0.113.7']), null, 'not on the bridged network (a VPN or provider DNS)');
   assert.equal(await by(['192.168.1.50']), null, 'the Mac itself');
   assert.equal(await by(['192.168.1.179', '192.168.1.180']), null, 'two machines with this name');

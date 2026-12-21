@@ -19,7 +19,8 @@ const NO_ADDRESS_TEXT = 'has no network address. A VPN app on the Mac (NordVPN a
 // macOS VMs and Linux VMs with Rosetta share Virtualization.framework's NAT, which a VPN can block
 const ADDRESS_UNSEEN_LINUX = "StackMini can't see this VM's address. Open the console: its login screen shows it.";
 const ADDRESS_UNSEEN_MACOS = "StackMini can't see this VM's address. In the VM, look in System Settings → Network.";
-const addressUnseenHint = (vm) => (vm.os === 'linux' ? ADDRESS_UNSEEN_LINUX : ADDRESS_UNSEEN_MACOS);
+const ADDRESS_SILENT = "Your router lists this address for the VM, but the VM isn't answering from this Mac. Open the console to check its network.";
+const addressUnseenHint = (vm) => vm.status?.ipUnconfirmed ? ADDRESS_SILENT : (vm.os === 'linux' ? ADDRESS_UNSEEN_LINUX : ADDRESS_UNSEEN_MACOS);
 const noAddressHint = (vm) => `This ${vm.os === 'linux' ? 'Linux VM (x86 apps, Rosetta)' : 'macOS VM'} ${NO_ADDRESS_TEXT}`;
 const OS_ICON = { linux: 'L', windows: 'W', macos: '⌘', other: '?' };
 const ARCH_LABEL = { aarch64: 'ARM64', x86_64: 'x86-64' };
@@ -1704,7 +1705,7 @@ async function viewVm(id) {
         <div class="u-minw0"><h1 class="u-break-word">${esc(vm.name)}</h1>
         <div class="sub">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch]} · <span class="status ${st.cls} u-m0"><span class="dot"></span>${st.label}</span>
         ${vm.status?.running && vm.status?.pid ? `<span class="tag">pid ${vm.status.pid}</span>` : ''}
-        ${vm.network?.mode === 'bridged' && vm.status?.running ? `<span class="tag accent">${vm.status.ip ? `IP ${esc(vm.status.ip)}` : vm.status.addressUnseen ? 'IP not found' : 'looking for IP…'}</span>` : ''}
+        ${vm.network?.mode === 'bridged' && vm.status?.running ? `<span class="tag accent">${vm.status.ip ? `IP ${esc(vm.status.ip)}` : vm.status.ipUnconfirmed ? `IP ${esc(vm.status.ipUnconfirmed)} (not answering)` : vm.status.addressUnseen ? 'IP not found' : 'looking for IP…'}</span>` : ''}
         ${vm.status?.backup ? `<span class="tag warn-tag">${esc(vm.status.backup.phase)} ${Math.round(vm.status.backup.progress)}%</span>` : ''}</div></div>
       </div>
       <div class="btn-row">${vm.template ? '<button class="btn small primary" id="head-deploy">Deploy from template</button>' : vmActions(vm, { full: true })}${vm.status?.running && vm.engine === 'qemu' ? '<button class="btn small" data-act="reset">Reset</button>' : ''}
