@@ -692,6 +692,43 @@ test('sandbox: a run that kept its VM puts it on the Machines page', async () =>
   assert.equal((await (await api('GET', '/api/vms')).json()).filter((v) => v.id === 'sbxkept0001').length, 1, 'added once');
 });
 
+test('sandbox: a VM kept from a run without internet stays isolated', async () => {
+  const tpl = (await (await api('GET', '/api/sandbox/templates')).json())[0];
+  sandboxRuns.push({ id: 'sbxkept0002', state: 'failed', final: true, command: 'pytest', network: 'none', template: { id: tpl.id, name: tpl.name },
+    keptVm: { id: 'sbxkept0002', name: 'sandbox-kept0002', spec: { os: 'linux', arch: 'aarch64', cpus: 2, memoryMB: 2048, diskGB: 20 } } });
+  await api('GET', '/api/sandbox/runs');
+  const kept = (await (await api('GET', '/api/vms')).json()).find((v) => v.id === 'sbxkept0002');
+  assert.equal(kept.isolated, true);
+  assert.deepEqual(kept.network, { mode: 'none' }, 'no NAT: it held untrusted code');
+  assert.deepEqual(kept.tags, ['sandbox', 'isolated']);
+  assert.equal((await api('PATCH', '/api/vms/sbxkept0002', { network: { mode: 'nat' } })).status, 400);
+});
+
+test('isolated VM: turning it on switches off everything that reaches the Mac, and it stays on', async () => {
+  let r = await api('POST', '/api/vms', { name: 'shady', os: 'windows', arch: 'aarch64', network: { mode: 'nat' }, clipboard: true, audio: 'hda' });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  r = await api('PATCH', `/api/vms/${vm.id}`, { isolated: true });
+  const iso = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(iso));
+  assert.equal(iso.isolated, true);
+  assert.deepEqual(iso.network, { mode: 'none' });
+  assert.equal(iso.clipboard, false);
+  assert.equal(iso.audio, 'off');
+  for (const [k, v] of [['network', { mode: 'nat' }], ['network', { mode: 'bridged', iface: 'en0' }], ['nics', [{ mode: 'nat' }]],
+    ['shares', [{ tag: 'home', path: '/Users/x' }]], ['usb', [{ vendorId: '05ac', productId: '12a8' }]], ['portForwards', [{ host: 2222, guest: 22 }]],
+    ['clipboard', true], ['audio', 'hda'], ['rdp', { enabled: true }], ['isolated', false]]) {
+    r = await api('PATCH', `/api/vms/${vm.id}`, { [k]: v });
+    assert.equal(r.status, 400, `${k} refused`);
+  }
+  r = await api('PATCH', `/api/vms/${vm.id}`, { network: { mode: 'internal', name: 'lab' } });
+  assert.equal(r.status, 200, 'an internal network is allowed');
+  await api('POST', `/api/vms/${vm.id}/start`);
+  const spec = JSON.parse(bodies[`POST /api/vms/${vm.id}/start`]).spec || JSON.parse(bodies[`POST /api/vms/${vm.id}/start`]);
+  assert.equal(spec.isolated, true, 'the runner is told, so it locks the VM down too');
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
 // ---------- 4.0: storage locations, appliances, move, export, networking ----------
 const waitFor = async (fn, ms = 5000) => {
   for (let i = 0; i < ms / 50; i++) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 50)); }

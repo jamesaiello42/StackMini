@@ -16,6 +16,7 @@ import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js'
 import { windowsDriversDisc, saveUnattend, legacyWindows } from './windrivers.js';
 import { rdpForward, rdpPort, lanAddress, lanForwardCommand } from './rdp.js';
 import { moveToTrash } from './trash.js';
+import * as isolation from './isolation.js';
 
 const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
 const SIXTY_FOUR_MB = 64 * 1024 * 1024;
@@ -573,6 +574,11 @@ export function buildArgs(spec, ctx) {
 export async function start(spec, { paused = false, incoming = null, shareChange = false } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
+  // an isolated VM starts locked down, whatever its saved settings say (see isolation.js)
+  if (spec.isolated) {
+    if (shareChange) throw Object.assign(new Error("This VM is isolated, so it can't have shared folders."), { status: 409 });
+    spec = isolation.lockDown(spec);
+  }
   const g3d = gpu3dOf(spec);
   let bin = which(BIN[spec.arch]);
   if (g3d) {
@@ -644,11 +650,13 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   if (!fs.existsSync(p.state) && !incoming) drivers = await windowsDriversDisc(spec, p.dir).catch((e) => ({ warning: `Couldn't prepare the VirtIO drivers for Windows Setup: ${e.message}` }));
   else if (spec.os === 'windows' && spec.iso && spec.bootFromCd !== false && fs.existsSync(path.join(p.dir, 'win-drivers.iso'))) drivers = { file: path.join(p.dir, 'win-drivers.iso') }; // same devices as when it was saved
   // shared folders removed while the VM ran stay as empty devices until it really restarts
-  const ghostShares = fs.existsSync(p.state) || shareChange ? removedShares(spec.id) : [];
+  const ghostShares = !spec.isolated && (fs.existsSync(p.state) || shareChange) ? removedShares(spec.id) : [];
   if (!fs.existsSync(p.state) && !shareChange) setRemovedShares(spec.id, []);
   const emptyShare = path.join(p.dir, 'removed-share');
   if (ghostShares.length) fs.mkdirSync(emptyShare, { recursive: true, mode: 0o500 });
   const args = buildArgs(spec, { p, accel, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent: vdagentSupported(bin), gpu3d: g3d, platform: process.platform, keyFile: encrypted ? keyFile : null });
+  if (spec.isolated) isolation.checkArgs(args);
+  isolation.mark(p.dir, !!spec.isolated);
   // Suspended earlier: load the saved memory instead of booting. The hardware must be exactly
   // what it was when the VM was suspended, or QEMU can't load the state.
   const resuming = fs.existsSync(p.state);
