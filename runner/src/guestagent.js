@@ -15,6 +15,9 @@ const NO_AGENT = 'The guest agent is not answering. Install it in the VM: Window
 
 const locks = new Map();
 
+/** Is something using this VM's agent (or waiting for it)? */
+export const agentBusy = (sock) => locks.has(sock);
+
 /** Run fn(agent) with exclusive access to the VM's guest agent. */
 export async function withAgent(sock, fn, { syncTimeout = 3000 } = {}) {
   const prev = locks.get(sock) || Promise.resolve();

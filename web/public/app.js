@@ -699,6 +699,18 @@ async function viewMachines() {
     next.onload = () => { img.src = next.src; img.classList.add('loaded'); (state.shots ||= {})[img.dataset.shot] = next.src; };
     next.src = `/api/vms/${img.dataset.shot}/screenshot?t=${Date.now()}`;
   });
+  // RAM on a card: what the VM's own OS says it uses. Without a guest agent only the Mac's figure
+  // for the QEMU process is left. macOS can count the VM's memory twice in it (see the runner's
+  // guestmem.js), so it's an upper limit. More than twice the VM's size is not double counting.
+  const ramStat = (v, allocMB) => {
+    const gb = (mb) => (mb / 1024).toFixed(1);
+    const size = `${+(allocMB / 1024).toFixed(1)} GB`;
+    const tooBig = v.rssMB > allocMB * 2 + 2048
+      ? ` <span class="tag warn-tag" title="The program running this VM holds much more memory than the VM's size explains. Shutting the VM down and starting it again frees it.">Host: ${gb(v.rssMB)} GB</span>` : '';
+    if (v.guestMemoryMB != null) return `<span title="Reported by the VM's own system">RAM <b>${gb(v.guestMemoryMB)}</b> of ${size}${tooBig}</span>`;
+    if (!v.rssMB) return `<span>RAM <b>–</b> of ${size}</span>`;
+    return `<span title="Measured from outside the VM, so it can read high. Install the guest agent in the VM to see what it really uses.">RAM <b>up to ${gb(Math.min(v.rssMB, allocMB))}</b> of ${size}${tooBig}</span>`;
+  };
   let lastVms = [];
   const drawStats = (vms) => {
     if (vms) lastVms = vms;
@@ -720,7 +732,7 @@ async function viewMachines() {
       if (!el || !v) continue;
       const pct = v.cpuPct == null ? null : Math.round(v.cpuPct / vm.cpus);
       el.innerHTML = vm.engine === 'qemu'
-        ? `<span>CPU <b>${pct ?? '–'}%</b></span>${sparkline(state.history[vm.id] || [])}<span>RAM <b>${v.rssMB ? (v.rssMB / 1024).toFixed(1) : '–'} GB</b></span><span>Disk <b>${fmtBytes(v.diskBytes)}</b></span>`
+        ? `<span>CPU <b>${pct ?? '–'}%</b></span>${sparkline(state.history[vm.id] || [])}${ramStat(v, vm.memoryMB)}<span>Disk <b>${fmtBytes(v.diskBytes)}</b></span>`
         : '';
     }
   };

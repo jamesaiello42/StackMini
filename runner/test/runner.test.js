@@ -1392,3 +1392,71 @@ test('isolated VM: a marker in its folder refuses USB, shared folders and downlo
   isolation.refuseIfIsolated(dir, 'USB devices');
   fs.rmSync(dir, { recursive: true });
 });
+
+test('RAM on a card: asked from the guest in the background, null without an agent', async () => {
+  const { parseGuestMeminfo, parseWindowsMemory, guestMemory } = await import('../src/guestmem.js');
+  const meminfo = 'MemTotal:        4096000 kB\nMemFree:          100000 kB\nMemAvailable:    3072000 kB\n';
+  assert.equal(parseGuestMeminfo(meminfo), 1000, 'file cache does not count as used');
+  assert.equal(parseGuestMeminfo('nonsense'), null);
+  assert.equal(parseWindowsMemory('16700000 10556000\r\n'), 6000);
+  assert.equal(parseWindowsMemory(''), null);
+  assert.equal(parseWindowsMemory('100 200'), null, 'more free than there is');
+
+  const os_ = await import('node:os');
+  const net_ = await import('node:net');
+  const path_ = await import('node:path');
+  // a stand-in for qemu-ga on a unix socket
+  const agentFor = async (os, name) => {
+    const seen = [];
+    const answer = ({ execute, arguments: a }) => {
+      seen.push(execute);
+      if (execute === 'guest-sync') return a.id;
+      if (execute === 'guest-get-osinfo') return os === 'windows' ? { id: 'mswindows' } : { id: 'ubuntu' };
+      if (execute === 'guest-file-open') return 7;
+      if (execute === 'guest-file-read') return { count: meminfo.length, 'buf-b64': Buffer.from(meminfo).toString('base64'), eof: true };
+      if (execute === 'guest-exec') return { pid: 9 };
+      if (execute === 'guest-exec-status') return { exited: true, exitcode: 0, 'out-data': Buffer.from('16700000 10556000\r\n').toString('base64') };
+      return {};
+    };
+    const sock = path_.join(os_.tmpdir(), `vmm-${process.pid}-${name}.sock`);
+    const server = net_.createServer((c) => {
+      let buf = '';
+      c.on('error', () => {});
+      c.on('data', (d) => {
+        buf += d;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i);
+          buf = buf.slice(i + 1);
+          c.write(JSON.stringify({ return: answer(JSON.parse(line)) }) + '\n');
+        }
+      });
+    });
+    await new Promise((r) => server.listen(sock, r));
+    return { sock, seen, close: () => new Promise((r) => server.close(r)) };
+  };
+  const settle = async (sock, pid) => {
+    for (let i = 0; i < 100; i++) {
+      const v = guestMemory(sock, pid);
+      if (v != null) return v;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return null;
+  };
+  for (const [os, want] of [['linux', 1000], ['windows', 6000]]) {
+    const g = await agentFor(os, os);
+    try {
+      assert.equal(guestMemory(g.sock, 1), null, 'the first call does not wait for the guest');
+      assert.equal(await settle(g.sock, 1), want);
+      const asked = g.seen.length;
+      assert.equal(guestMemory(g.sock, 1), want);
+      await new Promise((r) => setTimeout(r, 50));
+      assert.ok(g.seen.length <= asked + 1, 'not asked again on every poll');
+      assert.equal(guestMemory(g.sock, 2), null, 'a restarted VM does not show the old figure');
+      assert.equal(await settle(g.sock, 2), want);
+    } finally {
+      await g.close();
+    }
+  }
+  assert.equal(guestMemory('/nonexistent/qga.sock', 1), null);
+});
