@@ -1,6 +1,7 @@
 // Remote Desktop in the browser: guacamole-common-js, tunnelled through StackMini to guacd
 // (see RDP-PLAN.md). The password goes in a POST for a one-time ticket, never in a URL.
 import Guacamole from '/vendor/guacamole/guacamole-common.js';
+import { initPhone } from '/rdp-phone.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -13,7 +14,31 @@ const tunnelUrl = share ? `/ws/share/${share}/rdp` : `/ws/rdp/${encodeURICompone
 
 let client = null;
 
+// phones and tablets get the Windows App style bar, touch gestures and a phone-shaped desktop
+const phone = matchMedia('(pointer: coarse)').matches ? initPhone({
+  Guacamole,
+  getClient: () => client,
+  getName: () => $('#rdp-vm').textContent,
+  onHome: () => { closeClient(); location.href = share ? `/share/${share}` : `/#/vm/${encodeURIComponent(vmId)}`; },
+  onDisconnect: () => { closeClient(); showError('Disconnected. Your programs keep running in Windows.'); },
+}) : null;
+if (phone && vmId) {
+  fetch(`/api/vms/${encodeURIComponent(vmId)}`, { headers: { 'x-vmm': '1' } }).then((r) => (r.ok ? r.json() : null))
+    .then((vm) => { if (vm?.name) $('#rdp-vm').textContent = vm.name; }).catch(() => {});
+}
+
+function closeClient() {
+  const c = client;
+  client = null;
+  c?.disconnect();
+}
+
+// the size to ask Windows for
+const wanted = () => phone?.desktopSize() || { width: Math.round(window.innerWidth), height: Math.round(window.innerHeight) };
+let asked = null;
+
 function showError(msg) {
+  phone?.stop();
   $('#rdp-error').textContent = msg;
   $('#rdp-login').classList.remove('hidden');
   $('#rdp-screen').classList.add('hidden');
@@ -23,7 +48,10 @@ function fit() {
   if (!client) return;
   const d = client.getDisplay();
   const w = d.getWidth(), h = d.getHeight();
-  if (w && h) d.scale(Math.min(window.innerWidth / w, window.innerHeight / h));
+  if (!w || !h) return;
+  const room = phone?.room() || { width: window.innerWidth, height: window.innerHeight };
+  d.scale(Math.min(room.width / w, room.height / h));
+  phone?.fitted();
 }
 
 // "Remember password" (the VM's own page only, never a share link): the runner keeps it in the
@@ -59,11 +87,13 @@ $('#rdp-form').addEventListener('submit', (e) => {
 
 async function connect(sign) {
   $('#rdp-error').textContent = '';
+  resumeSound(); // now, while the tap on Connect still counts as one
   const ratio = window.devicePixelRatio || 1;
+  asked = wanted();
   const r = await fetch(ticketUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-vmm': '1' },
-    body: JSON.stringify({ ...sign, width: Math.round(window.innerWidth), height: Math.round(window.innerHeight), dpi: Math.round(96 * ratio) }),
+    body: JSON.stringify({ ...sign, ...asked, dpi: phone ? 96 : Math.round(96 * ratio) }),
   }).catch(() => null);
   const body = r ? await r.json().catch(() => ({})) : {};
   if (r && r.status === 401) return showError('Sign in to StackMini first, then come back to this page.');
@@ -71,9 +101,7 @@ async function connect(sign) {
   if (!r || !r.ok) return showError(body.error || "Couldn't reach StackMini.");
 
   // one connection per page: close the last one first, or its keys and screen updates linger
-  const old = client;
-  client = null;
-  old?.disconnect();
+  closeClient();
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const tunnel = new Guacamole.WebSocketTunnel(`${proto}//${location.host}${tunnelUrl}`);
   const c = new Guacamole.Client(tunnel);
@@ -82,6 +110,7 @@ async function connect(sign) {
   screen.replaceChildren(c.getDisplay().getElement());
   $('#rdp-login').classList.add('hidden');
   screen.classList.remove('hidden');
+  phone?.start();
   // guacd's reason, in words: the most common one is Windows' one-session-per-user rule
   const why = (err) => (/other connection/i.test(err?.message || '')
     ? 'Another Remote Desktop window took over this session. Connect again here to take it back.'
@@ -109,19 +138,22 @@ async function connect(sign) {
   const mouse = new Guacamole.Mouse(c.getDisplay().getElement());
   const send = (state) => c.sendMouseState(state, true);
   mouse.onEach(['mousedown', 'mouseup', 'mousemove'], (ev) => send(ev.state));
-  const touch = new Guacamole.Mouse.Touchscreen(c.getDisplay().getElement());
-  touch.onEach(['mousedown', 'mouseup', 'mousemove'], (ev) => send(ev.state));
+  if (!phone) {
+    const touch = new Guacamole.Mouse.Touchscreen(c.getDisplay().getElement());
+    touch.onEach(['mousedown', 'mouseup', 'mousemove'], (ev) => send(ev.state));
+  }
   resumeSound();
 }
 
 // set up once per page, for whichever connection is current
 // sound plays through Web Audio, which a browser may keep paused until the person clicks or types
 const resumeSound = () => Guacamole.AudioContextFactory.getAudioContext()?.resume?.().catch(() => {});
-for (const ev of ['pointerdown', 'keydown', 'touchstart']) document.addEventListener(ev, resumeSound, { passive: true });
+for (const ev of ['pointerdown', 'pointerup', 'keydown', 'touchstart']) document.addEventListener(ev, resumeSound, { passive: true });
 // keys go to Windows only while connected (returning false keeps them from the browser);
 // on the sign-in form they type into the form as usual (true lets them through)
 const keyboard = new Guacamole.Keyboard(document);
-const keysOn = () => !!client && $('#rdp-login').classList.contains('hidden');
+// (the phone's on-screen keyboard types through its own field, see rdp-phone.js)
+const keysOn = () => !!client && !phone?.typing() && $('#rdp-login').classList.contains('hidden');
 keyboard.onkeydown = (k) => {
   if (!keysOn()) return true;
   client.sendKeyEvent(1, k);
@@ -135,7 +167,12 @@ window.addEventListener('resize', () => {
   fit();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    if (client) client.sendSize(Math.round(window.innerWidth), Math.round(window.innerHeight));
+    if (!client) return;
+    const size = wanted();
+    // on a phone, opening the keyboard also "resizes" the page: only a real change (turning it) counts
+    if (phone && (phone.typing() || (size.width === asked.width && size.height === asked.height))) return;
+    asked = size;
+    client.sendSize(size.width, size.height);
   }, 600);
 });
 window.addEventListener('beforeunload', () => client?.disconnect());
