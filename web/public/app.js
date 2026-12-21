@@ -1576,6 +1576,8 @@ function rdpCard(vm) {
 function bindRdp(v, vm, id) {
   const card = $('#rdp-card', v);
   if (!card) return;
+  // on a phone, stay in the same tab: from the Home Screen app, Remote Desktop then fills the screen
+  if (matchMedia('(pointer: coarse)').matches) $('a[href^="/rdp.html"]', card)?.removeAttribute('target');
   const toggle = (enabled) => async (e) => {
     const r = await act(e.target, () => api('PATCH', `/api/vms/${id}`, { rdp: { enabled } }), enabled ? 'Remote Desktop forward added' : 'Remote Desktop turned off');
     if (r) viewVm(id);

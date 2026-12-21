@@ -2,7 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#000000">
   <title>Remote Desktop · StackMini</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -25,6 +29,43 @@
     </form>
   </div>
   <div id="rdp-screen" class="rdp-screen hidden"></div>
+  <!-- phones and tablets only (rdp-phone.js): StackMini's floating bar -->
+  <div id="rdp-bar" class="hidden" role="toolbar" aria-label="Remote Desktop">
+    <button type="button" id="rdp-zoom" aria-label="Zoom in">
+      <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M18.7 18.7 25 25M8 12h8"/><path class="plus" d="M12 8v8"/></svg></button>
+    <button type="button" id="rdp-menu" aria-label="Session menu" aria-haspopup="dialog">
+      <svg viewBox="0 0 28 28" class="solid" aria-hidden="true"><rect x="3" y="4" width="22" height="13" rx="3.5"/><path d="M5.5 19.5h17M8.5 23.5h11"/></svg></button>
+    <button type="button" id="rdp-kbd" aria-label="Keyboard" aria-pressed="false">
+      <svg viewBox="0 0 34 28" aria-hidden="true"><rect x="2" y="5" width="30" height="19" rx="1.5"/><path d="M6.5 10h2M11 10h2M15.5 10h2M20 10h2M25 10h2.5M6.5 14.5h2M11 14.5h2M15.5 14.5h2M20 14.5h2M25 14.5h2.5M11 19.5h12"/></svg></button>
+  </div>
+  <div id="rdp-zoomer" class="hidden"><input type="range" id="rdp-zoom-range" min="100" max="400" step="5" value="100" aria-label="Zoom"><output id="rdp-zoom-out">100%</output></div>
+  <div id="rdp-sheet" class="hidden" role="dialog" aria-modal="true" aria-label="Session menu">
+    <div class="rdp-sheet-box">
+      <div class="rdp-sheet-title" id="rdp-sheet-vm"></div>
+      <div class="rdp-seg" role="group" aria-label="Touch control">
+        <button type="button" data-touch="mouse">Mouse pointer</button><button type="button" data-touch="touch">Touch</button>
+      </div>
+      <div class="hint" id="rdp-touch-hint"></div>
+      <div class="rdp-sheet-list">
+        <button type="button" data-do="start">Start menu</button>
+        <button type="button" data-do="tasks">Switch apps</button>
+        <button type="button" data-do="cad">Ctrl+Alt+Del</button>
+      </div>
+      <div class="rdp-sheet-list">
+        <button type="button" data-do="home">Back to StackMini</button>
+        <button type="button" data-do="disconnect" class="danger">Disconnect</button>
+      </div>
+      <div class="rdp-sheet-list"><button type="button" data-do="close">Done</button></div>
+    </div>
+  </div>
+  <div id="rdp-keys" class="hidden" aria-label="Keys the phone's keyboard lacks">
+    <button type="button" data-key="esc">esc</button><button type="button" data-key="tab">tab</button>
+    <button type="button" data-mod="ctrl">ctrl</button><button type="button" data-mod="alt">alt</button><button type="button" data-mod="shift">shift</button><button type="button" data-mod="win">win</button>
+    <button type="button" data-key="left" aria-label="Left">←</button><button type="button" data-key="up" aria-label="Up">↑</button><button type="button" data-key="down" aria-label="Down">↓</button><button type="button" data-key="right" aria-label="Right">→</button>
+    <button type="button" data-key="del">del</button><button type="button" data-key="home">home</button><button type="button" data-key="end">end</button><button type="button" data-key="pgup">pgup</button><button type="button" data-key="pgdn">pgdn</button>
+    <button type="button" data-key="f1">F1</button><button type="button" data-key="f2">F2</button><button type="button" data-key="f3">F3</button><button type="button" data-key="f4">F4</button><button type="button" data-key="f5">F5</button><button type="button" data-key="f6">F6</button><button type="button" data-key="f7">F7</button><button type="button" data-key="f8">F8</button><button type="button" data-key="f9">F9</button><button type="button" data-key="f10">F10</button><button type="button" data-key="f11">F11</button><button type="button" data-key="f12">F12</button>
+  </div>
+  <textarea id="rdp-type" class="hidden" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Keyboard input for Windows"></textarea>
   <script type="module" src="/rdp.js"></script>
 </body>
 </html>
