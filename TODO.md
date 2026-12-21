@@ -6,7 +6,6 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 ## To test
 
 - [ ] Live migration: tested and fixed between two StackMinis on one Mac (guest crash after arriving, and a VM that had arrived couldn't move on); between two real Macs still needs community testing
-- [ ] Windows on ARM guest agent installed at first sign-in (now on main): try a fresh Windows 11 ARM64 install with a local account and check `qga.sock` answers
 - [ ] Rosetta Quick create VMs on NAT with the Mac's VPN off: failed on 2026-12-21. The VM got an address but had no internet (100% ping loss) even after quitting NordVPN. Cause not confirmed: `net.inet.ip.forwarding` was 0 and NordVPN's helper and Shield extension were still loaded; the `pf` rules weren't checked. Bridged works
 
 ## Feature ideas (not started, from a brainstorm on 2026-12-21)
@@ -26,6 +25,7 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 
 ## Done
 
+- [x] Windows on ARM guest agent installed at first sign-in: fresh Windows 11 Pro ARM64 install (build 26300) with a local account; the agent answered at the first sign-in and again after a shutdown and start, file copy both ways (73b2b1c)
 - [x] Demo GIF of the main flows in the README (docs/demo.gif), launch post drafts in LAUNCH-POST.md (not posted)
 - [x] Private GitHub repository jamesaiello42/StackMini, a copy of the code off this Mac; commits show only the GitHub no-reply address
 - [x] Dependabot updates: Express 5 (routes fixed), Node 26 LTS web image, Docker release actions (e4f6d59, 3895e17)
