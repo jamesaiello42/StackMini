@@ -16,6 +16,7 @@ import { processStats, hostStats, refreshMemory, memory } from './stats.js';
 import { bridgedInfo } from './network.js';
 import * as backup from './backup.js';
 import * as ga from './guestagent.js';
+import { guestMemory } from './guestmem.js';
 import * as usb from './usb.js';
 import * as gpu3d from './gpu3d.js';
 import * as rdp from './rdp.js';
@@ -239,6 +240,8 @@ const routes = [
     const vms = {};
     for (const x of st) {
       vms[x.id] = { running: x.s.running, diskBytes: engines[x.engine].diskUsage(x.id), ...(x.s.pid && ps[x.s.pid] ? ps[x.s.pid] : {}) };
+      // a paused guest can't answer
+      if (x.engine === 'qemu' && x.s.running && !x.s.paused) vms[x.id].guestMemoryMB = guestMemory(qemu.paths(x.id).qga, x.s.pid);
     }
     await refreshMemory();
     return { host: hostStats(), vms };
