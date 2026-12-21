@@ -17,6 +17,9 @@ const fmtBytes = (n) => {
 const OS_LABEL = { linux: 'Linux', windows: 'Windows', macos: 'macOS', other: 'Other' };
 const NO_ADDRESS_TEXT = 'has no network address. A VPN app on the Mac (NordVPN and others) can block the address the Mac hands to VMs: allow local network traffic in it, or pause it; the VM retries within a few minutes. Bridged network avoids this.';
 // macOS VMs and Linux VMs with Rosetta share Virtualization.framework's NAT, which a VPN can block
+const ADDRESS_UNSEEN_LINUX = "StackMini can't see this VM's address. Open the console: its login screen shows it.";
+const ADDRESS_UNSEEN_MACOS = "StackMini can't see this VM's address. In the VM, look in System Settings → Network.";
+const addressUnseenHint = (vm) => (vm.os === 'linux' ? ADDRESS_UNSEEN_LINUX : ADDRESS_UNSEEN_MACOS);
 const noAddressHint = (vm) => `This ${vm.os === 'linux' ? 'Linux VM (x86 apps, Rosetta)' : 'macOS VM'} ${NO_ADDRESS_TEXT}`;
 const OS_ICON = { linux: 'L', windows: 'W', macos: '⌘', other: '?' };
 const ARCH_LABEL = { aarch64: 'ARM64', x86_64: 'x86-64' };
@@ -1701,11 +1704,12 @@ async function viewVm(id) {
         <div class="u-minw0"><h1 class="u-break-word">${esc(vm.name)}</h1>
         <div class="sub">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch]} · <span class="status ${st.cls} u-m0"><span class="dot"></span>${st.label}</span>
         ${vm.status?.running && vm.status?.pid ? `<span class="tag">pid ${vm.status.pid}</span>` : ''}
-        ${vm.network?.mode === 'bridged' && vm.status?.running ? `<span class="tag accent">${vm.status.ip ? `IP ${esc(vm.status.ip)}` : 'looking for IP…'}</span>` : ''}
+        ${vm.network?.mode === 'bridged' && vm.status?.running ? `<span class="tag accent">${vm.status.ip ? `IP ${esc(vm.status.ip)}` : vm.status.addressUnseen ? 'IP not found' : 'looking for IP…'}</span>` : ''}
         ${vm.status?.backup ? `<span class="tag warn-tag">${esc(vm.status.backup.phase)} ${Math.round(vm.status.backup.progress)}%</span>` : ''}</div></div>
       </div>
       <div class="btn-row">${vm.template ? '<button class="btn small primary" id="head-deploy">Deploy from template</button>' : vmActions(vm, { full: true })}${vm.status?.running && vm.engine === 'qemu' ? '<button class="btn small" data-act="reset">Reset</button>' : ''}
         ${vm.status?.running && vm.engine === 'qemu' && (vm.network?.mode || 'nat') !== 'none' ? `<button class="btn small" id="cable" title="Plug the VM's network cable in or pull it out, without changing its settings">${vm.status.cableConnected === false ? '🔌 Plug in cable' : '✂️ Unplug cable'}</button>` : ''}</div>
+      ${vm.status?.addressUnseen ? `<div class="hint u-basis-full">${esc(addressUnseenHint(vm))}</div>` : ''}
       ${vm.status?.suspended ? '<div class="hint u-basis-full">Suspended: its memory is saved on disk. <b>Resume</b> carries on exactly where it was. Hardware, disc and disk changes wait until it has been resumed and shut down.</div>' : ''}`;
     bindVmActions($('#vm-head'), vm, refresh);
     if ($('#head-deploy')) $('#head-deploy').onclick = () => deployModal(vm);

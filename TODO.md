@@ -8,7 +8,7 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 - [ ] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes
 - [ ] Live migration: tested and fixed between two StackMinis on one Mac (guest crash after arriving, and a VM that had arrived couldn't move on); between two real Macs still needs community testing
 - [ ] Windows on ARM guest agent installed at first sign-in (now on main): try a fresh Windows 11 ARM64 install with a local account and check `qga.sock` answers
-- [ ] Rosetta Quick create VMs on NAT with the Mac's VPN off
+- [ ] Rosetta Quick create VMs on NAT with the Mac's VPN off: failed on 2026-12-21. The VM got an address but had no internet (100% ping loss) even after quitting NordVPN. Cause not confirmed: `net.inet.ip.forwarding` was 0 and NordVPN's helper and Shield extension were still loaded; the `pf` rules weren't checked. Bridged works
 
 ## Feature ideas (not started, from a brainstorm on 2026-12-21)
 

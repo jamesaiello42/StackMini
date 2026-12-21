@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: **a bridged Linux VM with Rosetta stayed on "looking for IP…"** when macOS hides its ARP table from the runner. StackMini now also asks your router for the VM by name; if it still finds no address after 3 minutes, the VM's page says where to look. Restart the runner after updating.
 - **Browser Remote Desktop freezes:** when a session ends (guacd's "User is not responding", a dropped network), the page now says it disconnected and shows the sign-in form again instead of a frozen picture. Connecting again closes the old connection first, so keys no longer go to old connections. Pictures come as PNG or JPEG only (WebP left out while freezes are looked into).
 - **Windows on ARM installs the guest agent by itself.** A new Windows on ARM VM with a local account gets the x64 QEMU guest agent at first sign-in (the virtio-win MSI can't install on ARM64, so the drivers disc carries it plus a script that unpacks it and makes it a service). Remote Desktop's certificate pinning, file copy, the IP address and clean shutdown then work without manual steps.
 - Fix: **browser Remote Desktop had no sound.** The runner's handshake with guacd now lists the sound formats the page plays (raw PCM), and the page wakes the browser's audio on your first click or key press. Restart the runner after updating.

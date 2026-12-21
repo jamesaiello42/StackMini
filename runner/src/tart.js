@@ -8,10 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import dgram from 'node:dgram';
+import dns from 'node:dns/promises';
 import os from 'node:os';
 import { removeVmDir } from './storage.js';
 import { vncScreenshot } from './vncshot.js';
-import { which, run, vmDir, pidAlive, readPid, tailFile, sleep, hostArch, dataPath } from './util.js';
+import { which, run, vmDir, pidAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR } from './util.js';
 
 const jobs = new Map(); // id -> { state, error }
 const INTERRUPTED = 'the download or install stopped when the StackMini runner restarted';
@@ -61,14 +62,55 @@ function nudgeArp(iface) {
   for (const ip of list) sock.send(msg, 9, ip, () => { if (--left === 0) sock.close(); }); // 9 = discard
 }
 
+/** The host name a Linux VM got from its cloud-init seed; a clone has no seed but keeps the name. */
+export function guestHostname(id) {
+  const p = paths(id);
+  try {
+    const m = /local-hostname: ([a-z0-9-]+)\n/.exec(fs.readFileSync(p.seed, 'latin1'));
+    if (m) return m[1];
+  } catch {}
+  return readState(p)?.hostname || null;
+}
+
+/** Whether another VM here has the same host name: the router's answer could then be either one. */
+export function hostnameShared(id, name) {
+  try { return fs.readdirSync(DEFAULT_VMS_DIR).some((x) => x !== id && /^[a-z0-9]+$/.test(x) && guestHostname(x) === name); } catch { return true; }
+}
+
+const answersPing = (ip) => run('/sbin/ping', ['-c', '1', '-t', '2', ip], { timeout: 4000 }).then(() => true, () => false);
+
+/**
+ * The address the router's DNS has for a bridged VM's host name. macOS can hide its ARP table from
+ * programs started by Node (`arp -an` prints nothing), and then `tart ip --resolver=arp` never
+ * finds the VM. Only an address on the bridged network that answers a ping counts.
+ */
+export async function ipByHostname(name, iface, { lookup = dns.lookup, ping = answersPing, ifaces } = {}) {
+  if (!name || !iface) return null;
+  try {
+    const found = await lookup(name, { family: 4, all: true });
+    const lan = lanAddresses(iface, ifaces);
+    const ips = [...new Set(found.map((a) => a.address))].filter((ip) => lan.includes(ip));
+    return ips.length === 1 && await ping(ips[0]) ? ips[0] : null;
+  } catch { return null; }
+}
+
+async function findIp(id, network, { iface, linux }) {
+  const bridged = network === 'bridged';
+  const { stdout } = await run(which('tart'), ['ip', vmName(id), ...(bridged ? ['--resolver=arp'] : [])], { timeout: 4000 }).catch(() => ({ stdout: '' }));
+  const ip = stdout.trim().split('\n')[0];
+  if (ip || !bridged || !linux) return ip || null;
+  const name = guestHostname(id);
+  return name && !hostnameShared(id, name) ? ipByHostname(name, iface) : null;
+}
+
 function tartIp(id, network, { iface, linux } = {}) {
   const c = ipCache.get(id) || { ip: null, at: 0, busy: false };
   ipCache.set(id, c);
   if (!c.busy && Date.now() - c.at > (c.ip ? 30_000 : 5_000)) {
     c.busy = true;
     if (network === 'bridged' && linux && !c.ip && iface) { try { nudgeArp(iface); } catch {} }
-    run(which('tart'), ['ip', vmName(id), ...(network === 'bridged' ? ['--resolver=arp'] : [])], { timeout: 4000 })
-      .then(({ stdout }) => Object.assign(c, { ip: stdout.trim().split('\n')[0] || null }))
+    findIp(id, network, { iface, linux })
+      .then((ip) => { if (ip) c.ip = ip; })
       .catch(() => {})
       .finally(() => Object.assign(c, { at: Date.now(), busy: false }));
   }
@@ -278,6 +320,8 @@ export function status(id) {
     // NAT VMs get their address from macOS's own DHCP server. A VPN app that filters local
     // traffic (NordVPN, for one) can block it, and the VM then has no network at all.
     noAddress: running && network === 'nat' && !ip && upMs > NO_ADDRESS_AFTER_MS,
+    // A bridged VM gets its address from the router: it may well have one StackMini can't see.
+    addressUnseen: running && network === 'bridged' && !ip && upMs > NO_ADDRESS_AFTER_MS,
     pid: running ? pid : null,
     consoleReady: running && !!vncInfo(id),
     install: interrupted(id, st) ? 'error' : st.state,
@@ -342,7 +386,8 @@ export async function clone(id, spec) {
   try {
     await spawnLogged(which('tart'), ['clone', vmName(id), vmName(spec.id)], p.createLog);
     await applySettings(spec);
-    writeState(p, { state: 'ready' });
+    const hostname = guestHostname(id);
+    writeState(p, { state: 'ready', ...(hostname ? { hostname } : {}) });
   } catch (e) {
     writeState(p, { state: 'error', error: e.message });
     throw e;

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { makeIso, buildUserData, buildSeed, ROSETTA_BINFMT } from '../src/cloudinit.js';
 import { buildArgs } from '../src/qemu.js';
-import { lanAddresses } from '../src/tart.js';
+import { lanAddresses, guestHostname, hostnameShared, ipByHostname, linuxSeed } from '../src/tart.js';
 import { parseCpuTime, parseVmStat, parseMeminfo } from '../src/stats.js';
 import { macFor, parseArpDarwin, qemuNetwork } from '../src/network.js';
 
@@ -867,6 +867,9 @@ test('macOS (Tart): a running NAT VM with no address is flagged only after 3 min
   assert.equal(tart.status('tartnoip1').noAddress, true);
   fs.writeFileSync(path.join(dir, 'net.json'), JSON.stringify({ mode: 'bridged' }));
   assert.equal(tart.status('tartnoip1').noAddress, false, 'bridged VMs get their address from the router');
+  assert.equal(tart.status('tartnoip1').addressUnseen, true, 'but the page says so when StackMini can\'t see it');
+  fs.utimesSync(path.join(dir, 'tart.pid'), new Date(), new Date());
+  assert.equal(tart.status('tartnoip1').addressUnseen, false);
   fs.rmSync(dir, { recursive: true });
 });
 
@@ -1029,6 +1032,35 @@ test('lanAddresses: the /24 around the Mac, never more, without the Mac itself',
   // a /30: just the other host
   assert.deepEqual(lanAddresses('en1', ifs('172.16.0.1', '255.255.255.252')), ['172.16.0.2']);
   assert.deepEqual(lanAddresses('en9', ifs('192.168.1.50', '255.255.255.0')), []);
+});
+
+test('bridged Linux VM: its address from the router by host name, when the ARP table is hidden', async () => {
+  const ifaces = { en1: [{ family: 'IPv4', address: '192.168.1.50', netmask: '255.255.255.0', internal: false }] };
+  const asked = [];
+  const by = (addresses, up = true) => ipByHostname('my-vm', 'en1', {
+    ifaces, ping: async (ip) => { asked.push(ip); return up; }, lookup: async () => addresses.map((address) => ({ address, family: 4 })),
+  });
+  assert.equal(await by(['192.168.1.179']), '192.168.1.179');
+  assert.deepEqual(asked, ['192.168.1.179']);
+  assert.equal(await by(['192.168.1.179'], false), null, 'an old lease that nobody answers on');
+  assert.equal(await by(['203.0.113.7']), null, 'not on the bridged network (a VPN or provider DNS)');
+  assert.equal(await by(['192.168.1.50']), null, 'the Mac itself');
+  assert.equal(await by(['192.168.1.179', '192.168.1.180']), null, 'two machines with this name');
+  assert.equal(await ipByHostname('my-vm', 'en1', { ifaces, lookup: async () => { throw new Error('ENOTFOUND'); } }), null);
+  assert.equal(await ipByHostname(null, 'en1', { ifaces }), null);
+
+  const { vmDir } = await import('../src/util.js');
+  // the name comes from the cloud-init seed; a clone has no seed and keeps it in its state
+  fs.mkdirSync(vmDir('ipname1'), { recursive: true });
+  fs.writeFileSync(`${vmDir('ipname1')}/seed.iso`, linuxSeed({ id: 'ipname1', name: 'My IP Box', rosetta: true }));
+  assert.equal(guestHostname('ipname1'), 'my-ip-box');
+  assert.equal(hostnameShared('ipname1', 'my-ip-box'), false);
+  fs.mkdirSync(vmDir('ipname2'), { recursive: true });
+  assert.equal(guestHostname('ipname2'), null);
+  fs.writeFileSync(`${vmDir('ipname2')}/tart-state.json`, JSON.stringify({ state: 'ready', hostname: 'my-ip-box' }));
+  assert.equal(guestHostname('ipname2'), 'my-ip-box');
+  assert.equal(hostnameShared('ipname1', 'my-ip-box'), true);
+  for (const id of ['ipname1', 'ipname2']) fs.rmSync(vmDir(id), { recursive: true });
 });
 
 test('Remote Desktop: a forward on the Mac\'s loopback only, for Windows VMs on NAT', async () => {
