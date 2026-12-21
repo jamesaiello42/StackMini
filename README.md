@@ -402,7 +402,7 @@ What has really been installed and run on StackMini, on an Apple Silicon Mac min
 
 | OS and version | Architecture | How it runs | Install | Network | Console and resize | Guest agent | Status | Last tested | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| Windows 11 (build 26300) | ARM64 | HVF native | ✅ ISO, local account, TPM, Secure Boot | ✅ VirtIO (drivers disc during Setup) | ✅ console; ⚠️ fixed size, 800×600 to 1024×768 (ramfb) | ⏳ | Works with notes | 2026-12-18 | The VirtIO GPU display hangs at "Start boot option": keep ramfb. x64 apps run through Windows' own Prism emulation |
+| Windows 11 (build 26300) | ARM64 | HVF native | ✅ ISO, local account, TPM, Secure Boot | ✅ VirtIO (drivers disc during Setup) | ✅ console; ⚠️ fixed size, 800×600 to 1024×768 (ramfb) | ✅ installed at first sign-in, file copy | Works with notes | 2026-12-21 | The VirtIO GPU display hangs at "Start boot option": keep ramfb. x64 apps run through Windows' own Prism emulation |
 | Ubuntu Server 26.04 | ARM64 | HVF native | ✅ ISO from the catalog | ✅ NAT, port forwards | ✅ follows the window (VirtIO GPU) | ✅ file copy, shared folders | Works | 2026-12-18 | |
 | Ubuntu 26.04 cloud image (Quick create) | ARM64 | HVF native | ✅ cloud-init, SSH key | ✅ SSH through the forwarded port | ✅ | ✅ | Works | 2026-12-19 | Ready in about 40 s |
 | Ubuntu 26.04 with Xfce | ARM64 | HVF native | ✅ Xfce added to the cloud image | ✅ | ✅ desktop, follows the window | ✅ | Works | 2026-12-19 | The desktop in the README screenshots |
