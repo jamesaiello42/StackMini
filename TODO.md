@@ -37,6 +37,21 @@ Things to try for real on a Mac, through StackMini, and fix when they break. Tic
 
 - [ ] Gaming VM support. The main blocker is GPU acceleration: Linux guests can get 3D through QEMU's virtio-gpu Venus (Vulkan), passed to the Mac's Metal by MoltenVK; macOS guests get Apple's paravirtualized Metal GPU; Windows on ARM has no 3D driver for any of these, so Windows games run without acceleration
 
+## Feature ideas (not started, from a brainstorm on 2026-12-21)
+
+Ranked, best first. Nothing here is being built yet; pick one before starting it.
+
+- [ ] Alerts on the phone: a push notification when a VM crashes, a backup fails, the disk is nearly full or the runner goes offline (Web Push in the installed app, encryption with Node's `crypto`). High value, medium effort
+- [ ] Stacks: group VMs (web, database, worker) to start in order with delays, stop in reverse, and back up or snapshot together. High value, medium effort
+- [ ] Keep the Mac awake while VMs run (`caffeinate`), and on battery or UPS power (`pmset`) shut down or suspend VMs cleanly. High value, small effort
+- [ ] Watchdog: restart a VM by itself when its guest agent or a health check (a port or URL) stops answering. High value, small to medium effort
+- [ ] Incremental backups: after the first full backup, copy only changed blocks (QEMU dirty bitmaps). High value, large effort
+- [ ] Usage history: per-VM CPU, RAM, disk and network graphs over 24 hours and 7 days, and an optional `/metrics` page for Grafana or Home Assistant. Medium value, medium effort
+- [ ] VM names on the network: reach VMs as `name.local` instead of an IP and port, announced with the Mac's built-in `dns-sd`. Medium value, small effort
+- [ ] Scheduled power and snapshots: start or stop VMs at set times, and rolling snapshots that keep the last N. Medium value, small effort
+- [ ] Run a command on many VMs: for example `apt upgrade` on every VM with a tag, through the guest agent, with results side by side. Medium value, medium effort
+- [ ] Passkey or two-factor sign-in (a gap the README names against Proxmox). Medium value, medium effort; touches locked security files, so James must unlock them
+
 ## To test
 
 - [ ] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes
