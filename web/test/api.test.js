@@ -1013,6 +1013,24 @@ test('ISO catalog: every Linux ISO for x86-64 has an ARM64 one too, listed first
   const ubuntu = CATALOG.find((c) => c.id === 'ubuntu-2604-desktop-arm64');
   assert.ok(ubuntu.resolve.pattern.test('ubuntu-26.04.1-desktop-arm64.iso'));
   assert.ok(!ubuntu.resolve.pattern.test('ubuntu-26.04.1-desktop-amd64.iso'));
+  const kali = CATALOG.find((c) => c.id === 'kali-installer-arm64');
+  assert.ok(kali.resolve.pattern.test('kali-linux-2026.3-installer-arm64.iso'));
+  assert.ok(kali.resolve.pattern.test('kali-linux-2026.3a-installer-arm64.iso'));
+  assert.ok(!kali.resolve.pattern.test('kali-linux-2026.3-installer-netinst-arm64.iso'), 'the full installer, not netinst');
+  assert.ok(!kali.resolve.pattern.test('kali-linux-2026.3-installer-amd64.iso'));
+});
+
+test('ISO catalog: a listing that redirects resolves the file against the page it landed on', async () => {
+  const { CATALOG, resolveEntry } = await import('../src/catalog.js');
+  const kali = CATALOG.find((c) => c.id === 'kali-installer-arm64');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, url: 'https://mirror.example/base-images/kali-2026.3/',
+    text: async () => '<a href="kali-linux-2026.3-installer-arm64.iso">x</a> <a href="kali-linux-2026.3-installer-amd64.iso">y</a>' });
+  try {
+    const r = await resolveEntry(kali);
+    assert.equal(r.filename, 'kali-linux-2026.3-installer-arm64.iso');
+    assert.equal(r.url, 'https://mirror.example/base-images/kali-2026.3/kali-linux-2026.3-installer-arm64.iso');
+  } finally { globalThis.fetch = realFetch; }
 });
 
 test('share links: store checks time, opens and revoking; only the hash is kept', async () => {

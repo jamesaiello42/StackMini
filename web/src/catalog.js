@@ -32,6 +32,11 @@ export const CATALOG = [
     resolve: { listing: 'https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/', pattern: /alpine-virt-[\d.]+-aarch64\.iso/ } },
   { id: 'alpine-virt-amd64', name: 'Alpine Linux (virt, tiny)', os: 'linux', arch: 'x86_64',
     resolve: { listing: 'https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/', pattern: /alpine-virt-[\d.]+-x86_64\.iso/ } },
+  // cdimage.kali.org/current/ redirects to the newest release on a mirror
+  { id: 'kali-installer-arm64', name: 'Kali Linux (installer)', os: 'linux', arch: 'aarch64',
+    resolve: { listing: 'https://cdimage.kali.org/current/', pattern: /kali-linux-\d{4}\.\d+[a-z]?-installer-arm64\.iso/ } },
+  { id: 'kali-installer-amd64', name: 'Kali Linux (installer)', os: 'linux', arch: 'x86_64',
+    resolve: { listing: 'https://cdimage.kali.org/current/', pattern: /kali-linux-\d{4}\.\d+[a-z]?-installer-amd64\.iso/ } },
   { id: 'virtio-win', name: 'VirtIO drivers for Windows', os: 'windows', arch: 'any',
     url: 'https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso',
     note: 'Attach as the "drivers ISO" to get network/disk drivers inside Windows.' },
@@ -63,7 +68,8 @@ export async function resolveEntry(entry) {
     const names = [...new Set(html.match(g) || [])].sort((a, b) => versionKey(a).localeCompare(versionKey(b)));
     if (!names.length) throw new Error('No matching image found on the mirror');
     const filename = names[names.length - 1];
-    return { url: new URL(filename, r.listing).href, filename };
+    // Resolve against the page actually read: a listing like Kali's /current/ redirects to /kali-2026.3/
+    return { url: new URL(filename, res.url || r.listing).href, filename };
   }
   if (r.fedora) {
     const res = await fetch('https://fedoraproject.org/releases.json');

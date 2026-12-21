@@ -112,7 +112,7 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 ## 📖 Usage tips
 
-**Pick ARM64 images on Apple Silicon.** They run at near-native speed. x86-64 images work too, but they're emulated and roughly 5 to 20× slower. A desktop (GNOME, KDE) suffers most. The image library has ARM64 ISOs of Ubuntu Desktop, Fedora Workstation and Debian. A new VM takes the CPU type of the ISO you pick, and it gets at least 4 vCPUs and 8 GB for a desktop ISO.
+**Pick ARM64 images on Apple Silicon.** They run at near-native speed. x86-64 images work too, but they're emulated and roughly 5 to 20× slower. A desktop (GNOME, KDE) suffers most. The image library has ARM64 ISOs of Ubuntu Desktop, Fedora Workstation, Debian and Kali Linux. A new VM takes the CPU type of the ISO you pick, and it gets at least 4 vCPUs and 8 GB for a desktop ISO.
 
 **Quick create** downloads the cloud image once and caches it in the image library. The VM's SSH command appears on its card, for example `ssh -p 2222 dev@mac-mini.local`. Allow about 30 seconds after the first boot for cloud-init to finish.
 
