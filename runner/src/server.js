@@ -477,7 +477,14 @@ function rdpTunnel(req, socket, head, id, url) {
   wss.handleUpgrade(req, socket, head, (ws) => {
     const tcp = net.connect(GUACD.port, GUACD.host);
     const parser = new guac.Parser();
+    const framer = new guac.Framer();
     let ready = false;
+    // whole instructions only, so the ping answers below never land inside one
+    const forward = (text) => {
+      let whole;
+      try { whole = framer.push(text); } catch { return fail('Remote Desktop gateway sent something unexpected'); }
+      if (whole && ws.readyState === 1) ws.send(whole);
+    };
     const fail = (msg) => {
       if (ws.readyState === 1) ws.send(guac.encode('error', msg, '519'));
       ws.close();
@@ -486,10 +493,10 @@ function rdpTunnel(req, socket, head, id, url) {
     tcp.setEncoding('utf8');
     tcp.on('connect', () => tcp.write(guac.encode('select', 'rdp')));
     tcp.on('data', (text) => {
-      if (ready) return ws.readyState === 1 && ws.send(text);
+      if (ready) return forward(text);
       let ins;
       try { ins = parser.push(text); } catch { return fail('Remote Desktop gateway sent something unexpected'); }
-      for (const [op, ...args] of ins) {
+      for (const [k, [op, ...args]] of ins.entries()) {
         if (op === 'args') {
           tcp.write(guac.encode('size', conn.width || 1280, conn.height || 800, conn.dpi || 96)
             + guac.encode('audio', ...guac.AUDIO_TYPES) + guac.encode('video') + guac.encode('image', ...guac.IMAGE_TYPES)
@@ -498,9 +505,11 @@ function rdpTunnel(req, socket, head, id, url) {
           ready = true;
           // guacamole-common-js's WebSocketTunnel expects the tunnel's id first
           ws.send(guac.encode('', crypto.randomUUID()));
-          const rest = parser.buf;
+          // what guacd sent after "ready" in the same piece is the session's start: pass it on
+          const rest = ins.slice(k + 1).map((i) => guac.encode(...i)).join('') + parser.buf;
           parser.buf = '';
-          if (rest) ws.send(rest);
+          if (rest) forward(rest);
+          return;
         } else if (op === 'error') return fail(args[0] || 'Remote Desktop failed');
       }
     });
