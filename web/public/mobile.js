@@ -1,6 +1,6 @@
 // Phone helpers: an iOS-style action sheet, "⋯ More" for crowded button rows, tables shown as
-// stacked cards, and pull to refresh in the home-screen app. Desktop layouts are untouched:
-// the CSS only hides and stacks things under 760px.
+// stacked cards, and pull to refresh in the home-screen app. The CSS hides and stacks
+// things under 760px; on VM cards it goes by the card's own width, on any screen.
 
 const phone = matchMedia('(max-width: 760px)');
 const touch = matchMedia('(pointer: coarse)');
@@ -53,7 +53,7 @@ export function actionSheet(title, items) {
 const label = (b) => (b.textContent || b.title || '').replace(/\s+/g, ' ').trim();
 const KEEP_ACTS = ['console', 'start', 'resume', 'stop'];
 
-/** Rows of 4+ buttons keep their two main ones; the rest move into a "⋯" sheet. */
+/** Rows of 4+ buttons (3+ on a VM card) keep their two main ones; the rest move into a "⋯" sheet. */
 function compactRow(row) {
   if (row.dataset.mob) return;
   row.dataset.mob = '1';
@@ -61,7 +61,7 @@ function compactRow(row) {
   const btns = [...row.children].filter((b) => b.matches('button.btn, a.btn') && !b.classList.contains('hidden'));
   const details = btns.filter((b) => b.matches('a[href^="#/vm/"]'));
   const acts = btns.filter((b) => !details.includes(b));
-  if (acts.length < 4) return;
+  if (acts.length < (row.closest('.vm-card') ? 3 : 4)) return;
   const rank = (b) => (b.classList.contains('primary') ? 0 : KEEP_ACTS.includes(b.dataset.act) ? 1 : b.classList.contains('danger') ? 3 : 2);
   const keep = new Set([...acts].sort((a, b) => rank(a) - rank(b)).slice(0, 2));
   const extra = acts.filter((b) => !keep.has(b));
@@ -69,7 +69,9 @@ function compactRow(row) {
   const more = document.createElement('button');
   more.type = 'button';
   more.className = 'btn small more-btn';
-  more.textContent = '⋯ More';
+  const word = document.createElement('span');
+  word.textContent = 'More';
+  more.append('⋯ ', word);
   more.setAttribute('aria-label', 'More actions');
   more.onclick = (e) => {
     e.preventDefault();
