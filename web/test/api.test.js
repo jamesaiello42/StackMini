@@ -1593,3 +1593,18 @@ test('Remote Desktop page and its Guacamole client are served, with no inline sc
   assert.match(src, /tunnel\.onerror = /);
   assert.match(src, /took over this session/);
 });
+
+test('Remote Desktop on a phone: desktop shape, predictive typing, and its files are served', async () => {
+  const { phoneDesktop, wordChange, keysymOf } = await import('../public/rdp-phone-util.js');
+  assert.deepEqual(phoneDesktop(402, 750), { width: 764, height: 1426 }, 'an iPhone gets a tall desktop');
+  const wide = phoneDesktop(750, 340);
+  assert.ok(wide.width > wide.height && wide.width % 4 === 0, 'turned sideways it is wide; RDP needs a multiple of 4');
+  assert.deepEqual(phoneDesktop(820, 1180), { width: 820, height: 1180 }, 'a tablet keeps its own size');
+  assert.deepEqual(wordChange('hel', 'hello'), { back: 0, type: 'lo' });
+  assert.deepEqual(wordChange('teh', 'the'), { back: 2, type: 'he' });
+  assert.deepEqual(wordChange('word', ''), { back: 4, type: '' });
+  assert.equal(keysymOf('\n'), 0xff0d);
+  assert.equal(keysymOf('é'), 0xe9);
+  assert.equal(keysymOf('€'), 0x010020ac);
+  for (const f of ['rdp-phone.js', 'rdp-phone-util.js', 'console-touch.js']) assert.equal((await fetch(`${BASE}/${f}`)).status, 200, f);
+});

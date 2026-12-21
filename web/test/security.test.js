@@ -174,7 +174,7 @@ test('CSP: inline scripts are allowed by hash, scripts with src= are not hashed'
 });
 
 test('page markup has no style attributes or <style> blocks (the CSP would block them)', () => {
-  for (const f of ['app.js', 'console-tools.js', 'console-touch.js', 'console-resize.js', 'mobile.js', 'qr.js', 'typekeys.js', 'console.html', 'index.html']) {
+  for (const f of ['app.js', 'console-tools.js', 'console-touch.js', 'console-resize.js', 'mobile.js', 'rdp.js', 'rdp-phone.js', 'rdp.html', 'qr.js', 'typekeys.js', 'console.html', 'index.html']) {
     const text = fs.readFileSync(path.join(ROOT, 'public', f), 'utf8');
     assert.doesNotMatch(text, /<[a-z][^>]*\sstyle\s*=/i, f);
     assert.doesNotMatch(text, /<style\b/i, f);
@@ -183,7 +183,7 @@ test('page markup has no style attributes or <style> blocks (the CSP would block
 });
 
 test('page markup has no inline event handlers (the CSP would block them)', () => {
-  for (const f of ['app.js', 'console-tools.js', 'console-touch.js', 'console-resize.js', 'mobile.js', 'console.html', 'index.html']) {
+  for (const f of ['app.js', 'console-tools.js', 'console-touch.js', 'console-resize.js', 'mobile.js', 'rdp.js', 'rdp-phone.js', 'rdp.html', 'console.html', 'index.html']) {
     const text = fs.readFileSync(path.join(ROOT, 'public', f), 'utf8');
     assert.doesNotMatch(text, /<[^>]*\son(click|load|error|change|input|submit)\s*=/i, f);
   }

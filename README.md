@@ -132,6 +132,14 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 **Remote Desktop (Windows Pro, Enterprise, Education).** On a Windows VM's page, **Remote Desktop → Turn on** (while it's shut down) adds a forward from `127.0.0.1:<port>` on the Mac to Windows' port 3389, on the Mac's loopback only, never on your network. New VMs with a local account get Remote Desktop turned on by Setup; for an installed VM click **Turn on in Windows** (needs the guest agent). **Download .rdp file** opens it in Microsoft's [Windows App](https://apps.apple.com/app/windows-app/id1295203466) on the Mac; sign in with a Windows account that has a password. NAT network only for now.
 
+**Remote Desktop on a phone or tablet.** Open the VM's page on the phone and tap **Remote Desktop → Open in the browser**. Windows takes the phone's shape, with a floating bar you can drag along the top and side edges.
+
+- **Zoom:** tap to zoom in or back out; hold to choose how much. Pinching works too.
+- **StackMini button** (the blue one): the session menu: **Mouse pointer** (drag moves the pointer, tap clicks, two-finger tap or hold right-clicks, double-tap and drag drags) or **Touch** (tap what you want), Start, Switch apps, Ctrl+Alt+Del, Back to StackMini, Disconnect.
+- **Keyboard:** the phone's keyboard plus Esc, Tab, Ctrl, Alt, Shift, Win, arrows and F-keys.
+
+For the whole screen without Safari's bars, add StackMini to the Home Screen and open it from there.
+
 **Allow Remote Desktop from my network** (off by default) on the Remote Desktop card also opens that forward on the Mac's home-network address: the first private address of its Wi-Fi or Ethernet (such as `192.168.1.20`), never every address (`0.0.0.0`). RDP apps on your other devices (Windows App on an iPad or another Mac, `mstsc` on a PC) then connect to the address and port the card shows. Anyone on your network can then reach Windows' sign-in, so Windows' own password and Network Level Authentication are the only protection: use a strong Windows password and only turn it on at home. On a running VM it opens and closes at once; otherwise it opens when the VM starts, on the address the Mac has then. Every change is in `audit.log`.
 
   *If other devices get "couldn't connect" (Windows App error 0x704) but it works from the Mac itself:* first turn off a VPN on the Mac (NordVPN's **Invisibility on LAN** hides the Mac from your network; turning the VPN off fixed it in our test). If it still fails, the Mac's firewall is dropping QEMU. QEMU runs in the background, so macOS never asks whether to allow it. Allow it once (the path changes after `brew upgrade qemu`, so do it again then):
