@@ -48,6 +48,13 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 - [x] Remote Desktop "Remember password" in the Mac's Keychain (ab82ee1) and Remote Desktop sound in the browser; confirmed by James on the real Mac
 - [x] Phone layout (4.2) on a real iPhone: the page, the console's touch and mouse modes; James: mouse support is "good enough"
 
+## Parked (revisit later)
+
+- [ ] Windows games without a full VM. Revisit in early 2027, after the sandbox is finished.
+  - Idea: a thin compatibility layer (Wine-style: CrossOver, Highball, DAISY) that runs the Windows game on macOS with the Mac's GPU, not a Windows VM.
+  - Only worth building into StackMini if the games can be played in the browser from another device (phone, PC). A launcher that only plays on the Mac's own screen doesn't fit StackMini.
+  - Until then, use Highball or CrossOver on their own. Early 2027 is when CrossOver's version without Rosetta is due and the free tools should be more mature. Games with kernel-level anti-cheat won't run.
+
 ## Dropped
 
-- Gaming VM support (decided against; the 3D and controller support that exists stays)
+- Gaming in a full VM (the 3D and controller support that exists stays)
