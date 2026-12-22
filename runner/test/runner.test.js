@@ -2328,3 +2328,12 @@ test('health check: a VM that another job has is left alone', async () => {
   assert.equal((await check()).ok, false);
   assert.equal(await resetIfFree('healthvm01', () => 'reset'), 'reset');
 });
+
+test('auto sign-in: off removes the stored password', async () => {
+  const c = await import('../src/checkready.js');
+  assert.match(c.AUTO_SIGNIN_OFF_SCRIPT, /AutoAdminLogon -Value '0'/);
+  assert.match(c.AUTO_SIGNIN_OFF_SCRIPT, /Remove-ItemProperty -Path \$w -Name DefaultPassword/);
+  const agent = (word) => ({ async cmd(name) { return name === 'guest-exec' ? { pid: 1 } : { exited: true, exitcode: 0, 'out-data': Buffer.from(`${word}\n`).toString('base64') }; } });
+  assert.deepEqual(await c.autoSignIn(agent('off'), { os: 'windows' }, { off: true }), { on: false });
+  await assert.rejects(c.autoSignIn(agent('stillthere'), { os: 'windows' }, { off: true }), (e) => e.status === 502);
+});
