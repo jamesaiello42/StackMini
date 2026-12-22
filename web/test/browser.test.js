@@ -47,7 +47,13 @@ let runnerDown = false;
 let runnerDelay = 0; // ms
 const awake = { supported: true, on: true, active: true };
 
+let commandPolls = 0;
+const groupCalls = [];
 function runnerAnswer(url, method) {
+  const [, execId, pid] = url.pathname.match(/^\/api\/vms\/(\w+)\/exec(?:\/(\d+))?$/) || [];
+  if (execId && !pid) return { pid: 9 };
+  if (execId) return ++commandPolls < 4 ? { done: false } : { done: true, code: execId === 'aaaa0002' ? 1 : 0, output: `<b>hello</b> from ${execId} ${'long-line-'.repeat(60)}`, truncated: false };
+  if (method === 'POST' && /\/(start|stop|suspend)$/.test(url.pathname)) groupCalls.push(url.pathname.split('/').slice(3).join(' '));
   if (url.pathname === '/api/awake' && method === 'PUT') return Object.assign(awake, { on: !awake.on, active: !awake.on });
   const id = url.pathname.match(/^\/api\/vms\/(\w+)\//)?.[1];
   const vm = VMS.find((v) => v[0] === id);
@@ -491,6 +497,51 @@ check('usage history: graphs on a VM and the Host page, readable by touch and by
   assert.deepEqual([seen.wide, seen.cut], [false, false]);
   await page.run(() => document.querySelector('[data-range=week]').click());
   await page.until('the week', () => document.querySelector('#usage-note').textContent.includes('30 minutes'));
+  assert.deepEqual(page.problems, []);
+});
+
+check('a tag\'s machines together, and one command on several, on a phone', async () => {
+  await page.size(360, 800, true);
+  await open('#/host', 'Host');
+  await open('#/', 'Machines');
+  await page.until('the cards', () => document.querySelector('.vm-card'));
+  assert.equal(await page.run(() => document.querySelector('#group-bar').textContent), '', 'no bar without a tag');
+  await page.run(() => document.querySelector('[data-chip=production]').click());
+  await page.until('the bar', () => document.querySelector('.group-bar'));
+  const bar = () => page.run(() => ({ text: document.querySelector('.group-bar').textContent, off: [...document.querySelectorAll('[data-group]')].filter((b) => b.disabled).map((b) => b.dataset.group),
+    wide: document.documentElement.scrollWidth > innerWidth }));
+  const seen = await bar();
+  assert.match(seen.text, /production 1 machine, 1 on/);
+  assert.deepEqual([seen.off, seen.wide], [['start'], false]);
+  groupCalls.length = 0;
+  await page.run(() => { window.confirm = (q) => { window.asked = q; return false; }; document.querySelector('[data-group=stop]').click(); });
+  assert.match(await page.run(() => window.asked), /Shut down 1 machine\?[^]*Nothing is forced off/);
+  assert.deepEqual(groupCalls, [], 'nothing happens after Cancel');
+  await page.run(() => { window.confirm = () => true; document.querySelector('[data-group=stop]').click(); });
+  await page.until('the report', () => document.querySelector('.group-bar').textContent.includes('1 of 1 asked to shut down'));
+  assert.deepEqual(groupCalls, ['aaaa0002 stop']);
+
+  await page.run(() => document.querySelector('#group-run').click());
+  await page.until('the machines to pick', () => document.querySelector('#run-form'));
+  const form = await page.run(() => ({ all: document.querySelectorAll('[name=vm]').length, on: [...document.querySelectorAll('[name=vm]:checked')].map((x) => x.value), go: document.querySelector('#run-go').disabled }));
+  assert.deepEqual(form, { all: 2, on: ['aaaa0002'], go: true }, 'the ones that are on, without the paused and the macOS one');
+  await page.run(() => {
+    document.querySelector('[name=vm][value=aaaa0001]').click();
+    const c = document.querySelector('#run-form [name=command]');
+    c.value = 'uptime';
+    c.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('#run-go').click();
+  });
+  await page.until('both results', () => document.querySelector('.run-sum')?.textContent === 'Done on 2 machines');
+  const results = await page.run(() => ({ tags: [...document.querySelectorAll('.run-vm .tag')].map((x) => x.textContent).sort(), html: !!document.querySelector('.run-vm pre b'), text: document.querySelector('.run-vm pre').textContent.slice(0, 12),
+    wide: document.querySelector('.modal-body').scrollWidth > document.querySelector('.modal-body').clientWidth }));
+  assert.deepEqual(results, { tags: ['Done', 'Ended with 1'], html: false, text: '<b>hello</b>', wide: false });
+  await page.run(() => document.querySelector('#modal-root [data-close]').click());
+  await page.run(() => document.querySelector('#chip-clear').click());
+  await page.until('the bar to go', () => !document.querySelector('.group-bar'));
+  await page.run(() => document.querySelector('#run-command').click());
+  await page.until('the last results on offer', () => document.querySelector('#run-last'));
+  await page.run(() => document.querySelector('#modal-root [data-close]').click());
   assert.deepEqual(page.problems, []);
 });
 

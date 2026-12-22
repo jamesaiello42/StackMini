@@ -18,14 +18,13 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 
 Ranked, best first. Nothing here is being built yet; pick one before starting it.
 
-- [ ] Stacks: group VMs (web, database, worker) to start in order with delays, stop in reverse, and back up or snapshot together. High value, medium effort
+- [ ] Stacks: a tag's machines can be started, suspended or shut down together; still open: an order with delays, stopping in reverse, and backing up or taking snapshots together. High value, medium effort
 - [ ] On battery or UPS power (`pmset`), shut down or suspend VMs cleanly. High value, small effort
 - [ ] Watchdog: restart a VM by itself when its guest agent or a health check (a port or URL) stops answering. High value, small to medium effort
 - [ ] Incremental backups: after the first full backup, copy only changed blocks (QEMU dirty bitmaps). High value, large effort
 - [ ] Usage history is there for CPU, RAM and disk; still open: network traffic, and an optional `/metrics` page for Grafana or Home Assistant. Medium value, medium effort
 - [ ] VM names on the network: reach VMs as `name.local` instead of an IP and port, announced with the Mac's built-in `dns-sd`. Medium value, small effort
 - [ ] Rolling snapshots that keep the last N, taken on a schedule (starting and stopping VMs at set times is built). Medium value, small effort
-- [ ] Run a command on many VMs: for example `apt upgrade` on every VM with a tag, through the guest agent, with results side by side. Medium value, medium effort
 - [ ] Passkey or two-factor sign-in (a gap the README names against Proxmox). Medium value, medium effort; touches locked security files, so James must unlock them
 
 ## Done

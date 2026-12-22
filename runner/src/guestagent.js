@@ -160,7 +160,7 @@ export function powershell(a, script, opts) {
   const encoded = Buffer.from(full, 'utf16le').toString('base64');
   return exec(a, 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], opts);
 }
-const psString = (value) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(value)}')))`;
+export const psString = (value) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(value)}')))`;
 
 /** Linux: sh -c script, with values as positional arguments ($1, $2, …) */
 const sh = (a, script, values = [], opts) => exec(a, '/bin/sh', ['-c', script, 'sh', ...values.map(String)], opts);

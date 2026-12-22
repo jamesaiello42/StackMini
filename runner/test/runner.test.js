@@ -1930,3 +1930,27 @@ test('behaviour report: the Linux scripts run and print what the parser reads', 
   assert.ok(files && Number.isInteger(files.total));
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("a command for a VM: run by the guest's shell as typed, and only its end kept when it's long", async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { guestCommand, startCommand, commandResult } = await import('../src/guestrun.js');
+  // a stand-in for the agent that runs the program here
+  const agent = { async cmd(name, { path: file, arg, pid }) {
+    if (name === 'guest-exec') { this.r = spawnSync(file, arg); return { pid: 7 }; }
+    if (pid !== 7) throw Object.assign(new Error("guest agent: PID 8 does not exist"), { status: 500 });
+    return { exited: true, exitcode: this.r.status, 'out-data': this.r.stdout.toString('base64'), 'err-data': this.r.stderr.toString('base64') };
+  } };
+  const run = async (command) => { const { pid } = await startCommand(agent, { os: 'linux' }, command); return commandResult(agent, pid); };
+  assert.deepEqual(await run(`echo "it's \${HOME:+set}"; echo oops >&2; exit 3`), { done: true, code: 3, output: "it's set\noops", truncated: false });
+  const long = await run('seq 1 30000');
+  assert.deepEqual([long.truncated, long.output.length, long.output.endsWith('30000')], [true, 65536, true]);
+  await assert.rejects(commandResult(agent, 8), { status: 404 });
+  assert.deepEqual(await commandResult({ cmd: async () => ({ exited: false }) }, 7), { done: false });
+  for (const bad of ['', '  ', 'a\0b', 'x'.repeat(4001), 5, undefined]) await assert.rejects(startCommand(agent, { os: 'linux' }, bad), { status: 400 });
+  await assert.rejects(startCommand({ cmd: async () => { throw Object.assign(new Error('x'), { status: 501 }); } }, { os: 'linux' }, 'id'), /Fedora/);
+  // Windows: the command can't break out of the script, and fits on a command line at its longest
+  const win = guestCommand('windows', `'); Remove-Item C:\\ -Recurse; ('`);
+  const script = Buffer.from(win.arg.at(-1), 'base64').toString('utf16le');
+  assert.ok(!script.includes('Remove-Item'));
+  assert.ok(guestCommand('windows', 'é'.repeat(4000)).arg.join(' ').length < 32000);
+});
