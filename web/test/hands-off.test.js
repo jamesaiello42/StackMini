@@ -42,6 +42,7 @@ const scripts = []; // what was run in cccc0001
 let waiting = 3; // its updates
 let polls = 0;
 let checkCode = 0;
+let agentRestarts = false; // right after an installation started
 let runner, web, dataDir, cookie, token;
 
 function execAnswer(command) {
@@ -74,6 +75,7 @@ before(async () => {
       if (what === 'snapshots' && req.method === 'POST' && id === 'cccc0004') { status = 409; out = { error: "Couldn't take a live snapshot" }; }
       if (what === 'exec' && !more) { execResult = execAnswer(JSON.parse(body).command); out = { pid: 7 }; }
       if (what === 'exec' && more) out = { done: true, truncated: false, ...execResult };
+      if (what === 'exec' && more && agentRestarts && scripts.at(-1).includes('run.sh')) { status = 404; out = { error: 'the VM or its guest agent was restarted' }; }
       if (req.url.startsWith('/api/stats')) out = { host: {}, vms: { cccc0001: { diskBytes: 5000 }, cccc0002: { diskBytes: 9000 } } };
       if (req.url.startsWith('/api/isos')) out = { isos: [{ name: 'a.iso', size: 100 }], downloads: [] };
       if (req.url.startsWith('/api/backups?')) out = [{ vmId: 'cccc0001', vmName: 'one', sizeBytes: 30 }, { vmId: 'cccc0001', vmName: 'one', sizeBytes: 40 }, { vmId: 'gone0001', vmName: 'old', sizeBytes: 90 }];
@@ -197,6 +199,11 @@ test('Linux updates: counted, a snapshot first, installed, and counted again', a
   const order = calls.filter((c) => c[0] === 'cccc0001').map((c) => (c[1] === 'exec' ? (c[3].command.includes('run.sh') ? 'install' : 'exec') : c[1]));
   assert.ok(order.indexOf('snapshots') < order.indexOf('install') && order.includes('snapshots'), order.join());
   assert.equal(Object.values(JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms.find((v) => v.id === 'cccc0001').snapNotes)[0], 'Before 3 updates');
+  [waiting, polls, agentRestarts] = [1, 0, true];
+  await api('POST', `${url}/install`, { snapshot: false });
+  const quick = await done();
+  assert.deepEqual([quick.job.state, quick.updates.count], ['done', 0], quick.job.error);
+  agentRestarts = false;
   await api('POST', '/api/vms/cccc0004/updates/install', {});
   const failed = await until('the failure', async () => { const u = await get('/api/vms/cccc0004/updates'); return u.job?.state === 'failed' && u; });
   assert.match(failed.job.error, /live snapshot/);

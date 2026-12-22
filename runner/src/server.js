@@ -22,6 +22,7 @@ import * as backup from './backup.js';
 import * as ga from './guestagent.js';
 import { startCommand, commandResult } from './guestrun.js';
 import * as checkready from './checkready.js';
+import * as windrivers from './windrivers.js';
 import * as filecheck from './filecheck.js';
 import { guestMemory } from './guestmem.js';
 import { guestWatch } from './guestwatch.js';
@@ -304,7 +305,13 @@ const routes = [
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/check-readiness$/, (m) => agentDo(m[1], (a, info) => checkready.readiness(a, info), { fresh: true })],
   // Windows signs in by itself from the next start (stores the account's password in the VM)
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/auto-signin$/, async (m, req) => {
-    const body = await readJson(req);
+    let body = await readJson(req);
+    // the account StackMini made when it installed Windows, with the password it set then
+    if (body?.fromSetup === true) {
+      const acct = windrivers.setupAccount(qemu.paths(m[1]).dir);
+      if (!acct) throw httpError(409, "StackMini didn't set up this VM's Windows account, so it doesn't know its password. Give the account and its password.");
+      body = { user: acct.name, password: acct.password };
+    }
     return agentDo(m[1], (a, info) => checkready.autoSignIn(a, info, body), { fresh: true });
   }],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/guest$/, async (m) => {
