@@ -274,6 +274,11 @@ const routes = [
   // ---- guest integration (QEMU VMs with the guest agent installed) ----
   // is this running VM ready to become a file-check template? (checkready.js)
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/check-readiness$/, (m) => agentDo(m[1], (a, info) => checkready.readiness(a, info), { fresh: true })],
+  // Windows signs in by itself from the next start (stores the account's password in the VM)
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/auto-signin$/, async (m, req) => {
+    const body = await readJson(req);
+    return agentDo(m[1], (a, info) => checkready.autoSignIn(a, info, body), { fresh: true });
+  }],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/guest$/, async (m) => {
     try {
       return await agentDo(m[1], (a, info) => info, { fresh: true });
