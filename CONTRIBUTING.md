@@ -25,7 +25,7 @@ cd runner && npm test   # QEMU argument building, cloud-init ISO writer, stats p
 cd web && npm test      # API integration tests against a fake runner
 ```
 
-CI also boots a real (emulated) VM through the API, builds both Docker images and runs shellcheck.
+CI also boots a real (emulated) VM through the API, restores its backup and compares the disks, builds both Docker images and runs shellcheck. Changes to documentation alone don't start it.
 
 ## Where things live
 

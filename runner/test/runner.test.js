@@ -158,6 +158,36 @@ test('backup paths cannot escape the backup folder', async () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('restoring a backup brings back every file, leaves the backup alone and cleans up after a failure', async () => {
+  const { restoreBackup } = await import('../src/backup.js');
+  const { vmDir } = await import('../src/util.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-rs-'));
+  const set = path.join(root, 'web-ab12', '2026-01-01T00-00-00');
+  fs.mkdirSync(path.join(set, 'tpm'), { recursive: true });
+  const files = ['disk.qcow2', 'disk-d1.qcow2', 'efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json', 'tpm/tpm2-00.permall'];
+  for (const f of files) fs.writeFileSync(path.join(set, f), `contents of ${f}`);
+  fs.writeFileSync(path.join(set, 'vm.json'), '{"vm":{"name":"web"}}');
+  const id = 'rest0001';
+  try {
+    await restoreBackup(root, 'web-ab12/2026-01-01T00-00-00', { id, name: 'web (restored)' });
+    for (const f of files) {
+      assert.equal(fs.readFileSync(path.join(vmDir(id), f), 'utf8'), `contents of ${f}`, f);
+      assert.equal(fs.readFileSync(path.join(set, f), 'utf8'), `contents of ${f}`, `${f} in the backup`);
+    }
+    // never over a VM that exists
+    fs.writeFileSync(path.join(vmDir(id), 'disk.qcow2'), 'newer work');
+    await assert.rejects(restoreBackup(root, 'web-ab12/2026-01-01T00-00-00', { id, name: 'web' }), /target exists/);
+    assert.equal(fs.readFileSync(path.join(vmDir(id), 'disk.qcow2'), 'utf8'), 'newer work');
+    // a backup without its disk fails and leaves no half-restored VM
+    fs.rmSync(path.join(set, 'disk.qcow2'));
+    await assert.rejects(restoreBackup(root, 'web-ab12/2026-01-01T00-00-00', { id: 'rest0002', name: 'web' }), /no disk\.qcow2/);
+    assert.equal(fs.existsSync(vmDir('rest0002')), false);
+  } finally {
+    fs.rmSync(vmDir(id), { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('sound: off by default, so existing VMs get exactly the same hardware', () => {
   for (const spec of [{ os: 'linux', arch: 'aarch64' }, { os: 'windows', arch: 'x86_64' }]) {
     const off = args(spec);

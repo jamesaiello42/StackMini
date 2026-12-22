@@ -3,31 +3,40 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', LICENSE]
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', LICENSE]
 
 permissions:
   contents: read
 
+# a newer push to a pull request stops the older run; runs on main always finish
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# GitHub bills every job at least a whole minute, so short checks share one job.
 jobs:
   test:
-    name: Tests (Node ${{ matrix.node }})
+    name: Tests (Node 22 and 26) and shellcheck
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node: [20, 22]
     steps:
       - uses: actions/checkout@v4
+      - run: shellcheck setup.sh runner/scripts/*.sh runner/scripts/vmm-qemu-capture
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
-      - name: Code rules (scripts/guard.mjs)
-        run: node scripts/guard.mjs files
-      - name: Runner tests
-        working-directory: runner
-        run: npm ci && npm test
-      - name: Web API tests
-        working-directory: web
-        run: npm ci && npm test
+          node-version: 22
+      - name: Install packages
+        run: |
+          (cd runner && npm ci)
+          (cd web && npm ci)
+      - name: All checks on Node 22 (the runner's Docker image)
+        run: ./scripts/check.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: All checks on Node 26 (the web app's Docker image)
+        run: ./scripts/check.sh
 
   smoke:
     name: Boot a real VM (QEMU, emulated)
@@ -50,6 +59,8 @@ jobs:
           curl -fsS -c jar -H 'content-type: application/json' -d '{"username":"admin","password":"ci"}' localhost:8080/api/login
           ID=$(curl -fsS -b jar -H 'x-vmm: 1' -H 'content-type: application/json' \
             -d '{"name":"smoke","os":"linux","arch":"x86_64","cpus":1,"memoryMB":512,"diskGB":2}' localhost:8080/api/vms | jq -r .id)
+          # known bytes on the disk, to look for in the restored backup
+          qemu-io -f qcow2 -c 'write -P 0xa5 1M 1M' -c 'write -P 0x5a 1900M 1M' $VMM_DATA_DIR/vms/$ID/disk.qcow2
           curl -fsS -b jar -H 'x-vmm: 1' -X POST localhost:8080/api/vms/$ID/start | jq -e '.status.running == true'
           sleep 3
           # live backup of the running VM
@@ -62,6 +73,22 @@ jobs:
           sleep 1
           curl -fsS -b jar -H 'x-vmm: 1' -H 'content-type: application/json' -d '{"name":"base"}' localhost:8080/api/vms/$ID/snapshots
           curl -fsS -b jar localhost:8080/api/vms/$ID/snapshots | jq -e 'length == 1'
+          # restore the backup as a new VM: same disk contents, and it starts
+          B=$(curl -fsS -b jar localhost:8080/api/backups | jq -r '.backups[0].path')
+          R=$(curl -fsS -b jar -H 'x-vmm: 1' -H 'content-type: application/json' -d "{\"path\":\"$B\",\"name\":\"restored\"}" localhost:8080/api/backups/restore | jq -r .id)
+          for i in $(seq 30); do sleep 1; curl -fsS -b jar localhost:8080/api/vms/$R | jq -e '.status.pending == null' && break; done
+          curl -fsS -b jar localhost:8080/api/vms/$R | jq -e '.status.pending == null'
+          qemu-img check $VMM_DATA_DIR/vms/$R/disk.qcow2
+          qemu-img compare $VMM_DATA_DIR/vms/$ID/disk.qcow2 $VMM_DATA_DIR/vms/$R/disk.qcow2
+          for want in '0xa5 1M 1M' '0x5a 1900M 1M'; do
+            out=$(qemu-io -r -f qcow2 -c "read -P $want" $VMM_DATA_DIR/vms/$R/disk.qcow2)
+            echo "$out"
+            if grep -q 'verification failed' <<<"$out"; then exit 1; fi
+          done
+          curl -fsS -b jar -H 'x-vmm: 1' -X POST localhost:8080/api/vms/$R/start | jq -e '.status.running == true'
+          sleep 3
+          curl -fsS -b jar localhost:8080/api/vms/$R | jq -e '.status.running == true'
+          curl -fsS -b jar -H 'x-vmm: 1' -X POST localhost:8080/api/vms/$R/kill
           # template + linked clone
           curl -fsS -b jar -H 'x-vmm: 1' -H 'content-type: application/json' -d '{"on":true}' localhost:8080/api/vms/$ID/template
           C=$(curl -fsS -b jar -H 'x-vmm: 1' -H 'content-type: application/json' -d '{"name":"linked","linked":true,"start":true}' localhost:8080/api/vms/$ID/deploy | jq -r .id)
@@ -83,9 +110,3 @@ jobs:
         with:
           context: runner
           push: false
-
-  shellcheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: shellcheck setup.sh runner/scripts/*.sh runner/scripts/vmm-qemu-capture
