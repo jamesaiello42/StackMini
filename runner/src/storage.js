@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, DEFAULT_VMS_DIR, DEFAULT_ISO_DIR, LIBRARY_RE, readStorage, writeStorage, isoDir, vmsDir, vmDir, run, which } from './util.js';
+import { onDisk } from './durable.js';
 
 const MARKER = 'vm-manager-vm.json';
 const SYSTEM_DIRS = ['/System', '/bin', '/sbin', '/usr', '/etc', '/private/etc', '/dev', '/proc', '/sys', '/boot', '/var/run', '/private/var/run'];
@@ -135,6 +136,7 @@ async function moveFile(src, dst) {
   const tmp = path.join(path.dirname(dst), `.${path.basename(dst)}.moving`);
   try {
     await fs.promises.copyFile(src, tmp);
+    await onDisk(tmp);
     fs.renameSync(tmp, dst);
   } catch (e) {
     fs.rmSync(tmp, { force: true });
@@ -255,6 +257,7 @@ export async function moveVm(id, location, { name = null } = {}) {
   else {
     try {
       await fs.promises.cp(from, staging, { recursive: true, preserveTimestamps: true });
+      await onDisk(staging); // the original is deleted below
     } catch (e) {
       fs.rmSync(staging, { recursive: true, force: true });
       throw bad(`Copying the VM failed: ${e.message}`, 500);

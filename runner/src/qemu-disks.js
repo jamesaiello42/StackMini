@@ -9,6 +9,7 @@ import { saveUnattend, legacyWindows } from './windrivers.js';
 import { hardwareSetupPatch } from './win9x.js';
 import { withVm } from './vmlock.js';
 import { checkImage } from './imagecheck.js';
+import { onDisk } from './durable.js';
 import { paths, DISK_ID_RE, extraDiskFile, allDisks, requireStopped, err409 } from './qemu-paths.js';
 
 /** Create the VM's directory and disk image (idempotent). */
@@ -154,6 +155,7 @@ async function compactWith(id, k) {
     const backing = info['backing-filename'];
     try {
       await run(img, ['convert', ...ko, '-O', 'qcow2', ...(k ? k.create : []), ...(backing ? ['-B', backing, '-F', info['backing-filename-format'] || 'qcow2'] : []), ...crypt.imgArgs(k, d.file), tmp]);
+      await onDisk(tmp);
       fs.chmodSync(tmp, fs.statSync(d.file).mode & 0o777);
       fs.renameSync(tmp, d.file);
     } catch (e) {
