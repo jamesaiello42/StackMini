@@ -101,7 +101,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 /* cards */
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
 .vm-grid { align-items: start; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
-.vm-card { display: flex; flex-direction: column; gap: 14px; }
+.vm-card { display: flex; flex-direction: column; gap: 14px; container-type: inline-size; }
 .vm-top { display: flex; gap: 12px; align-items: flex-start; }
 .os-badge { width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center; font-weight: 700; font-size: 15px; flex-shrink: 0; }
 .os-linux { background: rgba(242,177,60,.15); color: var(--amber); }
@@ -176,11 +176,17 @@ details[open] summary { margin-bottom: 12px; }
 .thumb img { width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .3s; }
 .thumb img.loaded { opacity: 1; }
 .thumb:hover img { filter: brightness(1.15); }
-.live-stats { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12.5px; flex-wrap: wrap; }
+/* always two lines, whatever the card's width or the numbers: CPU and its graph, then RAM and disk */
+.live-stats { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px 12px; color: var(--muted); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.live-stats .cpu { min-width: 66px; }
+.live-stats .spark { width: 100%; grid-column: 2 / -1; }
+.live-stats .cpu ~ span { grid-column: 1 / 3; }
+.live-stats .cpu ~ .disk { grid-column: 3; grid-row: 2; }
+.live-stats .cpu ~ .tag { grid-column: 1 / -1; justify-self: start; }
 .live-stats:empty { display: none; }
 .live-stats b { color: var(--text); font-weight: 600; }
 .spark { display: block; }
-.spark-line { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.spark-line { vector-effect: non-scaling-stroke; fill: none; stroke: var(--accent); stroke-width: 1.5; }
 .spark-fill { fill: rgba(91,140,255,.14); }
 .host-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 18px; }
 .host-strip:empty { display: none; }
@@ -332,6 +338,17 @@ nav .ico { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: curren
 nav .short { display: none; }
 .btn, nav a, .tag-chip, .pk-row, .pk-root { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .more-btn { display: none; }
+/* a VM card's buttons stay on one row: all of them when the card is wide enough, else ⋯ */
+.vm-card .btn-row { flex-wrap: nowrap; }
+@container (max-width: 469px) {
+  .vm-card .btn-row .ovf { display: none; }
+  .vm-card .more-btn { display: inline-flex; }
+}
+@container (max-width: 359px) {
+  .vm-card .btn-row { gap: 6px; }
+  .vm-card .btn-row .btn { padding-left: 7px; padding-right: 7px; }
+  .vm-card .more-btn span { display: none; }
+}
 .sheet-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 80; display: flex; align-items: flex-end; justify-content: center;
   animation: fade-in .15s ease-out; }
 .sheet { width: min(520px, 100%); padding: 8px max(10px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));

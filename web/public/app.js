@@ -46,7 +46,7 @@ function sparkline(values, max = 100, w = 120, h = 28) {
   const step = w / (pts.length - 1);
   const y = (v) => h - 2 - (Math.min(v, max) / max) * (h - 4);
   const d = pts.map((v, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
-  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><path d="${d} L${w},${h} L0,${h} Z" class="spark-fill"/><path d="${d}" class="spark-line"/></svg>`;
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path d="${d} L${w},${h} L0,${h} Z" class="spark-fill"/><path d="${d}" class="spark-line"/></svg>`;
 }
 
 function sshCommand(vm) {
@@ -706,10 +706,10 @@ async function viewMachines() {
     const gb = (mb) => (mb / 1024).toFixed(1);
     const size = `${+(allocMB / 1024).toFixed(1)} GB`;
     const tooBig = v.rssMB > allocMB * 2 + 2048
-      ? ` <span class="tag warn-tag" title="The program running this VM holds much more memory than the VM's size explains. Shutting the VM down and starting it again frees it.">Host: ${gb(v.rssMB)} GB</span>` : '';
-    if (v.guestMemoryMB != null) return `<span title="Reported by the VM's own system">RAM <b>${gb(v.guestMemoryMB)}</b> of ${size}${tooBig}</span>`;
+      ? `<span class="tag warn-tag" title="The program running this VM holds much more memory than the VM's size explains. Shutting the VM down and starting it again frees it.">Host: ${gb(v.rssMB)} GB</span>` : '';
+    if (v.guestMemoryMB != null) return `<span title="Reported by the VM's own system">RAM <b>${gb(v.guestMemoryMB)}</b> of ${size}</span>${tooBig}`;
     if (!v.rssMB) return `<span>RAM <b>–</b> of ${size}</span>`;
-    return `<span title="Measured from outside the VM, so it can read high. Install the guest agent in the VM to see what it really uses.">RAM <b>up to ${gb(Math.min(v.rssMB, allocMB))}</b> of ${size}${tooBig}</span>`;
+    return `<span title="Measured from outside the VM, so it can read high. Install the guest agent in the VM to see what it really uses.">RAM <b>up to ${gb(Math.min(v.rssMB, allocMB))}</b> of ${size}</span>${tooBig}`;
   };
   let lastVms = [];
   const drawStats = (vms) => {
@@ -732,7 +732,7 @@ async function viewMachines() {
       if (!el || !v) continue;
       const pct = v.cpuPct == null ? null : Math.round(v.cpuPct / vm.cpus);
       el.innerHTML = vm.engine === 'qemu'
-        ? `<span>CPU <b>${pct ?? '–'}%</b></span>${sparkline(state.history[vm.id] || [])}${ramStat(v, vm.memoryMB)}<span>Disk <b>${fmtBytes(v.diskBytes)}</b></span>`
+        ? `<span class="cpu">CPU <b>${pct ?? '–'}%</b></span>${sparkline(state.history[vm.id] || [])}${ramStat(v, vm.memoryMB)}<span class="disk">Disk <b>${fmtBytes(v.diskBytes)}</b></span>`
         : '';
     }
   };
