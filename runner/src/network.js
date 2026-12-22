@@ -6,7 +6,6 @@
 import fs from 'node:fs';
 import { withAgent } from './guestagent.js';
 import os from 'node:os';
-import net from 'node:net';
 import path from 'node:path';
 import dgram from 'node:dgram';
 import crypto from 'node:crypto';

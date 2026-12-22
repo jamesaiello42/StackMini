@@ -9,6 +9,7 @@ import {
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { library, refreshLibrary, inLibrary, ensureVirtioDrivers, VIRTIO_WAIT } from './library.js';
 import { cleanLocalAccount, validateVm, usedHostPorts, freePort } from './vm-fields.js';
+import { copyOf } from './vm-copy.js';
 import { provision, withStatus, quickCreate } from './provision.js';
 import { refuseIfSandboxBusy } from './sandbox.js';
 import { refuseIfNeededInTrash } from './trash.js';
@@ -71,9 +72,8 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const used = usedHostPorts();
-  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, timer, autoSnap, autoSnaps, lastAutoSnap, favorite, health, migration, ...rest } = src;
   const vm = {
-    ...rest, name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
+    ...copyOf(src), name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
     autostart: false, sourceImage: null, pending: { stage: 'cloning' },
     baseTemplate: null, // a full copy needs no template, even when it's a copy of a linked clone
     ...(src.rdp?.port ? { rdp: { ...src.rdp, port: freePort(33890, used) } } : {}),
@@ -126,7 +126,7 @@ vmsRoutes.post('/api/vms/:id/deploy', wrap(async (req, res) => {
   await refreshLibrary();
   const linked = b.linked !== false && tpl.engine === 'qemu';
   const used = usedHostPorts();
-  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, timer, autoSnap, autoSnaps, lastAutoSnap, favorite, health, autostart, notes, ...rest } = tpl;
+  const { autostart: _on, notes: _notes, ...rest } = copyOf(tpl); // the template's notes are about the template
   const overrides = {
     name: b.name || `${tpl.name}-${Math.random().toString(36).slice(2, 6)}`,
     cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart, network: b.network,

@@ -17,10 +17,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import https from 'node:https';
 import { spawnSync } from 'node:child_process';
-import { DATA_DIR, which } from './util.js';
+import { DATA_DIR, which, err } from './util.js';
+import { psString } from './guestagent.js';
 
 export const MODES = ['opengl', 'vulkan', 'neptune'];
-const err = (status, message) => Object.assign(new Error(message), { status });
 
 function brewPrefixes() {
   return [process.env.HOMEBREW_PREFIX, '/opt/homebrew', '/usr/local'].filter(Boolean);
@@ -184,7 +184,7 @@ export async function driverPackage(mode, { fetchFn = get } = {}) {
  * (the alpha driver doesn't survive it), and add the driver.
  */
 export function installScript(zipPath) {
-  const zip = `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(zipPath).toString('base64')}')))`;
+  const zip = psString(zipPath);
   return `
 $ErrorActionPreference = 'Stop'
 $dir = 'C:\\viogpu3d'

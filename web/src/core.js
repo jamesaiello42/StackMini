@@ -129,6 +129,16 @@ export function canResize(vm) {
   return (vm.display || (vm.os === 'windows' ? 'ramfb' : 'virtio')) === 'virtio';
 }
 
+/** The password of a macOS or Rosetta VM's console: Tart makes one for every start and prints it in its log. */
+export async function vncPassword(vm) {
+  if (vm.engine !== 'tart') return null;
+  const log = await runner('GET', `/api/vms/${vm.id}/log?engine=tart`);
+  const m = (log.run || '').match(/vnc:\/\/([^@\s]*)@/);
+  if (!m) return null;
+  const c = decodeURIComponent(m[1]);
+  return c.includes(':') ? c.slice(c.indexOf(':') + 1) : c;
+}
+
 /** For the runner's console address: Windows 95, 98 and Me need their mouse moves worked out (runner/src/win9x-mouse.js). */
 export const mouseParam = (vm) => (vm.engine === 'qemu' && vm.os === 'windows' && vm.winVersion === '9x' ? '&mouse=9x' : '');
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A copy of a VM no longer takes over its jobs.** A VM cloned, or made from a template, while the original was being exported said "being exported" for good, so it could never start.
 - **Space inside a machine:** its page shows how full its drives are, the Machines page marks one that's nearly full, and an alert can tell you. Needs the guest agent. Restart the runner after updating.
 - **Health check:** get an alert, or a restart, when a machine stops answering. It's on a machine's page and off by default, and the Machines page marks one that doesn't answer.
 - **Network traffic** in the usage graphs, for machines with the guest agent.
