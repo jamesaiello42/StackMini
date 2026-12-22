@@ -110,12 +110,13 @@ async function checkUpdates({ snapshot }) {
 }
 const snaps = async () => (await api('GET', `/api/vms/${id}/snapshots`)).map((s) => s.name);
 
-async function makeVm(name, extra = {}) {
+async function makeVm(name, extra = {}, forwards = []) {
   const made = await api('POST', '/api/vms/quick', { name, image: 'ubuntu-24.04', cpus: 2, memoryMB: 1024, diskGB: 8, sshPort: await freePort(), start: false,
     cloudInit: { username: 'live', password: crypto.randomUUID() }, ...extra });
   const ready = async () => { const v = await api('GET', `/api/vms/${made.id}`); if (v.pending?.stage === 'error') throw new Error(v.pending.error); return !v.pending; };
   await until(`${name} is set up`, 20, ready);
-  await api('PATCH', `/api/vms/${made.id}`, { clipboard: false }); // before QEMU 10.1 its memory can't be saved otherwise
+  await api('PATCH', `/api/vms/${made.id}`, { clipboard: false, // before QEMU 10.1 its memory can't be saved otherwise
+    portForwards: [...(await api('GET', `/api/vms/${made.id}`)).portForwards, ...forwards] });
   await api('POST', `/api/vms/${made.id}/start`);
   await until(`the guest agent of ${name} answers`, 25, () => bootId(made.id), 5000);
   return made.id;
@@ -161,7 +162,8 @@ const same = (what, a, b) => { assert.deepEqual(a, b, what); say(`ok: ${what}`);
 
 /** The features used by hand, on two small VMs. restartWeb: ends StackMini's web app and starts it again. */
 async function checkEveryday(restartWeb) {
-  const first = await makeVm('first');
+  const host = await freePort();
+  const first = await makeVm('first', {}, [{ host, guest: 8080, proto: 'tcp' }]);
   const last = await makeVm('last', { memoryMB: 1536 });
   id = first;
   const patch = (vmId, body) => api('PATCH', `/api/vms/${vmId}`, body);
@@ -170,8 +172,7 @@ async function checkEveryday(restartWeb) {
 
   // a web page: a port in the VM, forwarded to this computer
   await inVm("mkdir -p /srv/www && echo 'hello from the VM' > /srv/www/index.html && systemd-run python3 -m http.server 8080 -d /srv/www");
-  const host = await freePort();
-  await patch(first, { portForwards: [...(await vm()).portForwards, { host, guest: 8080, proto: 'tcp' }], links: [{ name: 'Hello', address: '8080' }] });
+  await patch(first, { links: [{ name: 'Hello', address: '8080' }] });
   const [link] = (await vm()).links;
   same('the web page is saved', [link.name, link.port], ['Hello', 8080]);
   await until('the web page opens through its port', 2, async () => (await (await fetch(`http://127.0.0.1:${host}${link.path}`, { signal: AbortSignal.timeout(5000) })).text()).trim() === 'hello from the VM');
