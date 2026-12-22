@@ -1,6 +1,7 @@
 // The power schedule: starts VMs, and suspends or shuts them down, at the times chosen on their page.
 import { db, saveDb, findVm, runner } from './core.js';
 import { powerDue, POWER_WINDOW_MS } from './schedule.js';
+import { alertOwner } from './alerts.js';
 import { startVm } from './vms.js';
 
 const TICK_MS = 20_000;
@@ -19,7 +20,10 @@ async function runDue(vm, { action, at }) {
     if (!findVm(vm.id)) return;
     saveDb();
     if (result.ok) console.log(`schedule: ${vm.name}: ${result.did}`);
-    else console.error(`schedule: ${vm.name}: ${action}: ${result.error}`);
+    else {
+      console.error(`schedule: ${vm.name}: ${action}: ${result.error}`);
+      alertOwner('failed', `${vm.name} didn't ${action === 'start' ? 'start' : 'stop'} on schedule`, result.error, { vm });
+    }
   };
   // something in the way: try again at the next tick, and give up when the time window ends
   const later = (error) => {

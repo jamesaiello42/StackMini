@@ -27,6 +27,7 @@ import { checkTemplateRoutes } from './check-templates.js';
 import { fileCheckRoutes } from './filechecks.js';
 import { backupsRoutes } from './backups.js';
 import { vmDisksRoutes } from './vm-disks.js';
+import { alertsRoutes, startAlerts } from './alerts.js';
 import { startPowerSchedule } from './power.js';
 import { migrateRoutes } from './migrate.js';
 import { encryptionRoutes } from './encryption.js';
@@ -279,6 +280,7 @@ app.use(fileCheckRoutes);
 app.use(backupsRoutes);
 app.use(vmDisksRoutes);
 app.use(consoleRoutes);
+app.use(alertsRoutes);
 app.use(migrateRoutes);
 app.use(encryptionRoutes);
 app.use(appliancesRoutes);
@@ -370,6 +372,7 @@ async function onBoot() {
 server.listen(PORT, LISTEN_HOST, () => {
   onBoot();
   startPowerSchedule();
+  startAlerts();
   console.log(`StackMini web UI on ${TLS ? 'https' : 'http'}://${LISTEN_HOST}:${PORT}  (runner: ${RUNNER_URL})`);
   if (TLS) console.log(`HTTPS: ${TLS.source} certificate, SHA-256 fingerprint ${TLS.fingerprint}`);
   if (!RUNNER_TOKEN) console.warn('WARNING: RUNNER_TOKEN is not set; the runner will reject requests.');

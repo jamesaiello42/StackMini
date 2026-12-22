@@ -1828,6 +1828,19 @@ test('file check: Windows 11 is named as such, and what Defender found becomes r
   assert.equal(fc.parseDefender('').checked, false);
 });
 
+test('a VM whose QEMU died is told apart from one that was turned off', async () => {
+  const qemu = await import('../src/qemu.js');
+  const { vmDir } = await import('../src/util.js');
+  const dir = vmDir('crashvm01');
+  fs.mkdirSync(dir, { recursive: true });
+  assert.equal(qemu.status('crashvm01').crashed, false, 'never started, or QEMU ended properly and removed its pid file');
+  fs.writeFileSync(path.join(dir, 'qemu.pid'), String(process.pid));
+  assert.equal(qemu.status('crashvm01').crashed, false, 'running');
+  fs.writeFileSync(path.join(dir, 'qemu.pid'), '99999999');
+  assert.deepEqual([qemu.status('crashvm01').running, qemu.status('crashvm01').crashed], [false, true]);
+  fs.rmSync(dir, { recursive: true });
+});
+
 test('behaviour report: new programs, autostarts, connections and dropped programs become flags', async () => {
   const b = await import('../src/behaviour.js');
   const sample = 'C:\\Users\\Public\\Downloads\\sample-275a021b.exe';
