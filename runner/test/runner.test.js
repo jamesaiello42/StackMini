@@ -1913,3 +1913,17 @@ test('behaviour report: what the VM tried to reach on the fake internet', async 
   assert.equal(fc.validateRequest({ template: { id: 'tpl12345', spec }, network: 'fakenet', fakenetHelper: '../x' }).fakenetHelper, null);
   assert.equal(fc.validateRequest({ template: { id: 'tpl12345', spec }, network: 'none', fakenetHelper: 'abcd1234' }).fakenetHelper, null);
 });
+
+test("behaviour report: Microsoft's own per-user apps aren't flagged, a copied program is", async () => {
+  const b = await import('../src/behaviour.js');
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  b.addSample(w, { processes: [
+    { pid: 10, name: 'OneDrive.exe', path: 'C:\\Users\\tester\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe', parent: 1 },
+    { pid: 11, name: 'stackmini-test.exe', path: 'C:\\Users\\Public\\Documents\\stackmini-test.exe', parent: 1 },
+    { pid: 12, name: 'stackmini-test', path: '/tmp/stackmini-test', parent: 1 },
+  ], autoruns: [], connections: [], dns: [] });
+  const text = b.buildReport(w, {}).flags.map((f) => f.text).join('\n');
+  assert.doesNotMatch(text, /OneDrive/);
+  assert.match(text, /outside the system folders: C:\\Users\\Public\\Documents\\stackmini-test\.exe/);
+  assert.match(text, /outside the system folders: \/tmp\/stackmini-test/);
+});

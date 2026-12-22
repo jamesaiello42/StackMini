@@ -101,7 +101,8 @@ export function parseFiles(out) {
 // ---------- the report ----------
 const PROGRAM = /\.(exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|jar|sh|py|elf|so)$/i;
 // where Windows and Linux keep their own programs; a program running from elsewhere was put there
-const SYSTEM_DIR = /^([a-z]:\\windows\\|[a-z]:\\program files( \(x86\))?\\|[a-z]:\\programdata\\microsoft\\windows defender\\|\/(usr|bin|sbin|lib|lib64|snap|opt)\/)/i;
+// (and Microsoft's per-user apps, which Windows starts by itself at sign-in)
+const SYSTEM_DIR = /^([a-z]:\\windows\\|[a-z]:\\program files( \(x86\))?\\|[a-z]:\\programdata\\microsoft\\windows defender\\|[a-z]:\\users\\[^\\]+\\appdata\\local\\microsoft\\(onedrive|windowsapps|edgewebview)\\|\/(usr|bin|sbin|lib|lib64|snap|opt)\/)/i;
 
 /** Collects what a check saw: start with the "before" snapshot, add samples, finish with the last one. */
 export function newWatch(before) {
