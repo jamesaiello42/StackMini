@@ -20,6 +20,7 @@ import {
   WIN_VERSIONS,
 } from '/vm-hardware.js';
 import { drawWebLinks } from '/links.js';
+import { appsCard, drawApps } from '/apps-card.js';
 import { updatesCard, drawUpdates } from '/updates.js';
 import { deployModal } from '/new-vm.js';
 import { sharesCard, bindShares, usbCard, bindUsb, rdpCard, bindRdp, gpuDriverCard, bindGpuDriver } from '/vm-cards.js';
@@ -73,7 +74,7 @@ export async function viewVm(id) {
     drawSpace(vm);
     if (wasBackingUp && !vm.status?.backup) { loadBackups(); lastLine(); }
     if ($('#vm-head')) drawHead();
-    if (wasRunning !== !!vm.status?.running) { drawUpdates(vm); loadSnaps(); drawDrives(); }
+    if (wasRunning !== !!vm.status?.running) { drawApps(vm); drawUpdates(vm); loadSnaps(); drawDrives(); }
   };
 
   v.innerHTML = `
@@ -114,6 +115,7 @@ export async function viewVm(id) {
         <div class="btn-row save-row"><button class="btn primary" type="submit">Save changes</button><button class="btn" type="button" id="discard">Discard</button><span class="hint">Not saved yet</span></div>
       </form>
       <div class="stack">
+        ${appsCard(vm)}
         <div class="card stack">
           <h2 class="u-h2">Logs</h2>
           <div class="btn-row" id="log-tabs"></div>
@@ -175,6 +177,7 @@ export async function viewVm(id) {
   const saved = trackChanges($('#settings'));
   jumpBar($('.jump', v), v);
   bindHealth(v, id);
+  drawApps(vm);
   drawUpdates(vm);
   drawSpace(vm);
   bindUsage(v, id, vm.engine === 'tart' ? [DISK] : [CPU, ram(vm.memoryMB), DISK, NET]);

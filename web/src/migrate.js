@@ -1,6 +1,7 @@
 // Live migration to another Mac running StackMini.
 import express from 'express';
 import { PROFILES } from './catalog.js';
+import { appById } from './app-catalog.js';
 import { LONG, requestJson, db, hashStoredPassword, saveDb, findVm, runner, specFor, wrap, bad, audit } from './core.js';
 import { validateVm } from './vm-fields.js';
 import { withStatus } from './provision.js';
@@ -106,7 +107,7 @@ migrateRoutes.post('/api/vms/:id/migrate', wrap(async (req, res) => {
       const info = await runner('GET', `/api/vms/${vm.id}/migration-info`);
       const record = Object.fromEntries(MIGRATE_FIELDS.filter((k) => vm[k] !== undefined).map((k) => [k, vm[k]]));
       const t = await remote(target, token, 'POST', '/api/migrations/incoming', {
-        id: vm.id, vm: { ...record, disks: (vm.disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })), cloudInit: vm.cloudInit || null }, info,
+        id: vm.id, vm: { ...record, disks: (vm.disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })), cloudInit: vm.cloudInit || null, apps: vm.apps || null }, info,
       });
       prepared = true;
       vm.migration.phase = 'copying';
@@ -162,6 +163,7 @@ migrateRoutes.post('/api/migrations/incoming', wrap(async (req, res) => {
     vm.cloudInit = input.cloudInit;
     hashStoredPassword(vm.cloudInit);
   }
+  if (Array.isArray(input.apps)) vm.apps = input.apps.filter((a) => typeof a === 'string' && appById(a));
   vm.createdAt = new Date().toISOString();
   vm.migratedIn = { at: vm.createdAt };
   vm.pending = { stage: 'migrating' };

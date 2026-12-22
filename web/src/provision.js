@@ -5,6 +5,7 @@ import { LONG, db, saveDb, runner, specFor, bad, backupDir } from './core.js';
 import { healthWatch } from './health-watch.js';
 import { cleanLocation, cleanName } from './names.js';
 import { library, refreshLibrary, inLibrary } from './library.js';
+import { cleanApps, appForwards } from './apps.js';
 import { validateVm, usedHostPorts, freePort } from './vm-fields.js';
 
 function hostAddress(req) {
@@ -93,6 +94,8 @@ export async function quickCreate(b, req, extra = null) {
     if (!host.engines?.tart?.available) throw bad('x86 apps (Rosetta) need Tart on an Apple Silicon Mac: brew install cirruslabs/cli/tart');
     if (!host.engines.tart.rosetta) throw bad('Rosetta is not installed on this Mac. Install it in Terminal: softwareupdate --install-rosetta');
   }
+  const apps = cleanApps(b.apps, { image: entry.id, rosetta, network: b.network?.mode || 'nat', customUserData: b.cloudInit?.customUserData });
+  if (apps.length && !host.apps) throw bad('Restart the runner on the Mac first: the one that runs now is older and can\'t set up apps');
   const used = usedHostPorts();
   // no port forwards outside NAT, nor for Rosetta VMs (Virtualization.framework's NAT has none)
   const bridged = (b.network?.mode || 'nat') !== 'nat';
@@ -106,11 +109,13 @@ export async function quickCreate(b, req, extra = null) {
     const pk = Array.isArray(ci.packages) ? ci.packages : String(ci.packages || '').split(/[\s,]+/).filter(Boolean);
     ci.packages = [...new Set([...pk, 'qemu-guest-agent'])];
   }
+  const forwards = noForward ? [] : [{ proto: 'tcp', host: sshPort, guest: 22 }, ...(b.portForwards || [])];
+  if (apps.length && !noForward) forwards.push(...await appForwards(apps, new Set([...used, ...forwards.map((f) => `tcp:${f.host}`)])));
   const base = { ...PROFILES.linux, os: 'linux', arch, cpus: 2, memoryMB: 2048, diskGB: 20, bootFromCd: false };
   const vm = validateVm({
     name: b.name || entry.name, cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart,
     cloudInit: ci, network: b.network || { mode: 'nat' }, shares: b.shares, rosetta,
-    portForwards: noForward ? [] : [{ proto: 'tcp', host: sshPort, guest: 22 }, ...(b.portForwards || [])],
+    portForwards: forwards,
   }, base);
   const target = await resolveCloudImage(entry, arch);
   const name = cleanName(target.filename);
@@ -118,6 +123,7 @@ export async function quickCreate(b, req, extra = null) {
   vm.createdAt = new Date().toISOString();
   vm.sourceImage = name;
   vm.cloudImage = entry.id;
+  if (apps.length) vm.apps = apps;
   vm.pending = { stage: 'downloading' };
   if (!inLibrary(name)) {
     const existing = library.downloads.find((d) => d.name === name && d.state === 'downloading');

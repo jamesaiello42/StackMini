@@ -5,6 +5,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import { sha512crypt } from './sha512crypt.js';
+import { appSetup } from './app-setup.js';
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || '/data');
 export const RUNNER_URL = (process.env.RUNNER_URL || 'http://host.docker.internal:7070').replace(/\/$/, '');
@@ -148,7 +149,7 @@ export function specFor(vm) {
   return { id, name, engine, os, arch, ...(vm.isolated ? { isolated: true } : {}), ...(winVersion ? { winVersion } : {}), cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     screen: screen || null,
     rdp: rdp?.enabled ? { enabled: true, port: rdp.port, ...(rdp.lan ? { lan: true } : {}) } : { enabled: false },
-    portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
+    portForwards, bootFromCd, tart, cloudInit: cloudInit && vm.apps?.length ? { ...cloudInit, ...appSetup(vm.apps) } : cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
     gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
     disks: (disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })),
     ...(localAccount?.name ? { localAccount: { name: localAccount.name } } : {}),

@@ -148,10 +148,12 @@ export function buildUserData(ci, hostname, shares = [], { rosetta = false } = {
     for (const sh of shares) lines.push(`  - [${q(sh.tag)}, ${q(`/mnt/${sh.tag}`)}, "9p", ${q(`trans=virtio,version=9p2000.L,msize=524288,nofail${sh.readonly ? ',ro' : ''}`)}, "0", "0"]`);
   }
   const runcmd = [];
+  if (rosetta || ci.files?.length) lines.push('write_files:');
+  // an app server's files and commands (web/src/app-setup.js); a JSON string keeps every character
+  for (const f of ci.files || []) lines.push(`  - path: ${q(f.path)}`, `    permissions: ${q(f.mode)}`, `    content: ${q(f.content)}`);
   if (rosetta) {
     // Apple's Rosetta comes in as a virtiofs share tagged "rosetta" (Virtualization.framework).
     // Mount it, then tell the kernel to run x86_64 ELF programs with it (binfmt_misc), at every boot.
-    lines.push('write_files:');
     for (const [file, text] of Object.entries(ROSETTA_FILES)) {
       lines.push(`  - path: ${q(file)}`, '    content: |', ...text.split('\n').map((l) => `      ${l}`));
     }
@@ -162,6 +164,7 @@ export function buildUserData(ci, hostname, shares = [], { rosetta = false } = {
     // the agent lets StackMini copy files, mount shared folders and read the VM's IP address
     runcmd.push('  - [systemctl, enable, --now, qemu-guest-agent]');
   }
+  for (const c of ci.commands || []) runcmd.push(`  - [${c.map(q).join(', ')}]`);
   if (runcmd.length) lines.push('runcmd:', ...runcmd);
   return lines.join('\n') + '\n';
 }

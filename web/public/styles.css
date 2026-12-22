@@ -256,6 +256,16 @@ textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-siz
 .user-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .tag.user-tag { color: #b9cdff; text-decoration: none; }
 .link-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
+.tag.ok-tag { color: var(--green); border-color: rgba(60,207,122,.35); }
+.app-list { border: 1px solid var(--border); border-radius: 10px; height: 300px; overflow-y: auto; overscroll-behavior: contain; }
+label.app-row { flex-direction: row; align-items: flex-start; gap: 12px; padding: 10px 12px; color: var(--text); cursor: pointer; border-top: 1px solid var(--border); }
+label.app-row:first-child { border-top: 0; }
+label.app-row:hover { background: var(--panel-2); }
+label.app-row:has(:checked) { background: rgba(91,140,255,.1); }
+.app-row input { margin: 3px 0 0; flex: none; }
+.app-row b, .app-row .hint { display: block; font-weight: 500; }
+.app-row b { font-size: 14px; font-weight: 600; }
+.app-none { padding: 16px; }
 .vm-filter select { width: auto; flex: 0 0 auto; padding: 6px 8px; font-size: 13px; }
 .run-saved { display: flex; gap: 8px; align-items: center; }
 .run-saved select { flex: 1; min-width: 0; }

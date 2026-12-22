@@ -9,7 +9,7 @@ const TEXT = {
   snapshot: 'Snapshot taken', 'snapshot-restore': 'Went back to a snapshot', 'snapshot-delete': 'Snapshot deleted',
   delete: 'Moved to Recently deleted', 'delete-permanent': 'Deleted for good', 'restore-from-trash': 'Restored from Recently deleted',
   'disk-delete': 'Disk removed', encrypt: 'Encrypted', decrypt: 'Decrypted', 'password-change': 'Encryption password changed',
-  'run-command': 'Command run', filecheck: 'File check', 'shares-live': 'Shared folders changed',
+  'run-command': 'Command run', 'app-password': "An app's password shown", filecheck: 'File check', 'shares-live': 'Shared folders changed',
   'alerts-on': 'Alerts turned on', 'alerts-off': 'Alerts turned off', 'token-create': 'API token made', 'token-revoke': 'API token revoked',
   'device-login-on': 'Sign-in with a code turned on', 'device-login-off': 'Sign-in with a code turned off',
   'device-code-create': 'A device asked to sign in', 'device-code-approve': 'Device signed in', 'device-code-deny': 'Device refused', 'device-code-expire': 'Sign-in code ran out',

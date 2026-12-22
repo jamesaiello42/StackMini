@@ -134,6 +134,17 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 **Quick create** downloads the cloud image once and caches it in the image library. The VM's SSH command appears on its card, for example `ssh -p 2222 dev@mac-mini.local`. Allow about 30 seconds after the first boot for cloud-init to finish.
 
+**📦 App server** on the Machines page makes a Linux server with the Docker apps you pick. Search the list (52 apps, such as Jellyfin, Nextcloud, Home Assistant, Immich and Grafana), tick up to 15, choose a password and click **Create server**. StackMini creates an Ubuntu 26.04 VM with enough memory for them, and at its first start the VM installs Docker and the apps. That takes a few minutes, depending on your internet connection.
+
+- **Open an app** with one tap from the machine's card, or from the **Apps** card on its page, which also shows how far each app is and its log.
+- **First sign-in:** most apps ask you to make an account when you first open them, so open them soon: until then, anyone on your network could. For the others the server makes a password. **Password…** on the Apps card shows it; StackMini doesn't store it.
+- **Ports:** each app gets the port it is known for on the Mac (Jellyfin 8096), or the next free one when another program has it.
+- **Where things are:** each app is a folder in `/opt/apps` on the server, with its `compose.yaml`, its passwords (`.env`) and its data. Media and downloads are in `/srv/media`. The files are yours to change; StackMini doesn't write over them.
+- **Update an app:** `cd /opt/apps/jellyfin && sudo docker compose pull && sudo docker compose up -d`. Back up the machine first if its data matters.
+- **Pi-hole** can only serve your other devices when the server is on the **Bridged** network.
+
+The apps are their makers' own images, or LinuxServer.io's. Apps that only work over HTTPS, such as Vaultwarden, aren't in the list, because the server has no certificate.
+
 **Windows 11**
 - Download the ISO from Microsoft ([ARM64](https://www.microsoft.com/software-download/windows11arm64) / [x64](https://www.microsoft.com/software-download/windows11)) and upload it.
 - **Network works during setup by itself.** Windows has no drivers for QEMU's VirtIO network card, so StackMini downloads the **VirtIO drivers** ISO into the library the first time you create a Windows VM. When the VM starts from its installer, StackMini copies the drivers for its CPU (ARM64 or x64) onto a small `VMM-DRIVERS` disc in a `$WinPEDriver$` folder. Windows Setup loads drivers from there automatically and installs them, so "Let's connect you to a network" just works.
@@ -573,7 +584,7 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 | Method | Path | |
 |---|---|---|
 | GET / POST | `/api/vms` | List and create (ISO install or `sourceImage` import) |
-| POST | `/api/vms/quick` | Cloud image + cloud-init (`image`, `cloudInit{username, sshKeys, password, packages, customUserData}`) |
+| POST | `/api/vms/quick` | Cloud image + cloud-init (`image`, `cloudInit{username, sshKeys, password, packages, customUserData}`, and `apps`: a list of app ids for an app server) |
 | GET / PATCH / DELETE | `/api/vms/:id` | Read, change settings, delete (to Recently deleted; `?permanent=1` erases it right away) |
 | GET / DELETE | `/api/trash` | Recently deleted: list (with sizes), or erase everything in it |
 | POST / DELETE | `/api/trash/:key/restore`, `/api/trash/:key` | Restore a deleted VM, or erase it now |
