@@ -621,6 +621,27 @@ check('a power schedule: set on the VM page, shown on its card, and turned off a
   assert.deepEqual(page.problems, []);
 });
 
+check('the schedule times are never cut off, and stay inside their card', async () => {
+  for (const width of [390, 800, 1024, 1280]) {
+    await page.size(width, 844, width < 760);
+    await open('#/vm/aaaa0005', 'Stopped');
+    const bad = await page.run(() => {
+      const right = document.querySelector('#power-card').getBoundingClientRect().right;
+      return [...document.querySelectorAll('#power-card .grid2 [type=time]')].filter((el) => {
+        const box = el.getBoundingClientRect();
+        const full = el.cloneNode(); // as wide as its text needs
+        el.after(full);
+        full.style.cssText = 'flex: none; width: max-content';
+        const needs = full.getBoundingClientRect().width;
+        full.remove();
+        return box.width < needs - 1 || box.right > right;
+      }).map((el) => el.name);
+    });
+    assert.deepEqual(bad, [], `at ${width} px wide`);
+  }
+  assert.deepEqual(page.problems, []);
+});
+
 check('quick switcher: find a VM and open it, act on it, or change page; by keyboard and on a phone', async () => {
   const key = (k, extra = {}) => page.run((name, more) => { (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...more })); }, k, extra);
   const shortcut = async () => key('k', await page.run(() => (/Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true })));

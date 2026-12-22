@@ -20,6 +20,7 @@
 - **A VM that was on when the Mac shut down stays off afterwards**, unless it's set to start by itself. After a live snapshot, StackMini took the Mac's shutdown for a restart of the VM and would have started it again. Restart the runner after updating.
 - **Sandbox runs that were waiting keep their order** when the runner restarts. The newest went first. Restart the runner after updating.
 - **The activity list no longer misses an entry** after one was cut off by a crash or a full drive.
+- **The times on the Schedule card are no longer cut off** in a narrow window.
 - **Network traffic** in the usage graphs, for machines with the guest agent.
 - **Power cut:** StackMini can suspend your machines when the Mac runs on a battery or UPS, and start them again when the power is back. It's on the **Host** page and off by default.
 - **Metrics** for Prometheus, Grafana and Home Assistant at `/api/metrics`.
