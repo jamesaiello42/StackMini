@@ -2186,3 +2186,23 @@ test("behaviour report: the snapshot's own PowerShell after its helper ended, an
   assert.deepEqual(rep.processes.map((p) => p.pid).sort(), [2336, 2500, 4000], "a reused pid doesn't hide the file's program or what it starts; the check's own PowerShell is gone");
   assert.match(rep.flags.map((f) => f.text).join('\n'), /dropped\.exe/);
 });
+
+test("behaviour report: the console window of the snapshot's ended helper is the check's own", async () => {
+  const b = await import('../src/behaviour.js');
+  assert.match(b.WINDOWS_SNAPSHOT, /\$r\.selfParent = /);
+  const snap = b.parseSnapshot(JSON.stringify({ agent: 3092, self: 1200, selfParent: 1192, processes: [
+    { pid: 1200, name: 'powershell.exe', path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', parent: 1192, cmd: 'powershell.exe -EncodedCommand AAAA' },
+    { pid: 1195, name: 'conhost.exe', path: 'C:\\Windows\\System32\\conhost.exe', parent: 1192, cmd: 'conhost.exe 0xffffffff -ForceV1' },
+    { pid: 1300, name: 'notepad.exe', path: 'C:\\Windows\\System32\\notepad.exe', parent: 900, cmd: 'notepad.exe' },
+  ], autoruns: [], connections: [], dns: [] }));
+  assert.deepEqual(snap.processes.map((p) => p.pid), [1300]);
+});
+
+test("behaviour report: a reused pid of the snapshot's helper doesn't hide another program's children", async () => {
+  const b = await import('../src/behaviour.js');
+  const snap = b.parseSnapshot(JSON.stringify({ agent: 3092, self: 1200, selfParent: 1192, processes: [
+    { pid: 1192, name: 'dropper.exe', path: 'C:\\Users\\Public\\dropper.exe', parent: 4764, cmd: 'dropper.exe' },
+    { pid: 1199, name: 'payload.exe', path: 'C:\\Users\\Public\\payload.exe', parent: 1192, cmd: 'payload.exe' },
+  ], autoruns: [], connections: [], dns: [] }));
+  assert.deepEqual(snap.processes.map((p) => p.pid), [1192, 1199]);
+});

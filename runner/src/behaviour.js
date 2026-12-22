@@ -14,12 +14,14 @@ const psValue = (v) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64St
 
 // One line of JSON: running programs, autostart entries, connections and the DNS cache.
 export const WINDOWS_SNAPSHOT = `
-$r = [ordered]@{ now = (Get-Date).ToString('o'); self = $PID; processes = @(); autoruns = @(); connections = @(); dns = @() }
+$r = [ordered]@{ now = (Get-Date).ToString('o'); self = $PID; selfParent = 0; processes = @(); autoruns = @(); connections = @(); dns = @() }
 try {
   $ps = @(Get-CimInstance Win32_Process)
   # the guest agent's service, which runs this script (through a helper process per command):
   # what it starts is the check's own doing. Asked of Windows' service list, not by a process
   # name, which a program could copy.
+  # the helper that started this snapshot (it may have ended): its console window is ours too
+  $r.selfParent = [int](@($ps | Where-Object { $_.ProcessId -eq $PID })[0].ParentProcessId)
   $svc = @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'QEMU-GA' -and $_.ProcessId -gt 0 })
   $r.agent = if ($svc.Count) { [int]$svc[0].ProcessId } else { [int](@($ps | Where-Object { $_.ProcessId -eq $PID })[0].ParentProcessId) }
   $r.processes = @($ps | ForEach-Object { $c = [string]$_.CommandLine; [ordered]@{ pid = [int]$_.ProcessId; name = [string]$_.Name; path = [string]$_.ExecutablePath; parent = [int]$_.ParentProcessId; cmd = $c.Substring(0, [Math]::Min(400, $c.Length)) } })
@@ -185,10 +187,17 @@ function ownOut(processes, roots, sample = '') {
 export function parseSnapshot(out) {
   const r = lastJson(out);
   if (!r || typeof r !== 'object') return null;
+  const agent = Number(r.agent) || 0;
+  const procs = arr(r.processes).slice(0, 2000).map((x) => ({ pid: Number(x?.pid) || 0, name: str(x?.name, 120), path: str(x?.path), parent: Number(x?.parent) || 0, cmd: str(x?.cmd) }));
+  // the snapshot's helper counts only if it has ended, or is still the agent's child: its pid
+  // may already be another program's
+  const sp = Number(r.selfParent) || 0;
+  const holder = procs.find((p) => p.pid === sp);
+  const selfParent = sp && (!holder || holder.parent === agent) ? sp : 0;
   return {
-    agent: Number(r.agent) || 0,
+    agent,
     now: /^\d{4}-\d\d-\d\dT[\d:.]+([+-]\d\d:\d\d|Z)?$/.test(r.now || '') ? r.now : null,
-    processes: ownOut(arr(r.processes).slice(0, 2000).map((x) => ({ pid: Number(x?.pid) || 0, name: str(x?.name, 120), path: str(x?.path), parent: Number(x?.parent) || 0, cmd: str(x?.cmd) })), [Number(r.agent) || 0, Number(r.self) || 0]),
+    processes: ownOut(procs, [agent, Number(r.self) || 0, selfParent]),
     autoruns: arr(r.autoruns).slice(0, 5000).map((x) => str(x, 600)),
     connections: arr(r.connections).slice(0, 500).map((x) => ({ remote: str(x?.remote, 64), port: Number(x?.port) || 0, state: str(x?.state, 20), pid: Number(x?.pid) || 0 })),
     dns: arr(r.dns).slice(0, 500).map((x) => str(x, 255)),
