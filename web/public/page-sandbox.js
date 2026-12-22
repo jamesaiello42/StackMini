@@ -114,6 +114,19 @@ function defenderLine(d) {
     : '<div class="hint">Microsoft Defender found nothing.</div>';
   return `<div><span class="status error">Red flag</span> Microsoft Defender found ${d.detections.map((x) => `<b>${esc(x.name)}</b> (${esc(x.severity)}${x.removed ? ', removed' : ''})`).join(', ')}</div>`;
 }
+// VirusTotal (web/src/virustotal.js): only the file's SHA-256 is sent, when you click the button.
+const vtResults = new Map(); // run id -> answer, kept while the list redraws
+function vtLine(v) {
+  if (!v) return '';
+  const link = `<a href="${esc(v.link)}" target="_blank" rel="noopener noreferrer">report</a>`;
+  if (!v.found) return `<div class="hint">VirusTotal has never seen this file (${link}). A new file proves nothing either way.</div>`;
+  const bad = v.malicious + v.suspicious;
+  const what = `${v.malicious} of ${v.engines} engines say malicious${v.suspicious ? `, ${v.suspicious} suspicious` : ''}`;
+  const names = v.label || v.names?.length ? ` (${esc(v.label || v.names.join(', '))})` : '';
+  return bad
+    ? `<div><span class="status ${v.malicious >= 3 ? 'error' : 'installing'}">VirusTotal</span> ${esc(what)}${names} · ${link}</div>`
+    : `<div class="hint">VirusTotal: no engine flags it (${esc(String(v.engines))} engines) · ${link}</div>`;
+}
 async function drawFileChecks(force = false) {
   const list = $('#fc-runs');
   if (!list) return;
@@ -131,9 +144,11 @@ async function drawFileChecks(force = false) {
         <div class="hint">${r.sha256 ? `SHA-256 <code>${esc(r.sha256)}</code> · ` : ''}${esc(r.template?.name || '')} · ${r.network === 'fakenet' ? 'fake internet' : 'no network'} · ${Math.round((r.durationSec || 0) / 60)} min${r.openedAs ? ` · opened as ${esc(r.openedAs)}` : ''}</div>
         ${reportBlock(r.report)}
         ${defenderLine(r.defender)}
+        ${vtLine(vtResults.get(r.id))}
+        ${r.openedAs === 'system' ? '<div class="hint">Nobody was signed in to Windows, so the file ran behind the lock screen and the screenshots show only that. Turn on auto sign-in under Test templates to see its windows.</div>' : ''}
         ${r.error ? `<div class="hint">${esc(r.error)}</div>` : ''}</div>
         <div class="btn-row">${r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>'}
-          <button class="btn small ghost" data-fc-log>Log</button></div></div>
+          <button class="btn small ghost" data-fc-log>Log</button>${r.sha256 ? '<button class="btn small ghost" data-fc-vt title="Sends only the file\'s SHA-256">Ask VirusTotal</button>' : ''}</div></div>
       ${shots.length ? `<div class="btn-row">${shots.map((n) => `<a href="/api/filechecks/${id}/shots/${n}" target="_blank" rel="noopener"><img src="/api/filechecks/${id}/shots/${n}" alt="Screenshot ${n}" width="120" loading="lazy"></a>`).join('')}</div>` : ''}
       <pre class="log hidden u-mh480" data-fc-logtext></pre></div>`;
   }).join('') : '<div class="hint">No file checks yet.</div>';
@@ -141,6 +156,10 @@ async function drawFileChecks(force = false) {
     const id = encodeURIComponent(row.dataset.fc);
     if ($('[data-fc-cancel]', row)) $('[data-fc-cancel]', row).onclick = async (e) => { await act(e.target, () => api('POST', `/api/filechecks/${id}/cancel`), 'Cancelling…'); drawFileChecks(true); };
     if ($('[data-fc-del]', row)) $('[data-fc-del]', row).onclick = async (e) => { await act(e.target, () => api('DELETE', `/api/filechecks/${id}`), 'Deleted'); drawFileChecks(true); };
+    if ($('[data-fc-vt]', row)) $('[data-fc-vt]', row).onclick = async (e) => {
+      const v = await act(e.target, () => api('POST', `/api/filechecks/${id}/virustotal`));
+      if (v) { vtResults.set(row.dataset.fc, v); drawFileChecks(true); }
+    };
     $('[data-fc-log]', row).onclick = async () => {
       const pre = $('[data-fc-logtext]', row);
       const r = await api('GET', `/api/filechecks/${id}/log`).catch((e) => ({ text: e.message }));
