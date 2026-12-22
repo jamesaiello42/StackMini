@@ -1030,9 +1030,11 @@ test('live migration: source drives the other Mac; destination accepts with an A
     await api('POST', `/api/vms/${vm.id}/start`);
     assert.equal((await api('POST', `/api/vms/${vm.id}/migrate`, { url: 'ftp://x', token: 'vmm_abc' })).status, 400);
     assert.equal((await api('POST', `/api/vms/${vm.id}/migrate`, { url, token: 'nope' })).status, 400);
+    assert.equal((await (await api('PATCH', `/api/vms/${vm.id}`, { restartOnCrash: true })).json()).restartOnCrash, true);
     const r = await api('POST', `/api/vms/${vm.id}/migrate`, { url, token: 'vmm_abc' });
     assert.equal(r.status, 200);
     assert.ok(await waitFor(async () => (await (await api('GET', `/api/vms/${vm.id}`)).json()).migration?.state === 'done'));
+    assert.equal((await (await api('GET', `/api/vms/${vm.id}`)).json()).restartOnCrash, false, 'the old copy must never start by itself');
     const inc = seen.find((x) => x.url === '/api/migrations/incoming');
     assert.equal(inc.auth, 'Bearer vmm_abc');
     assert.equal(inc.body.id, vm.id);

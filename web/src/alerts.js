@@ -2,7 +2,7 @@
 // nobody is looking. Off until it's turned on in Settings.
 import express from 'express';
 import { db, saveDb, findVm, runner, wrap, bad, audit } from './core.js';
-import { AlertWatch } from './alert-watch.js';
+import { AlertWatch, askedToStop } from './alert-watch.js';
 import { wantsRestart, restartAfterCrash } from './crash-restart.js';
 
 const TICK_MS = 30_000;
@@ -13,6 +13,7 @@ export const alertsRoutes = express.Router();
 
 let watch = new AlertWatch();
 let restartWatch = new AlertWatch(); // its own, because it also works with alerts off
+const restartLater = new Set(); // ids of crashed VMs that the runner was busy with
 let waiting = [];
 let sending = false;
 let last = null; // { at, ok, title, error }
@@ -104,10 +105,16 @@ async function tick() {
       if (a.event !== 'crash' || !crashed.some((c) => c.vm === a.vm)) alertOwner(a.event, a.title, a.message, a);
     }
   }
-  for (const { vm } of crashed) {
-    if (!findVm(vm.id) || !wantsRestart(vm)) continue; // deleted or changed a moment ago
-    const r = await restartAfterCrash(vm);
-    alertOwner('crash', r.title, r.message, { vm });
+  for (const a of crashed) restartLater.add(a.vm.id);
+  for (const id of [...restartLater]) {
+    const now = vms.find((x) => x.vm.id === id);
+    if (now && !now.status) continue; // no answer: look again
+    restartLater.delete(id);
+    // deleted, changed, started or stopped on purpose in the meantime
+    if (!now || findVm(id) !== now.vm || !wantsRestart(now.vm) || !now.status.crashed || now.status.suspended || askedToStop(now.vm, Date.now())) continue;
+    const r = await restartAfterCrash(now.vm);
+    if (r) alertOwner('crash', r.title, r.message, { vm: now.vm });
+    else restartLater.add(id);
   }
   flush();
 }

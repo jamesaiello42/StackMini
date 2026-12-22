@@ -52,7 +52,7 @@ export class AlertWatch {
       if (status.running) { this.running.add(vm.id); continue; }
       const wasOn = this.running.delete(vm.id);
       // turned off from inside, QEMU ends properly; only one that died leaves its mark (status.crashed)
-      if (!status.crashed || askedToStop(vm, now)) continue;
+      if (!status.crashed || status.suspended || askedToStop(vm, now)) continue;
       // looked at twice: a Force off from StackMini that is still under way looks the same
       if (wasOn) this.suspects.add(vm.id);
       else if (suspect) {

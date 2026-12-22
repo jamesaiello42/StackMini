@@ -81,6 +81,7 @@ test('a VM that crashed is told once; one that was turned off is not', () => {
   assert.deepEqual(run({}, on, dead, on, dead, dead), ['dev crashed'], 'started again at once, then really gone');
   assert.deepEqual(run({}, on, null, dead, dead), ['dev crashed'], 'one answer missing');
   assert.deepEqual(run({}, on, { running: false, crashed: false }, dead), [], 'shut down from inside');
+  assert.deepEqual(run({}, on, { ...dead, suspended: true }, { ...dead, suspended: true }), [], 'suspended');
   assert.deepEqual(run({}, dead, dead), [], 'was already off when StackMini started');
   assert.deepEqual(run({ lastAction: { action: 'kill', at: new Date(now - 5000).toISOString() } }, on, dead, dead), [], 'Force off');
   assert.deepEqual(run({ lastAction: { action: 'start', at: new Date(now - 5000).toISOString() } }, on, dead, dead), ['dev crashed']);
@@ -93,9 +94,11 @@ test('starting again after a crash: only VMs that want it, and 3 times in an hou
   assert.deepEqual([0, 5, 10, 15, 59].map((m) => l.allow('a', m * min)), [true, true, true, false, false]);
   assert.equal(l.allow('b', 15 * min), true, 'each VM has its own count');
   assert.equal(l.allow('a', 61 * min), true, 'the first one is over an hour ago');
+  l.undo('a');
+  assert.equal(l.allow('a', 62 * min), true, 'a start that did not happen is not counted');
   const vm = { engine: 'qemu', restartOnCrash: true };
   assert.equal(wantsRestart(vm), true);
-  for (const no of [{ restartOnCrash: false }, { restartOnCrash: undefined }, { restartOnCrash: 'yes' }, { engine: 'tart' }, { template: true }, { pending: {} }]) assert.equal(wantsRestart({ ...vm, ...no }), false, JSON.stringify(no));
+  for (const no of [{ restartOnCrash: false }, { restartOnCrash: undefined }, { restartOnCrash: 'yes' }, { engine: 'tart' }, { template: true }, { pending: {} }, { migration: { state: 'running' } }]) assert.equal(wantsRestart({ ...vm, ...no }), false, JSON.stringify(no));
 });
 
 test('a VM frozen by a full drive is told once, and again only after it went on', () => {
