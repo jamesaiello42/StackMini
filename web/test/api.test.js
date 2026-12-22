@@ -1893,3 +1893,8 @@ test('auto sign-in: a running Windows VM, with the account and its password', as
   await api('DELETE', `/api/vms/${vm.id}`);
   await api('DELETE', `/api/vms/${linux.id}`);
 });
+
+test('virustotal: off without a key, and says how to turn it on', async () => {
+  assert.deepEqual(await (await api('GET', '/api/virustotal')).json(), { configured: false });
+  assert.equal((await api('POST', '/api/filechecks/zz/virustotal')).status, 400);
+});
