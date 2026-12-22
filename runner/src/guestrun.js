@@ -1,9 +1,9 @@
 // Runs a command that the owner typed, inside a VM, through its guest agent. Starting it and asking
 // for its result are separate, so a long command doesn't keep the agent from its other work.
 import { psString } from './guestagent.js';
+import { err } from './util.js';
 
 const MAX_OUTPUT = 64 * 1024; // characters; the end is kept
-const err = (status, message) => Object.assign(new Error(message), { status });
 
 /** The program and arguments that run the command in the guest, with errors and output in one stream. */
 export function guestCommand(os, command) {

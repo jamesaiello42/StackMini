@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ShareStore, RateLimiter } from './shares.js';
 import {
-  DATA_DIR, saveDb, findVm, runner, canResize, specFor, parseCookies, actionOf, wrap, bad, audit, clientIp,
+  DATA_DIR, saveDb, findVm, runner, canResize, vncPassword, specFor, parseCookies, actionOf, wrap, bad, audit, clientIp,
   runnerStream,
 } from './core.js';
 
@@ -68,13 +68,8 @@ shareGuestRoutes.get('/share/:token', (req, res) => {
 shareGuestRoutes.get('/api/share/:token', shareRoute(async (req, res, vm, share) => {
   let st = {};
   try { st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`); } catch (e) { st = { error: e.message }; }
-  let password = null; // Tart's VNC password; its VNC server only listens on the Mac itself
-  if (vm.engine === 'tart' && st.running) {
-    try {
-      const m = ((await runner('GET', `/api/vms/${vm.id}/log?engine=tart`)).run || '').match(/vnc:\/\/([^@\s]*)@/);
-      if (m) { const c = decodeURIComponent(m[1]); password = c.includes(':') ? c.slice(c.indexOf(':') + 1) : c; }
-    } catch { /* no console yet */ }
-  }
+  // Tart's VNC server only listens on the Mac itself; without an answer there is no console yet
+  const password = st.running ? await vncPassword(vm).catch(() => null) : null;
   const qemu = vm.engine === 'qemu';
   const inWindow = qemu && (vm.gpu3d || 'off') !== 'off' && vm.gpu3dDisplay === 'window';
   const input = share.perm !== 'view';

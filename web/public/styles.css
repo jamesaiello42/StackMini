@@ -44,7 +44,7 @@ a { color: var(--accent); text-decoration: none; }
 .u-break-all { word-break: break-all !important; } .u-break-word { word-break: break-word !important; }
 .u-fs13 { font-size: 13px !important; } .u-fs40 { font-size: 40px !important; }
 .u-amber { color: var(--amber) !important; } .u-inherit { color: inherit !important; } .u-text { color: var(--text) !important; }
-.u-w0 { width: 0 !important; } .u-w80 { width: 80px !important; } .u-w240 { width: 240px !important; }
+.u-w80 { width: 80px !important; } .u-w240 { width: 240px !important; }
 .u-mh480 { max-height: 480px !important; } .u-log-full { max-height: none !important; white-space: pre-wrap !important; }
 code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; overflow-wrap: anywhere; } /* a long folder path must not make the page wider than the screen */
 

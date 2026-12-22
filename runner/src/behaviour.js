@@ -7,10 +7,9 @@
 // scripts but the file's path, base64-encoded.
 //
 // It's a set of red flags, not proof: a quiet report means "no red flags found", never "safe".
+import { psString } from './guestagent.js';
 
 // ---------- Windows ----------
-const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
-const psValue = (v) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(v)}')))`;
 
 // One line of JSON: running programs, autostart entries, connections and the DNS cache.
 export const WINDOWS_SNAPSHOT = `
@@ -46,7 +45,7 @@ $r | ConvertTo-Json -Compress -Depth 4
 
 // One line of JSON: files written since the VM booted in the places programs drop things.
 export function windowsFilesScript(sample) {
-  return `$sample = ${psValue(sample)}
+  return `$sample = ${psString(sample)}
 $since = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
 $dirs = @('C:\\ProgramData', 'C:\\Windows\\Temp', 'C:\\Users\\Public')
 Get-ChildItem 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { foreach ($s in @('Desktop', 'Documents', 'Downloads', 'AppData\\Roaming', 'AppData\\Local\\Temp')) { $dirs += (Join-Path $_.FullName $s) } }
@@ -73,7 +72,7 @@ if ($LASTEXITCODE -eq 0) { 'on' } else { 'off' }
 // One line of JSON: every program started since the "before" snapshot (the guest's own clock),
 // from the Security log. Only that time goes into the script, base64-encoded.
 export function windowsStartedScript(since) {
-  return `$since = [datetime]::Parse(${psValue(since)})
+  return `$since = [datetime]::Parse(${psString(since)})
 $r = [ordered]@{ ok = $true; started = @() }
 try {
   $r.started = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = $since } -MaxEvents 5000 -ErrorAction Stop | Sort-Object RecordId | ForEach-Object {

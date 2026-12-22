@@ -6,18 +6,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { WebSocket } from 'ws';
 import { CATALOG, PROFILES, CLOUD_IMAGES } from './catalog.js';
 import { LoginLimiter, minutesText, tlsOptions } from './security.js';
 import { RateLimiter } from './shares.js';
 import { DeviceCodes } from './devicelogin.js';
 import { contentSecurityPolicy } from './csp.js';
-import { CLIENT_RE } from './sizeowner.js';
 import {
   DATA_DIR, RUNNER_URL, RUNNER_TOKEN, ADMIN_USER, db, saveDb, findVm, runner, specFor, parseCookies,
-  sameOrigin, wrap, bad, audit, deviceLoginOn, mouseParam,
+  sameOrigin, wrap, bad, audit, deviceLoginOn,
 } from './core.js';
-import { consoleRoutes, sizeOwners, consoleLabel, wss, RUNNER_WS, rdpUpgrade, shareUpgrade, shareRdpUpgrade } from './console.js';
+import { consoleRoutes, refuseUpgrade, consoleUpgrade, rdpUpgrade, shareUpgrade, shareRdpUpgrade } from './console.js';
 import { libraryRoutes } from './library.js';
 import { sandboxRoutes } from './sandbox.js';
 import { trashRoutes } from './trash.js';
@@ -326,31 +324,9 @@ server.on('upgrade', (req, socket, head) => {
   if (sr) return shareRdpUpgrade(req, socket, head, sr[1]);
   const m = req.url.match(/^\/ws\/(console|audio|rdp)\/([a-z0-9]+)/);
   const vm = m && findVm(m[2]);
-  if (!vm || !validSession(req) || !sameOrigin(req)) {
-    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-    return socket.destroy();
-  }
+  if (!vm || !validSession(req) || !sameOrigin(req)) return refuseUpgrade(socket, '401 Unauthorized');
   if (m[1] === 'rdp') return rdpUpgrade(req, socket, head, vm);
-  wss.handleUpgrade(req, socket, head, (client) => {
-    client.on('error', () => {}); // a broken frame only closes this connection; unheard, it would end the web app
-    const params = new URL(req.url, 'http://x').searchParams;
-    const head = Math.max(0, Math.min(3, parseInt(params.get('head'), 10) || 0));
-    // the main screen's console takes part in "who sets the VM's size"
-    const sizeClient = m[1] === 'console' && head === 0 && CLIENT_RE.test(params.get('client') || '') ? params.get('client') : null;
-    if (sizeClient) {
-      sizeOwners.join(vm.id, sizeClient, { kind: 'admin', label: consoleLabel(req) });
-      client.on('close', () => sizeOwners.leave(vm.id, sizeClient));
-    }
-    const upstreamUrl = RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${m[1] === 'audio' ? 'audio' : 'vnc'}?engine=${vm.engine}&head=${head}${mouseParam(vm)}`;
-    const upstream = new WebSocket(upstreamUrl, RUNNER_WS);
-    const pending = [];
-    upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
-    upstream.on('message', (d, isBinary) => client.readyState === 1 && client.send(d, { binary: isBinary }));
-    upstream.on('close', () => client.close());
-    upstream.on('error', () => client.close(1011, `${m[1]} unavailable`));
-    client.on('message', (d) => (upstream.readyState === 1 ? upstream.send(d) : pending.push(d)));
-    client.on('close', () => upstream.close());
-  });
+  consoleUpgrade(req, socket, head, vm, m[1]);
 });
 
 // On boot: finish interrupted provisioning and start VMs marked "autostart"

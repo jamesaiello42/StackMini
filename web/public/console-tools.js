@@ -26,7 +26,6 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
   };
 
   // ---------- UI scaffolding ----------
-  const bar = $('.bar');
   const anchor = $('#cad');
   const mkBtn = (idAttr, label, title) => {
     const b = document.createElement('button');
@@ -124,8 +123,8 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
         b.disabled = true;
         b.textContent = on ? 'Detaching…' : 'Attaching…';
         try {
-          if (on) await post(`${apiBase}/usb/detach`, { id: on.id });
-          else await post(`${apiBase}/usb/attach`, { vendorId: d.vendorId, productId: d.productId, bus: d.bus, addr: d.addr });
+          if (on) await api('POST', `${apiBase}/usb/detach`, { id: on.id });
+          else await api('POST', `${apiBase}/usb/attach`, { vendorId: d.vendorId, productId: d.productId, bus: d.bus, addr: d.addr });
           toast(on ? `🔌 ${esc(d.name)} detached` : `🔌 ${esc(d.name)} is now in the VM`, 'ok', 3000);
         } catch (e) {
           toast(`❌ ${esc(d.name)}: ${esc(e.message)}`, 'err', 10000);
@@ -137,15 +136,9 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
     }
   }
 
-  async function post(url, body) {
-    const r = await fetch(url, { method: 'POST', headers: { 'x-vmm': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
-    return d;
-  }
-
-  async function api(method, url) {
-    const r = await fetch(url, { method, headers: { 'x-vmm': '1' } });
+  async function api(method, url, body) {
+    const json = body && { 'content-type': 'application/json' };
+    const r = await fetch(url, { method, headers: { 'x-vmm': '1', ...json }, body: body && JSON.stringify(body) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
     return d;

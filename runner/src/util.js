@@ -30,6 +30,9 @@ export function hostArch() {
   return m;
 }
 
+/** An error with the HTTP status the runner's API answers it with. */
+export const err = (status, message) => Object.assign(new Error(message), { status });
+
 export function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
     execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, ...opts }, (err, stdout, stderr) => {

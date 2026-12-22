@@ -42,6 +42,7 @@ CI also boots a real (emulated) VM through the API, restores its backup and comp
 | `runner/src/network.js` | NAT/bridged networking, MAC addresses, IP discovery (guest agent, ARP) |
 | `runner/src/backup.js` | Live/offline backups, retention, restore |
 | `runner/src/guestagent.js` | QEMU guest agent client: file copy, folder listing, mounting shared folders |
+| `runner/src/sandbox.js`, `filecheck.js`, `runstore.js` | Sandbox runs, file checks, and the records both keep of their runs |
 | `web/public/console-tools.js` | Console clipboard panel, Files panel, drag and drop, paste |
 | `runner/src/usb.js` | Host USB device listing (ioreg / sysfs), controller recognition, live attach/detach over QMP, USB capture detection |
 | `runner/src/gpu3d.js` | Experimental 3D: detecting the 3D QEMU, device/display options, the Windows viogpu3d driver package and install script |
@@ -50,6 +51,7 @@ CI also boots a real (emulated) VM through the API, restores its backup and comp
 | `web/src/server.js` | Starts the web app: signing in, sessions, API tokens, and the order of the routes. Everything mounted after the sign-in check needs a session |
 | `web/src/core.js` | What the other files build on: the saved VM list, the client for the runner, route helpers, the audit log |
 | `web/src/vms.js`, `vm-disks.js`, `vm-fields.js`, `provision.js` | The VM API, disks and snapshots, checking a request's fields, making a new VM |
+| `web/src/vm-copy.js` | What a clone, a machine from a template or a restored backup takes over. A new field that belongs to one VM only goes on its list |
 | `web/src/library.js`, `backups.js`, `trash.js`, `sandbox.js`, `appliances.js`, `migrate.js`, `encryption.js`, `guest.js`, `console.js`, `share-links.js` | One part of the API each |
 | `web/src/catalog.js` | Installer ISOs, cloud images and per-OS defaults |
 | `web/src/schedule.js` | When a scheduled backup, start or stop is due |
