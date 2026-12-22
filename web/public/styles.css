@@ -46,7 +46,7 @@ a { color: var(--accent); text-decoration: none; }
 .u-amber { color: var(--amber) !important; } .u-inherit { color: inherit !important; } .u-text { color: var(--text) !important; }
 .u-w0 { width: 0 !important; } .u-w80 { width: 80px !important; } .u-w240 { width: 240px !important; }
 .u-mh480 { max-height: 480px !important; } .u-log-full { max-height: none !important; white-space: pre-wrap !important; }
-code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; }
+code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; overflow-wrap: anywhere; } /* a long folder path must not make the page wider than the screen */
 
 /* layout */
 #app { display: flex; min-height: 100vh; }
@@ -230,6 +230,8 @@ textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-siz
   .grid2, .grid3, .os-picker { grid-template-columns: 1fr 1fr; }
   .kv { grid-template-columns: 1fr; }
 }
+@media (max-width: 1100px) { .u-between { flex-wrap: wrap; } } /* a card's title and its buttons */
+@media (max-width: 900px) { .grid2.u-items-start { grid-template-columns: 1fr; } } /* a VM's page: its cards under each other */
 
 /* NAT selected: the network dropdown takes the full row */
 .grid2:has(> .net-iface.hidden) > label:first-child { grid-column: 1 / -1; }
@@ -309,8 +311,9 @@ table.runs td.run-main { width: 100%; max-width: 0; }
   .toast { max-width: none; }
   .login-card { width: min(340px, calc(100vw - 32px)); }
 }
+@media (max-width: 520px) { .grid2, .grid3 { grid-template-columns: 1fr; } } /* large phones too: two columns leave no room for the buttons */
 @media (max-width: 420px) {
-  .grid2, .grid3, .image-picker { grid-template-columns: 1fr; }
+  .image-picker { grid-template-columns: 1fr; }
   .os-picker { grid-template-columns: 1fr 1fr; }
   .brand { font-size: 15px; }
 }

@@ -58,7 +58,7 @@ function runnerAnswer(url) {
 
 before(async () => {
   if (!chrome) return;
-  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-browser-'));
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmmbrowser_with_a_long_name_that_has_no_place_to_break_the_line_'));
   fs.writeFileSync(path.join(dataDir, 'vms.json'), JSON.stringify({ vms: VMS.map(([id, vm]) => ({
     id, engine: 'qemu', arch: 'aarch64', cpus: 2, memoryMB: 4096, diskGB: 20, firmware: 'uefi', portForwards: [], createdAt: '2026-01-01T00:00:00.000Z', ...vm })) }));
   runner = http.createServer((req, res) => {
@@ -146,7 +146,7 @@ check('VM cards: two lines of numbers and one row of buttons, at every width', a
 });
 
 check('every page opens without script errors and fits the screen, on a phone and a desktop', async () => {
-  for (const [width, phone] of [[390, true], [1280, false]]) {
+  for (const [width, phone] of [[390, true], [430, true], [800, false], [1280, false]]) {
     await page.size(width, 844, phone);
     for (const [hash, title] of [['#/', 'Machines'], ['#/isos', 'mage'], ['#/sandbox', 'andbox'], ['#/host', 'Host'], ['#/settings', 'ettings'],
       ['#/vm/aaaa0002', 'Windows with'], ['#/vm/aaaa0005', 'Stopped'], ['#/vm/aaaa0006', 'macOS']]) {
