@@ -1,0 +1,241 @@
+// File checks: the behaviour report, and the scripts it reads the VM with.
+import './scratch-data.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+test('behaviour report: new programs, autostarts, connections and dropped programs become flags', async () => {
+  const b = await import('../src/behaviour.js');
+  const sample = 'C:\\Users\\Public\\Downloads\\sample-275a021b.exe';
+  const before = b.parseSnapshot(JSON.stringify({
+    processes: [{ pid: 4, name: 'System', path: '', parent: 0 }, { pid: 900, name: 'svchost.exe', path: 'C:\\Windows\\System32\\svchost.exe', parent: 600 }],
+    autoruns: ['Service : WinDefend = C:\\ProgramData\\Microsoft\\Windows Defender\\MsMpEng.exe'],
+    connections: [], dns: ['ocsp.example'],
+  }));
+  const w = b.newWatch(before);
+  b.addSample(w, b.parseSnapshot(JSON.stringify({
+    processes: [...before.processes, { pid: 1200, name: 'sample-275a021b.exe', path: sample, parent: 900 }, { pid: 1300, name: 'svc.exe', path: 'C:\\Users\\tester\\AppData\\Roaming\\svc.exe', parent: 1200 }],
+    autoruns: before.autoruns, connections: [{ remote: '203.0.113.9', port: 443, state: 'SynSent', pid: 1300 }], dns: ['ocsp.example', 'c2.example'],
+  })));
+  // a single entry, not a list: PowerShell 5.1's ConvertTo-Json does that
+  b.addSample(w, b.parseSnapshot(JSON.stringify({ processes: before.processes, autoruns: [...before.autoruns, 'Run key HKEY_USERS\\S-1\\...\\Run : svc = C:\\Users\\tester\\AppData\\Roaming\\svc.exe'], connections: { remote: '203.0.113.9', port: 443, state: 'SynSent', pid: 1300 }, dns: [] })));
+  const files = b.parseFiles(JSON.stringify({ total: 2, files: [{ path: 'C:\\Users\\tester\\AppData\\Roaming\\svc.exe', size: 9000 }, { path: 'C:\\Users\\tester\\Documents\\note.txt', size: 10 }] }));
+  const rep = b.buildReport(w, { sample, files, defender: { checked: true, detections: [] } });
+  assert.equal(rep.verdict, 'suspicious');
+  assert.equal(rep.sampleRan, true);
+  const text = rep.flags.map((f) => f.text).join('\n');
+  assert.match(text, /ran from outside the system folders: C:\\Users\\tester\\AppData\\Roaming\\svc\.exe/);
+  assert.doesNotMatch(text, /outside the system folders: .*sample-275a021b/, 'the file itself running is expected');
+  assert.match(text, /New way to start automatically: Run key/);
+  assert.match(text, /wrote 1 program file/);
+  assert.match(text, /203\.0\.113\.9 port 443/);
+  assert.match(text, /Looked up 1 name: c2\.example/);
+  assert.equal(rep.connections.length, 1, 'one connection seen twice is listed once');
+  assert.equal(b.buildReport(w, { sample, files, defender: { checked: true, detections: [{ name: 'Virus:DOS/EICAR_Test_File' }] } }).verdict, 'malicious');
+  const quiet = b.newWatch(before);
+  b.addSample(quiet, before);
+  assert.deepEqual([b.buildReport(quiet, { sample, files: { total: 0, files: [] } }).verdict, b.VERDICT_TEXT.clean], ['clean', 'No red flags found']);
+  assert.equal(b.parseSnapshot('not json'), null);
+  assert.doesNotMatch(b.windowsFilesScript(sample), /sample-275a021b/, 'the path arrives base64-encoded');
+});
+
+test('behaviour report: the Linux scripts run and print what the parser reads', async (t) => {
+  if (process.platform !== 'linux') return t.skip('Linux only');
+  const b = await import('../src/behaviour.js');
+  const { execFileSync } = await import('node:child_process');
+  const snap = b.parseSnapshot(execFileSync('/bin/sh', ['-c', b.LINUX_SNAPSHOT, 'sh'], { encoding: 'utf8' }));
+  // the script's parent (here this test, in a check the guest agent) and what it runs are left out
+  assert.ok(snap && snap.processes.length > 0);
+  assert.equal(snap.agent, process.pid);
+  assert.ok(!snap.processes.some((p) => p.pid === process.pid), "the agent's own work isn't listed");
+  assert.ok(snap.processes.some((p) => p.pid === process.ppid), 'everything else is');
+  const dir = fs.mkdtempSync('/tmp/vmm-beh-');
+  const files = b.parseFiles(execFileSync('/bin/sh', ['-c', b.LINUX_FILES_SCRIPT, 'sh', path.join(dir, 'sample')], { encoding: 'utf8' }));
+  assert.ok(files && Number.isInteger(files.total));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('behaviour report: what the VM tried to reach on the fake internet', async () => {
+  const b = await import('../src/behaviour.js');
+  const fc = await import('../src/filecheck.js');
+  const log = [
+    'K fakenet IN=ens3 OUT= MAC=52:54:00 SRC=10.66.0.57 DST=203.0.113.9 LEN=52 TTL=128 PROTO=TCP SPT=49801 DPT=443 WINDOW=64240 SYN',
+    'K fakenet IN=ens3 OUT= MAC=52:54:00 SRC=10.66.0.57 DST=203.0.113.9 LEN=52 TTL=128 PROTO=TCP SPT=49802 DPT=443 WINDOW=64240 SYN',
+    'K fakenet IN=ens3 OUT= MAC=52:54:00 SRC=10.66.0.57 DST=10.66.0.1 LEN=60 PROTO=UDP SPT=5353 DPT=53',
+    'D query[A] C2.Example.com from 10.66.0.57',
+    'D query[AAAA] c2.example.com from 10.66.0.57',
+    'K something else',
+  ].join('\n');
+  const f = b.parseFakenet(log);
+  assert.deepEqual(f.connections, [{ remote: '203.0.113.9', port: 443, proto: 'TCP', count: 2 }]);
+  assert.deepEqual(f.dns, ['c2.example.com']);
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  b.addSample(w, { processes: [], autoruns: [], connections: [], dns: [] });
+  const text = b.buildReport(w, { fakenet: f }).flags.map((x) => x.text).join('\n');
+  assert.match(text, /Reached the fake internet: 203\.0\.113\.9 port 443 \(TCP, 2 times\)/);
+  assert.match(text, /on the fake internet: c2\.example\.com/);
+  assert.match(b.FAKENET_LOG_SCRIPT, /\*\[!0-9\.\]\*\) exit 2/, 'only a number and an address reach journalctl');
+  const spec = { id: 'tpl12345', os: 'windows', engine: 'qemu' };
+  assert.equal(fc.validateRequest({ template: { id: 'tpl12345', spec }, network: 'fakenet', fakenetHelper: 'abcd1234' }).fakenetHelper, 'abcd1234');
+  assert.equal(fc.validateRequest({ template: { id: 'tpl12345', spec }, network: 'fakenet', fakenetHelper: '../x' }).fakenetHelper, null);
+  assert.equal(fc.validateRequest({ template: { id: 'tpl12345', spec }, network: 'none', fakenetHelper: 'abcd1234' }).fakenetHelper, null);
+});
+
+test("behaviour report: Microsoft's own per-user apps aren't flagged, a copied program is", async () => {
+  const b = await import('../src/behaviour.js');
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  b.addSample(w, { processes: [
+    { pid: 10, name: 'OneDrive.exe', path: 'C:\\Users\\tester\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe', parent: 1 },
+    { pid: 11, name: 'stackmini-test.exe', path: 'C:\\Users\\Public\\Documents\\stackmini-test.exe', parent: 1 },
+    { pid: 12, name: 'stackmini-test', path: '/tmp/stackmini-test', parent: 1 },
+  ], autoruns: [], connections: [], dns: [] });
+  const text = b.buildReport(w, {}).flags.map((f) => f.text).join('\n');
+  assert.doesNotMatch(text, /OneDrive/);
+  assert.match(text, /outside the system folders: C:\\Users\\Public\\Documents\\stackmini-test\.exe/);
+  assert.match(text, /outside the system folders: \/tmp\/stackmini-test/);
+});
+
+test("behaviour report: Defender's own scan driver service isn't a new autostart", async () => {
+  const b = await import('../src/behaviour.js');
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  b.addSample(w, { processes: [], autoruns: [
+    'Service : MpKsl4a1b2c3d = \\??\\C:\\ProgramData\\Microsoft\\Windows Defender\\Definition Updates\\{0A1B}\\MpKslDrv.sys',
+    'Service : evil = C:\\Users\\Public\\evil.exe',
+    'Run key HKEY_USERS\\S-1-5-18\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run : x = C:\\Users\\Public\\x.exe C:\\ProgramData\\Microsoft\\Windows Defender\\Definition Updates\\{0A1B}\\MpKslDrv.sys',
+    'Service : MpKslfake = C:\\Users\\Public\\MpKslDrv.sys',
+  ], connections: [], dns: [] });
+  const rep = b.buildReport(w, {});
+  assert.equal(rep.autoruns.length, 3, 'only the real driver entry is left out, not ones that just name the folder or the driver');
+  assert.ok(rep.autoruns.every((a) => !a.startsWith('Service : MpKsl4a1b2c3d')));
+});
+
+test('behaviour report: fixes from the first Windows test-file run', async () => {
+  const b = await import('../src/behaviour.js');
+  // a .bat runs as cmd.exe: its command line names the file
+  const sample = 'C:\\Users\\Public\\Downloads\\sample-1234abcd.bat';
+  const snap = b.parseSnapshot(JSON.stringify({ agent: 700, processes: [
+    { pid: 700, name: 'qemu-ga.exe', path: 'C:\\Program Files\\Qemu-ga\\qemu-ga.exe', parent: 600 },
+    { pid: 701, name: 'powershell.exe', path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', parent: 700 },
+    { pid: 702, name: 'conhost.exe', path: 'C:\\Windows\\System32\\conhost.exe', parent: 701 },
+    { pid: 800, name: 'cmd.exe', path: 'C:\\Windows\\System32\\cmd.exe', parent: 650, cmd: `C:\\Windows\\system32\\cmd.exe /c ""${sample}""` },
+  ], autoruns: [], connections: [], dns: [] }));
+  assert.deepEqual(snap.processes.map((p) => p.pid), [800], "the snapshot's own PowerShell and conhost are left out");
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  b.addSample(w, snap);
+  assert.equal(b.buildReport(w, { sample }).sampleRan, true);
+  const win = b.WINDOWS_SNAPSHOT;
+  assert.match(win, /PSChildName -ne '\.DEFAULT'/, '.DEFAULT is the same hive as S-1-5-18: one Run key, one flag');
+  const files = b.windowsFilesScript(sample);
+  assert.match(files, /CreationTime -ge \$since/, 'copy keeps the old modified time; the creation time is new');
+  assert.match(files, /Sort-Object FullName -Unique/, 'a folder inside another is listed once');
+  assert.match(b.LINUX_FILES_SCRIPT, /-newerct/);
+});
+
+test('behaviour report: programs from Windows\' start log, and program files hidden in Microsoft folders', async () => {
+  const b = await import('../src/behaviour.js');
+  const sample = 'C:\\Users\\Public\\Downloads\\sample-1234abcd.bat';
+  const before = b.parseSnapshot(JSON.stringify({ now: '2026-12-22T09:03:10.1234567-08:00', agent: 700, processes: [
+    { pid: 700, name: 'qemu-ga.exe', path: 'C:\\Program Files\\Qemu-ga\\qemu-ga.exe', parent: 600 },
+  ], autoruns: [], connections: [], dns: [] }));
+  assert.equal(before.now, '2026-12-22T09:03:10.1234567-08:00');
+  const w = b.newWatch(before);
+  // what the start log said: the agent's PowerShell that opened the file, the cmd.exe running it
+  // (named in its command line), what that started and ended before any sample, and a later snapshot's own PowerShell
+  const started = b.parseStarted(JSON.stringify({ ok: true, started: [
+    { pid: 710, parent: 700, path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', cmd: 'powershell.exe -EncodedCommand AAAA' },
+    { pid: 720, parent: 710, path: 'C:\\Windows\\System32\\cmd.exe', cmd: `cmd.exe /c start "" "${sample}"` },
+    { pid: 730, parent: 720, path: 'C:\\Windows\\System32\\nslookup.exe', cmd: 'nslookup stackmini-test.example' },
+    { pid: 740, parent: 720, path: 'C:\\Users\\Public\\Documents\\dropper.exe', cmd: 'dropper.exe' },
+    { pid: 750, parent: 700, path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', cmd: 'powershell.exe -EncodedCommand BBBB' },
+  ] }));
+  b.addStarted(w, started, sample);
+  const rep = b.buildReport(w, { sample });
+  assert.deepEqual(rep.processes.map((p) => p.pid).sort(), [720, 730, 740], "the agent's own PowerShell is left out, the file's chain isn't");
+  assert.equal(rep.sampleRan, true);
+  assert.match(rep.flags.map((f) => f.text).join('\n'), /outside the system folders: C:\\Users\\Public\\Documents\\dropper\.exe/);
+  assert.equal(b.parseStarted('{"ok":false}'), null, "no start log: say so, don't pretend nothing started");
+  assert.deepEqual(b.parseStarted('{"ok":true,"started":[]}'), []);
+  const ps = b.windowsStartedScript(before.now);
+  assert.doesNotMatch(ps, /2026-12-22/, 'the time arrives base64-encoded');
+  assert.match(b.WINDOWS_AUDIT_ON, /0CCE922B-69AE-11D9-BED3-505054503030/);
+  assert.equal(b.parseSnapshot(JSON.stringify({ now: '$(evil)', processes: [] })).now, null);
+  assert.match(b.windowsFilesScript(sample), /-like 'C:\\Users\\\*' -and \$_\.Name -match \$prog/, 'a program file in a user\'s Microsoft folder still counts');
+});
+
+test("behaviour report: every command's helper under the guest agent is the check's own", async () => {
+  const b = await import('../src/behaviour.js');
+  assert.match(b.WINDOWS_SNAPSHOT, /Win32_Service[\s\S]*'QEMU-GA'[\s\S]*\.ProcessId/, "the agent is the service's process, not the snapshot's parent");
+  const sample = 'C:\\Users\\Public\\Downloads\\sample-1234abcd.bat';
+  const helper = 'C:\\qga\\Qemu-ga\\gspawn-win64-helper.exe';
+  const ps = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const before = b.parseSnapshot(JSON.stringify({ now: '2026-12-22T09:36:00Z', agent: 3092, processes: [], autoruns: [], connections: [], dns: [] }));
+  const w = b.newWatch(before);
+  const started = [];
+  // ten commands from the check: a helper per command, its PowerShell and conhost
+  for (let i = 0; i < 10; i++) {
+    started.push({ pid: 5000 + i * 10, parent: 3092, path: helper, cmd: helper });
+    started.push({ pid: 5001 + i * 10, parent: 5000 + i * 10, path: ps, cmd: 'powershell.exe -EncodedCommand AAAA' });
+    started.push({ pid: 5002 + i * 10, parent: 5001 + i * 10, path: 'C:\\Windows\\System32\\conhost.exe', cmd: 'conhost.exe 0xffffffff' });
+  }
+  // the opener's PowerShell (5011) started the file: everything from there on is the file's
+  started.push({ pid: 4700, parent: 5011, path: 'C:\\Windows\\System32\\cmd.exe', cmd: `cmd.exe /c start "" "${sample}"` });
+  started.push({ pid: 4764, parent: 4700, path: 'C:\\Windows\\System32\\cmd.exe', cmd: `C:\\Windows\\system32\\cmd.exe /c ""${sample}""` });
+  started.push({ pid: 4800, parent: 4764, path: 'C:\\Windows\\System32\\nslookup.exe', cmd: 'nslookup stackmini-test.example' });
+  b.addStarted(w, b.parseStarted(JSON.stringify({ ok: true, started })), sample);
+  const rep = b.buildReport(w, { sample });
+  assert.deepEqual(rep.processes.map((p) => p.pid).sort(), [4700, 4764, 4800]);
+  assert.ok(!rep.flags.some((f) => /gspawn/.test(f.text)), "the agent's helpers aren't flagged");
+});
+
+test("behaviour report: the snapshot's own PowerShell after its helper ended, and reused pids", async () => {
+  const b = await import('../src/behaviour.js');
+  const ps = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  // the helper (1192) that started this snapshot's PowerShell has ended: only "self" ties it to the check
+  const snap = b.parseSnapshot(JSON.stringify({ agent: 3092, self: 1200, processes: [
+    { pid: 1200, name: 'powershell.exe', path: ps, parent: 1192, cmd: 'powershell.exe -EncodedCommand AAAA' },
+    { pid: 1210, name: 'conhost.exe', path: 'C:\\Windows\\System32\\conhost.exe', parent: 1200, cmd: 'conhost.exe 0xffffffff' },
+    { pid: 1300, name: 'notepad.exe', path: 'C:\\Windows\\System32\\notepad.exe', parent: 900, cmd: 'notepad.exe' },
+  ], autoruns: [], connections: [], dns: [] }));
+  assert.deepEqual(snap.processes.map((p) => p.pid), [1300]);
+  assert.match(b.WINDOWS_SNAPSHOT, /self = \$PID/);
+  assert.match(b.windowsStartedScript('2026-12-22T13:00:00Z'), /Sort-Object RecordId/, 'the start log is read in order');
+
+  // pid 2336 is first one of the check's helpers, then (reused) the file's own program
+  const sample = 'C:\\Users\\Public\\Downloads\\sample-1234abcd.exe';
+  const w = b.newWatch(b.parseSnapshot(JSON.stringify({ now: '2026-12-22T13:00:00Z', agent: 3092, processes: [], autoruns: [], connections: [], dns: [] })));
+  // a sample caught one of the check's PowerShells, whose helper had ended
+  b.addSample(w, b.parseSnapshot(JSON.stringify({ agent: 3092, self: 9999, processes: [
+    { pid: 2400, name: 'powershell.exe', path: ps, parent: 2336, cmd: 'powershell.exe -EncodedCommand BBBB' },
+  ], autoruns: [], connections: [], dns: [] })));
+  b.addStarted(w, b.parseStarted(JSON.stringify({ ok: true, started: [
+    { pid: 2336, parent: 3092, path: 'C:\\qga\\gspawn-win64-helper.exe', cmd: 'gspawn-win64-helper.exe' },
+    { pid: 2400, parent: 2336, path: ps, cmd: 'powershell.exe -EncodedCommand BBBB' },
+    { pid: 4000, parent: 700, path: 'C:\\Windows\\System32\\cmd.exe', cmd: `cmd.exe /c start "" "${sample}"` },
+    { pid: 2336, parent: 4000, path: sample, cmd: sample },
+    { pid: 2500, parent: 2336, path: 'C:\\Users\\Public\\dropped.exe', cmd: 'dropped.exe' },
+  ] })), sample);
+  const rep = b.buildReport(w, { sample });
+  assert.deepEqual(rep.processes.map((p) => p.pid).sort(), [2336, 2500, 4000], "a reused pid doesn't hide the file's program or what it starts; the check's own PowerShell is gone");
+  assert.match(rep.flags.map((f) => f.text).join('\n'), /dropped\.exe/);
+});
+
+test("behaviour report: the console window of the snapshot's ended helper is the check's own", async () => {
+  const b = await import('../src/behaviour.js');
+  assert.match(b.WINDOWS_SNAPSHOT, /\$r\.selfParent = /);
+  const snap = b.parseSnapshot(JSON.stringify({ agent: 3092, self: 1200, selfParent: 1192, processes: [
+    { pid: 1200, name: 'powershell.exe', path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', parent: 1192, cmd: 'powershell.exe -EncodedCommand AAAA' },
+    { pid: 1195, name: 'conhost.exe', path: 'C:\\Windows\\System32\\conhost.exe', parent: 1192, cmd: 'conhost.exe 0xffffffff -ForceV1' },
+    { pid: 1300, name: 'notepad.exe', path: 'C:\\Windows\\System32\\notepad.exe', parent: 900, cmd: 'notepad.exe' },
+  ], autoruns: [], connections: [], dns: [] }));
+  assert.deepEqual(snap.processes.map((p) => p.pid), [1300]);
+});
+
+test("behaviour report: a reused pid of the snapshot's helper doesn't hide another program's children", async () => {
+  const b = await import('../src/behaviour.js');
+  const snap = b.parseSnapshot(JSON.stringify({ agent: 3092, self: 1200, selfParent: 1192, processes: [
+    { pid: 1192, name: 'dropper.exe', path: 'C:\\Users\\Public\\dropper.exe', parent: 4764, cmd: 'dropper.exe' },
+    { pid: 1199, name: 'payload.exe', path: 'C:\\Users\\Public\\payload.exe', parent: 1192, cmd: 'payload.exe' },
+  ], autoruns: [], connections: [], dns: [] }));
+  assert.deepEqual(snap.processes.map((p) => p.pid), [1192, 1199]);
+});
