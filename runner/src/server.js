@@ -10,6 +10,7 @@ import { streamVncAudio, AUDIO_FORMAT } from './audio.js';
 import * as migrate from './migrate.js';
 import * as fsbrowse from './fsbrowse.js';
 import * as qemu from './qemu.js';
+import * as qemuSnapshots from './qemu-snapshots.js';
 import * as tart from './tart.js';
 import { DATA_DIR, hostArch } from './util.js';
 import { processStats, hostStats, refreshMemory, memory } from './stats.js';
@@ -44,7 +45,7 @@ if (!TOKEN || TOKEN.length < 16) {
 fs.mkdirSync(`${DATA_DIR}/vms`, { recursive: true });
 fs.mkdirSync(`${DATA_DIR}/isos`, { recursive: true });
 
-const engines = { qemu, tart };
+const engines = { qemu: { ...qemu, ...qemuSnapshots }, tart };
 const engineOf = (name) => {
   const e = engines[name || 'qemu'];
   if (!e) throw httpError(400, 'unknown engine');

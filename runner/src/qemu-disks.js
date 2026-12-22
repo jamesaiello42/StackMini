@@ -1,0 +1,205 @@
+// A QEMU VM's disks: create, resize, add, remove, compact, clone.
+import * as crypt from './crypt.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { which, run, dataPath } from './util.js';
+import { buildSeed } from './cloudinit.js';
+import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
+import { saveUnattend } from './windrivers.js';
+import { paths, DISK_ID_RE, extraDiskFile, allDisks, requireStopped, err409 } from './qemu-paths.js';
+
+/** Create the VM's directory and disk image (idempotent). */
+export async function prepare(spec, { regenerateSeed = false } = {}) {
+  const p = paths(spec.id);
+  ensureVmDir(spec.id, { location: spec.location || null, name: spec.name });
+  const img = which('qemu-img');
+  if (!img) throw new Error('qemu-img not found. Install QEMU (brew install qemu).');
+  const size = Math.max(1, Math.min(4096, parseInt(spec.diskGB, 10) || 32));
+  await crypt.withKey(spec.id, async (k) => {
+  const ko = k ? k.objects : [];
+  const kc = k ? k.create : [];
+  if (!fs.existsSync(p.disk)) {
+    if (spec.sourceImage) {
+      // import a cloud image / existing disk (qcow2, vmdk, vdi, vhdx, raw…) as this VM's own disk
+      const src = dataPath(spec.sourceImage);
+      if (!fs.existsSync(src)) throw new Error(`Image not found: ${path.basename(src)}`);
+      const tmp = p.disk + '.tmp';
+      await run(img, ['convert', '-p', ...ko, '-O', 'qcow2', ...kc, src, tmp]);
+      const virt = await virtualSize(tmp);
+      if (size * 1024 ** 3 > virt) await run(img, ['resize', ...ko, ...crypt.imgArgs(k, tmp), `${size}G`]);
+      fs.renameSync(tmp, p.disk);
+    } else {
+      await run(img, ['create', '-f', 'qcow2', ...ko, ...kc, p.disk, `${size}G`]);
+    }
+  }
+  for (const d of spec.disks || []) {
+    if (!DISK_ID_RE.test(d.id)) throw new Error(`bad disk id: ${d.id}`);
+    const f = extraDiskFile(spec.id, d.id);
+    if (!fs.existsSync(f)) await run(img, ['create', '-f', 'qcow2', ...ko, ...kc, f, `${Math.max(1, Math.min(4096, parseInt(d.sizeGB, 10) || 16))}G`]);
+  }
+  });
+  saveUnattend(spec, p.dir);
+  if (spec.cloudInit && (regenerateSeed || !fs.existsSync(p.seed))) {
+    fs.writeFileSync(p.seed, buildSeed(spec.cloudInit, { id: spec.id, hostname: spec.name, shares: spec.shares }));
+  }
+  return { ok: true };
+}
+
+async function virtualSize(file, force = false) {
+  const { stdout } = await run(which('qemu-img'), ['info', ...(force ? ['-U'] : []), '--output=json', file]);
+  return JSON.parse(stdout)['virtual-size'];
+}
+
+export async function resizeDisk(id, diskGB, diskId = null) {
+  requireStopped(id, 'resize its disk');
+  const file = diskId ? extraDiskFile(id, checkDiskId(diskId)) : paths(id).disk;
+  if (!fs.existsSync(file)) throw Object.assign(new Error('No such disk'), { status: 404 });
+  await crypt.withKey(id, (k) => run(which('qemu-img'), ['resize', ...(k ? k.objects : []), ...crypt.imgArgs(k, file), `${parseInt(diskGB, 10)}G`]));
+}
+
+function checkDiskId(diskId) {
+  if (!DISK_ID_RE.test(diskId || '')) throw Object.assign(new Error('bad disk id'), { status: 400 });
+  return diskId;
+}
+
+/** Add an extra disk: a new empty one, or a copy of an image from the data folder. */
+export async function addDisk(id, { diskId, sizeGB, source } = {}) {
+  requireStopped(id, 'add a disk');
+  const file = extraDiskFile(id, checkDiskId(diskId));
+  if (fs.existsSync(file)) throw Object.assign(new Error('That disk already exists'), { status: 409 });
+  ensureVmDir(id);
+  const img = which('qemu-img');
+  const size = Math.max(1, Math.min(4096, parseInt(sizeGB, 10) || 16));
+  await crypt.withKey(id, async (k) => {
+    const ko = k ? k.objects : [];
+    const kc = k ? k.create : [];
+    if (source) {
+      const src = dataPath(source);
+      if (!fs.existsSync(src)) throw Object.assign(new Error(`Image not found: ${path.basename(src)}`), { status: 404 });
+      const tmp = file + '.tmp';
+      try {
+        await run(img, ['convert', ...ko, '-O', 'qcow2', ...kc, src, tmp]);
+        if (size * 1024 ** 3 > (await virtualSize(tmp))) await run(img, ['resize', ...ko, ...crypt.imgArgs(k, tmp), `${size}G`]);
+        fs.renameSync(tmp, file);
+      } catch (e) {
+        fs.rmSync(tmp, { force: true });
+        throw e;
+      }
+    } else {
+      await run(img, ['create', '-f', 'qcow2', ...ko, ...kc, file, `${size}G`]);
+    }
+  });
+  return { ok: true, sizeGB: Math.ceil((await virtualSize(file)) / 1024 ** 3) };
+}
+
+export async function removeDisk(id, diskId) {
+  requireStopped(id, 'remove a disk');
+  fs.rmSync(extraDiskFile(id, checkDiskId(diskId)), { force: true });
+  return { ok: true };
+}
+
+export async function diskSnapshots(file) {
+  const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', file]);
+  return (JSON.parse(stdout).snapshots || []).map((x) => x.name);
+}
+
+// ---------- compact: give back the space of deleted files ----------
+/** Rewrite each disk without its unused blocks. Disks with snapshots are skipped (they'd lose them). */
+export async function compact(id) {
+  requireStopped(id, 'compact its disks');
+  return crypt.withKey(id, (k) => compactWith(id, k));
+}
+
+async function compactWith(id, k) {
+  const img = which('qemu-img');
+  const ko = k ? k.objects : [];
+  const out = [];
+  for (const d of allDisks(id)) {
+    const before = fs.statSync(d.file).size;
+    const info = JSON.parse((await run(img, ['info', '--output=json', d.file])).stdout);
+    if ((info.snapshots || []).length) { out.push({ disk: d.diskId || 'boot', skipped: 'has snapshots', before, after: before }); continue; }
+    const tmp = `${d.file}.compact`;
+    const backing = info['backing-filename'];
+    try {
+      await run(img, ['convert', ...ko, '-O', 'qcow2', ...(k ? k.create : []), ...(backing ? ['-B', backing, '-F', info['backing-filename-format'] || 'qcow2'] : []), ...crypt.imgArgs(k, d.file), tmp]);
+      fs.chmodSync(tmp, fs.statSync(d.file).mode & 0o777);
+      fs.renameSync(tmp, d.file);
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      throw e;
+    }
+    out.push({ disk: d.diskId || 'boot', before, after: fs.statSync(d.file).size });
+  }
+  const saved = out.reduce((t, x) => t + Math.max(0, x.before - x.after), 0);
+  return { ok: true, disks: out, savedBytes: saved };
+}
+
+// ---------- clone ----------
+export async function clone(id, spec, { linked = false } = {}) {
+  requireStopped(id, 'clone it', { allowSuspended: true });
+  const src = paths(id);
+  const dst = paths(spec.id);
+  createVmDir(spec.id, { location: spec.location || null, name: spec.name });
+  // The template's disk, as the clone's disk names it: relative while both are in the data
+  // folder (so the whole data folder can move), absolute through <data>/vms otherwise.
+  const plain = !vmLocation(id).external && !vmLocation(spec.id).external;
+  const encrypted = crypt.isEncrypted(id);
+  if (encrypted && linked) { removeVmDir(spec.id); throw err409("Encrypted VMs can't have linked clones. Make a full clone instead."); }
+  const password = encrypted ? crypt.passwordFor(id) : null;
+  const base = (f) => (plain ? `../${id}/${f}` : path.join(src.dir, f));
+  try {
+    if (linked) {
+      // linked clone: a thin overlay on top of the template's (read-only) disk; instant and tiny
+      await run(which('qemu-img'), ['create', '-f', 'qcow2', '-F', 'qcow2', '-b', base('disk.qcow2'), dst.disk]);
+      const want = Math.max(1, parseInt(spec.diskGB, 10) || 0) * 1024 ** 3;
+      if (want > (await virtualSize(dst.disk))) await run(which('qemu-img'), ['resize', dst.disk, `${spec.diskGB}G`]);
+      for (const d of allDisks(id).filter((x) => x.diskId)) {
+        await run(which('qemu-img'), ['create', '-f', 'qcow2', '-F', 'qcow2', '-b', base(`disk-${d.diskId}.qcow2`), extraDiskFile(spec.id, d.diskId)]);
+      }
+    } else {
+      // convert (not cp) gives an independent, compacted disk without the source's snapshots
+      // an encrypted VM's clone is encrypted with the same password
+      await crypt.withKey(id, async (k) => {
+        for (const d of allDisks(id)) {
+          await run(which('qemu-img'), ['convert', ...(k ? k.objects : []), '-O', 'qcow2', ...(k ? k.create : []), ...crypt.imgArgs(k, d.file), d.diskId ? extraDiskFile(spec.id, d.diskId) : dst.disk]);
+        }
+      });
+      if (encrypted) {
+        crypt.markEncrypted(spec.id, true);
+        crypt.remember(spec.id, password);
+        if (fs.existsSync(src.tpmDir)) fs.cpSync(src.tpmDir, dst.tpmDir, { recursive: true, filter: (f) => !/\.(sock|pid|lock)$/.test(f) });
+      }
+    }
+    if (fs.existsSync(src.vars)) fs.copyFileSync(src.vars, dst.vars);
+    for (const f of ['efi-firmware.txt', 'efi-vars.standard.fd', 'efi-vars.secure.fd']) {
+      if (fs.existsSync(path.join(src.dir, f))) fs.copyFileSync(path.join(src.dir, f), path.join(dst.dir, f));
+    }
+    const padded = path.join(src.dir, 'efi-code.fd');
+    if (fs.existsSync(padded)) fs.copyFileSync(padded, path.join(dst.dir, 'efi-code.fd'));
+    // new cloud-init instance-id => the clone regenerates SSH host keys, machine-id, hostname
+    await prepare(spec, { regenerateSeed: true });
+  } catch (e) {
+    removeVmDir(spec.id);
+    throw e;
+  }
+  return { ok: true };
+}
+
+export function diskUsage(id) {
+  let total = 0;
+  for (const d of allDisks(id)) {
+    try {
+      const st = fs.statSync(d.file);
+      total += st.blocks ? st.blocks * 512 : st.size;
+    } catch {}
+  }
+  return total;
+}
+
+// ---------- templates: the base disk becomes read-only so linked clones stay valid ----------
+export async function setTemplate(id, on) {
+  requireStopped(id, on ? 'turn it into a template' : 'convert it back');
+  if (on && crypt.isEncrypted(id)) throw err409("Encrypted VMs can't be templates (linked clones would need the template's password). Remove the encryption first.");
+  for (const d of allDisks(id)) fs.chmodSync(d.file, on ? 0o444 : 0o644);
+  return { ok: true };
+}
