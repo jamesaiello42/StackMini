@@ -13,6 +13,7 @@ import * as qemu from './qemu.js';
 import * as qemuSnapshots from './qemu-snapshots.js';
 import * as tart from './tart.js';
 import { DATA_DIR, hostArch } from './util.js';
+import { Win9xMouse } from './win9x-mouse.js';
 import { processStats, hostStats, refreshMemory, memory } from './stats.js';
 import { bridgedInfo } from './network.js';
 import * as backup from './backup.js';
@@ -599,8 +600,9 @@ server.on('upgrade', (req, socket, head) => {
     tcp.on('data', (d) => ws.readyState === 1 && ws.send(d));
     tcp.on('close', () => ws.close());
     tcp.on('error', () => ws.close());
-    ws.on('message', (d) => tcp.write(d));
-    ws.on('close', () => tcp.destroy());
+    const mouse = url.searchParams.get('mouse') === '9x' ? new Win9xMouse((d) => tcp.write(d)) : null;
+    ws.on('message', (d) => (mouse ? mouse.push(d) : tcp.write(d)));
+    ws.on('close', () => { mouse?.close(); tcp.destroy(); });
   });
 });
 

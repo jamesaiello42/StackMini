@@ -4,7 +4,7 @@ import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { RfbInputFilter } from './shares.js';
 import { SizeOwners, CLIENT_RE } from './sizeowner.js';
-import { RUNNER_URL, RUNNER_TOKEN, findVm, runner, canResize, sameOrigin, wrap, bad } from './core.js';
+import { RUNNER_URL, RUNNER_TOKEN, findVm, runner, canResize, mouseParam, sameOrigin, wrap, bad } from './core.js';
 import { shareGuestRoutes, shares, shareSockets, shareFor, shareRoute, shareRdpAllowed } from './share-links.js';
 
 export const consoleRoutes = express.Router();
@@ -117,7 +117,7 @@ export function shareUpgrade(req, socket, head, token, kind = 'vnc') {
     }
     // a share console that doesn't own the size can't change it, whatever its page sends
     const filter = new RfbInputFilter({ viewOnly: share.perm === 'view', dropResize: () => !sizeClient || !sizeOwners.isOwner(vm.id, sizeClient) });
-    const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${kind}?engine=${vm.engine}&head=0`, RUNNER_WS);
+    const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${kind}?engine=${vm.engine}&head=0${mouseParam(vm)}`, RUNNER_WS);
     const pending = [];
     upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
     upstream.on('message', (d, isBinary) => client.readyState === 1 && client.send(d, { binary: isBinary }));

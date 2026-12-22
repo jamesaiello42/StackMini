@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: **the mouse on Windows 95, 98 and Me** drifted away from the pointer in the console, so taps and clicks landed somewhere else. Windows 9x doubles faster mouse moves and loses some that arrive together. The runner now sends moves it follows exactly, and presses buttons only when the pointer is there. Restart the runner after updating.
+- Fix: **the console's sound stopped after you left it.** It now comes back when you return from another app, and a console you open again has sound from the first tap if you had it on. On an iPhone it also plays in silent mode, like a video does.
 - **An imported Windows 98 disk sets up its new hardware by itself.** It used to ask about every device with a wizard of its own. Choose **Windows 95, 98 or Me** when you make the VM; the first starts then look like the end of Windows Setup. Only the VM's own copy of the disk is changed, never the image in the library. Restart the runner after updating.
 - Fix: **pages could be wider than a phone's screen** when a folder path was long, and a VM's page was too wide on larger phones and small tablets. A VM's cards now sit under each other up to 900 px.
 - Fix: **Shut down on a macOS VM pulled the plug**, and files saved seconds before could be lost. It now asks macOS to shut down, like the power button: macOS shows a question in the console, and you click **Shut Down** there. **Force off** still turns it off at once. Restart the runner after updating.

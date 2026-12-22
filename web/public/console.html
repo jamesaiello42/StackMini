@@ -84,6 +84,7 @@
     import RFB from '/vendor/novnc/core/rfb.js';
     import { initConsoleTools } from '/console-tools.js';
     import { initTouch } from '/console-touch.js';
+    import { initSound } from '/console-sound.js';
     import { typeInto } from '/typekeys.js';
     import { initResize } from '/console-resize.js';
 
@@ -237,6 +238,7 @@
       tools.attach(rfb);
       applyQuality();
       $('#sound-box').classList.toggle('hidden', !(c.audio || c.audioOff) || head > 0);
+      sound.available(!!c.audio && !head);
       if (c.audioOff) {
         $('#sound').disabled = true;
         $('#sound').textContent = '🔇 No sound card';
@@ -271,74 +273,12 @@
     }
     $('#quality').onchange = () => { localStorage.setItem('vmm-quality', $('#quality').value); applyQuality(); };
 
-    // Sound: PCM streamed from the runner (QEMU VNC audio) and played with Web Audio
-    const sound = { on: false, ctx: null, gain: null, ws: null, fmt: { rate: 44100, channels: 2 }, next: 0, chunks: 0 };
+    const sound = initSound({
+      button: $('#sound'), volume: $('#volume'),
+      url: () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${wsPath('audio')}`,
+    });
     window.vmmSound = sound; // for debugging: chunks played
     window.vmmConsole = { rfb: () => rfb, touch: () => touch }; // for debugging and tests
-    function setSoundButton(text) { $('#sound').textContent = text; }
-    function openAudio() {
-      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      const ws = new WebSocket(`${proto}://${location.host}${wsPath('audio')}`);
-      ws.binaryType = 'arraybuffer';
-      sound.ws = ws;
-      ws.onopen = () => setSoundButton('🔊 Sound on');
-      ws.onmessage = (e) => {
-        if (typeof e.data === 'string') {
-          const m = JSON.parse(e.data);
-          if (m.type === 'format') sound.fmt = m;
-          if (m.type === 'error') setSoundButton('⚠️ Sound error');
-          return;
-        }
-        playChunk(e.data);
-      };
-      ws.onclose = () => {
-        if (sound.ws !== ws) return;
-        sound.ws = null;
-        if (sound.on) { setSoundButton('🔊 Reconnecting…'); setTimeout(() => sound.on && !sound.ws && openAudio(), 3000); }
-      };
-    }
-    function playChunk(ab) {
-      const { ctx } = sound;
-      const ch = sound.fmt.channels || 2;
-      const pcm = new Int16Array(ab, 0, (ab.byteLength >> 1) - ((ab.byteLength >> 1) % ch));
-      const frames = pcm.length / ch;
-      if (!frames) return;
-      const buf = ctx.createBuffer(ch, frames, sound.fmt.rate || 44100);
-      for (let c = 0; c < ch; c++) {
-        const out = buf.getChannelData(c);
-        for (let i = 0; i < frames; i++) out[i] = pcm[i * ch + c] / 32768;
-      }
-      const now = ctx.currentTime;
-      if (sound.next < now + 0.02) sound.next = now + 0.08; // underrun: build a small cushion
-      if (sound.next > now + 0.5) return; // fell too far behind: drop to keep latency low
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(sound.gain);
-      src.start(sound.next);
-      sound.next += buf.duration;
-      sound.chunks++;
-    }
-    $('#sound').onclick = async () => {
-      sound.on = !sound.on;
-      if (sound.on) {
-        // browsers only allow audio after a click, so the context is created here
-        sound.ctx ||= new AudioContext();
-        if (!sound.gain) {
-          sound.gain = sound.ctx.createGain();
-          sound.gain.connect(sound.ctx.destination);
-        }
-        sound.gain.gain.value = parseFloat($('#volume').value);
-        await sound.ctx.resume();
-        setSoundButton('🔊 Connecting…');
-        openAudio();
-      } else {
-        const ws = sound.ws;
-        sound.ws = null;
-        ws?.close();
-        setSoundButton('🔇 Sound off');
-      }
-    };
-    $('#volume').oninput = (e) => { if (sound.gain) sound.gain.gain.value = parseFloat(e.target.value); };
 
     $('#cad').onclick = () => rfb?.sendCtrlAltDel();
 
@@ -368,7 +308,7 @@
       if (!c) return;
       const stream = c.captureStream(30);
       if (sound.ctx && sound.gain) {
-        rec.dest ||= sound.ctx.createMediaStreamDestination();
+        if (rec.dest?.context !== sound.ctx) rec.dest = sound.ctx.createMediaStreamDestination();
         sound.gain.connect(rec.dest);
         rec.dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
       }

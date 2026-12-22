@@ -133,7 +133,7 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
   - **Network card on that first start:** Windows asks for files from its CD. Type `C:\WINDOWS\SYSTEM` as the location and click **Skip File** for each one it can't find there. With **No network** it asks for nothing.
   - **Imported a disk as another Windows, and it doesn't start?** Shut the VM down and set **Windows version** in its settings. Here Windows does show its wizards: press Next through them, with the same location for files.
   - **No network after those wizards?** The card can be left half installed, under **Other devices** in Device Manager. Remove it there, restart, and Windows installs it properly.
-  - **Mouse:** Windows' own acceleration makes the pointer run ahead of yours. In **Control Panel → Mouse → Motion**, set the pointer speed to the slowest, then push the pointer into a corner once to line the two up.
+  - **Mouse:** Windows 9x only knows a mouse that says how far it moved, and it doubles faster moves. The runner works that out for the console, so the pointer is where you point or tap. This counts on Windows' standard pointer speed: if you changed it (**Control Panel → Mouse → Motion**), put the slider back, or the two pointers drift apart. When the console opens, and on the first move after 10 seconds, the pointer jumps into a corner for a moment to find its place.
   - **Scrambled MS-DOS window?** Press Alt+Enter for a full-screen one (seen with an imported disk's generic VESA driver).
   - **Shutting down:** use Windows' Start menu; the VM then powers off. The tested Windows 98 ignored StackMini's **Shut down** button.
   - These systems get no security fixes. Set the network to **No network** unless you need one, above all for a disk image from someone else.
@@ -295,7 +295,7 @@ Start-Service qemu-ga
 
 **Sound**
 - New Windows VMs have sound on. For any other VM, set **Advanced hardware → Sound → On (auto)** while it's stopped. Auto picks Intel HD Audio, except for Windows on ARM, which gets USB audio, because Windows has built-in drivers for both.
-- In the console, click **🔇 Sound off** to turn it on (browsers only allow audio after a click). Expect about 0.1 s of delay.
+- In the console, click **🔇 Sound off** to turn it on (browsers only allow audio after a click). Expect about 0.1 s of delay. This browser remembers it: open a console again and sound starts with your first tap or click (**🔊 Tap for sound**). It also comes back after you looked at another app, and on an iPhone it plays in silent mode too.
 - How it works: QEMU's VNC server captures the VM's audio, the runner pulls it over a separate audio-only VNC connection (`runner/src/audio.js`), and the console plays it with the Web Audio API. macOS guests (Tart) have no sound in the console.
 
 **3D acceleration (experimental)**

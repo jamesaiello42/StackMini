@@ -277,3 +277,91 @@ check('creating a VM opens its page; a shared folder and Remote Desktop show up 
   await page.until('Remote Desktop to be on', () => !!document.querySelector('#rdp-off'));
   assert.deepEqual(page.problems, []);
 });
+
+check('console sound: remembered, woken by a tap, and back after another app', async () => {
+  await page.size(390, 844);
+  await open('#/', 'Machines');
+  const seen = await page.run(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const real = { AudioContext: window.AudioContext, WebSocket: window.WebSocket, now: Date.now };
+    const sockets = [];
+    let clock = 0;
+    window.AudioContext = class {
+      constructor() { this.state = 'suspended'; this.destination = {}; this.frozen = false; }
+      get currentTime() { return this.frozen ? 1 : ++clock; }
+      createGain() { return { gain: { value: 1 }, connect() {} }; }
+      async resume() { this.state = 'running'; this.onstatechange?.(); }
+      async close() { this.state = 'closed'; }
+    };
+    window.WebSocket = class { constructor(url) { this.url = url; this.readyState = 1; sockets.push(this); setTimeout(() => this.onopen?.()); } close() { this.readyState = 3; this.onclose?.(); } };
+    const { initSound } = await import('/console-sound.js');
+    const make = () => {
+      const button = document.createElement('button'), volume = document.createElement('input');
+      volume.value = '0.8';
+      document.body.append(button);
+      return { button, sound: initSound({ button, volume, url: () => 'ws://test/audio' }) };
+    };
+    const tap = (el) => { el.dispatchEvent(new Event('pointerdown', { bubbles: true })); el.click(); };
+    const out = [];
+    const note = (what, { button, sound }) => out.push([what, button.textContent, sound.ctx?.state || null, sockets.filter((s) => s.readyState === 1).length]);
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { get: () => hidden, configurable: true });
+    const away = (ms) => {
+      hidden = true; document.dispatchEvent(new Event('visibilitychange'));
+      const t = real.now() + ms; Date.now = () => t;
+      hidden = false; document.dispatchEvent(new Event('visibilitychange')); Date.now = real.now;
+    };
+    try {
+      localStorage.removeItem('vmm-sound');
+      const a = make();
+      a.sound.available(true);
+      tap(document.body); await wait(5);
+      note('off until asked for', a);
+      tap(a.button); await wait(5);
+      note('on', a);
+      a.sound.ctx.state = 'interrupted';
+      const old = a.sound.ws;
+      away(20000); await wait(5);
+      note('back from another app', a);
+      out.push(['new connection', a.sound.ws !== old]);
+      const ctx = a.sound.ctx;
+      ctx.frozen = true;
+      away(100); await wait(600);
+      out.push(['stuck one replaced', a.sound.ctx !== ctx, a.sound.ctx.state]);
+      tap(a.button); await wait(5);
+      note('off', a);
+      tap(document.body); await wait(5);
+      note('stays off', a);
+      tap(a.button); await wait(5);
+      a.sound.on = false; a.sound.ws.close(); // that page is gone
+      const b = make();
+      b.sound.available(false);
+      tap(document.body);
+      note('no sound card', b);
+      b.sound.available(true);
+      note('opened again', b);
+      tap(b.button); await wait(5);
+      note('tapped', b);
+      tap(b.button);
+      return out;
+    } finally {
+      Object.assign(window, { AudioContext: real.AudioContext, WebSocket: real.WebSocket });
+      Date.now = real.now;
+      delete document.hidden;
+      localStorage.removeItem('vmm-sound');
+    }
+  });
+  assert.deepEqual(seen, [
+    ['off until asked for', '', null, 0],
+    ['on', '🔊 Sound on', 'running', 1],
+    ['back from another app', '🔊 Sound on', 'running', 1],
+    ['new connection', true],
+    ['stuck one replaced', true, 'running'],
+    ['off', '🔇 Sound off', 'running', 0],
+    ['stays off', '🔇 Sound off', 'running', 0],
+    ['no sound card', '', null, 0],
+    ['opened again', '🔊 Tap for sound', null, 0],
+    ['tapped', '🔊 Sound on', 'running', 1],
+  ]);
+  assert.deepEqual(page.problems, []);
+});
