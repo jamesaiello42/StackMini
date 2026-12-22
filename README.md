@@ -155,7 +155,7 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 - **Open an app** with one tap from the machine's card, or from the **Apps** card on its page, which also shows how far each app is and its log.
 - **First sign-in:** most apps ask you to make an account when you first open them, so open them soon: until then, anyone on your network could. For the others the server makes a password. **Password…** on the Apps card shows it; StackMini doesn't store it.
-- **Ports:** each app gets the port it is known for on the Mac (Jellyfin 8096), or the next free one when another program has it.
+- **Ports:** each app gets the port it is known for on the Mac (Jellyfin 8096), or the next free one when another program has it. The runner passes the connections on, so an app sees `10.0.2.2` as the address of every visitor, and its page doesn't open while the runner is off.
 - **Where things are:** each app is a folder in `/opt/apps` on the server, with its `compose.yaml`, its passwords (`.env`) and its data. Media and downloads are in `/srv/media`. The files are yours to change; StackMini doesn't write over them.
 - **Update an app:** `cd /opt/apps/jellyfin && sudo docker compose pull && sudo docker compose up -d`. Back up the machine first if its data matters.
 - **Pi-hole** can only serve your other devices when the server is on the **Bridged** network.

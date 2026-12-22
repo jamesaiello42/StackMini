@@ -23,6 +23,7 @@ import { prepare } from './qemu-disks.js';
 import { roomCheck } from './imgconvert.js';
 import { onDisk } from './durable.js';
 import * as freshrestart from './freshrestart.js';
+import { frontedForwards, withInnerPorts, withoutFronts, openFronts, frontsReady, closeFronts } from './fronts.js';
 import { setRdpLan, pressBootKey, applyCpuLimits } from './qemu-live.js';
 
 export * from './qemu-paths.js';
@@ -32,12 +33,15 @@ export * from './qemu-disks.js';
 export * from './qemu-encryption.js';
 export * from './qemu-live.js';
 
-function forwardsString(spec) {
+/** fronts: the forwards the runner listens for itself (fronts.js); QEMU gets those on a loopback port. */
+function forwardsString(spec, fronts = []) {
   let out = '';
   for (const f of spec.portForwards || []) {
     const proto = f.proto === 'udp' ? 'udp' : 'tcp';
     const h = parseInt(f.host, 10), g = parseInt(f.guest, 10);
-    if (h > 0 && h < 65536 && g > 0 && g < 65536) out += `,hostfwd=${proto}::${h}-:${g}`;
+    const front = proto === 'tcp' && fronts.find((x) => x.port === h && x.guest === g);
+    if (front) out += `,hostfwd=tcp:127.0.0.1:${front.inner}-:${g}`;
+    else if (h > 0 && h < 65536 && g > 0 && g < 65536) out += `,hostfwd=${proto}::${h}-:${g}`;
   }
   return out + rdpForward(spec); // Remote Desktop: on the Mac's loopback only
 }
@@ -368,7 +372,8 @@ export async function start(spec, { paused = false, incoming = null, shareChange
 
   for (const f of [p.vnc, p.qmp, p.pid, p.qga, p.paused, p.linkDown, monitorSock(p, 1), monitorSock(p, 2), monitorSock(p, 3)]) try { fs.unlinkSync(f); } catch {}
   freshrestart.forget(spec.id); // a new QEMU restarts by itself again
-  const netw = qemuNetwork(spec, forwardsString(spec));
+  const fronts = await withInnerPorts(frontedForwards(spec));
+  const netw = qemuNetwork(spec, forwardsString(spec, fronts));
   const extraNets = extraNetworks(spec);
   const wraps = [netw, ...extraNets].filter((n) => n.wrap);
   if (wraps.length > 1) throw Object.assign(new Error('On a Mac, only one network card per VM can be bridged'), { status: 400 });
@@ -395,7 +400,8 @@ export async function start(spec, { paused = false, incoming = null, shareChange
     let saved = null;
     try { saved = JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')); } catch {}
     // a live shared-folder change (sharesLive) may differ in its shared folders only
-    const same = shareChange ? saved?.baseHash && saved.baseHash === baseArgsHash(args) : saved?.argsHash === argsHash(args);
+    const now = withoutFronts(args, fronts);
+    const same = shareChange ? saved?.baseHash && saved.baseHash === baseArgsHash(now) : saved?.argsHash === argsHash(now);
     if (!saved || !same || saved.bin !== path.basename(bin)) {
       throw Object.assign(new Error("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh."), { status: 409 });
     }
@@ -429,17 +435,20 @@ export async function start(spec, { paused = false, incoming = null, shareChange
       usbCapture = true;
     }
   }
-  const plainArgs = args.filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S' || /^tls-creds-psk,/.test(x) || (x === '-object' && /^tls-creds-psk,/.test(args[i + 1] || ''))));
+  const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S' || /^tls-creds-psk,/.test(x) || (x === '-object' && /^tls-creds-psk,/.test(args[i + 1] || ''))));
   fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), bin: path.basename(bin) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
-  fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec) }));
+  fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);
+  await openFronts(spec.id, fronts);
   // the password reaches QEMU through a 0600 file that's deleted once QEMU has opened the disks
   if (encrypted) fs.writeFileSync(keyFile, password, { mode: 0o600 });
   try {
     if (inWindow) await startDetached(cmd, { cwd: p.dir, env, p });
     else await run(cmd[0], cmd.slice(1), { cwd: p.dir, env });
+    frontsReady(spec.id);
   } catch (e) {
+    closeFronts(spec.id);
     throw new Error(e.message.replace(/\s+/g, ' ').slice(0, 800));
   } finally {
     if (encrypted) fs.rmSync(keyFile, { force: true });
