@@ -34,18 +34,23 @@ export function keyEvents(ch) {
 
 // An emulated guest (x86-64 Windows on Apple Silicon) misses keys sent back to back and repeats
 // ones whose release comes late, so it gets each key held briefly and more time between them
-// (found in a Windows 10 x64 install, 2026-12-20). About 70 characters a second, or 12 when slow.
-export const PACE = { normal: { holdMs: 0, gapMs: 8 }, slow: { holdMs: 30, gapMs: 50 } };
+// (found in a Windows 10 x64 install, 2026-12-20). About 40 characters a second, or 12 when slow.
+//
+// QEMU's USB keyboard takes one key event every 8 ms and queues only 16: sent faster, a text of
+// more than about 150 characters lost keys, or left one held down and repeating. So every event,
+// Shift included, waits its turn.
+export const PACE = { normal: { eventMs: 11, holdMs: 0, gapMs: 0 }, slow: { eventMs: 11, holdMs: 30, gapMs: 50 } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Types text into the VM through a noVNC RFB connection. */
 export async function typeInto(rfb, text, { slow = false } = {}) {
-  const { holdMs, gapMs } = slow ? PACE.slow : PACE.normal;
+  const { eventMs, holdMs, gapMs } = slow ? PACE.slow : PACE.normal;
   for (const ch of text) {
     for (const [keysym, code, down] of keyEvents(ch)) {
       if (!down && holdMs) await wait(holdMs);
       rfb.sendKey(keysym, code, down);
+      await wait(eventMs);
     }
-    await wait(gapMs);
+    if (gapMs) await wait(gapMs);
   }
 }

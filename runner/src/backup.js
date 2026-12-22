@@ -11,6 +11,7 @@ import { QmpSession } from './qmp.js';
 import * as qemu from './qemu.js';
 import * as tart from './tart.js';
 import * as crypt from './crypt.js';
+import { flushDisks } from './guestagent.js';
 
 const jobs = new Map(); // jobId -> job
 const activeByVm = new Map(); // vmId -> jobId
@@ -131,6 +132,8 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
         const tmp = path.join(partial, compress ? `${name}.raw-copy` : name);
         const label = disks.length > 1 ? ` ${name}` : '';
         if (live) {
+          // Linux keeps new files in memory for up to about 30 seconds: without this they'd be empty in the backup
+          await flushDisks(p.qga);
           job.phase = `copying (live)${label}`;
           await liveCopy(id, disk, tmp, (x) => pct(x, false));
         } else {

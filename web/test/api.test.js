@@ -21,6 +21,7 @@ const sandboxRuns = [];
 const uploads = [];
 const bodies = {};
 const trashed = [];
+const startFails = new Map(); // VM id -> status the runner answers a start with
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-test-'));
@@ -115,6 +116,7 @@ before(async () => {
         trashed.push(t);
         out = { ok: true, trash: t };
       }
+      else if (m && m[2] === 'start' && startFails.has(m[1])) { res.writeHead(startFails.get(m[1]), { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no start' })); }
       else if (m && m[2] === 'start') { running.add(m[1]); suspended.delete(m[1]); }
       else if (m && m[2] === 'stop') running.delete(m[1]);
       else if (m && m[2] === 'pause') paused.add(m[1]);
@@ -746,7 +748,11 @@ test('fake internet: the helper sets itself up, then lives only on the fakenet n
   assert.match(FAKENET_UP, /--to-destination 10\.66\.0\.1/);
   assert.match(FAKENET_UP, /ip_forward=0/, 'the helper never routes anything on');
   assert.match(INETSIM_CONF, /^service_bind_address 10\.66\.0\.1$/m);
-  assert.match(INETSIM_CONF, /^dns_default_ip 10\.66\.0\.1$/m);
+  assert.match(FAKENET_UP, /^dnsmasq .*--address=\/#\/10\.66\.0\.1 /m, 'every name resolves to the helper');
+  assert.doesNotMatch(INETSIM_CONF, /start_service dns/, "INetSim's DNS dies with Ubuntu 24.04's Net::DNS");
+  assert.match(INETSIM_CONF, /^http_default_fakefile sample\.html text\/html$/m, 'any address gets a page, not a 404');
+  assert.match(INETSIM_CONF, /^https_default_fakefile sample\.html text\/html$/m);
+  assert.match(ud, /mask, systemd-networkd-wait-online\.service/, 'starts without waiting for a network');
 
   assert.equal((await (await api('GET', '/api/fake-internet')).json()).state, 'none');
   assert.equal((await api('POST', '/api/fake-internet/finish')).status, 404);
@@ -992,6 +998,10 @@ test('console typing: shifted characters press Shift with the right physical key
   const downs = sent.filter((e) => e[2]).map((e) => e[1]);
   assert.deepEqual(downs, ['KeyA', 'ShiftLeft', 'Semicolon', 'ShiftLeft', 'KeyB', 'ShiftLeft', 'Quote', 'ShiftLeft', 'Slash']);
   assert.equal(sent.filter((e) => e[1] === 'ShiftLeft' && e[2]).length, sent.filter((e) => e[1] === 'ShiftLeft' && !e[2]).length);
+  // QEMU keeps a short queue of keys and drops what doesn't fit: long text needs a wait after every key event
+  const many = [], from = Date.now();
+  await typeInto({ sendKey: () => many.push(Date.now() - from) }, 'abcdefghij');
+  assert.ok(many.at(-1) >= 19 * 10, `20 key events in ${many.at(-1)} ms`);
   // an emulated guest gets each key held and more time between keys, with the same key presses
   const slow = [], at = [];
   const t0 = Date.now();
@@ -1022,6 +1032,42 @@ test('Windows local account: only the name is saved, the password goes to the ru
   assert.deepEqual(d.localAccount, { name: 'user' });
   const l = await (await api('POST', '/api/vms', { name: 'l-local', os: 'linux', localAccount: { name: 'vmtest' } })).json();
   assert.equal(l.localAccount, undefined);
+});
+
+test('templates: never erased while a linked clone in Recently deleted still needs them', async () => {
+  const mk = async (name) => (await (await api('POST', '/api/vms', { name, os: 'linux', arch: 'aarch64', cpus: 1, memoryMB: 512, diskGB: 4 })).json());
+  const settled = async (id) => { for (let i = 0; i < 50; i++) { const v = await (await api('GET', `/api/vms/${id}`)).json(); if (!v.pending) return v; await new Promise((r) => setTimeout(r, 40)); } };
+  const tpl = await mk('base-tpl');
+  assert.equal((await api('POST', `/api/vms/${tpl.id}/template`, { on: true })).status, 200);
+  const child = await (await api('POST', `/api/vms/${tpl.id}/deploy`, { name: 'linked-child', linked: true, start: false })).json();
+  assert.equal((await settled(child.id)).baseTemplate, tpl.id);
+  const keyOf = async (id) => (await (await api('GET', '/api/trash')).json()).items.find((i) => i.id === id)?.key;
+  assert.equal((await api('DELETE', `/api/vms/${child.id}`)).status, 200);
+  let r = await api('DELETE', `/api/vms/${tpl.id}?permanent=1`);
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /linked-child/);
+  assert.equal((await api('POST', `/api/vms/${tpl.id}/template`, { on: false })).status, 409, 'its disk must not become writable either');
+  // both can go to Recently deleted; then the template can't be erased first, and it is restored first
+  assert.equal((await api('DELETE', `/api/vms/${tpl.id}`)).status, 200);
+  assert.equal((await api('DELETE', `/api/trash/${await keyOf(tpl.id)}`)).status, 409);
+  r = await api('POST', `/api/trash/${await keyOf(child.id)}/restore`);
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /base-tpl.*Restore the template first/);
+  assert.equal((await api('POST', `/api/trash/${await keyOf(tpl.id)}/restore`)).status, 200);
+  assert.equal((await api('POST', `/api/trash/${await keyOf(child.id)}/restore`)).status, 200);
+  for (const id of [child.id, tpl.id]) assert.equal((await api('DELETE', `/api/vms/${id}?permanent=1`)).status, 200);
+});
+
+test('start: a locked VM asks for its password and is not shown as a failed start', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'locked-start', os: 'linux', arch: 'aarch64', cpus: 1, memoryMB: 512, diskGB: 4 })).json();
+  for (const [status, shown] of [[500, true], [423, false]]) {
+    startFails.set(vm.id, status);
+    assert.equal((await api('POST', `/api/vms/${vm.id}/start`, {})).status, status);
+    const v = await (await api('GET', `/api/vms/${vm.id}`)).json();
+    assert.equal(!!v.status.startError, shown, `after ${status}`);
+  }
+  startFails.delete(vm.id);
+  await api('DELETE', `/api/vms/${vm.id}?permanent=1`);
 });
 
 test('delete: to Recently deleted by default, restore, permanent delete, empty, all in the audit log', async () => {
@@ -1426,6 +1472,7 @@ test('console: the VM follows the window (VirtIO GPU), or says where its size is
   assert.equal(targetSize('1920x1080;x', {}), null);
   assert.ok(PRESETS.some(([w, h]) => w === 1920 && h === 1080));
   assert.equal(cannotResize({ engine: 'qemu', os: 'linux' }, true), null);
+  assert.equal(cannotResize({ engine: 'qemu', os: 'linux', perm: 'view' }, false), null, 'no settings advice on a view-only share link');
   assert.match(cannotResize({ engine: 'tart', os: 'macos' }, false), /settings/);
   assert.match(cannotResize({ engine: 'qemu', os: 'windows' }, false), /firmware/);
   assert.match(cannotResize({ engine: 'qemu', os: 'windows', arch: 'aarch64' }, false), /ramfb/);

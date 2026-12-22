@@ -230,7 +230,7 @@
       }
       overlay('');
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      rfb = new RFB($('#screen'), `${proto}://${location.host}${wsPath('console')}?client=${sizeClient}${head ? `&head=${head}` : ''}`,
+      const conn = rfb = new RFB($('#screen'), `${proto}://${location.host}${wsPath('console')}?client=${sizeClient}${head ? `&head=${head}` : ''}`,
         c.password ? { credentials: { password: c.password } } : {});
       rfb.viewOnly = viewOnly();
       rfb.scaleViewport = $('#scale').checked || sizer.mode === 'fit-hidpi' || (!head && !sizeOwner?.owner);
@@ -246,6 +246,7 @@
       rfb.focusOnClick = !viewOnly();
       rfb.addEventListener('connect', () => { retries = 0; setConn('Connected', 'ok'); if (!touch && !viewOnly()) rfb.focus(); touch?.refresh(); showTip(); sizer.connected(); if (!head) pollSizeOwner(); });
       rfb.addEventListener('disconnect', (e) => {
+        if (rfb !== conn) return; // Reconnect replaced this one: its late goodbye must not drop the new connection
         rfb = null;
         if (ended) return;
         setConn(e.detail.clean ? 'Disconnected' : 'Connection lost', 'bad');

@@ -131,6 +131,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 
 /* tables */
 table { width: 100%; border-collapse: collapse; }
+table.stack { display: table; } /* mobile.js marks every table; .stack's flex would unalign the columns */
 th { text-align: left; color: var(--muted); font-weight: 550; font-size: 12.5px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
 td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 tr:last-child td { border-bottom: 0; }
@@ -142,7 +143,7 @@ tr:last-child td { border-bottom: 0; }
 .cat-item { display: flex; flex-direction: column; gap: 8px; }
 .cat-item .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .kv { display: grid; grid-template-columns: 170px 1fr; gap: 10px 16px; }
-.kv div:nth-child(odd) { color: var(--muted); }
+.kv > div:nth-child(odd) { color: var(--muted); }
 pre.log { background: #090b0f; border: 1px solid var(--border); border-radius: 8px; padding: 12px; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 12px; margin: 0; }
 
 /* modal */
@@ -405,6 +406,9 @@ nav .short { display: none; }
   table.stack td:first-child::before { display: none; }
   table.stack td:empty { display: none; }
   .card:has(table.stack) { overflow-x: visible; }
+  /* tables without a header row (snapshots, USB, folders): buttons go below each other so the page stays as wide as the phone */
+  .grid2 > * { min-width: 0; }
+  table:not(.stack) td.u-nowrap { white-space: normal !important; }
 }
 
 /* share links */
