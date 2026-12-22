@@ -206,6 +206,7 @@ check('phone: the first machine is on the first screen, and its buttons stay the
   await settle();
   assert.ok(await page.run(() => document.querySelector('.vm-card').getBoundingClientRect().top) < 420, 'the first card starts in the top half');
   assert.equal(await page.run(() => [...document.querySelectorAll('.page-head .btn')].filter((b) => b.getClientRects().length).map((b) => Math.round(b.getBoundingClientRect().top)).filter((y, i, all) => y !== all[0]).length), 0, 'one row of buttons');
+  assert.equal(await page.run(() => getComputedStyle(document.querySelector('#runner-pill')).display), 'block', 'a flex box cuts a long name off without "…"');
   await page.run(() => { window.firstButton = document.querySelector('.vm-card .btn'); });
   await new Promise((r) => setTimeout(r, 6000)); // the list refreshes every 5 seconds
   assert.ok(await page.run(() => window.firstButton.isConnected), 'the same button after a refresh');

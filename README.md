@@ -39,76 +39,93 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 
 ## ✨ Features
 
-- **⚡ Quick create:** pick Ubuntu, Debian, Fedora or AlmaLinux and get a VM you can SSH into in about a minute. Cloud-init sets up your user and keys, so there's no installer to click through.
-- **🔑 Import your SSH keys from GitHub:** type your GitHub username and your public keys are added (`github.com/<you>.keys`).
-- **💿 Install anything from an ISO:** a one-click catalog for popular distros, any URL, or your own upload. Windows 11 comes ready with UEFI and a TPM 2.0 chip.
-- **📱 Works like an app on your phone:** add it to your iPhone or Android home screen and it opens full screen with its own icon. Phones get a bottom tab bar, a **⋯ More** sheet for extra actions, tables as cards, and pull to refresh. The console works like a mobile VNC viewer: a mouse mode (the screen is a trackpad) and a touch mode, two-finger scroll and right-click, pinch to zoom, and a key row with Esc, Tab, Ctrl, Alt, Win, arrows and F-keys.
-- **🍎 macOS guests** on Apple Silicon through [Tart](https://tart.run) and Apple's Virtualization framework.
-- **🖥️ Console in the browser** (noVNC): Ctrl+Alt+Del, type your clipboard into the VM, full screen, and a quality setting (sharp on your home network, or low bandwidth).
-- **📋 Shared clipboard:** copy in the VM and paste on your computer, and the other way round. Press ⌘V or Ctrl+V on the console to paste your clipboard into the VM.
-- **📁 Drag and drop files:** drop files onto the console, or copy them in Finder and paste, and they land in the VM. A Files panel lets you browse the VM and download files.
-- **🗂️ Shared folders:** give a VM direct access to a folder on your Mac, optionally read-only. Quick Create VMs mount them automatically, and Linux VMs can get or lose one while they run.
-- **🔌 USB passthrough:** hand a USB device plugged into the Mac (a flash drive, Arduino, serial adapter, security key, game controller…) to a VM, live from the console or VM page, or automatically at every start.
-- **🧊 3D acceleration (experimental):** OpenGL and Vulkan for Linux VMs, and Direct3D 11 for Windows on ARM, using a community-built QEMU with virglrenderer and ANGLE on the Mac's GPU. Shown in the browser console or in a low-latency window on the Mac.
-- **🎮 Game controllers:** controllers are recognized and listed first. Optional USB capture lets a VM take devices macOS is using, such as wired Xbox controllers.
-- **🔊 Sound in the browser:** hear the VM through the console with a volume control. StackMini streams the audio itself, with no plugins and no sound devices needed on the host.
-- **⏸️ Pause, resume and suspend:** freeze a VM in memory, or suspend it to disk and pick up exactly where you left off, even after restarting the Mac.
-- **💿 Change discs while the VM runs:** insert, swap or eject the disc in either CD drive, like opening the tray. Handy for driver discs during a Windows install.
-- **🗄️ Extra disks:** give a VM up to 8 more disks, empty or copied from an image. Snapshots, clones, templates and backups include them.
-- **🏷️ Tags, notes and search:** label VMs (`dev`, `games`, `lab`…), keep notes on each one, and filter the dashboard by tag or by searching names, notes and IPs.
-- **🔎 Quick switcher:** press ⌘K, type part of a VM's name and Enter opens its console. Start, suspend, shut down or open Remote Desktop the same way.
-- **🛡️ Protect a machine:** one tick and it can't be deleted, forced off, reset or put back to a snapshot until you untick it.
-- **🌐 Its web pages, one tap away:** give a VM's page a port or an address (Home Assistant, a NAS, your app), and it opens from the VM's card. With NAT the port must be forwarded.
-- **⬆️ Linux updates:** a VM's page shows how many updates are waiting and installs them with one tap, after a snapshot (apt and dnf, needs the guest agent).
-- **💤 Suspend when idle:** a VM that did nothing for the hours you choose is suspended, so it stops using the Mac's memory. Off by default.
-- **🔢 Start order:** decide which VMs start first, and how long the next ones wait. They shut down the other way round.
-- **📊 Storage page:** what VMs, snapshots, backups and images take up, biggest first.
-- **📸 Snapshots and 🧬 clones:** roll back with one click. Take a **live snapshot** while the VM runs, memory included, and restoring it puts the VM back exactly where it was. Each clone gets its own SSH port, hostname and SSH host keys.
-- **📂 Choose where things are stored:** pick the default folder for VMs and the folder ISOs are downloaded to (an external drive works), give any VM its own folder when you create it, and **move** a VM to another folder or drive later.
-- **📦 Import and export appliances (.ova):** bring in VMs exported from VirtualBox or VMware, and export any VM as an `.ova` they can open.
-- **🔀 More network modes:** an **internal network** that only VMs on it can reach (like VirtualBox's internal network or VMware's LAN segments), no network at all, and **unplug the network cable** of a running VM.
-- **🔐 Encryption:** encrypt a VM's disks and TPM with a password (AES-256), like VMware and VirtualBox. It asks for the password when the VM starts.
-- **🚚 Live migration (experimental):** move a running VM to another Mac running StackMini without shutting it down, like vMotion. Disks and memory travel encrypted.
-- **🖥️🖥️ Multiple monitors** (up to 4, each in its own console window), **up to 4 network cards** per VM, each with its own mode, and a **CPU limit** (like VirtualBox's execution cap) with a low-priority option.
-- **📸 Snapshots for macOS VMs too:** instant APFS copies that take no space at first.
-- **🧹 Compact disks** to give back the space of deleted files, a **boot menu** at start, and **screenshots and screen recording** from the browser console.
-- **📊 Live dashboard:** screen thumbnails for each VM, CPU/RAM sparklines and host stats.
-- **📦 Bring your own disks:** import `qcow2`, `vmdk`, `vdi`, `vhdx` or `raw` disks from UTM, VirtualBox or Parallels.
-- **🤖 REST API with tokens:** script it from CI, cron or Home Assistant.
-- **🌐 Bridged networking:** a VM can get its own IP address on your home network, from your router, like a real computer. No port forwards needed.
-- **💾 Scheduled backups:** daily or weekly, to an external drive or a network share. Running VMs are backed up live without pausing. Old backups are pruned automatically, and you restore any backup as a new VM.
-- **🧩 Templates:** turn a configured VM into a locked template, then deploy new VMs from it in seconds. Linked clones only store their changes, so 10 copies of a 20 GB VM start out at a few MB each.
-- **🧪 AI test sandbox:** run your project's tests in a throwaway VM, so code written by an AI coding assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. Copies your folder or clones a repo, runs the command, reports pass or fail, and deletes the VM. Optional no-internet mode, a time limit, and a small CLI that exits with the test's exit code.
-- **🔁 Autostart:** chosen VMs come back up after the host reboots.
+### Create machines
+
+- **⚡ Quick create:** pick Ubuntu, Debian, Fedora or AlmaLinux and get a VM you can SSH into in about a minute. Cloud-init sets up your user, so there's no installer to click through. Type your GitHub username to add your public SSH keys.
+- **💿 Install from an ISO:** a one-click catalog of popular distros, any URL, or your own upload. Windows 11 comes ready with UEFI, Secure Boot, a TPM 2.0 chip and network drivers, and can skip the Microsoft account.
+- **🍎 macOS guests** on Apple Silicon, through [Tart](https://tart.run) and Apple's Virtualization framework.
+- **🕹️ Older Windows:** presets for Windows 10, 7, XP, and 95, 98 or Me, with hardware they know. They're emulated on Apple Silicon, so they're slow.
+- **📦 Bring your own:** import `qcow2`, `vmdk`, `vdi`, `vhdx` or `raw` disks, and `.ova` files from VirtualBox or VMware. Export VMs as `.ova` too.
+- **🧩 Templates and clones:** turn a VM into a locked template and deploy new ones in seconds. Linked clones only store their changes, so 10 copies of a 20 GB VM start out at a few MB each.
+
+### Use them from anywhere
+
+- **🖥️ Console in the browser:** full screen, sound, up to 4 monitors, Ctrl+Alt+Del, screenshots and screen recording.
+- **🪟 Remote Desktop for Windows,** in the browser (preview) or in Microsoft's Windows App.
+- **📱 Made for phones too:** add it to your home screen and it works like an app. The console has a trackpad mode, a touch mode, pinch to zoom and a row with the keys phones lack. Remote Desktop takes the phone's shape.
+- **📋 Clipboard and files:** copy and paste both ways, drop files onto the console, and share folders from the Mac.
+- **🔗 Share links:** let someone use one machine's screen for 30 minutes to 30 days without your login, view only or with keyboard and mouse.
+- **🔎 Quick switcher:** press ⌘K, type part of a VM's name, and open, start or suspend it.
+- **🌐 Web pages of a VM:** Home Assistant, a NAS or your own app opens with one tap from the VM's card.
+
+### Run them by themselves
+
+- **⏰ Schedule and timer:** start, suspend or shut down a VM at set times, once in half an hour to 12 hours, or when it has been idle for hours.
+- **🔁 Autostart and start order:** VMs come back after a restart of the Mac, in the order you choose.
+- **🩺 Health check and restart after a crash:** get an alert, or a restart, when a VM stops answering or its process dies.
+- **🔔 Alerts on your phone** when a VM crashes, a backup fails, a drive is nearly full or the runner is offline.
+- **🔋 Power cut:** suspend VMs when the Mac runs on a battery or UPS, and start them again after.
+- **⬆️ Linux updates:** see how many are waiting and install them with one tap, after a snapshot (apt and dnf).
+- **🏷️ Groups:** start, suspend, back up or snapshot all machines of a tag, or run one command on several and compare the results.
 - **☕ Keeps the Mac awake** while a VM runs, and lets it sleep when none does.
-- **🏷️ Groups:** start, suspend or shut down all machines of a tag, or run one command on several and compare the results.
-- **📈 Usage history:** each VM's CPU, RAM and disk, and the Mac's CPU and RAM, over 24 hours and 7 days.
-- **🔔 Alerts:** a message on your phone when a VM crashes, a scheduled backup fails, the disk is nearly full or the runner goes offline.
-- **⏰ Schedule:** start a VM and suspend or shut it down at set times, on the days you pick.
-- **⏳ Timer:** suspend, shut down or start a VM in half an hour to 12 hours.
-- **📸 Automatic snapshots:** daily or weekly, keeping only the last few.
+
+### Keep them safe
+
+- **📸 Snapshots:** roll back with one click. A live snapshot includes the memory, so the VM goes on exactly where it was. Take them by hand, or daily or weekly.
+- **💾 Scheduled backups** to an external drive or network share, while the VM runs. Old ones are pruned, and any backup restores as a new VM.
+- **🔐 Encryption:** a VM's disks and TPM, with a password (AES-256).
+- **🛡️ Protect a machine:** one tick, and it can't be deleted, forced off, reset or rolled back. Deleted VMs stay in **Recently deleted** for 7 days.
+- **🚚 Live migration (experimental):** move a running VM to another Mac without shutting it down. Disks and memory travel encrypted.
+
+### Test code and files you don't trust
+
+- **🧪 AI test sandbox:** run your project's tests in a throwaway VM, so code written by an AI assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. A small CLI exits with the test's exit code.
+- **🔬 Check a file:** open it in a throwaway, isolated Windows or Linux VM and get screenshots and a report: what it started, changed and tried to reach. On Windows, Microsoft Defender's verdict too. It can't prove that a file is safe.
+- **🏝️ Isolated VMs and a fake internet:** no way to the Mac, your network or the internet, and a helper that answers in the internet's place and logs every attempt.
+
+### See what's going on
+
+- **📊 Live dashboard:** each VM's screen, CPU and RAM, with tags, notes, favourites, search and sorting.
+- **📈 Usage history** of each VM and of the Mac, over 24 hours and 7 days.
+- **💽 Storage page:** what VMs, snapshots, backups and images take up, and how full the drives inside your VMs are.
 - **📜 Activity:** what happened to your VMs, when, and who did it.
-- **🩺 Health check:** an alert, or a restart, when a VM stops answering.
-- **🔋 Power cut:** suspends your VMs when the Mac runs on a battery or UPS, and starts them again after.
-- **📊 Metrics** for Grafana (Prometheus) and Home Assistant.
-- **🔗 Share links:** let someone use one machine's screen from a link for a set time (30 minutes to 30 days), view only or with keyboard and mouse, without your login.
-- **🪶 Tiny footprint:** no frameworks and no build step, three runtime dependencies in total.
+- **🤖 REST API with tokens,** and metrics for Prometheus, Grafana and Home Assistant.
+
+### Hardware and network
+
+- **🔌 USB passthrough:** flash drives, Arduinos, security keys and game controllers, live or at every start.
+- **🧊 3D acceleration (experimental):** OpenGL and Vulkan for Linux, Direct3D 11 for Windows on ARM, on the Mac's GPU.
+- **🌐 Networks:** NAT with port forwards, bridged (its own address on your home network), internal networks between VMs, or none. Up to 4 network cards, and you can unplug the cable of a running VM.
+- **🗄️ Disks:** up to 8 extra ones, compact them, swap discs while the VM runs, and keep or move each VM on the drive you choose.
+- **⚖️ CPU limit** and low priority, so a busy VM leaves room for the rest.
+
+**🪶 Small:** no frameworks and no build step, with four runtime dependencies in total.
 
 | Quick create | VM details | Console |
 |---|---|---|
-| ![The Quick create dialog with a choice of Linux images](docs/screenshots/quick-create.png) | ![A machine's page with its settings, logs and snapshots](docs/screenshots/vm-details.png) | ![A Linux desktop in the browser console](docs/screenshots/console.png) |
+| ![The Quick create dialog with a choice of Linux images](docs/screenshots/quick-create.png) | ![A machine's page with its settings, logs and a snapshot](docs/screenshots/vm-details.png) | ![A Linux desktop in the browser console](docs/screenshots/console.png) |
+
+| Quick switcher (⌘K) | Activity | Storage |
+|---|---|---|
+| ![The quick switcher: typing "de" lists matching machines and what can be done with them](docs/screenshots/quick-switcher.png) | ![The Activity page: what happened to each machine, when, and who did it](docs/screenshots/activity.png) | ![The Storage page: machines, backups and images, biggest first](docs/screenshots/storage.png) |
 
 ## 🚀 Install (Mac mini)
 
 Requirements: macOS 13 or later, [Homebrew](https://brew.sh), and [Docker Desktop](https://www.docker.com/products/docker-desktop/) or [OrbStack](https://orbstack.dev).
 
 ```bash
-git clone https://github.com/<you>/StackMini.git vm-manager
+git clone https://github.com/jamesaiello42/StackMini.git vm-manager
 cd vm-manager
 ./setup.sh
 ```
 
 `setup.sh` creates `.env` with random secrets, installs `qemu`, `swtpm` and `tart` with Homebrew, installs the runner as a LaunchAgent, and starts the web app with Docker Compose. At the end it prints the URL and your login.
+
+**Or with one command,** which also installs Docker (Colima) if you have none. It needs macOS 14 or later and Homebrew, and puts StackMini in `~/StackMini`. It hasn't been tried from start to finish on a completely fresh Mac yet, so please [report](../../issues) what goes wrong:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jamesaiello42/StackMini/main/install.sh | bash
+```
 
 > **Headless Mac mini?** Turn on automatic login (System Settings → Users & Groups) and Docker's "Start when you sign in", so everything comes back after a reboot.
 
@@ -293,6 +310,8 @@ Start-Service qemu-ga
 - Times use the time zone in `.env` (`TZ`), like backups. A clone, a restored VM and a template have no schedule.
 - API: `PATCH /api/vms/:id` with `{"power": {"start": "08:00", "stop": "23:00", "how": "suspend", "days": [1,2,3,4,5]}}` (0 is Sunday), or `{"power": null}` to turn it off.
 
+<img src="docs/screenshots/automation.png" alt="A machine's Schedule card with a timer, set times and suspend when idle, and its Health check card" width="420">
+
 **Timer** (the Schedule card on a VM's page, or **⋯** on its card, on a phone or a narrow window): suspend, shut down or start the VM once, after the time you pick. It works like the schedule: nothing is forced off, and a timer that ended while the Mac was asleep is skipped after 10 minutes. API: `PUT /api/vms/:id/timer` with `action` (`start`, `suspend`, `shutdown`, or `null` to cancel) and `minutes`.
 
 **Automatic snapshots** (the Snapshots card, off by default): one every day or week at the time you pick, keeping the last 1 to 30. Only automatic ones are deleted, and only after a new one was taken. A VM that's on stops while its memory is saved, so pick a quiet time. A time missed by more than an hour is skipped, and so is a VM that is suspended or was off since the last one. They're on the same drive as the VM: keep backups too.
@@ -350,6 +369,8 @@ sensor:
 **Suspend when idle:** under **Schedule** on a machine's page. Idle means that for all of the hours you choose it used under 5% of its CPUs, had next to no network traffic (known only with the guest agent) and had no console open. Hours that StackMini didn't see, because the Mac slept, don't count. Not for macOS and encrypted machines or ones with 3D, which can't be suspended.
 
 **Linux updates:** **Look for updates** on a machine's page asks apt or dnf what is waiting, and **Install** takes a snapshot and installs it. It uses the guest agent, and runs apart from it, so an update of the agent itself is fine. Changed settings files are kept. Nothing is restarted: the page says when a restart is needed. Not with an API token. Fedora and RHEL switch commands off in their guest agent, so it doesn't work there until you allow `guest-exec`.
+
+<img src="docs/screenshots/updates.png" alt="The Updates card: 51 updates waiting, 36 for security, with a snapshot first" width="420">
 
 **Run a command on several machines:** click **Run a command…** on the Machines page.
 
@@ -516,6 +537,8 @@ File checks run a file you don't trust in a throwaway, isolated copy of a test t
 
 **Check a file**
 
+![A finished file check on a Linux template: the harmless test file is marked Suspicious, with what it changed and screenshots](docs/screenshots/file-check.png)
+
 On the **Sandbox** page, under **Check a file**, pick a file, a test template, the network (**None**, or **Fake internet** once it's set up) and how long to watch (5 minutes by default), and click **Check this file**.
 
 - **What happens:** StackMini makes a throwaway, isolated copy of the template, boots it, copies the file into the user's Downloads folder (as `sample-<hash>`, keeping a simple extension like `.exe`), opens it as the signed-in user, and takes a screenshot every 15 seconds. When the time is up it deletes the VM. The run keeps the file's name, SHA-256, the screenshots and a log.
@@ -530,7 +553,7 @@ On the **Sandbox** page, under **Check a file**, pick a file, a test template, t
 
 ### On your phone
 
-<img src="docs/screenshots/phone.png" alt="VM cards on a phone, with live CPU, RAM and disk figures and the tab bar at the bottom" width="300">
+<img src="docs/screenshots/phone.png" alt="VM cards on a phone, with live CPU, RAM and disk figures and the tab bar at the bottom" width="300"> <img src="docs/screenshots/phone-vm.png" alt="A machine's page on a phone, with buttons that jump to each card" width="300">
 
 - **Add to Home Screen:** in Safari, tap Share → **Add to Home Screen** (on Android, Chrome's menu → **Install app**). StackMini then opens full screen like an app, and you can **pull down** on a page to refresh it.
 - **Find a VM:** the magnifier at the top opens the quick switcher from any page.
@@ -561,7 +584,7 @@ What has really been installed and run on StackMini, on an Apple Silicon Mac min
 
 ## 🤖 REST API
 
-![Settings & API: an API token named ci, share links and recently deleted machines](docs/screenshots/api.png)
+![Settings & API: an API token named ci, alerts and share links](docs/screenshots/api.png)
 
 Create a token under **Settings & API**, then:
 

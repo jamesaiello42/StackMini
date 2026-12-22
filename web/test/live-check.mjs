@@ -3,7 +3,8 @@
 // scratch folder with ports of its own, so it never sees your own VMs.
 //
 //     node web/test/live-check.mjs
-//     LIVE_ONLY=updates node web/test/live-check.mjs     only the updates of a Linux VM
+//     LIVE_ONLY=updates node web/test/live-check.mjs     only the updates of a Linux VM, and back to the snapshot before them
+//     LIVE_ONLY=idle node web/test/live-check.mjs        only suspending idle VMs, with a clock that runs faster
 //
 // It downloads an Ubuntu image (about 600 MB) and takes about 15 minutes on a Mac, because the
 // features count in minutes. LIVE_IMAGE=file uses an image that is there already. Needs QEMU.
@@ -14,6 +15,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { WebSocket } from 'ws';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MIN = 60_000;
@@ -63,14 +65,14 @@ async function until(what, minutes, ok, every = 2000) {
   }
 }
 /** Runs a command in the VM and returns what it prints. */
-async function inVm(command) {
-  let r = await api('POST', '/api/runs', { command, ids: [id] });
+async function inVm(command, vmId = id) {
+  let r = await api('POST', '/api/runs', { command, ids: [vmId] });
   while (['waiting', 'running'].includes(r.vms[0].state)) { await sleep(500); r = await api('GET', `/api/runs/${r.id}`); }
   if (r.vms[0].error) throw new Error(r.vms[0].error);
   if (r.vms[0].code) throw new Error(`"${command}" ended with ${r.vms[0].code}: ${r.vms[0].output}`);
   return r.vms[0].output.trim();
 }
-const bootId = () => inVm('cat /proc/sys/kernel/random/boot_id');
+const bootId = (vmId = id) => inVm('cat /proc/sys/kernel/random/boot_id', vmId);
 const inMinutes = (n) => { const d = new Date(Date.now() + n * MIN); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 /** The VM gets a small package of its own with an update waiting, whose installation restarts the guest agent halfway. */
 const PACKAGE = `cloud-init status --wait > /dev/null 2>&1 || true # it writes the list of sources at the first start
@@ -105,6 +107,53 @@ async function checkUpdates({ snapshot }) {
 }
 const snaps = async () => (await api('GET', `/api/vms/${id}/snapshots`)).map((s) => s.name);
 
+async function makeVm(name) {
+  const made = await api('POST', '/api/vms/quick', { name, image: 'ubuntu-24.04', cpus: 2, memoryMB: 1024, diskGB: 8, sshPort: await freePort(), start: false,
+    cloudInit: { username: 'live', password: crypto.randomUUID() } });
+  const ready = async () => { const v = await api('GET', `/api/vms/${made.id}`); if (v.pending?.stage === 'error') throw new Error(v.pending.error); return !v.pending; };
+  await until(`${name} is set up`, 20, ready);
+  await api('PATCH', `/api/vms/${made.id}`, { clipboard: false }); // before QEMU 10.1 its memory can't be saved otherwise
+  await api('POST', `/api/vms/${made.id}/start`);
+  await until(`the guest agent of ${name} answers`, 25, () => bootId(made.id), 5000);
+  return made.id;
+}
+
+// The shortest idle time is an hour, so for that check the web app's clock runs faster. The VMs, and
+// how much CPU and network they use, are real.
+const FASTER = 6;
+const CLOCK = `const real = Date.now, from = real(), every = setInterval, D = Date;
+globalThis.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(Date.now()); } static now() { return Math.round(from + (real() - from) * ${FASTER}); } };
+globalThis.setInterval = (fn, ms, ...a) => every(fn, ms / ${FASTER}, ...a);`;
+const HOUR = 60 * MIN / FASTER;
+
+/** A quiet VM, one whose console is open and one that works a little: only the quiet one may be suspended. */
+async function checkIdle() {
+  const [quiet, watched, working] = [await makeVm('quiet'), await makeVm('watched'), await makeVm('working')];
+  id = quiet;
+  const on = async (vmId) => { const { status } = await api('GET', `/api/vms/${vmId}`); return status.running && !status.suspended; };
+  await inVm("systemd-run sh -c 'while :; do timeout 20 sha1sum /dev/zero; sleep 40; done'", working);
+  const boot = await bootId(quiet);
+  const screen = new WebSocket(`${base.replace('http', 'ws')}/ws/console/${watched}`, { headers: { cookie, origin: base } });
+  await new Promise((resolve, reject) => { screen.once('open', resolve); screen.once('error', reject); });
+  for (const x of [quiet, watched, working]) await api('PATCH', `/api/vms/${x}`, { idle: { hours: 1 } });
+  const from = Date.now();
+  await until('the quiet VM is suspended', 40, async () => {
+    assert.ok(await on(watched) && await on(working), 'the wrong one was suspended');
+    return (await api('GET', `/api/vms/${quiet}`)).status.suspended;
+  }, 5000);
+  assert.ok(Date.now() - from >= HOUR, 'it was suspended too early');
+  assert.equal(screen.readyState, WebSocket.OPEN, 'the console closed by itself');
+  await sleep(HOUR / 3); // the watched one has been just as idle by now
+  assert.ok(await on(watched), 'suspended while its console was open');
+  screen.close();
+  await until('the watched VM is suspended once its console is closed', 20, async () => !(await on(watched)), 5000);
+  assert.ok(await on(working), 'the working VM was suspended');
+  await api('POST', `/api/vms/${quiet}/start`);
+  assert.equal(await until('the quiet VM answers again', 5, bootId), boot, 'it did not carry on where it was');
+  await sleep(HOUR / 2);
+  assert.ok(await on(quiet), 'it was suspended again right after it was started');
+}
+
 async function main() {
   const [runnerPort, webPort, sshPort] = [await freePort(), await freePort(), await freePort()];
   const RUNNER_TOKEN = crypto.randomUUID();
@@ -116,21 +165,31 @@ async function main() {
   startProgram('runner', { VMM_DATA_DIR: path.join(dir, 'vmm'), TART_HOME: path.join(dir, 'tart'), RUNNER_PORT: String(runnerPort), RUNNER_TOKEN });
   base = `http://127.0.0.1:${webPort}`;
   await sleep(1500);
-  startProgram('web', { DATA_DIR: path.join(dir, 'web'), LISTEN_HOST: '127.0.0.1', PORT: String(webPort), RUNNER_URL: `http://127.0.0.1:${runnerPort}`, RUNNER_TOKEN, ADMIN_PASSWORD });
+  startProgram('web', { DATA_DIR: path.join(dir, 'web'), LISTEN_HOST: '127.0.0.1', PORT: String(webPort), RUNNER_URL: `http://127.0.0.1:${runnerPort}`, RUNNER_TOKEN, ADMIN_PASSWORD,
+    ...(process.env.LIVE_ONLY === 'idle' ? { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(CLOCK)}` } : {}) });
   await until('StackMini answers', 1, () => fetch(base), 200);
   const l = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }) });
   cookie = l.headers.get('set-cookie').split(';')[0];
+
+  if (process.env.LIVE_ONLY === 'idle') {
+    await checkIdle();
+    return say('ALL OK');
+  }
+  if (process.env.LIVE_ONLY === 'updates') {
+    id = await makeVm('Live check');
+    const boot = await bootId();
+    await checkUpdates({ snapshot: true });
+    await api('POST', `/api/vms/${id}/snapshots/${(await snaps())[0]}/restore`);
+    assert.equal(await until('it is back at the snapshot', 5, bootId), boot);
+    assert.equal(await inVm("dpkg-query -W -f '${Version}' live-check"), '1', 'the update is still there');
+    return say('ALL OK');
+  }
 
   ({ id } = await api('POST', '/api/vms/quick', { name: 'Live check', image: 'ubuntu-24.04', cpus: 2, memoryMB: 1024, diskGB: 8, sshPort,
     cloudInit: { username: 'live', password: crypto.randomUUID() } }));
   await until('the VM is set up and on', 20, async () => { const v = await vm(); if (v.pending?.stage === 'error') throw new Error(v.pending.error); return v.status.running; });
   await until('its guest agent answers', 25, bootId, 5000);
 
-  if (process.env.LIVE_ONLY === 'updates') {
-    await checkUpdates({ snapshot: false });
-    await api('DELETE', `/api/vms/${id}?permanent=1`).catch(() => {}); // it's on: cleanUp ends it
-    return say('ALL OK');
-  }
   const space = await until('the space inside it is known', 6, async () => (await vm()).status.space?.find((d) => d.mount === '/'));
   const real = Number(await inVm("df -B1 --output=avail / | tail -1"));
   say(`  free: StackMini ${(space.freeBytes / 1024 ** 3).toFixed(2)} GB, df ${(real / 1024 ** 3).toFixed(2)} GB of ${(space.totalBytes / 1024 ** 3).toFixed(2)} GB`);

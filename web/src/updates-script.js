@@ -1,8 +1,9 @@
 // The shell scripts that look for and install a Linux machine's updates, and what their output means.
 const DIR = '/run/stackmini-updates'; // cleared by a restart, and only root can write there
 
-/** Prints manager=, count=, security=, stale= (not every list could be fetched) and reboot=. Exit 3: its lists couldn't be fetched. Exit 4: no apt or dnf. */
+/** Prints manager=, count=, security=, stale= (not every list could be fetched) and reboot=. Exit 3: its lists couldn't be fetched. Exit 4: no apt or dnf. Exit 6: its first start isn't over, so its lists aren't there yet and it would seem up to date. */
 export const CHECK = `
+command -v cloud-init >/dev/null && LC_ALL=C cloud-init status 2>/dev/null | grep -q '^status: running' && exit 6
 if command -v apt-get >/dev/null; then
   out=$(apt-get -q update 2>&1) || { echo "$out" | tail -n 5; exit 3; }
   echo "$out" | grep -qE '^W: (Failed to fetch|Some index files)' && echo stale=yes
@@ -47,6 +48,7 @@ tail -c 3000 log`;
 
 export function readCheck({ code, output }) {
   if (code === 4) throw new Error('StackMini knows how to update Linux systems with apt or dnf, and this one has neither');
+  if (code === 6) throw new Error('The machine is still being set up (its first start). Look again in a few minutes.');
   const said = Object.fromEntries([...String(output).matchAll(/^(manager|count|security|reboot|stale)=(\w+)\s*$/gm)].map((m) => [m[1], m[2]]));
   if (code !== 0 || !said.manager) throw new Error(`The machine couldn't look for updates: ${String(output).trim().slice(-400) || `ended with ${code}`}`);
   return { manager: said.manager, count: Number(said.count) || 0, security: said.security === undefined ? null : Number(said.security) || 0, reboot: said.reboot === 'yes', stale: said.stale === 'yes' };

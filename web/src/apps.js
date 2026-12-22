@@ -101,5 +101,5 @@ appsRoutes.get('/api/vms/:id/apps/:app/log', wrap(async (req, res) => {
   vmForRun(vm.id);
   const r = await runInVm(vm.id, `cd ${APPS_DIR}/${app.id} 2> /dev/null && docker compose logs --no-color --no-log-prefix --tail 80 2>&1
 [ "$(cat ${STATE_DIR}/${app.id} 2> /dev/null)" = done ] || { echo; echo "Installing:"; journalctl -u stackmini-apps --no-pager -o cat -n 30; }`);
-  res.json({ log: r.output });
+  res.json({ log: r.output.replace(/\u001b\[[\d;]*m/g, '') }); // without the colours some apps write
 }));
