@@ -308,7 +308,8 @@ export function parseDefender(out) {
       severity: SEVERITY[d?.severity] || 'unknown',
       files: (Array.isArray(d?.files) ? d.files : []).slice(0, 5).map((f) => String(f).slice(0, 300)),
       removed: !!d?.removed,
-    })),
+    // Defender can list one find twice (real-time, then the scan): one line each
+    })).filter((d, i, all) => all.findIndex((x) => x.name === d.name && x.files.join('|') === d.files.join('|')) === i),
   };
 }
 
