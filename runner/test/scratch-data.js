@@ -14,6 +14,7 @@ if (!dir || dir === real || real.startsWith(`${dir}${path.sep}`)) {
   process.exit(1);
 }
 // The test files run at the same time, and one counts every VM that is on: each gets its own
-// folder (a short name, because socket paths can't be long).
-process.env.VMM_DATA_DIR = path.join(dir, path.basename(process.argv[1] || 'x')[0]);
+// folder, named after its place in the list (one character, because socket paths can't be long).
+const files = fs.readdirSync(import.meta.dirname).filter((f) => f.endsWith('.test.js')).sort();
+process.env.VMM_DATA_DIR = path.join(dir, files.indexOf(path.basename(process.argv[1] || '')).toString(36));
 fs.mkdirSync(process.env.VMM_DATA_DIR, { recursive: true });

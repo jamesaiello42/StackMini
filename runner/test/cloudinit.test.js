@@ -1,0 +1,62 @@
+// Cloud-init: the seed disc and what is written on it.
+import './scratch-data.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeIso, buildUserData, buildSeed, ROSETTA_BINFMT } from '../src/cloudinit.js';
+
+test('ISO9660 seed has the cidata label and both files', () => {
+  const iso = makeIso({ 'user-data': '#cloud-config\n', 'meta-data': 'instance-id: x\n' });
+  assert.equal(iso.length % 2048, 0);
+  assert.equal(iso.toString('ascii', 16 * 2048 + 1, 16 * 2048 + 6), 'CD001');
+  assert.equal(iso.toString('ascii', 16 * 2048 + 40, 16 * 2048 + 46), 'cidata');
+  assert.equal(iso.readUInt32LE(16 * 2048 + 80), iso.length / 2048); // volume size
+  const root = iso.subarray(20 * 2048, 21 * 2048).toString('latin1');
+  assert.ok(root.includes('META-DATA;1') && root.includes('USER-DATA;1'));
+  assert.ok(iso.toString('latin1').includes('#cloud-config'));
+});
+
+test('cloud-config quotes user input safely', () => {
+  const ud = buildUserData({ username: 'dev', password: 'p"w: x', sshKeys: ['ssh-ed25519 AAAA a@b'] }, 'host');
+  assert.match(ud, /^#cloud-config\n/);
+  assert.ok(ud.includes('plain_text_passwd: "p\\"w: x"'));
+  const hashed = buildUserData({ username: 'dev', passwordHash: '$6$salt$abc', password: 'ignored' }, 'host');
+  assert.ok(hashed.includes('passwd: "$6$salt$abc"'), 'a hash is written as passwd');
+  assert.ok(!hashed.includes('plain_text_passwd') && !hashed.includes('ignored'));
+  assert.ok(hashed.includes('lock_passwd: false') && hashed.includes('ssh_pwauth: true'));
+  assert.ok(ud.includes('ssh_pwauth: true'));
+  assert.ok(ud.includes('- "ssh-ed25519 AAAA a@b"'));
+  const keyOnly = buildUserData({ username: 'dev', sshKeys: ['ssh-ed25519 AAAA'] }, 'h');
+  assert.ok(keyOnly.includes('lock_passwd: true') && keyOnly.includes('ssh_pwauth: false'));
+  assert.equal(buildUserData({ customUserData: '#cloud-config\nfoo: 1\n' }, 'h'), '#cloud-config\nfoo: 1\n');
+});
+
+test('Rosetta seed: mounts the rosetta share, registers x86_64 ELF, DHCP by MAC', () => {
+  const ud = buildUserData({ username: 'dev', packages: ['qemu-guest-agent'] }, 'h', [], { rosetta: true });
+  assert.match(ud, /path: "\/etc\/systemd\/system\/media-rosetta\.mount"/);
+  assert.match(ud, /What=rosetta\n\s+Where=\/media\/rosetta\n\s+Type=virtiofs/);
+  assert.match(ud, /Requires=media-rosetta\.mount/);
+  assert.match(ud, /path: "\/etc\/issue\.d\/stackmini-ip\.issue"\n    content: \|\n      IP address: \\4\n/);
+  // one runcmd list with both the Rosetta units and the guest agent
+  assert.equal(ud.match(/^runcmd:/gm).length, 1);
+  assert.match(ud, /enable, --now, media-rosetta\.mount, rosetta-binfmt\.service/);
+  assert.match(ud, /enable, --now, qemu-guest-agent/);
+  assert.equal(ROSETTA_BINFMT, ':rosetta:M::\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x3e\\x00:'
+    + '\\xff\\xff\\xff\\xff\\xff\\xfe\\xfe\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff:/media/rosetta/rosetta:CF');
+  assert.ok(ud.includes(ROSETTA_BINFMT));
+  // without Rosetta: nothing of it
+  assert.doesNotMatch(buildUserData({ username: 'dev' }, 'h'), /rosetta|write_files/);
+  const iso = buildSeed({ username: 'dev' }, { id: 'ab12', hostname: 'x', rosetta: true, dhcpByMac: true }).toString('latin1');
+  assert.ok(iso.includes('NETWORK-CONFIG;1') && iso.includes('dhcp-identifier: mac'));
+  assert.ok(!buildSeed({ username: 'dev' }, { id: 'ab12', hostname: 'x' }).toString('latin1').includes('NETWORK-CONFIG'));
+});
+
+test('seed hostname is sanitized', () => {
+  const iso = buildSeed({ username: 'dev', password: 'x' }, { id: 'ab12', hostname: 'My Dev Box!' }).toString('latin1');
+  assert.ok(iso.includes('local-hostname: my-dev-box'));
+});
+
+test('cloud-init mounts shared folders at /mnt/<name>', () => {
+  const ud = buildUserData({ username: 'dev' }, 'h', [{ tag: 'code', path: '/x' }, { tag: 'docs', path: '/y', readonly: true }]);
+  assert.match(ud, /mounts:\n  - \["code", "\/mnt\/code", "9p", "trans=virtio,version=9p2000\.L,msize=524288,nofail", "0", "0"\]/);
+  assert.match(ud, /"docs", "\/mnt\/docs", "9p", "[^"]*nofail,ro"/);
+});
