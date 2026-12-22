@@ -45,11 +45,22 @@ async function drawCheckTemplates() {
     ${cands.length ? `<div class="grid2 u-items-center">
       <label>VM<select id="ct-vm"><option value="">Choose a VM…</option>${cands.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} (${esc(v.os)}${v.status?.running ? ', running' : ''})</option>`).join('')}</select></label>
       <div class="btn-row"><button class="btn" id="ct-check">Check</button><button class="btn primary" id="ct-make">Make test template</button></div>
-    </div><ul class="u-ol" id="ct-result"></ul>` : '<div class="hint">No Windows or Linux VMs to make a test template from yet.</div>'}`;
+    </div><ul class="u-ol" id="ct-result"></ul>
+    <details id="ct-autosignin" hidden><summary class="hint">Windows: turn on auto sign-in</summary>
+      <div class="hint">Files then open on the signed-in desktop, so their windows show in the screenshots. The account's password is stored inside this VM, and in every copy of it: use an account made only for this VM. The VM must be running.</div>
+      <div class="grid2 u-items-center">
+        <label>Windows account<input id="ct-as-user" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label>Its password<input id="ct-as-pass" type="password" maxlength="127" autocomplete="off"></label>
+      </div>
+      <div class="btn-row"><button class="btn" id="ct-as-go">Turn on auto sign-in</button></div>
+    </details>` : '<div class="hint">No Windows or Linux VMs to make a test template from yet.</div>'}`;
   const vmId = () => $('#ct-vm')?.value;
   const show = (r) => { $('#ct-result').innerHTML = items(r) || ''; };
   // nothing is chosen at first: "Make test template" isolates a VM for good
-  const pick = () => { const on = !!vmId(); $('#ct-check').disabled = !on; $('#ct-make').disabled = !on; };
+  const pick = () => {
+    const on = !!vmId(); $('#ct-check').disabled = !on; $('#ct-make').disabled = !on;
+    $('#ct-autosignin').hidden = cands.find((v) => v.id === vmId())?.os !== 'windows';
+  };
   const cur = cands.find((v) => v.id === vmId());
   if (cur?.checkReadiness) show(cur.checkReadiness);
   if ($('#ct-vm')) {
@@ -59,6 +70,11 @@ async function drawCheckTemplates() {
   if ($('#ct-check')) $('#ct-check').onclick = async (e) => {
     const r = await act(e.target, () => api('GET', `/api/vms/${encodeURIComponent(vmId())}/check-readiness`));
     if (r) show(r);
+  };
+  if ($('#ct-as-go')) $('#ct-as-go').onclick = async (e) => {
+    const body = { user: $('#ct-as-user').value.trim(), password: $('#ct-as-pass').value };
+    const r = await act(e.target, () => api('POST', `/api/vms/${encodeURIComponent(vmId())}/auto-signin`, body), 'Auto sign-in is on from the next start');
+    if (r) { $('#ct-as-pass').value = ''; show(null); }
   };
   if ($('#ct-make')) $('#ct-make').onclick = async (e) => {
     if (!confirm('Make this VM a test template? It is isolated for good: no network and nothing shared with the Mac, for it and every copy of it.')) return;
