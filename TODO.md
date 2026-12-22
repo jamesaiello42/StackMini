@@ -13,6 +13,7 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 - [ ] Alerts on a real phone: the test message, and one for a VM whose QEMU was killed
 - [ ] Power schedule on a real Mac: a start, a suspend and a shutdown at their set times
 - [ ] Timer and automatic snapshots on a real Mac: a timer that ends, and a snapshot of a VM that's on, with how long it stops
+- [ ] Power cut with a real battery or UPS, the health check with a real Windows VM, and network and drive numbers from Windows
 - [ ] Attach a USB drive to a VM: needs a spare drive in the Mac
 
 ## Feature ideas (not started, from a brainstorm on 2026-12-21)
@@ -20,10 +21,7 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 Ranked, best first. Nothing here is being built yet; pick one before starting it.
 
 - [ ] Stacks: a tag's machines can be started, suspended or shut down together; still open: an order with delays, stopping in reverse. High value, medium effort
-- [ ] On battery or UPS power (`pmset`), shut down or suspend VMs cleanly. High value, small effort
-- [ ] Watchdog: a VM whose QEMU died can start again by itself; still open: one that hangs, when its guest agent or a health check (a port or URL) stops answering. High value, small to medium effort
 - [ ] Incremental backups: after the first full backup, copy only changed blocks (QEMU dirty bitmaps). High value, large effort
-- [ ] Usage history is there for CPU, RAM and disk; still open: network traffic, and an optional `/metrics` page for Grafana or Home Assistant. Medium value, medium effort
 - [ ] VM names on the network: reach VMs as `name.local` instead of an IP and port, announced with the Mac's built-in `dns-sd`. Medium value, small effort
 - [ ] Passkey or two-factor sign-in (a gap the README names against Proxmox). Medium value, medium effort; touches locked security files, so James must unlock them
 

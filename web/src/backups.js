@@ -114,7 +114,7 @@ backupsRoutes.post('/api/backups/restore', wrap(async (req, res) => {
   if (!BACKUP_PATH_RE.test(rel)) throw bad('invalid backup path');
   const m = await runner('GET', `/api/backups/manifest?dest=${encodeURIComponent(dest)}&path=${encodeURIComponent(rel)}`);
   const used = usedHostPorts();
-  const { id, status, pending, lastBackup, power, lastPower, timer, autoSnap, autoSnaps, lastAutoSnap, favorite, template, baseTemplate, ...rest } = m.vm;
+  const { id, status, pending, lastBackup, power, lastPower, timer, autoSnap, autoSnaps, lastAutoSnap, favorite, health, template, baseTemplate, ...rest } = m.vm;
   const name = String(req.body?.name || `${rest.name} (restored)`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const vm = {

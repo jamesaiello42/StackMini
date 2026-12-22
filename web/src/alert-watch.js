@@ -20,6 +20,20 @@ export class AlertWatch {
     this.misses = 0;
     this.runnerDown = false;
     this.diskLow = false;
+    this.tight = new Set(); // "id mount" of the drives inside VMs that are nearly full
+  }
+
+  /** The drives inside a VM, as its guest agent reports them: told once, and again only after there was room. */
+  checkSpace(vm, status) {
+    const out = [];
+    for (const d of status.running && status.space || []) {
+      const key = `${vm.id} ${d.mount}`;
+      if (d.low && !this.tight.has(key)) {
+        this.tight.add(key);
+        out.push({ event: 'space', vm, title: `${vm.name} is nearly full`, message: `Only ${(d.freeBytes / GB).toFixed(1)} of ${(d.totalBytes / GB).toFixed(0)} GB is left on ${d.mount} in the VM. Delete something there, or make its disk bigger in StackMini.` });
+      } else if (d.freeBytes > d.totalBytes * 0.12 || d.freeBytes > 12 * GB) this.tight.delete(key);
+    }
+    return out;
   }
 
   /**
@@ -49,6 +63,7 @@ export class AlertWatch {
         out.push({ event: 'disk', vm, title: `${vm.name} is frozen`, message: status.diskError === 'full' ? 'The drive with its disk is full. Free some space, then click Resume: it carries on where it was.' : "Its disk couldn't be written. Check that its drive is connected, then click Resume: it carries on where it was." });
       }
       const suspect = this.suspects.delete(vm.id);
+      out.push(...this.checkSpace(vm, status));
       if (status.running) { this.running.add(vm.id); continue; }
       const wasOn = this.running.delete(vm.id);
       // turned off from inside, QEMU ends properly; only one that died leaves its mark (status.crashed)

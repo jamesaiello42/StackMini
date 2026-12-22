@@ -5,6 +5,9 @@ const EVENTS = [
   ['crash', 'A VM crashes'],
   ['failed', 'A scheduled backup, start or stop fails'],
   ['disk', 'A drive with machines or images has less than 20 GB left'],
+  ['space', 'A drive inside a VM is nearly full'],
+  ['health', "A VM with a health check doesn't answer"],
+  ['power', 'VMs are suspended because the Mac runs on a battery or UPS'],
   ['runner', 'The runner on the Mac is offline for 2 minutes'],
 ];
 

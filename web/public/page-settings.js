@@ -88,6 +88,8 @@ export async function viewSettings() {
     '',
     '# host + per-VM CPU/RAM',
     'curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats',
+    '# for Prometheus and Grafana; add ?format=json for Home Assistant',
+    'curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/metrics',
   ].join('\n');
   v.innerHTML = `<div class="page-head"><div><h1>Settings &amp; API</h1><div class="sub">Automate StackMini from scripts, CI jobs, Home Assistant, or anything that speaks HTTP.</div></div></div>
     <div class="jump" role="navigation" aria-label="On this page"></div>

@@ -4,7 +4,8 @@ import { $, esc, state, api } from '/common.js';
 const TEXT = {
   start: 'Started', stop: 'Asked to shut down', kill: 'Forced off', reset: 'Reset', pause: 'Paused', resume: 'Resumed', suspend: 'Suspended',
   'schedule-start': 'Started on schedule', 'schedule-stop': 'Stopped on schedule', 'timer-start': 'Started by its timer', 'timer-stop': 'Stopped by its timer',
-  crash: 'Crashed', backup: 'Backed up', 'backup-ask': 'Asked for a backup', 'backup-delete': 'Backup deleted',
+  crash: 'Crashed', health: "Didn't answer", 'health-on': 'Health check turned on', 'health-off': 'Health check turned off',
+  'battery-on': 'Suspending during a power cut turned on', 'battery-off': 'Suspending during a power cut turned off', backup: 'Backed up', 'backup-ask': 'Asked for a backup', 'backup-delete': 'Backup deleted',
   snapshot: 'Snapshot taken', 'snapshot-restore': 'Went back to a snapshot', 'snapshot-delete': 'Snapshot deleted',
   delete: 'Moved to Recently deleted', 'delete-permanent': 'Deleted for good', 'restore-from-trash': 'Restored from Recently deleted',
   'disk-delete': 'Disk removed', encrypt: 'Encrypted', decrypt: 'Decrypted', 'password-change': 'Encryption password changed',

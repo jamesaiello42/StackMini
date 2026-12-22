@@ -35,6 +35,7 @@ function neverStartByItself(vm) {
   vm.power = null;
   vm.timer = null;
   vm.autoSnap = null;
+  vm.health = null;
 }
 
 /**

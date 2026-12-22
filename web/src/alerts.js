@@ -8,7 +8,7 @@ import { restartAfterCrash } from './crash-restart.js';
 const TICK_MS = 30_000;
 const KEEP_MS = 3600_000; // an alert that can't be sent (no internet) is tried again for an hour
 const MAX_WAITING = 20;
-export const ALERT_EVENTS = ['crash', 'failed', 'disk', 'runner'];
+export const ALERT_EVENTS = ['crash', 'failed', 'disk', 'space', 'health', 'power', 'runner'];
 export const alertsRoutes = express.Router();
 
 let watch = new AlertWatch();

@@ -51,7 +51,9 @@ const when = (t, range) => new Date(t).toLocaleString([], range === 'week' ? { w
 function drawChart(box, m, data, range) {
   const plot = $('.us-plot', box);
   const read = $('.us-read', box);
-  const width = plot.clientWidth;
+  // a measure that nothing is known of has no graph, only a line that says what it needs
+  box.classList.toggle('us-none', !!m.none && !data.rows.some((r) => r[m.col] != null));
+  const width = plot.clientWidth || box.clientWidth;
   if (!width) return;
   const known = data.rows.filter((r) => r[m.col] != null);
   const max = m.max || niceMax(Math.max(0, ...known.map((r) => m.value(r[m.col]))));
@@ -86,7 +88,7 @@ function drawChart(box, m, data, range) {
     const r = known[i];
     for (const el of [cross, dot]) el.setAttribute('visibility', r ? 'visible' : 'hidden');
     const last = data.rows.at(-1);
-    if (!r) { read.textContent = !known.length ? '' : last[m.col] != null ? `${text(last)} now` : last[1] == null && last[2] == null ? 'off now' : ''; return; }
+    if (!r) { read.textContent = !known.length ? m.none || '' : last[m.col] != null ? `${text(last)} now` : last[1] == null && last[2] == null ? 'off now' : ''; return; }
     cross.setAttribute('x1', x(middle(r)));
     cross.setAttribute('x2', x(middle(r)));
     dot.setAttribute('cx', x(middle(r)));
@@ -112,6 +114,7 @@ export function usageCard(intro) {
     ${intro ? `<div class="hint">${intro}</div>` : ''}
     <div class="us-charts"></div>
     <div class="hint" id="usage-note"></div>
+    <div class="stack u-gap8" id="vm-space"></div>
     <details id="usage-table"><summary>Show the numbers</summary><div class="us-scroll"></div></details>
   </div>`;
 }
@@ -168,3 +171,14 @@ export function bindUsage(root, id, measures) {
 export const CPU = { col: 1, name: 'CPU', unit: '%', value: (v) => v, max: 100 };
 export const ram = (memoryMB) => ({ col: 2, name: 'RAM', unit: 'GB', value: (v) => v / 1024, max: memoryMB / 1024 });
 export const DISK = { col: 3, name: 'Disk', unit: 'GB', value: (v) => v };
+export const NET = { col: 4, name: 'Network', unit: 'Mbit/s', value: (v) => v, none: 'needs the guest agent' };
+
+/** How full the drives inside the VM are, as its guest agent reports them. */
+export function drawSpace(vm) {
+  const box = $('#vm-space');
+  if (!box) return;
+  const drives = vm.status?.running && vm.status.space || [];
+  const GB = 1024 ** 3;
+  box.innerHTML = drives.length ? `<b>Space inside the VM</b>${drives.map((d) => `<div><div class="us-head"><span class="mono u-break-all">${esc(d.mount)}</span><span class="${d.low ? 'error' : 'hint'}">${d.low ? 'Nearly full: ' : ''}${gb(d.freeBytes / GB)} GB free of ${gb(d.totalBytes / GB)}</span></div>
+    <div class="progress"><div data-pct="${Math.round((1 - d.freeBytes / d.totalBytes) * 100)}"></div></div></div>`).join('')}` : '';
+}

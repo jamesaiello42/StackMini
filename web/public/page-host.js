@@ -1,6 +1,7 @@
 // The Host page.
 import { $, esc, ARCH_LABEL, state, api, act, refreshHost } from '/common.js';
 import { usageCard, bindUsage, CPU, ram } from '/usage.js';
+import { drawBattery } from '/battery.js';
 import { activityCard, drawActivity } from '/activity.js';
 
 const awakeNow = (a) => (!a.on ? 'Off: VMs stop working while the Mac sleeps.' : a.active ? 'Working now, because a VM is on.' : 'No VM is on, so the Mac can sleep.');
@@ -37,6 +38,7 @@ export async function viewHost() {
     ${h.awake?.supported ? `<div class="section"><h2>Sleep</h2><div class="card stack">
       <label class="check"><input type="checkbox" id="awake" ${h.awake.on ? 'checked' : ''}> Keep the Mac awake while a VM runs</label>
       <div class="hint"><span id="awake-now">${awakeNow(h.awake)}</span> The screen can still turn off. On battery the Mac sleeps as usual, and so does a MacBook whose lid you close.</div></div></div>` : ''}
+    <div class="section" id="battery-box"></div>
     <div class="section">${activityCard()}</div>
     <div class="section"><h2>Engines</h2><div class="card kv">
       <div>QEMU (Linux, Windows, other)</div><div>${q.available ? Object.entries(q.binaries).map(([a, p]) => `<div><b>${ARCH_LABEL[a]}</b>: ${accelLabel(h.accel[a])} <span class="hint mono">${esc(p)}</span></div>`).join('') : '<span class="error">Not installed. Run: brew install qemu</span>'}</div>
@@ -44,6 +46,7 @@ export async function viewHost() {
       <div>Tart (macOS guests)</div><div>${t.available ? 'Installed' : `<span class="hint">${h.platform === 'darwin' && h.hostArch === 'aarch64' ? 'Not installed (optional): brew install openai/tools/tart' : 'Needs an Apple Silicon Mac'}</span>`}</div>
     </div></div>`;
   drawActivity($('#activity-card'));
+  drawBattery();
   bindUsage(v, 'host', [CPU, ram(h.memoryMB)]);
   if ($('#awake')) $('#awake').onchange = async (e) => {
     const on = e.target.checked;
