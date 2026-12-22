@@ -72,7 +72,21 @@ chmod 600 "$PLIST"
 
 echo "==> Starting runner…"
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+# launchd can take some seconds to end the old runner. Until it has, starting the new one fails
+# ("Bootstrap failed: 5"), and this script would stop with no runner at all.
+for _ in $(seq 1 30); do
+  launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
+  sleep 1
+done
+loaded=""
+for _ in 1 2 3 4 5; do
+  if launchctl bootstrap "gui/$(id -u)" "$PLIST"; then loaded=1; break; fi
+  sleep 2
+done
+if [ -z "$loaded" ]; then
+  echo "!!  macOS didn't start the runner. Your VMs are not affected. Run this script again in a minute: $0"
+  exit 1
+fi
 launchctl kickstart -k "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
 ok=""
 for _ in $(seq 1 20); do
