@@ -1,8 +1,9 @@
 // Alerts: a message to a phone (through ntfy) or to a webhook when something goes wrong while
 // nobody is looking. Off until it's turned on in Settings.
 import express from 'express';
-import { db, saveDb, runner, wrap, bad, audit } from './core.js';
+import { db, saveDb, findVm, runner, wrap, bad, audit } from './core.js';
 import { AlertWatch } from './alert-watch.js';
+import { wantsRestart, restartAfterCrash } from './crash-restart.js';
 
 const TICK_MS = 30_000;
 const KEEP_MS = 3600_000; // an alert that can't be sent (no internet) is tried again for an hour
@@ -11,6 +12,7 @@ export const ALERT_EVENTS = ['crash', 'failed', 'disk', 'runner'];
 export const alertsRoutes = express.Router();
 
 let watch = new AlertWatch();
+let restartWatch = new AlertWatch(); // its own, because it also works with alerts off
 let waiting = [];
 let sending = false;
 let last = null; // { at, ok, title, error }
@@ -87,13 +89,26 @@ export function alertOwner(event, title, message, { vm = null, good = false } = 
 }
 
 async function tick() {
-  if (!settings().on) { watch = new AlertWatch(); return; }
+  const { on } = settings();
+  if (!on) watch = new AlertWatch();
   const w = watch;
+  const watched = db.vms.filter((v) => v.engine === 'qemu' && !v.pending && (on || wantsRestart(v)));
+  if (!on && !watched.length) { restartWatch = new AlertWatch(); return; }
   const free = await runner('GET', '/api/info').then((i) => Object.values(i.storage?.freeBytes || {}), () => null);
-  const vms = free ? await Promise.all(db.vms.filter((v) => v.engine === 'qemu' && !v.pending).map(async (vm) => ({
+  const vms = free ? await Promise.all(watched.map(async (vm) => ({
     vm, status: await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`).catch(() => null) }))) : [];
-  if (w !== watch) return;
-  for (const a of w.check({ runnerOk: !!free, vms, free: free || [] })) alertOwner(a.event, a.title, a.message, a);
+  const crashed = restartWatch.check({ runnerOk: !!free, vms: vms.filter((x) => wantsRestart(x.vm)), free: [] }).filter((a) => a.event === 'crash');
+  if (on && w === watch) {
+    for (const a of w.check({ runnerOk: !!free, vms, free: free || [] })) {
+      // one that is started again gets its own message below
+      if (a.event !== 'crash' || !crashed.some((c) => c.vm === a.vm)) alertOwner(a.event, a.title, a.message, a);
+    }
+  }
+  for (const { vm } of crashed) {
+    if (!findVm(vm.id) || !wantsRestart(vm)) continue; // deleted or changed a moment ago
+    const r = await restartAfterCrash(vm);
+    alertOwner('crash', r.title, r.message, { vm });
+  }
   flush();
 }
 

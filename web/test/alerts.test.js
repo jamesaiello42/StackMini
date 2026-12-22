@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { AlertWatch } from '../src/alert-watch.js';
+import { RestartLimit, wantsRestart } from '../src/crash-restart.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 21000 + Math.floor(Math.random() * 1000);
@@ -84,6 +85,17 @@ test('a VM that crashed is told once; one that was turned off is not', () => {
   assert.deepEqual(run({ lastAction: { action: 'kill', at: new Date(now - 5000).toISOString() } }, on, dead, dead), [], 'Force off');
   assert.deepEqual(run({ lastAction: { action: 'start', at: new Date(now - 5000).toISOString() } }, on, dead, dead), ['dev crashed']);
   assert.deepEqual(run({ lastAction: { action: 'stop', at: new Date(now - 24 * 3600e3).toISOString() } }, on, dead, dead), ['dev crashed'], 'a stop it ignored yesterday');
+});
+
+test('starting again after a crash: only VMs that want it, and 3 times in an hour', () => {
+  const l = new RestartLimit();
+  const min = 60e3;
+  assert.deepEqual([0, 5, 10, 15, 59].map((m) => l.allow('a', m * min)), [true, true, true, false, false]);
+  assert.equal(l.allow('b', 15 * min), true, 'each VM has its own count');
+  assert.equal(l.allow('a', 61 * min), true, 'the first one is over an hour ago');
+  const vm = { engine: 'qemu', restartOnCrash: true };
+  assert.equal(wantsRestart(vm), true);
+  for (const no of [{ restartOnCrash: false }, { restartOnCrash: undefined }, { restartOnCrash: 'yes' }, { engine: 'tart' }, { template: true }, { pending: {} }]) assert.equal(wantsRestart({ ...vm, ...no }), false, JSON.stringify(no));
 });
 
 test('a VM frozen by a full drive is told once, and again only after it went on', () => {

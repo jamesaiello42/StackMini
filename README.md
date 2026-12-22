@@ -283,6 +283,8 @@ Start-Service qemu-ga
 
 **Sleep:** StackMini keeps the Mac awake while a VM runs, with macOS's own `caffeinate`. The screen can still turn off. It has no effect on battery, or on a MacBook whose lid you close. Turn it off on the **Host** page. When no VM is on the Mac can sleep, and a scheduled start is skipped if the Mac is asleep at that time.
 
+**Start again after a crash:** tick **Start again by itself if it crashes** in a VM's settings. It's for a VM whose QEMU process died: StackMini notices within about 2 minutes and starts it, at most 3 times in an hour. It doesn't see a system that hangs inside a VM that is still on. A VM that was shut down (also from inside), suspended or forced off stays off, and an encrypted VM must still be unlocked. macOS VMs don't have it.
+
 **Groups:** give machines a tag on their page, then click the tag on the Machines page. The bar that appears starts, suspends or shuts down every machine shown, one after another. Nothing is forced off, and encrypted machines are left out of Suspend. It goes on when you close the page or your phone locks. API: `POST /api/groups` with `action` (`start`, `suspend` or `stop`) and `ids`, then `GET /api/groups/latest`.
 
 **Run a command on several machines:** click **Run a command…** on the Machines page.

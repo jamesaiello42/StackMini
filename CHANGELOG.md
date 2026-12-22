@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Start again after a crash:** tick **Start again by itself if it crashes** in a VM's settings. If its QEMU dies, StackMini starts it within about 2 minutes and tells you if alerts are on. It gives up after 3 new starts in an hour. A VM that you shut down, suspend or force off stays off.
 - **A VM frozen by a full drive says so.** QEMU freezes a VM when its disk can't be written, and the page kept calling it Running. It now shows **Frozen: drive full** with what to do, and sends an alert if those are on. Free some space and click **Resume**: the VM carries on where it was. Restart the runner after updating.
 - **Safer VMs: fixes from a full review of the code.** Restart the runner after updating.
   - **One job at a time per VM.** A VM could be started while it was being moved, compacted, encrypted, backed up or cloned, or started twice at the same moment, which could lose what it wrote to its disk. The second job is now refused with a message that says what the VM is busy with.

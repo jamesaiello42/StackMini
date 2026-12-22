@@ -10,7 +10,7 @@ const svgEl = (name, attrs, text) => {
   if (text != null) el.textContent = text;
   return el;
 };
-const gb = (n) => (n >= 100 ? String(Math.round(n)) : String(+n.toFixed(1)));
+const gb = (n) => (n >= 100 ? String(Math.round(n)) : String(+n.toFixed(n < 1 ? 2 : 1)));
 
 /** The next round number up, for the top of a disk chart. */
 export function niceMax(n) {
