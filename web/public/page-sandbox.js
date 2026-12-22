@@ -75,7 +75,9 @@ let fcLast = '';
 function defenderLine(d) {
   if (!d) return '';
   if (!d.checked) return `<div class="hint">Microsoft Defender: couldn't ask (${esc(d.error || '?')})</div>`;
-  if (!d.detections?.length) return '<div class="hint">Microsoft Defender found nothing.</div>';
+  if (!d.detections?.length) return d.looked === false
+    ? `<div class="hint">Microsoft Defender found nothing, but it wasn't fully looking (real-time protection ${d.realtime ? 'on' : 'off'}${d.fileThere && !d.scanned ? ", file not scanned" : ''}): no verdict.</div>`
+    : '<div class="hint">Microsoft Defender found nothing.</div>';
   return `<div><span class="status error">Red flag</span> Microsoft Defender found ${d.detections.map((x) => `<b>${esc(x.name)}</b> (${esc(x.severity)}${x.removed ? ', removed' : ''})`).join(', ')}</div>`;
 }
 async function drawFileChecks(force = false) {

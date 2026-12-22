@@ -253,22 +253,41 @@ function pump() {
 }
 
 // ---------- what Defender found ----------
-// Prints one line of JSON: the detections Defender made in this copy. Nothing from outside the
-// VM goes into the script. The template's own old detections came before this copy booted, so
-// only ones since its boot count (the guest's own clock, which can differ from the Mac's).
-export const DEFENDER_SCRIPT = `
-$since = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
-$r = [ordered]@{ ok = $true; detections = @() }
+// Before the file goes in: is real-time protection on yet? Right after boot it can still be
+// starting, and a file copied in then is never looked at.
+export const DEFENDER_READY_SCRIPT = `try { [bool](Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { 'error' }`;
+
+// At the end: scan the file (if it's still there), then list what Defender detected in this
+// copy. Only the file's path goes into the script, base64-encoded. Detections count if they
+// came after this copy booted, or name the file; the rest are the template's own old ones.
+export function defenderScript(file) {
+  return `$path = ${psValue(file)}
+$r = [ordered]@{ ok = $true; detections = @(); dropped = 0 }
 try {
+  $s = Get-MpComputerStatus -ErrorAction Stop
+  $r.realtime = [bool]$s.RealTimeProtectionEnabled
+  $r.fileThere = Test-Path -LiteralPath $path
+  if ($r.fileThere) {
+    try { Start-MpScan -ScanType CustomScan -ScanPath $path -ErrorAction Stop; $r.scanned = $true } catch { $r.scanned = $false; $r.scanError = $_.Exception.Message }
+    $r.fileThere = Test-Path -LiteralPath $path
+  }
+  $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+  $r.boot = $boot.ToString('o')
+  $leaf = Split-Path -Leaf $path
   $names = @{}
   Get-MpThreat -ErrorAction SilentlyContinue | ForEach-Object { $names[[string]$_.ThreatID] = @($_.ThreatName, [int]$_.SeverityID) }
-  $r.detections = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $since } | ForEach-Object {
+  $all = @(Get-MpThreatDetection -ErrorAction SilentlyContinue)
+  $mine = @($all | Where-Object { $_.InitialDetectionTime -ge $boot -or (@($_.Resources) -join ' ') -like ('*' + $leaf + '*') })
+  $r.dropped = $all.Count - $mine.Count
+  $r.detections = @($mine | ForEach-Object {
     $n = $names[[string]$_.ThreatID]
     [ordered]@{ name = if ($n) { $n[0] } else { 'ThreatID ' + $_.ThreatID }; severity = if ($n) { $n[1] } else { 0 }; files = @($_.Resources | Select-Object -First 5 | ForEach-Object { [string]$_ }); removed = [bool]$_.ActionSuccess }
   })
 } catch { $r.ok = $false; $r.error = $_.Exception.Message }
 $r | ConvertTo-Json -Compress -Depth 4
 `;
+}
+const DEFENDER_WAIT_MS = 3 * 60 * 1000;
 const SEVERITY = { 1: 'low', 2: 'moderate', 4: 'high', 5: 'severe' };
 
 /** { checked, detections: [{ name, severity, files, removed }], error? } from the script's output. */
@@ -280,6 +299,10 @@ export function parseDefender(out) {
   const list = Array.isArray(r.detections) ? r.detections : r.detections ? [r.detections] : [];
   return {
     checked: true,
+    realtime: r.realtime === true,
+    scanned: r.scanned === true,
+    fileThere: r.fileThere === true,
+    dropped: Number.isInteger(r.dropped) ? r.dropped : 0,
     detections: list.slice(0, 50).map((d) => ({
       name: String(d?.name || '?').slice(0, 200),
       severity: SEVERITY[d?.severity] || 'unknown',
@@ -289,17 +312,37 @@ export function parseDefender(out) {
   };
 }
 
+// Up to 3 minutes for real-time protection to come on; the check goes ahead either way, and
+// the report says whether Defender was looking.
+async function waitForDefender(r, qga, ctl) {
+  const by = Date.now() + DEFENDER_WAIT_MS;
+  let last = '?';
+  for (;;) {
+    const res = await withAgent(qga, (a) => powershell(a, DEFENDER_READY_SCRIPT, { timeoutMs: 30000 })).catch(() => null);
+    last = String(res?.out || '').trim().split('\n').pop() || '?';
+    if (last === 'True') return note(r, "Defender's real-time protection is on.");
+    if (ctl.cancel || Date.now() > by) break;
+    await sleep(5000);
+  }
+  note(r, `Defender's real-time protection didn't come on (${last === 'False' ? 'off' : 'no answer'}); copying the file in anyway.`);
+}
+
 async function askDefender(r, qga) {
   try {
-    const res = await withAgent(qga, (a) => powershell(a, DEFENDER_SCRIPT, { timeoutMs: 60000 }));
+    const res = await withAgent(qga, (a) => powershell(a, defenderScript(r.guestPath), { timeoutMs: 180000 }));
     r.defender = parseDefender(res.out);
   } catch (e) {
     r.defender = { checked: false, detections: [], error: String(e.message).slice(0, 300) };
   }
   const d = r.defender;
   if (!d.checked) note(r, `Couldn't ask Microsoft Defender: ${d.error}`);
-  else if (!d.detections.length) note(r, 'Microsoft Defender found nothing.');
-  else for (const x of d.detections) note(r, `RED FLAG: Microsoft Defender found ${x.name} (${x.severity}${x.removed ? ', removed' : ''})${x.files.length ? ` in ${x.files.join(', ')}` : ''}`);
+  else {
+    note(r, `Defender: real-time protection ${d.realtime ? 'on' : 'OFF'}; the file ${d.fileThere ? 'is still there' : 'is gone'}${d.fileThere ? (d.scanned ? ', scanned it again' : ", couldn't scan it again") : ''}${d.dropped ? `; ${d.dropped} older detection${d.dropped === 1 ? '' : 's'} from the template left out` : ''}.`);
+    // "nothing" only means something if Defender was looking
+    d.looked = d.realtime && (d.scanned || !d.fileThere);
+    if (!d.detections.length) note(r, d.looked ? 'Microsoft Defender found nothing.' : "Microsoft Defender found nothing, but it wasn't fully looking: no verdict.");
+    for (const x of d.detections) note(r, `RED FLAG: Microsoft Defender found ${x.name} (${x.severity}${x.removed ? ', removed' : ''})${x.files.length ? ` in ${x.files.join(', ')}` : ''}`);
+  }
   save(r);
 }
 
@@ -333,6 +376,7 @@ async function execute(r, ctl) {
     await takeShot(r);
     checkCancel();
 
+    if (info.os === 'windows') await waitForDefender(r, p.qga, ctl);
     setState(r, 'copying');
     const name = guestFileName(r.fileName, r.sha256);
     const dir = info.downloads || (info.os === 'windows' ? 'C:\\Users\\Public\\Downloads' : '/tmp');
