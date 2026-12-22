@@ -34,15 +34,15 @@ checkTemplateRoutes.get('/api/vms/:id/check-readiness', wrap(async (req, res) =>
 checkTemplateRoutes.post('/api/vms/:id/auto-signin', wrap(async (req, res) => {
   const vm = qemuVmFor(req);
   if (vm.os !== 'windows') throw bad('Auto sign-in is for Windows VMs');
+  const off = req.body?.off === true;
   const { user, password } = req.body || {};
-  if (typeof user !== 'string' || !user.trim() || user.length > 20) throw bad('Give the name of a local Windows account');
-  if (typeof password !== 'string' || !password || password.length > 127) throw bad("Give that account's password");
+  if (!off && (typeof user !== 'string' || !user.trim() || user.length > 20)) throw bad('Give the name of a local Windows account');
+  if (!off && (typeof password !== 'string' || !password || password.length > 127)) throw bad("Give that account's password");
   const st = await runner('GET', `/api/vms/${vm.id}/status?engine=qemu`);
   if (!st.running) throw bad('Start the VM first: the guest agent inside it turns auto sign-in on', 409);
-  const r = await runner('POST', `/api/vms/${vm.id}/auto-signin`, { user: user.trim(), password }, 90000);
-  // the saved readiness said it was off
-  const item = vm.checkReadiness?.items?.find((x) => x.id === 'autosignin');
-  if (item) { item.ok = true; delete item.hint; saveDb(); }
+  const r = await runner('POST', `/api/vms/${vm.id}/auto-signin`, off ? { off: true } : { user: user.trim(), password }, 90000);
+  // the saved readiness no longer says what's true: check again before making a template
+  if (vm.checkReadiness) { delete vm.checkReadiness; saveDb(); }
   res.json(r);
 }));
 

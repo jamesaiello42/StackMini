@@ -111,9 +111,20 @@ Remove-ItemProperty -Path $w -Name AutoLogonCount -ErrorAction SilentlyContinue
 Write-Output 'on'`;
 }
 
-/** Turn auto sign-in on in a running Windows VM. { on: true, user } or an error. */
+// Turn it off again: no automatic sign-in, and the stored password is removed.
+export const AUTO_SIGNIN_OFF_SCRIPT = `$w = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'
+Set-ItemProperty -Path $w -Name AutoAdminLogon -Value '0'
+Remove-ItemProperty -Path $w -Name DefaultPassword -ErrorAction SilentlyContinue
+if ((Get-ItemProperty -Path $w).PSObject.Properties.Name -contains 'DefaultPassword') { Write-Output 'stillthere' } else { Write-Output 'off' }`;
+
+/** Turn auto sign-in on (or off, with { off: true }) in a running Windows VM. { on, user? } or an error. */
 export async function autoSignIn(a, info, body) {
   if (info.os !== 'windows') throw fail(400, 'Auto sign-in is for Windows VMs');
+  if (body?.off === true) {
+    const r = await powershell(a, AUTO_SIGNIN_OFF_SCRIPT, { timeoutMs: 60000 });
+    if (String(r.out || '').trim().split(/\s+/).pop() !== 'off') throw fail(502, 'The VM could not turn auto sign-in off');
+    return { on: false };
+  }
   const { user, password } = autoSignInRequest(body);
   const r = await powershell(a, autoSignInScript(user, password), { timeoutMs: 60000 });
   const word = String(r.out || '').trim().split(/\s+/).pop();

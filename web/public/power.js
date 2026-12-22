@@ -1,5 +1,5 @@
 // The power schedule and the timer: their card on a VM's page and its tag on the Machines page.
-import { $, $$, esc, api, act, opt } from '/common.js';
+import { $, $$, esc, api, act, opt, modal } from '/common.js';
 
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 
@@ -50,6 +50,12 @@ export function drawTimer(vm, saved) {
   };
   if ($('#timer-cancel')) $('#timer-cancel').onclick = (e) => put(e, { action: null }, 'Timer cancelled');
   else $('#timer-set').onclick = (e) => put(e, { action: $('#timer-does').value, minutes: Number($('#timer-after').value) }, 'Timer set');
+}
+
+/** The same, from a machine's card. */
+export function timerModal(vm, after) {
+  const m = modal(`Timer for ${vm.name}`, '<div id="timer-box"></div><div class="hint u-mt8">It works once. Nothing is forced off, and it goes on if you close this page.</div>', '<button class="btn" data-close>Close</button>');
+  drawTimer(vm, () => { m.close(); after(); });
 }
 
 export function powerTag(vm) {
