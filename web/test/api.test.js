@@ -1271,6 +1271,11 @@ test('share links: guest gets one VM only, view-only input never reaches the VM,
   assert.equal(info.perm, 'view');
   assert.equal(info.running, true);
   assert.equal((await g('GET', '/api/vms')).status, 401, 'no access to the rest of StackMini');
+  r = await g('GET', `/api/share/${token}/console-size?client=guestclient1`);
+  assert.equal(r.status, 200, 'the guest\'s console can ask who sets the screen size');
+  assert.equal(typeof (await r.json()).owner, 'boolean');
+  assert.equal((await g('POST', `/api/share/${token}/console-size`)).status, 403, 'a view link can\'t take the size over');
+  assert.equal((await fetch(`${BASE}/api/share/${token}/console-size`)).status, 403, 'only for a browser that opened the link');
   assert.equal((await g('GET', `/api/vms/${other.id}`)).status, 401);
   assert.equal((await g('POST', `/api/share/${token}/stop`)).status, 403, 'a view link can\'t power off');
   assert.ok(running.has(vm.id));
