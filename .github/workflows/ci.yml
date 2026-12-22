@@ -20,6 +20,7 @@ jobs:
   test:
     name: Tests (Node 22 and 26) and shellcheck
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # a stuck job is billed until it ends; GitHub's own limit is 6 hours
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck setup.sh runner/scripts/*.sh runner/scripts/vmm-qemu-capture
@@ -30,8 +31,11 @@ jobs:
         run: |
           (cd runner && npm ci)
           (cd web && npm ci)
-      - name: All checks on Node 22 (the runner's Docker image)
-        run: ./scripts/check.sh
+      - name: Tests on Node 22 (the runner's Docker image)
+        run: |
+          (cd runner && npm test)
+          # the browser checks test the page, not Node: once, below, is enough
+          (cd web && node --test $(ls test/*.test.js | grep -v browser))
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -41,6 +45,7 @@ jobs:
   smoke:
     name: Boot a real VM (QEMU, emulated)
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # a stuck job is billed until it ends; GitHub's own limit is 6 hours
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -99,6 +104,7 @@ jobs:
   docker:
     name: Docker image builds
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # a stuck job is billed until it ends; GitHub's own limit is 6 hours
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v4
