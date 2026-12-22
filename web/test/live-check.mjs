@@ -66,6 +66,7 @@ async function inVm(command) {
   let r = await api('POST', '/api/runs', { command, ids: [id] });
   while (['waiting', 'running'].includes(r.vms[0].state)) { await sleep(500); r = await api('GET', `/api/runs/${r.id}`); }
   if (r.vms[0].error) throw new Error(r.vms[0].error);
+  if (r.vms[0].code) throw new Error(`"${command}" ended with ${r.vms[0].code}: ${r.vms[0].output}`);
   return r.vms[0].output.trim();
 }
 const bootId = () => inVm('cat /proc/sys/kernel/random/boot_id');
@@ -113,8 +114,9 @@ async function main() {
 
   const h = await api('PUT', `/api/vms/${id}/health`, { health: { kind: 'agent', action: 'restart', minutes: 3 } });
   assert.equal(h.now.state, 'ok', JSON.stringify(h.now));
-  await inVm('systemd-run --on-active=3 systemctl stop qemu-guest-agent');
-  await until('the health check sees that nothing answers', 3, async () => (await api('GET', `/api/vms/${id}/health`)).now.state === 'failing');
+  // the timer's accuracy is a minute unless it's told otherwise
+  await inVm('systemd-run --on-active=3 --timer-property=AccuracySec=1s systemctl stop qemu-guest-agent');
+  await until('the health check sees that nothing answers', 5, async () => (await api('GET', `/api/vms/${id}/health`)).now.state === 'failing');
   assert.equal((await did('health')).length, 0, 'it did not wait');
   await until('it restarts the VM', 6, async () => (await did('health')).length === 1);
   say(`  ${(await did('health'))[0].did}`);
@@ -139,6 +141,8 @@ try {
 } catch (e) {
   process.exitCode = 1;
   say(`FAILED: ${e.message}`);
+  // the end of what the VM wrote while it started: did it boot at all?
+  try { console.log(fs.readFileSync(path.join(dir, 'vmm', 'vms', id, 'serial.log'), 'utf8').slice(-4000)); } catch { /* there is no VM */ }
   if (id) console.log(JSON.stringify(await vm().catch(() => null)), JSON.stringify(await api('GET', `/api/activity?vm=${id}`).catch(() => null)));
   console.log(output);
 } finally { cleanUp(); }
