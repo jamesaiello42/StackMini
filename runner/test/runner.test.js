@@ -885,6 +885,32 @@ test('VNC screenshot client: DES, the VNC password answer and PNG output', async
   await assert.rejects(vncScreenshot({ host: '127.0.0.1', port, password: 'wrong' }), /password rejected/);
 });
 
+test('macOS (Tart): Shut down asks macOS and never pulls the plug', async () => {
+  const tart = await import('../src/tart.js');
+  const { vmDir } = await import('../src/util.js');
+  const { spawn } = await import('node:child_process');
+  const { once } = await import('node:events');
+  const dir = vmDir('tartstop1');
+  fs.mkdirSync(dir, { recursive: true });
+  // stands in for `tart run`: says when it is asked to shut down, and stays up like macOS's question does
+  const child = spawn(process.execPath, ['-e', "process.on('SIGUSR2', () => console.log('asked')); setInterval(() => {}, 1000); console.log('up')"]);
+  try {
+    assert.match(String((await once(child.stdout, 'data'))[0]), /up/);
+    fs.writeFileSync(`${dir}/tart.pid`, String(child.pid));
+    const asked = once(child.stdout, 'data');
+    const r = await tart.stop('tartstop1');
+    assert.match(String((await asked)[0]), /asked/);
+    assert.match(r.note, /console/, 'the page can say where to answer');
+    assert.equal(tart.status('tartstop1').running, true, 'still running until macOS shuts down');
+    const gone = once(child, 'exit');
+    await tart.stop('tartstop1', { force: true });
+    assert.equal((await gone)[1], 'SIGKILL', 'Force off still works');
+  } finally {
+    child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('macOS (Tart): a running NAT VM with no address is flagged only after 3 minutes', async () => {
   const tart = await import('../src/tart.js');
   const { vmDir } = await import('../src/util.js');

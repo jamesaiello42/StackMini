@@ -269,13 +269,15 @@ vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'
     delete vm.startError;
     res.locals.startInfo = { usbCapture: !!started?.usbCapture, warning: (fetchingDrivers ? VIRTIO_WAIT : started?.warning) || null };
   } else if (a === 'stop' || a === 'kill') {
-    await runner('POST', `/api/vms/${vm.id}/stop?engine=${vm.engine}`, { force: a === 'kill' });
+    const stopped = await runner('POST', `/api/vms/${vm.id}/stop?engine=${vm.engine}`, { force: a === 'kill' });
+    if (stopped?.note) res.locals.stopInfo = { note: stopped.note };
   } else {
     await runner('POST', `/api/vms/${vm.id}/reset?engine=${vm.engine}`, {});
   }
   vm.lastAction = { action: a, at: new Date().toISOString() };
   saveDb();
-  res.json({ ...(await withStatus(vm)), ...(res.locals.startInfo ? { start: res.locals.startInfo } : {}) });
+  res.json({ ...(await withStatus(vm)), ...(res.locals.startInfo ? { start: res.locals.startInfo } : {}),
+    ...(res.locals.stopInfo ? { stop: res.locals.stopInfo } : {}) });
 }));
 
 vmsRoutes.get('/api/vms/:id/log', wrap(async (req, res) => {
