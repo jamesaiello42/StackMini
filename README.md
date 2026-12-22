@@ -392,6 +392,15 @@ Some programs only show what they do once they can reach the internet. The fake 
 - **Logs:** INetSim's in `/var/log/inetsim/` on the helper, and every connection attempt in its kernel log (lines starting `fakenet `). The sandbox's file check will collect them into its report.
 - **API:** `GET /api/fake-internet` (state: `none`, `setting-up`, `setup-done`, `ready`), `POST /api/fake-internet`, `POST /api/fake-internet/finish`.
 
+**Test templates**
+
+File checks run a file you don't trust in a throwaway, isolated copy of a test template. A test template is a Windows or Linux VM you set up once.
+
+1. **Set it up while it has internet:** install Windows (or Linux), the QEMU guest agent (Windows: `virtio-win-guest-tools` from the VirtIO drivers disc) and whatever the files you'll test need. On Windows keep **Microsoft Defender** on and update it: what it detects counts as a red flag in the report.
+2. **Check it while it runs:** on the **Sandbox** page, under **Test templates**, pick the VM and click **Check**. It lists what's ready and what's missing (guest agent, PowerShell, Defender and how old its definitions are, a local account; on Linux `strace`, `file`, `python3`). Only a missing guest agent or PowerShell blocks it.
+3. **Shut it down and click Make test template.** It becomes a template that is isolated for good, so every copy made from it is isolated too. Isolated templates aren't offered for code test runs, which may need the internet.
+- **API:** `GET /api/vms/:id/check-readiness` (VM running), `POST /api/vms/:id/check-template` (VM shut down), `GET /api/check-templates`.
+
 ### On your phone
 
 <img src="docs/screenshots/phone.png" alt="VM cards on a phone, with live CPU, RAM and disk figures and the tab bar at the bottom" width="300">

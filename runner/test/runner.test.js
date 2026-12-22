@@ -1523,3 +1523,22 @@ test('RAM on a card: asked from the guest in the background, null without an age
   await assert.rejects(withAgent(stale, () => {}), (e) => e.status === 503 && !e.message.includes(stale));
   fs.rmSync(stale);
 });
+
+test('test template readiness: Windows and Linux answers become a checklist', async () => {
+  const { windowsItems, linuxItems, WINDOWS_SCRIPT } = await import('../src/checkready.js');
+  const good = windowsItems('noise\n{"defender":{"on":true,"realtime":true,"signatureAgeDays":1},"powershell":"5.1.26100","arch":"ARM64","build":26100,"users":["tester"]}');
+  assert.ok(good.every((x) => x.ok), JSON.stringify(good));
+  assert.match(good.find((x) => x.id === 'user').label, /tester/);
+  const off = windowsItems('{"defender":{"on":true,"realtime":false,"signatureAgeDays":40},"users":[]}');
+  assert.equal(off.find((x) => x.id === 'defender').ok, false);
+  assert.match(off.find((x) => x.id === 'signatures').label, /40 days/);
+  assert.ok(off.every((x) => !x.blocking), 'Defender and definitions are warnings, not blockers');
+  const broken = windowsItems('not json');
+  assert.equal(broken[0].blocking, true);
+  assert.equal(broken[0].ok, false);
+  const lin = linuxItems('strace\nfile\n');
+  assert.equal(lin.find((x) => x.id === 'tool-strace').ok, true);
+  assert.equal(lin.find((x) => x.id === 'tool-python3').ok, false);
+  assert.match(lin.find((x) => x.id === 'tool-python3').hint, /apt install python3/);
+  assert.doesNotMatch(WINDOWS_SCRIPT, /Set-MpPreference|Disable/i, 'the check only reads; it never turns Defender off');
+});

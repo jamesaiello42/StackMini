@@ -29,6 +29,37 @@ async function drawFakenet() {
   if ($('#fn-finish')) $('#fn-finish').onclick = async (e) => { if (await act(e.target, () => api('POST', '/api/fake-internet/finish'), 'Fake internet is ready')) drawFakenet(); };
 }
 
+// File-check templates (web/src/check-templates.js): the VMs that file checks start throwaway,
+// isolated copies of. A VM is checked while it runs, then made a template once it's shut down.
+async function drawCheckTemplates() {
+  const box = $('#sbx-checktpl');
+  if (!box) return;
+  const [tpls, vms] = await Promise.all([api('GET', '/api/check-templates').catch(() => []), api('GET', '/api/vms').catch(() => [])]);
+  const cands = (Array.isArray(vms) ? vms : []).filter((v) => v.engine === 'qemu' && ['windows', 'linux'].includes(v.os) && !v.template && !v.pending && !v.fakenet);
+  const mark = (x) => (x.ok ? '✅' : x.blocking ? '❌' : '⚠️');
+  const items = (r) => (r?.items || []).map((x) => `<li>${mark(x)} ${esc(x.label)}${x.hint ? `<div class="hint">${esc(x.hint)}</div>` : ''}</li>`).join('');
+  box.innerHTML = `<h2 class="u-h2">Test templates</h2>
+    <div class="hint">File checks run a file you don't trust in a throwaway copy of a test template. Set one up like a normal VM while it has internet: install Windows (or Linux), the QEMU guest agent (Windows: <b>virtio-win-guest-tools</b> from the VirtIO drivers disc) and what your files need. Keep Microsoft Defender on: what it finds counts as a red flag. Then, while the VM runs, click <b>Check</b>; shut it down and click <b>Make test template</b>. That isolates it for good, and every copy of it too.</div>
+    ${tpls.length ? `<div class="stack">${tpls.map((t) => `<div><b>✅ ${esc(t.name)}</b> <span class="hint">${esc(t.os)} · ${esc(t.arch || '')}</span></div>`).join('')}</div>` : ''}
+    ${cands.length ? `<div class="grid2 u-items-center">
+      <label>VM<select id="ct-vm">${cands.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} (${esc(v.os)}${v.status?.running ? ', running' : ''})</option>`).join('')}</select></label>
+      <div class="btn-row"><button class="btn" id="ct-check">Check</button><button class="btn primary" id="ct-make">Make test template</button></div>
+    </div><ul class="u-ol" id="ct-result"></ul>` : '<div class="hint">No Windows or Linux VMs to make a test template from yet.</div>'}`;
+  const vmId = () => $('#ct-vm')?.value;
+  const show = (r) => { $('#ct-result').innerHTML = items(r) || ''; };
+  const cur = cands.find((v) => v.id === vmId());
+  if (cur?.checkReadiness) show(cur.checkReadiness);
+  if ($('#ct-vm')) $('#ct-vm').onchange = () => show(cands.find((v) => v.id === vmId())?.checkReadiness);
+  if ($('#ct-check')) $('#ct-check').onclick = async (e) => {
+    const r = await act(e.target, () => api('GET', `/api/vms/${encodeURIComponent(vmId())}/check-readiness`));
+    if (r) show(r);
+  };
+  if ($('#ct-make')) $('#ct-make').onclick = async (e) => {
+    if (!confirm('Make this VM a test template? It is isolated for good: no network and nothing shared with the Mac, for it and every copy of it.')) return;
+    if (await act(e.target, () => api('POST', `/api/vms/${encodeURIComponent(vmId())}/check-template`), 'Test template ready')) drawCheckTemplates();
+  };
+}
+
 export async function viewSandbox() {
   const v = $('#view');
   v.innerHTML = '<div class="hint">Loading…</div>';
@@ -74,6 +105,7 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
           Options: <code>--no-internet</code>, <code>--timeout 600</code>, <code>--template NAME</code>, <code>--keep on-failure</code>, <code>--git URL --ref main</code>. ${origin.startsWith('https') ? 'With a self-signed certificate add <code>VMM_INSECURE=1</code>.' : ''}</div>
       </div>
     </div>
+    <div class="card stack u-mt16" id="sbx-checktpl"><h2 class="u-h2">Test templates</h2><div class="hint">Loading…</div></div>
     <div class="card stack u-mt16" id="sbx-fakenet"><h2 class="u-h2">Fake internet</h2><div class="hint">Loading…</div></div>
     <div class="section"><h2>Runs</h2><div class="card" id="sbx-runs"><div class="hint">Loading…</div></div></div>
     <div class="card stack hidden u-mt16" id="sbx-log-card">
@@ -91,6 +123,7 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
   $('[name=srcType]', form).onchange = srcUi;
   srcUi();
   drawFakenet();
+  drawCheckTemplates();
   if ($('#sbx-default')) $('#sbx-default').onclick = (e) => act(e.target, () => api('PUT', '/api/sandbox/settings', { template: $('[name=template]', form).value }), 'Default template saved');
 
   let logRun = null;

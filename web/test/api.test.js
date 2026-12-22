@@ -17,6 +17,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 let runner, web, dataDir, cookie;
 const calls = [];
 const running = new Set();
+let checkReadiness = { os: 'windows', ready: true, items: [{ id: 'agent', ok: true, blocking: false, label: 'The guest agent answers' }] };
 const suspended = new Set();
 const paused = new Set();
 const sandboxRuns = [];
@@ -126,6 +127,7 @@ before(async () => {
       else if (m && m[2] === 'suspend' && req.method === 'POST') { running.delete(m[1]); paused.delete(m[1]); suspended.add(m[1]); out = { ok: true, bytes: 1234 }; }
       else if (m && m[2] === 'suspend' && req.method === 'DELETE') suspended.delete(m[1]);
       else if (m && m[2] === 'disks' && req.method === 'POST') out = { ok: true, sizeGB: JSON.parse(body).sizeGB };
+      else if (req.url.endsWith('/check-readiness')) out = checkReadiness;
       else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null, paused: paused.has(m[1]), suspended: suspended.has(m[1]) };
       else if (m && m[2] === 'gpu') out = req.method === 'GET' ? { active: false, installed: false, testSigning: false } : { ok: true, rebooting: true };
       else if (m && m[2] === 'usb') out = req.method === 'GET' ? [] : { ok: true, id: 'usbh-2341-0043-b2-a3' };
@@ -755,6 +757,38 @@ const waitFor = async (fn, ms = 5000) => {
   for (let i = 0; i < ms / 50; i++) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 50)); }
   return false;
 };
+
+test('test templates: checked while running, made while shut down, isolated for good', async () => {
+  let r = await api('POST', '/api/vms', { name: 'check-win', os: 'windows', arch: 'aarch64', network: { mode: 'nat' } });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  assert.equal((await api('POST', `/api/vms/${vm.id}/check-template`)).status, 409, 'not before a readiness check');
+  assert.equal((await api('GET', `/api/vms/${vm.id}/check-readiness`)).status, 409, 'the check needs the VM running');
+  running.add(vm.id);
+  checkReadiness = { os: 'windows', ready: false, items: [{ id: 'exec', ok: false, blocking: true, label: 'PowerShell runs in the VM' }] };
+  r = await api('GET', `/api/vms/${vm.id}/check-readiness`);
+  assert.equal((await r.json()).ready, false);
+  running.delete(vm.id);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/check-template`)).status, 409, 'not while something blocking is missing');
+  running.add(vm.id);
+  checkReadiness = { os: 'windows', ready: true, items: [{ id: 'agent', ok: true, blocking: false, label: 'The guest agent answers' }] };
+  assert.equal((await (await api('GET', `/api/vms/${vm.id}/check-readiness`)).json()).ready, true);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/check-template`)).status, 409, 'not while it runs');
+  running.delete(vm.id);
+  r = await api('POST', `/api/vms/${vm.id}/check-template`);
+  const tpl = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(tpl));
+  assert.equal(tpl.template, true);
+  assert.equal(tpl.isolated, true);
+  assert.equal(tpl.network.mode, 'none');
+  assert.ok(tpl.tags.includes('test-template'));
+  const list = await (await api('GET', '/api/check-templates')).json();
+  assert.ok(list.some((t) => t.id === vm.id && t.os === 'windows'));
+  const sbx = await (await api('GET', '/api/sandbox/templates')).json();
+  assert.ok(!sbx.some((t) => t.id === vm.id), 'not offered for code test runs, which may need internet');
+  await api('POST', `/api/vms/${vm.id}/template`, { on: false });
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
 
 test('fake internet: the helper sets itself up, then lives only on the fakenet network', async () => {
   const { fakenetUserData, FAKENET_UP, INETSIM_CONF } = await import('../src/fakenet.js');
