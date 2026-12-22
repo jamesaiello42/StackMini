@@ -1,0 +1,153 @@
+// The features that work by the clock, tried on a real Linux VM: free space and network traffic,
+// automatic snapshots, the health check's restart, and timers. Real web app, runner and QEMU, in a
+// scratch folder with ports of its own, so it never sees your own VMs.
+//
+//     node web/test/live-check.mjs
+//
+// It downloads an Ubuntu image (about 600 MB) and takes about 15 minutes on a Mac, because the
+// features count in minutes. LIVE_IMAGE=file uses an image that is there already. Needs QEMU.
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const MIN = 60_000;
+const t0 = Date.now();
+const say = (...a) => console.log(`${((Date.now() - t0) / MIN).toFixed(1)} min`, ...a);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const freePort = () => new Promise((resolve, reject) => {
+  const s = net.createServer().once('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+
+const dir = fs.mkdtempSync('/tmp/vmm-live-'); // short: a VM's socket paths can't be longer than about 100 characters
+const programs = [];
+let output = '';
+function startProgram(folder, env) {
+  const inherited = { ...process.env };
+  // settings of the real StackMini on this computer have no place here
+  for (const k of Object.keys(inherited)) if (/^(VMM_|RUNNER_|ADMIN_|TLS_|DATA_DIR$|HTTPS$|TRUST_PROXY$|LISTEN_HOST$|PORT$)/.test(k)) delete inherited[k];
+  const p = spawn(process.execPath, ['src/server.js'], { cwd: path.join(ROOT, folder), env: { ...inherited, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { output = (output + d).slice(-6000); });
+  programs.push(p);
+}
+function cleanUp() {
+  for (const p of programs) p.kill();
+  // the runner leaves its VMs running when it stops
+  const vms = path.join(dir, 'vmm', 'vms');
+  for (const id of fs.existsSync(vms) ? fs.readdirSync(vms) : []) {
+    try { process.kill(parseInt(fs.readFileSync(path.join(vms, id, 'qemu.pid'), 'utf8'), 10), 'SIGKILL'); } catch { /* it isn't running */ }
+  }
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+process.on('SIGINT', () => { cleanUp(); process.exit(1); });
+
+let base, cookie, id;
+async function api(method, p, body) {
+  const r = await fetch(base + p, { method, headers: { cookie, 'x-vmm': '1', 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  const out = await r.json();
+  if (!r.ok) throw new Error(`${method} ${p}: ${r.status} ${out.error}`);
+  return out;
+}
+const vm = () => api('GET', `/api/vms/${id}`);
+const did = async (action) => (await api('GET', `/api/activity?vm=${id}`)).filter((e) => e.action === action);
+async function until(what, minutes, ok, every = 2000) {
+  const from = Date.now();
+  for (let last; ; await sleep(every)) {
+    try { const r = await ok(); if (r) { say(`ok: ${what} (${((Date.now() - from) / 1000).toFixed(0)} s)`); return r; } } catch (e) { last = e.message; }
+    if (Date.now() - from > minutes * MIN) throw new Error(`Waited ${minutes} minutes for: ${what}. ${last || ''}`);
+  }
+}
+/** Runs a command in the VM and returns what it prints. */
+async function inVm(command) {
+  let r = await api('POST', '/api/runs', { command, ids: [id] });
+  while (['waiting', 'running'].includes(r.vms[0].state)) { await sleep(500); r = await api('GET', `/api/runs/${r.id}`); }
+  if (r.vms[0].error) throw new Error(r.vms[0].error);
+  if (r.vms[0].code) throw new Error(`"${command}" ended with ${r.vms[0].code}: ${r.vms[0].output}`);
+  return r.vms[0].output.trim();
+}
+const bootId = () => inVm('cat /proc/sys/kernel/random/boot_id');
+const inMinutes = (n) => { const d = new Date(Date.now() + n * MIN); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const snaps = async () => (await api('GET', `/api/vms/${id}/snapshots`)).map((s) => s.name);
+
+async function main() {
+  const [runnerPort, webPort, sshPort] = [await freePort(), await freePort(), await freePort()];
+  const RUNNER_TOKEN = crypto.randomUUID();
+  const ADMIN_PASSWORD = crypto.randomUUID();
+  if (process.env.LIVE_IMAGE) {
+    fs.mkdirSync(path.join(dir, 'vmm', 'isos'), { recursive: true });
+    fs.copyFileSync(process.env.LIVE_IMAGE, path.join(dir, 'vmm', 'isos', path.basename(process.env.LIVE_IMAGE)), fs.constants.COPYFILE_FICLONE);
+  }
+  startProgram('runner', { VMM_DATA_DIR: path.join(dir, 'vmm'), TART_HOME: path.join(dir, 'tart'), RUNNER_PORT: String(runnerPort), RUNNER_TOKEN });
+  base = `http://127.0.0.1:${webPort}`;
+  await sleep(1500);
+  startProgram('web', { DATA_DIR: path.join(dir, 'web'), LISTEN_HOST: '127.0.0.1', PORT: String(webPort), RUNNER_URL: `http://127.0.0.1:${runnerPort}`, RUNNER_TOKEN, ADMIN_PASSWORD });
+  await until('StackMini answers', 1, () => fetch(base), 200);
+  const l = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }) });
+  cookie = l.headers.get('set-cookie').split(';')[0];
+
+  ({ id } = await api('POST', '/api/vms/quick', { name: 'Live check', image: 'ubuntu-24.04', cpus: 2, memoryMB: 1024, diskGB: 8, sshPort,
+    cloudInit: { username: 'live', password: crypto.randomUUID() } }));
+  await until('the VM is set up and on', 20, async () => { const v = await vm(); if (v.pending?.stage === 'error') throw new Error(v.pending.error); return v.status.running; });
+  await until('its guest agent answers', 25, bootId, 5000);
+
+  const space = await until('the space inside it is known', 6, async () => (await vm()).status.space?.find((d) => d.mount === '/'));
+  const real = Number(await inVm("df -B1 --output=avail / | tail -1"));
+  say(`  free: StackMini ${(space.freeBytes / 1024 ** 3).toFixed(2)} GB, df ${(real / 1024 ** 3).toFixed(2)} GB of ${(space.totalBytes / 1024 ** 3).toFixed(2)} GB`);
+  await until('its network traffic is measured', 5, async () => (await api('GET', '/api/stats')).vms[id].net);
+
+  await api('POST', `/api/vms/${id}/snapshots`, { name: 'by-hand' });
+  const boot = await bootId();
+  for (const round of [1, 2]) {
+    const before = (await vm()).lastAutoSnap?.slot;
+    await api('PATCH', `/api/vms/${id}`, { autoSnap: { schedule: 'daily', time: inMinutes(2), weekday: 0, keep: 1 } });
+    const s = await until(`automatic snapshot ${round}`, 5, async () => { const x = (await vm()).lastAutoSnap; return x && x.slot !== before && x; });
+    assert.ok(s.ok, s.error);
+  }
+  await until('the first automatic snapshot is deleted', 1, async () => (await snaps()).length === 2);
+  assert.ok((await snaps()).includes('by-hand'), 'the snapshot made by hand is gone');
+  assert.equal(await bootId(), boot, 'a snapshot restarted the VM');
+  await api('PATCH', `/api/vms/${id}`, { autoSnap: null });
+
+  // after a live snapshot a restart is special on a Mac (runner/src/freshrestart.js), from inside too
+  await inVm('systemd-run --on-active=2 --timer-property=AccuracySec=1s systemctl reboot');
+  const rebooted = await until('it restarts from inside', 6, async () => { const b = await bootId(); return b !== boot && b; }, 5000);
+  await api('POST', `/api/vms/${id}/snapshots`, { name: 'by-hand-2' });
+
+  const h = await api('PUT', `/api/vms/${id}/health`, { health: { kind: 'agent', action: 'restart', minutes: 3 } });
+  assert.equal(h.now.state, 'ok', JSON.stringify(h.now));
+  // the timer's accuracy is a minute unless it's told otherwise
+  await inVm('systemd-run --on-active=3 --timer-property=AccuracySec=1s systemctl stop qemu-guest-agent');
+  await until('the health check sees that nothing answers', 5, async () => (await api('GET', `/api/vms/${id}/health`)).now.state === 'failing');
+  assert.equal((await did('health')).length, 0, 'it did not wait');
+  await until('it restarts the VM', 6, async () => (await did('health')).length === 1);
+  say(`  ${(await did('health'))[0].did}`);
+  await until('the VM answers again', 15, async () => (await api('GET', `/api/vms/${id}/health`)).now.state === 'ok');
+  const second = await bootId();
+  assert.notEqual(second, rebooted, 'it was not really restarted');
+  await api('PUT', `/api/vms/${id}/health`, { health: null });
+
+  await api('PUT', `/api/vms/${id}/timer`, { action: 'suspend', minutes: 1 });
+  await until('a timer suspends it', 4, async () => (await vm()).status.suspended);
+  await api('PUT', `/api/vms/${id}/timer`, { action: 'start', minutes: 1 });
+  await until('a timer starts it', 4, async () => (await vm()).status.running);
+  assert.equal(await until('it answers', 3, bootId), second, 'it did not carry on where it was');
+  await api('PUT', `/api/vms/${id}/timer`, { action: 'shutdown', minutes: 1 });
+  await until('a timer shuts it down', 5, async () => { const s = (await vm()).status; return !s.running && !s.suspended && !s.crashed; });
+  await api('DELETE', `/api/vms/${id}?permanent=1`);
+  say('ALL OK');
+}
+
+try {
+  await main();
+} catch (e) {
+  process.exitCode = 1;
+  say(`FAILED: ${e.message}`);
+  // the end of what the VM wrote while it started: did it boot at all?
+  try { console.log(fs.readFileSync(path.join(dir, 'vmm', 'vms', id, 'serial.log'), 'utf8').slice(-4000)); } catch { /* there is no VM */ }
+  if (id) console.log(JSON.stringify(await vm().catch(() => null)), JSON.stringify(await api('GET', `/api/activity?vm=${id}`).catch(() => null)));
+  console.log(output);
+} finally { cleanUp(); }
