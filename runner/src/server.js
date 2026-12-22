@@ -189,7 +189,7 @@ const routes = [
     return migrate.incoming(b.spec, { disks: b.disks || [], qemuVersion: b.qemuVersion || null });
   })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming\/finish$/, (m) => migrate.finishIncoming(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming\/abort$/, locked('being removed', (m) => migrate.abortIncoming(m[1]))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming\/abort$/, locked('being removed', async (m, req) => migrate.abortIncoming(m[1], { onlyWaiting: (await readJson(req)).onlyWaiting === true }))],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/migrate-out$/, locked('moving to another Mac', async (m, req) => migrate.migrateOut(m[1], (await readJson(req)).target))],
   // ---- encryption ----
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/unlock$/, async (m, req) => qemu.unlock(m[1], (await readJson(req)).password)],
@@ -647,7 +647,7 @@ server.listen(PORT, BIND, () => {
   try { qemu.restoreCpuLimits(); } catch (e) { console.error('cpu limits:', e.message); }
   const vmIds = () => { try { return fs.readdirSync(`${DATA_DIR}/vms`).filter((x) => /^[a-z0-9]{4,32}$/.test(x)); } catch { return []; } };
   for (const id of vmIds()) {
-    withVm(id, 'being checked after a restart', () => qemu.settle(id))
+    withVm(id, 'being checked after a restart', async () => (await migrate.settleOut(id)) || qemu.settle(id))
       .then((r) => r && console.log(`VM ${id}: ${r} after a runner restart`))
       .catch((e) => console.error(`VM ${id} after a runner restart:`, e.message));
   }

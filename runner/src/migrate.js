@@ -10,7 +10,7 @@ import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { QmpSession } from './qmp.js';
+import { QmpSession, qmp } from './qmp.js';
 import { sleep, pidAlive, readPid, run, which } from './util.js';
 import * as qemu from './qemu.js';
 import * as crypt from './crypt.js';
@@ -23,7 +23,10 @@ const PSK_USER = 'vmm';
 const jobs = new Map(); // vm id -> { phase, pct, error, startedAt }
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 
-export const progressOf = (id) => jobs.get(id) || null;
+// left in a VM's folder when it has moved away, so that's still known after a restart (start() removes it)
+const movedFile = (id) => path.join(qemu.paths(id).dir, 'migrated-out.json');
+
+export const progressOf = (id) => jobs.get(id) || (fs.existsSync(movedFile(id)) ? { phase: 'done', pct: 100 } : null);
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -137,10 +140,14 @@ export async function finishIncoming(id) {
   return { ok: true, ...qemu.status(id) };
 }
 
-/** Give up on an incoming VM: stop its QEMU and delete what was made for it. */
-export async function abortIncoming(id) {
+/**
+ * Give up on an incoming VM: stop its QEMU and delete what was made for it. onlyWaiting: not when
+ * its memory is here already, because then it may be the only copy that's up to date.
+ */
+export async function abortIncoming(id, { onlyWaiting = false } = {}) {
   const p = qemu.paths(id);
   if (!fs.existsSync(p.dir)) return { ok: true };
+  if (onlyWaiting && qemu.status(id).running && (await qmp(p.qmp, 'query-status')).status !== 'inmigrate') throw bad('This VM has arrived. Choose "It has arrived" to use it here.', 409);
   if (!fs.existsSync(path.join(p.dir, 'incoming.json')) && qemu.status(id).running) {
     // already arrived and running here: not ours to delete
     throw bad('This VM already runs here', 409);
@@ -221,6 +228,7 @@ export async function migrateOut(id, target) {
       await sleep(300);
     }
     migrated = true;
+    fs.writeFileSync(movedFile(id), JSON.stringify({ at: new Date().toISOString() }));
     job.phase = 'finishing';
   } catch (e) {
     await s.cmd('migrate_cancel').catch(() => {});
@@ -242,4 +250,48 @@ export async function migrateOut(id, target) {
   job.phase = 'done';
   job.pct = 100;
   return { ok: true, migrated: true };
+}
+
+/**
+ * After a runner restart: a VM that was moving away is let go on here, or turned off when all of it
+ * had already arrived on the other Mac. Returns 'continued', 'moved' or null (it wasn't moving).
+ */
+export async function settleOut(id) {
+  const p = qemu.paths(id);
+  if (!fs.existsSync(pskDir(id)) || fs.existsSync(path.join(p.dir, 'incoming.json'))) return null;
+  const job = { phase: 'checking after a restart', pct: 0, startedAt: new Date().toISOString() };
+  jobs.set(id, job);
+  try {
+    if (!qemu.status(id).running) { jobs.delete(id); return null; }
+    const s = await QmpSession.open(p.qmp);
+    try {
+      const state = async () => (await s.cmd('query-status')).status;
+      if ((await state()) === 'inmigrate') { jobs.delete(id); return null; } // it was about to arrive here
+      let m = await s.cmd('query-migrate');
+      for (; ['setup', 'active', 'device', 'cancelling'].includes(m.status); m = await s.cmd('query-migrate')) await sleep(300);
+      if (m.status === 'completed') {
+        fs.writeFileSync(movedFile(id), JSON.stringify({ at: new Date().toISOString() }));
+        await s.cmd('quit').catch(() => {});
+        for (let i = 0; i < 50 && pidAlive(readPid(p.pid)); i++) await sleep(100);
+        Object.assign(job, { phase: 'done', pct: 100 });
+        return 'moved';
+      }
+      const copies = async () => (await s.cmd('query-block-jobs')).map((j) => j.device).filter((d) => /^mig-/.test(d));
+      const nodes = (await s.cmd('query-named-block-nodes', { flat: true })).map((n) => n['node-name']).filter((n) => /^mig-/.test(n));
+      for (const d of await copies()) await s.cmd('block-job-cancel', { device: d, force: true }).catch(() => {});
+      for (let i = 0; i < 50 && (await copies()).length; i++) await sleep(100);
+      for (const n of nodes) await s.cmd('blockdev-del', { 'node-name': n }).catch(() => {});
+      await s.cmd('object-del', { id: TLS_OUT }).catch(() => {});
+      if (!fs.existsSync(p.paused) && ['paused', 'postmigrate'].includes(await state())) await s.cmd('cont');
+      Object.assign(job, { phase: 'failed', error: 'the runner was restarted' });
+      return 'continued';
+    } finally {
+      s.close();
+    }
+  } catch (e) {
+    Object.assign(job, { phase: 'failed', error: e.message });
+    throw e;
+  } finally {
+    fs.rmSync(pskDir(id), { recursive: true, force: true });
+  }
 }

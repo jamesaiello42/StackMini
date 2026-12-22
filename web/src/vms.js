@@ -253,6 +253,8 @@ vmsRoutes.delete('/api/vms/:id', wrap(async (req, res) => {
 
 /** Start a VM, from its page or on its schedule. Returns what the page should say about it. */
 export async function startVm(vm) {
+  // off here can mean that it runs on the other Mac already
+  if (vm.migration?.state === 'running') throw bad("This VM is busy: it's moving to another Mac.", 409);
   if (vm.exportJob?.state === 'running') throw bad('The VM is being exported. Wait for the export to finish before starting it.', 409);
   await refreshLibrary();
   if (vm.iso && library.known && !inLibrary(vm.iso)) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);

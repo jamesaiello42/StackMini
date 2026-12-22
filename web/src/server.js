@@ -32,7 +32,7 @@ import { runCommandRoutes } from './run-command.js';
 import { groupRoutes } from './group-actions.js';
 import { historyRoutes, startHistory } from './history.js';
 import { startPowerSchedule } from './power.js';
-import { migrateRoutes } from './migrate.js';
+import { migrateRoutes, followMove } from './migrate.js';
 import { encryptionRoutes } from './encryption.js';
 import { appliancesRoutes } from './appliances.js';
 import { guestRoutes } from './guest.js';
@@ -346,12 +346,9 @@ async function onBoot() {
   for (const vm of db.vms) {
     // a move changes nothing about the VM itself, and the runner finishes it on its own
     if (vm.pending?.stage === 'moving') delete vm.pending;
-    if (vm.migration?.state === 'running') {
-      vm.restartOnCrash = false; // it may run on the other Mac now
-      vm.migration = { ...vm.migration, state: 'error', error: 'StackMini restarted during the move. Check on the other Mac whether the VM arrived before you start it here.', at: new Date().toISOString() };
-    }
+    if (vm.migration?.state === 'running') followMove(vm).catch((e) => console.error(`move of ${vm.name}: ${e.message}`));
   }
-  for (const vm of db.vms.filter((v) => v.pending && v.pending.stage !== 'error')) {
+  for (const vm of db.vms.filter((v) => v.pending && !['error', 'migrating'].includes(v.pending.stage))) {
     vm.pending = { stage: 'error', error: 'Interrupted by a restart; delete this VM and try again' };
   }
   // Before 3.8.1 a failed first start was saved as a failed setup, which left the VM unusable.
@@ -362,7 +359,7 @@ async function onBoot() {
     delete vm.pending;
   }
   saveDb();
-  const auto = db.vms.filter((v) => v.autostart && !v.pending);
+  const auto = db.vms.filter((v) => v.autostart && !v.pending && v.migration?.state !== 'running');
   if (!auto.length) return;
   for (let i = 0; i < 60; i++) {
     try {

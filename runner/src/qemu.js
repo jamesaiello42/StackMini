@@ -440,6 +440,7 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   } finally {
     if (encrypted) fs.rmSync(keyFile, { force: true });
   }
+  fs.rmSync(path.join(p.dir, 'migrated-out.json'), { force: true }); // it's used here again (migrate.js)
   if (resuming) await finishResume(p, spec.id);
   if (!resuming && !paused && !incoming) pressBootKey(spec).catch(() => {});
   const cpu = applyCpuLimits(spec);
