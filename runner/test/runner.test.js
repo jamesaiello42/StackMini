@@ -920,7 +920,11 @@ test('macOS (Tart): a running NAT VM with no address is flagged only after 3 min
   const path = await import('node:path');
   const dir = vmDir('tartnoip1');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'tart.pid'), String(process.pid)); // a live pid stands in for tart run
+  // a live program stands in for tart run, with the VM's name on its command line as the real one has:
+  // on a computer that started less than 4 minutes ago, the pid file below is older than the start
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', 'vmm-tartnoip1'], { stdio: 'ignore' });
+  fs.writeFileSync(path.join(dir, 'tart.pid'), String(child.pid));
   fs.writeFileSync(path.join(dir, 'net.json'), JSON.stringify({ mode: 'nat' }));
   assert.equal(tart.status('tartnoip1').noAddress, false, 'just started: give DHCP time');
   const old = new Date(Date.now() - 4 * 60_000);
@@ -932,6 +936,7 @@ test('macOS (Tart): a running NAT VM with no address is flagged only after 3 min
   assert.equal(tart.status('tartnoip1').ipUnconfirmed, null, 'no address from the router either');
   fs.utimesSync(path.join(dir, 'tart.pid'), new Date(), new Date());
   assert.equal(tart.status('tartnoip1').addressUnseen, false);
+  child.kill();
   fs.rmSync(dir, { recursive: true });
 });
 
