@@ -1491,6 +1491,7 @@ test('console: the VM follows the window (VirtIO GPU), or says where its size is
   assert.equal(cannotResize({ engine: 'qemu', os: 'linux' }, true), null);
   assert.equal(cannotResize({ engine: 'qemu', os: 'linux', perm: 'view' }, false), null, 'no settings advice on a view-only share link');
   assert.match(cannotResize({ engine: 'tart', os: 'macos' }, false), /settings/);
+  assert.doesNotMatch(cannotResize({ engine: 'tart', os: 'linux' }, false), /macOS/);
   assert.match(cannotResize({ engine: 'qemu', os: 'windows' }, false), /firmware/);
   assert.match(cannotResize({ engine: 'qemu', os: 'windows', arch: 'aarch64' }, false), /ramfb/);
   // x86-64 Windows has no ramfb: its size is set in Windows

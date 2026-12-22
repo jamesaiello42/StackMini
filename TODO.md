@@ -6,7 +6,10 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 ## To test
 
 - [ ] Live migration: tested and fixed between two StackMinis on one Mac (guest crash after arriving, and a VM that had arrived couldn't move on); between two real Macs still needs community testing
-- [ ] Rosetta Quick create VMs on NAT with the Mac's VPN off: failed on 2026-12-21. The VM got an address but had no internet (100% ping loss) even after quitting NordVPN. Cause not confirmed: `net.inet.ip.forwarding` was 0 and NordVPN's helper and Shield extension were still loaded; the `pf` rules weren't checked. Bridged works
+- [ ] Rosetta Quick create VMs on NAT have no IPv4 internet on the Mac mini. Narrowed down on 2026-12-22: the VM gets an address, reaches the Mac and the internet over IPv6, but not IPv4. The Mac has `net.inet.ip.forwarding` = 0 and `net.inet6.ip6.forwarding` = 1, which fits. What switched it off isn't known (NordVPN's helper and Shield were loaded, with no VPN connected), and the `pf` rules weren't checked. Next: James runs `sudo sysctl -w net.inet.ip.forwarding=1` and the test is repeated. Bridged works
+- [ ] A bridged Rosetta VM stopped seconds after its first start ("The virtual machine stopped unexpectedly"), started together with a second one; the next start worked. Seen once
+- [ ] Rosetta Quick create: cloud-init ends with `status: error`, because it starts the QEMU guest agent and these VMs have no port for it. The VM works. The fix is to skip that line for Rosetta in `cloudinit.js`, but a test in `runner.test.js` expects the line, so James decides
+- [ ] Attach a USB drive to a VM: needs a spare drive in the Mac
 
 ## Feature ideas (not started, from a brainstorm on 2026-12-21)
 
@@ -25,6 +28,7 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 
 ## Done
 
+- [x] HTTPS mode, bridged VM creation, and a live backup with just-saved files, on the Mac mini on 2026-12-22 (TESTING.md)
 - [x] Windows on ARM guest agent installed at first sign-in: fresh Windows 11 Pro ARM64 install (build 26300) with a local account; the agent answered at the first sign-in and again after a shutdown and start, file copy both ways (73b2b1c)
 - [x] Demo GIF of the main flows in the README (docs/demo.gif), launch post drafts in LAUNCH-POST.md (not posted)
 - [x] Private GitHub repository jamesaiello42/StackMini, a copy of the code off this Mac; commits show only the GitHub no-reply address

@@ -42,6 +42,7 @@ export function targetSize(mode, box, dpr = 1, keepShape = true) {
 /** Why this VM's size can't follow the window, and where to change it instead (null = it can). */
 export function cannotResize(info, supported) {
   if (supported || info?.perm === 'view') return null; // a view-only guest can't change it anyway
+  if (info?.engine === 'tart' && info.os === 'linux') return "Linux VMs with Rosetta have one screen size.";
   if (info?.engine === 'tart') return "macOS VMs keep the size set in the VM's settings (Screen size, applied at the next start).";
   if (info?.os === 'windows' && info.arch === 'x86_64') return "This Windows VM's display has no driver for following the window. Change its size in Windows: Settings › System › Display › Display resolution.";
   if (info?.os === 'windows') return "Windows on ARM's standard display (ramfb) has one size, set in the VM's firmware: turn on Boot menu at start, press Esc when the VM starts, then Device Manager › OVMF Platform Configuration › Change Preferred Resolution (up to 1024 × 768). The VirtIO GPU display isn't an option yet: Windows 11 on ARM (build 26300) with its viogpudo driver stopped at the firmware screen.";

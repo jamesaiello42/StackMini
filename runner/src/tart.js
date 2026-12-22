@@ -260,7 +260,8 @@ export async function start(spec) {
   if (!st || st.state !== 'ready') throw new Error(st?.state === 'creating' ? (isLinux(spec) ? 'The VM is still being set up' : 'macOS is still being installed') : 'VM is not ready');
   if (status(spec.id).running) return { ok: true, already: true };
   await applySettings(spec).catch(() => {});
-  fs.writeFileSync(p.runLog, '');
+  fs.writeFileSync(p.runLog, '', { mode: 0o600 });
+  fs.chmodSync(p.runLog, 0o600); // it holds the console's VNC password; older logs were readable by every account
   const out = fs.openSync(p.runLog, 'a');
   const runArgs = ['run', vmName(spec.id), '--no-graphics', '--vnc-experimental'];
   // Tart bridges natively through Virtualization.framework (no socket_vmnet needed)
