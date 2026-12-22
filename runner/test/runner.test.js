@@ -1924,7 +1924,11 @@ test('behaviour report: the Linux scripts run and print what the parser reads', 
   const b = await import('../src/behaviour.js');
   const { execFileSync } = await import('node:child_process');
   const snap = b.parseSnapshot(execFileSync('/bin/sh', ['-c', b.LINUX_SNAPSHOT, 'sh'], { encoding: 'utf8' }));
-  assert.ok(snap && snap.processes.some((p) => p.pid === process.pid), 'this test is in the list');
+  // the script's parent (here this test, in a check the guest agent) and what it runs are left out
+  assert.ok(snap && snap.processes.length > 0);
+  assert.equal(snap.agent, process.pid);
+  assert.ok(!snap.processes.some((p) => p.pid === process.pid), "the agent's own work isn't listed");
+  assert.ok(snap.processes.some((p) => p.pid === process.ppid), 'everything else is');
   const dir = fs.mkdtempSync('/tmp/vmm-beh-');
   const files = b.parseFiles(execFileSync('/bin/sh', ['-c', b.LINUX_FILES_SCRIPT, 'sh', path.join(dir, 'sample')], { encoding: 'utf8' }));
   assert.ok(files && Number.isInteger(files.total));
@@ -2021,4 +2025,26 @@ test("behaviour report: Defender's own scan driver service isn't a new autostart
   ], connections: [], dns: [] });
   const rep = b.buildReport(w, {});
   assert.deepEqual(rep.autoruns, ['Service : evil = C:\\Users\\Public\\evil.exe']);
+});
+
+test('behaviour report: fixes from the first Windows test-file run', async () => {
+  const b = await import('../src/behaviour.js');
+  // a .bat runs as cmd.exe: its command line names the file
+  const sample = 'C:\\Users\\Public\\Downloads\\sample-1234abcd.bat';
+  const snap = b.parseSnapshot(JSON.stringify({ agent: 700, processes: [
+    { pid: 700, name: 'qemu-ga.exe', path: 'C:\\Program Files\\Qemu-ga\\qemu-ga.exe', parent: 600 },
+    { pid: 701, name: 'powershell.exe', path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', parent: 700 },
+    { pid: 702, name: 'conhost.exe', path: 'C:\\Windows\\System32\\conhost.exe', parent: 701 },
+    { pid: 800, name: 'cmd.exe', path: 'C:\\Windows\\System32\\cmd.exe', parent: 650, cmd: `C:\\Windows\\system32\\cmd.exe /c ""${sample}""` },
+  ], autoruns: [], connections: [], dns: [] }));
+  assert.deepEqual(snap.processes.map((p) => p.pid), [800], "the snapshot's own PowerShell and conhost are left out");
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  b.addSample(w, snap);
+  assert.equal(b.buildReport(w, { sample }).sampleRan, true);
+  const win = b.WINDOWS_SNAPSHOT;
+  assert.match(win, /PSChildName -ne '\.DEFAULT'/, '.DEFAULT is the same hive as S-1-5-18: one Run key, one flag');
+  const files = b.windowsFilesScript(sample);
+  assert.match(files, /CreationTime -ge \$since/, 'copy keeps the old modified time; the creation time is new');
+  assert.match(files, /Sort-Object FullName -Unique/, 'a folder inside another is listed once');
+  assert.match(b.LINUX_FILES_SCRIPT, /-newerct/);
 });

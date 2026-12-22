@@ -15,10 +15,15 @@ const psValue = (v) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64St
 // One line of JSON: running programs, autostart entries, connections and the DNS cache.
 export const WINDOWS_SNAPSHOT = `
 $r = [ordered]@{ processes = @(); autoruns = @(); connections = @(); dns = @() }
-try { $r.processes = @(Get-CimInstance Win32_Process | ForEach-Object { [ordered]@{ pid = [int]$_.ProcessId; name = [string]$_.Name; path = [string]$_.ExecutablePath; parent = [int]$_.ParentProcessId } }) } catch {}
+try {
+  $ps = @(Get-CimInstance Win32_Process)
+  # the guest agent, which runs this script: what it starts is the check's own doing
+  $r.agent = [int](@($ps | Where-Object { $_.ProcessId -eq $PID })[0].ParentProcessId)
+  $r.processes = @($ps | ForEach-Object { $c = [string]$_.CommandLine; [ordered]@{ pid = [int]$_.ProcessId; name = [string]$_.Name; path = [string]$_.ExecutablePath; parent = [int]$_.ParentProcessId; cmd = $c.Substring(0, [Math]::Min(400, $c.Length)) } })
+} catch {}
 $a = New-Object System.Collections.Generic.List[string]
 $keys = @('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run')
-Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | ForEach-Object { $keys += ('Registry::' + $_.Name + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run'); $keys += ('Registry::' + $_.Name + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce') }
+Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -ne '.DEFAULT' } | ForEach-Object { $keys += ('Registry::' + $_.Name + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run'); $keys += ('Registry::' + $_.Name + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce') }
 foreach ($k in $keys) {
   $p = Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue
   if ($p) { $p.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { $a.Add('Run key ' + ($k -replace '^Registry::', '') + ' : ' + $_.Name + ' = ' + [string]$_.Value) } }
@@ -41,7 +46,8 @@ $since = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
 $dirs = @('C:\\ProgramData', 'C:\\Windows\\Temp', 'C:\\Users\\Public')
 Get-ChildItem 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { foreach ($s in @('Desktop', 'Documents', 'Downloads', 'AppData\\Roaming', 'AppData\\Local\\Temp')) { $dirs += (Join-Path $_.FullName $s) } }
 $skip = '\\\\(Microsoft|Packages|ConnectedDevicesPlatform|Windows Defender|USOPrivate|USOShared|SoftwareDistribution)\\\\'
-$f = @(foreach ($d in $dirs) { Get-ChildItem -LiteralPath $d -File -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $since -and $_.FullName -ne $sample -and $_.FullName -ne ($sample + '.out') -and $_.FullName -notmatch $skip } })
+$f = @(foreach ($d in $dirs) { Get-ChildItem -LiteralPath $d -File -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { ($_.LastWriteTime -ge $since -or $_.CreationTime -ge $since) -and $_.FullName -ne $sample -and $_.FullName -ne ($sample + '.out') -and $_.FullName -notmatch $skip } })
+$f = @($f | Sort-Object FullName -Unique)
 $r = [ordered]@{ total = $f.Count; files = @($f | Sort-Object LastWriteTime | Select-Object -First 200 | ForEach-Object { [ordered]@{ path = $_.FullName; size = [long]$_.Length } }) }
 $r | ConvertTo-Json -Compress -Depth 4`;
 }
@@ -50,9 +56,9 @@ $r | ConvertTo-Json -Compress -Depth 4`;
 // Prints the same JSON, built by hand with the tools every distro has. $1: the sample's path.
 export const LINUX_SNAPSHOT = `
 q() { printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | tr -d '\\000-\\037'; }
-printf '{"processes":['
-s=''; for d in /proc/[0-9]*; do n=$(cat "$d/comm" 2>/dev/null) || continue; e=$(readlink "$d/exe" 2>/dev/null); pp=$(awk '/^PPid:/{print $2}' "$d/status" 2>/dev/null)
-  printf '%s{"pid":%s,"name":"%s","path":"%s","parent":%s}' "$s" "\${d#/proc/}" "$(q "$n")" "$(q "$e")" "\${pp:-0}"; s=','; done
+printf '{"agent":%s,"processes":[' "$PPID"
+s=''; for d in /proc/[0-9]*; do n=$(cat "$d/comm" 2>/dev/null) || continue; e=$(readlink "$d/exe" 2>/dev/null); pp=$(awk '/^PPid:/{print $2}' "$d/status" 2>/dev/null); c=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null | cut -c1-400)
+  printf '%s{"pid":%s,"name":"%s","path":"%s","parent":%s,"cmd":"%s"}' "$s" "\${d#/proc/}" "$(q "$n")" "$(q "$e")" "\${pp:-0}" "$(q "$c")"; s=','; done
 printf '],"autoruns":['
 s=''; for f in /etc/crontab /etc/cron.d/* /var/spool/cron/crontabs/* /var/spool/cron/* /etc/systemd/system/*.service /etc/systemd/system/*/*.service /home/*/.config/systemd/user/*.service /home/*/.config/systemd/user/*/*.service /etc/xdg/autostart/* /home/*/.config/autostart/* /etc/rc.local /etc/profile.d/* /home/*/.bashrc /home/*/.profile /root/.bashrc /root/.profile; do
   [ -f "$f" ] || continue; printf '%s"%s %s"' "$s" "$(q "$f")" "$(sha256sum "$f" 2>/dev/null | cut -c1-12)"; s=','; done
@@ -67,7 +73,7 @@ printf '],"dns":[]}\\n'
 export const LINUX_FILES_SCRIPT = `
 sample="$1"; b=$(awk '{print int($1)}' /proc/uptime); since=$(( $(date +%s) - b ))
 q() { printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | tr -d '\\000-\\037'; }
-list=$(find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f -newermt "@$since" 2>/dev/null | grep -v -e '/\\.cache/' -e '^/etc/ld.so.cache$' | grep -vxF -e "$sample" -e "$sample.out")
+list=$(find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f \\( -newermt "@$since" -o -newerct "@$since" \\) 2>/dev/null | grep -v -e '/\\.cache/' -e '^/etc/ld.so.cache$' | grep -vxF -e "$sample" -e "$sample.out")
 total=$(printf '%s' "$list" | grep -c . || true)
 printf '{"total":%s,"files":[' "\${total:-0}"
 s=''; printf '%s\\n' "$list" | head -n 200 | while IFS= read -r f; do [ -n "$f" ] || continue; printf '%s{"path":"%s","size":%s}' "$s" "$(q "$f")" "$(stat -c %s -- "$f" 2>/dev/null || echo 0)"; s=','; done
@@ -79,12 +85,26 @@ const lastJson = (out) => { try { return JSON.parse(String(out).trim().split('\n
 const str = (v, n = 400) => String(v ?? '').slice(0, n);
 const arr = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : []);
 
+// Leaves out what the guest agent is running right now (this snapshot's own PowerShell or sh,
+// and what they started): the check's doing, not the file's. The file was opened earlier by a
+// command that has ended, so it isn't one of them.
+function ownOut(processes, agent) {
+  if (!agent) return processes;
+  const own = new Set([agent]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const p of processes) if (!own.has(p.pid) && own.has(p.parent)) { own.add(p.pid); grew = true; }
+  }
+  return processes.filter((p) => !own.has(p.pid));
+}
+
 /** A snapshot from either script's output: { processes, autoruns, connections, dns }, or null. */
 export function parseSnapshot(out) {
   const r = lastJson(out);
   if (!r || typeof r !== 'object') return null;
   return {
-    processes: arr(r.processes).slice(0, 2000).map((x) => ({ pid: Number(x?.pid) || 0, name: str(x?.name, 120), path: str(x?.path), parent: Number(x?.parent) || 0 })),
+    agent: Number(r.agent) || 0,
+    processes: ownOut(arr(r.processes).slice(0, 2000).map((x) => ({ pid: Number(x?.pid) || 0, name: str(x?.name, 120), path: str(x?.path), parent: Number(x?.parent) || 0, cmd: str(x?.cmd) })), Number(r.agent) || 0),
     autoruns: arr(r.autoruns).slice(0, 5000).map((x) => str(x, 600)),
     connections: arr(r.connections).slice(0, 500).map((x) => ({ remote: str(x?.remote, 64), port: Number(x?.port) || 0, state: str(x?.state, 20), pid: Number(x?.pid) || 0 })),
     dns: arr(r.dns).slice(0, 500).map((x) => str(x, 255)),
@@ -143,7 +163,8 @@ export function buildReport(w, { sample, files, defender, fakenet } = {}) {
   const sampleLc = String(sample || '').toLowerCase();
   const processes = [...w.processes.values()].slice(0, 200).map((p) => ({
     ...p,
-    sample: !!p.path && p.path.toLowerCase() === sampleLc,
+    // the file itself, or what runs it (cmd.exe for a .bat, sh for a script)
+    sample: !!sampleLc && ((!!p.path && p.path.toLowerCase() === sampleLc) || String(p.cmd || '').toLowerCase().includes(sampleLc)),
     outside: !!p.path && !SYSTEM_DIR.test(p.path) && p.path.toLowerCase() !== sampleLc,
   }));
   const connections = [...w.connections.values()].slice(0, 100);
