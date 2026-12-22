@@ -443,8 +443,8 @@ nav .short { display: none; }
 #rdp-keys { position: fixed; z-index: 6; left: 0; right: 0; bottom: var(--rdp-covered, 0px); display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
   padding: 6px max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left)); background: #1c222b; }
 #rdp-keys::-webkit-scrollbar { display: none; }
-#rdp-keys button { flex: 0 0 auto; min-width: 44px; height: 38px; padding: 0 10px; border: 0; border-radius: 7px; background: #3a4250; color: #fff; font: inherit; font-size: 15px; touch-action: manipulation; }
-#rdp-keys button:active { background: #566174; }
+#rdp-keys button { flex: 0 0 auto; min-width: 44px; height: 38px; padding: 0 10px; border: 0; border-radius: 7px; background: #3a4250; color: #fff; font: inherit; font-size: 15px; touch-action: none; -webkit-tap-highlight-color: transparent; }
+#rdp-keys button.down, #rdp-keys button:active { background: #6b7a94; }
 #rdp-keys button.on { background: var(--accent); }
 #rdp-type { position: fixed; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; resize: none; }
 #rdp-sheet { position: fixed; inset: 0; z-index: 8; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.45); }

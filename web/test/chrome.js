@@ -30,12 +30,17 @@ export async function launch(bin) {
     '--no-default-browser-check', '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--use-mock-keychain', '--password-store=basic'];
   // Chrome's sandbox doesn't work as root or in most containers; it only opens the test's own page
   if (process.platform === 'linux') args.push('--no-sandbox', '--disable-dev-shm-usage');
-  const child = spawn(bin, [...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // its own process group, so that Chrome's helper processes can be stopped along with it
+  const child = spawn(bin, [...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
   const exited = new Promise((r) => child.once('exit', r));
+  const killAll = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } };
+  process.once('exit', killAll);
   const cleanUp = async () => {
-    child.kill();
-    await Promise.race([exited, sleep(5000).then(() => child.kill('SIGKILL'))]);
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await Promise.race([exited, sleep(3000)]); // it was asked to close; give it a moment
+    killAll();
+    child.stderr.destroy(); // a helper that still holds this pipe would keep the tests from ending
+    // a leftover temporary folder is no reason to fail the tests
+    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* the system clears it */ }
   };
   try {
     const url = await new Promise((resolve, reject) => {
@@ -73,8 +78,9 @@ export async function launch(bin) {
     const { targetId } = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'page');
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     return { page: await openPage((method, params) => send(method, params, sessionId), (fn) => listeners.push((m) => m.sessionId === sessionId && fn(m))),
-      close: async () => { ws.close(); await cleanUp(); } };
+      close: async () => { await send('Browser.close').catch(() => {}); ws.terminate(); await cleanUp(); } };
   } catch (e) {
+    killAll();
     await cleanUp();
     throw e;
   }

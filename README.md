@@ -78,7 +78,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 
 | Quick create | VM details | Console |
 |---|---|---|
-| ![](docs/screenshots/quick-create.png) | ![](docs/screenshots/vm-details.png) | ![](docs/screenshots/console.png) |
+| ![The Quick create dialog with a choice of Linux images](docs/screenshots/quick-create.png) | ![A machine's page with its settings, logs and snapshots](docs/screenshots/vm-details.png) | ![A Linux desktop in the browser console](docs/screenshots/console.png) |
 
 ## 🚀 Install (Mac mini)
 
@@ -136,7 +136,7 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 - **Zoom:** tap to zoom in or back out; hold to choose how much. Pinching works too.
 - **StackMini button** (the blue one): the session menu: **Mouse pointer** (drag moves the pointer, tap clicks, two-finger tap or hold right-clicks, double-tap and drag drags) or **Touch** (tap what you want), Start, Switch apps, Ctrl+Alt+Del, Back to StackMini, Disconnect.
-- **Keyboard:** the phone's keyboard plus Esc, Tab, Ctrl, Alt, Shift, Win, arrows and F-keys.
+- **Keyboard:** the phone's keyboard plus Esc, Tab, Ctrl, Alt, Shift, Win, arrows and F-keys. Ctrl, Alt and Shift stay on for the next key. Tapping Win opens Start; hold it for shortcuts such as Win+R.
 
 For the whole screen without Safari's bars, add StackMini to the Home Screen and open it from there.
 
@@ -342,7 +342,7 @@ Limits:
 
 AI coding assistants often write code that looks right but isn't. The sandbox lets you, or the assistant itself, run the tests on that code without running it on your Mac.
 
-![Sandbox](docs/screenshots/sandbox.png)
+![The Sandbox page: a new run, the fake internet helper ready to use, two passed runs and a failed one with its log open](docs/screenshots/sandbox.png)
 
 - **Set up once:** Quick Create a Linux VM (Ubuntu or Debian), install what your projects need (`python3`, `nodejs`, `git`, compilers…) and the `qemu-guest-agent` package, shut it down and click **Make template…**. Any Linux QEMU template can be a sandbox template.
 - **Run:** on the **Sandbox** page, pick the project folder on the Mac (or a Git URL), the command (`npm test`, `pytest`, `cargo test`, `make check`…) and click **Run**. Each run gets a fresh linked clone of the template, then the log streams live and the run ends as **passed** or **failed** with the exit code. The VM is deleted afterwards.
@@ -387,7 +387,7 @@ Some programs only show what they do once they can reach the internet. The fake 
 
 ### On your phone
 
-<img src="docs/screenshots/phone.png" alt="The dashboard on a phone, with the tab bar at the bottom" width="300">
+<img src="docs/screenshots/phone.png" alt="VM cards on a phone, with live CPU, RAM and disk figures and the tab bar at the bottom" width="300">
 
 - **Add to Home Screen:** in Safari, tap Share → **Add to Home Screen** (on Android, Chrome's menu → **Install app**). StackMini then opens full screen like an app, and you can **pull down** on a page to refresh it.
 - **Tab bar:** Machines, Images, Sandbox, Host and Settings sit at the bottom. Rows with lots of buttons keep the main two; the rest are under **⋯ More**.
@@ -415,6 +415,8 @@ What has really been installed and run on StackMini, on an Apple Silicon Mac min
 | Windows XP Professional SP3 (volume license) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, RTL8139, Cirrus, AC97) | ✅ about 13 min to the product key; VL media needs a key (James entered his) | ✅ RTL8139, internet works | ✅ Cirrus | ✅ AC97 sound | Works (slow) | 2026-12-20 | Sound and internet checked by James at the desktop |
 
 ## 🤖 REST API
+
+![Settings & API: an API token named ci, share links and recently deleted machines](docs/screenshots/api.png)
 
 Create a token under **Settings & API**, then:
 

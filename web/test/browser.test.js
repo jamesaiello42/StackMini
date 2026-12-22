@@ -32,6 +32,7 @@ const VMS = [
 
 let runner, web, dataDir, browser, page;
 let runnerDown = false;
+let runnerDelay = 0; // ms
 
 function runnerAnswer(url) {
   const id = url.pathname.match(/^\/api\/vms\/(\w+)\//)?.[1];
@@ -59,8 +60,10 @@ before(async () => {
     id, engine: 'qemu', arch: 'aarch64', cpus: 2, memoryMB: 4096, diskGB: 20, firmware: 'uefi', portForwards: [], createdAt: '2026-01-01T00:00:00.000Z', ...vm })) }));
   runner = http.createServer((req, res) => {
     if (runnerDown) { res.writeHead(500, { 'content-type': 'application/json' }); return res.end('{"error":"The runner is stopping"}'); }
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(runnerAnswer(new URL(req.url, 'http://runner'))));
+    setTimeout(() => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(runnerAnswer(new URL(req.url, 'http://runner'))));
+    }, runnerDelay);
   }).listen(0, '127.0.0.1');
   await new Promise((r) => runner.once('listening', r));
   web = spawn(process.execPath, ['src/server.js'], {
@@ -84,10 +87,10 @@ before(async () => {
 });
 
 after(async () => {
-  await browser?.close();
   web?.kill();
   runner?.closeAllConnections();
   runner?.close();
+  await browser?.close();
   if (dataDir) fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -150,6 +153,22 @@ check('every page opens without script errors and fits the screen, on a phone an
       assert.ok(wide <= 0, `${hash} is ${wide} px wider than a ${width} px screen`);
     }
   }
+  assert.deepEqual(page.problems, []);
+});
+
+check('leaving a page before it has loaded: no script errors, and it never draws over the next one', async () => {
+  await page.size(1280, 900);
+  runnerDelay = 150;
+  try {
+    for (const from of ['#/settings', '#/isos', '#/sandbox', '#/host', '#/vm/aaaa0001', '#/']) {
+      await page.run((h) => { location.hash = h; }, from);
+      await new Promise((r) => setTimeout(r, 60)); // it has asked for its data, which isn't here yet
+      const [to, title] = from === '#/host' ? ['#/', 'Machines'] : ['#/host', 'Host'];
+      await open(to, title);
+      await new Promise((r) => setTimeout(r, 600));
+      assert.equal(await page.run(() => document.querySelector('#view h1').textContent), title, `after leaving ${from}`);
+    }
+  } finally { runnerDelay = 0; }
   assert.deepEqual(page.problems, []);
 });
 

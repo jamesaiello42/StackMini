@@ -251,7 +251,8 @@ function setConnected(ok) {
 
 const REFRESH_TIMEOUT = 20000; // the web app itself gives the runner 8 seconds
 /** timeoutMs is for the page's own refreshes: a sleeping Mac doesn't refuse a request, it never answers. */
-async function api(method, url, body, { timeoutMs = 0 } = {}) {
+async function api(method, url, body, { timeoutMs = 0, anyPage = false } = {}) {
+  const visit = state.visit;
   const lost = () => {
     setConnected(false);
     return Object.assign(new Error("Can't reach StackMini. Check your network and that the Mac is awake."), { offline: true });
@@ -277,6 +278,8 @@ async function api(method, url, body, { timeoutMs = 0 } = {}) {
     if (await unlockVm(locked[1])) return api(method, url, body);
     throw new Error('The VM is encrypted and still locked');
   }
+  // The page that asked for this is gone. Its code stops here, so it can't draw over the new page.
+  if (method === 'GET' && !anyPage && visit !== state.visit) return new Promise(() => {});
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
@@ -459,20 +462,20 @@ $('#logout').addEventListener('click', async () => {
 
 async function boot() {
   try {
-    await api('GET', '/api/me');
+    await api('GET', '/api/me', undefined, { anyPage: true });
   } catch {
     return showLogin();
   }
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
-  state.catalog = await api('GET', '/api/catalog');
+  state.catalog = await api('GET', '/api/catalog', undefined, { anyPage: true });
   await refreshHost();
   route();
   state.mobile ||= initMobile({ refresh: async () => { await refreshHost(); route(); } });
 }
 
 async function refreshHost() {
-  const host = await api('GET', '/api/host', undefined, { timeoutMs: REFRESH_TIMEOUT }).catch((e) => (e.offline ? null : { connected: false }));
+  const host = await api('GET', '/api/host', undefined, { timeoutMs: REFRESH_TIMEOUT, anyPage: true }).catch((e) => (e.offline ? null : { connected: false }));
   if (!host && state.host) return; // the strip says it: nothing is known about the runner now
   state.host = host || { connected: false };
   const pill = $('#runner-pill');
@@ -489,6 +492,7 @@ async function refreshHost() {
 window.addEventListener('hashchange', route);
 window.addEventListener('offline', () => { if (state.host) refreshHost(); }); // ask at once instead of at the next refresh
 function route() {
+  state.visit = (state.visit || 0) + 1;
   clearInterval(state.timer);
   $('#modal-root').innerHTML = '';
   const h = location.hash.replace(/^#/, '') || '/';
@@ -599,7 +603,7 @@ async function waitForVirtioDrivers() {
   toast('Downloading the VirtIO drivers Windows Setup needs for its network. The VM starts when they are ready.');
   const until = Date.now() + 20 * 60 * 1000;
   while (Date.now() < until) {
-    const lib = await api('GET', '/api/isos').catch(() => null);
+    const lib = await api('GET', '/api/isos', undefined, { anyPage: true }).catch(() => null);
     if (lib?.isos?.some((i) => /^virtio-win.*\.iso$/i.test(i.name))) return true;
     const d = lib?.downloads?.filter((x) => /^virtio-win/i.test(x.name)).pop();
     if (d && d.state !== 'downloading') break;
@@ -2756,7 +2760,9 @@ async function viewSettings() {
 
 // ---------------- host ----------------
 async function viewHost() {
+  const visit = state.visit;
   await refreshHost();
+  if (visit !== state.visit) return;
   const h = state.host;
   const v = $('#view');
   if (!h.connected) {
