@@ -236,17 +236,41 @@ function setupGithubImport(root) {
   };
 }
 
-async function api(method, url, body) {
-  const res = await fetch(url, {
-    method,
-    headers: { 'content-type': 'application/json', 'x-vmm': '1' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+/** A strip at the bottom of the page while StackMini doesn't answer: what is shown may be out of date. */
+function setConnected(ok) {
+  if (ok === !state.offline) return;
+  state.offline = !ok;
+  $('#conn').classList.toggle('hidden', ok);
+  clearInterval(state.reconnect);
+  // pages that don't refresh themselves would never notice that it's back
+  if (ok) return refreshHost();
+  state.reconnect = setInterval(() => { if (!document.hidden) refreshHost(); }, 5000);
+  $('#runner-pill').className = 'pill bad';
+  $('#runner-pill').textContent = '● No connection';
+}
+
+const REFRESH_TIMEOUT = 20000; // the web app itself gives the runner 8 seconds
+/** timeoutMs is for the page's own refreshes: a sleeping Mac doesn't refuse a request, it never answers. */
+async function api(method, url, body, { timeoutMs = 0 } = {}) {
+  const lost = () => {
+    setConnected(false);
+    return Object.assign(new Error("Can't reach StackMini. Check your network and that the Mac is awake."), { offline: true });
+  };
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: { 'content-type': 'application/json', 'x-vmm': '1' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
+    });
+  } catch { throw lost(); }
+  setConnected(true);
   if (res.status === 401 && !url.endsWith('/login')) {
     showLogin();
     throw new Error('Please sign in');
   }
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch((e) => { if (e.name === 'TimeoutError') throw lost(); return {}; });
   // an encrypted VM is locked: ask for its password, unlock it and try once more
   const locked = res.status === 423 && url.match(/^\/api\/vms\/([a-z0-9]+)\//);
   if (locked && !url.endsWith('/unlock')) {
@@ -448,7 +472,9 @@ async function boot() {
 }
 
 async function refreshHost() {
-  state.host = await api('GET', '/api/host').catch(() => ({ connected: false }));
+  const host = await api('GET', '/api/host', undefined, { timeoutMs: REFRESH_TIMEOUT }).catch((e) => (e.offline ? null : { connected: false }));
+  if (!host && state.host) return; // the strip says it: nothing is known about the runner now
+  state.host = host || { connected: false };
   const pill = $('#runner-pill');
   if (state.host.connected) {
     pill.className = 'pill ok';
@@ -461,6 +487,7 @@ async function refreshHost() {
 
 // ---------------- router ----------------
 window.addEventListener('hashchange', route);
+window.addEventListener('offline', () => { if (state.host) refreshHost(); }); // ask at once instead of at the next refresh
 function route() {
   clearInterval(state.timer);
   $('#modal-root').innerHTML = '';
@@ -474,6 +501,10 @@ function route() {
   if (page === 'host') return viewHost();
   if (page === 'sandbox') return viewSandbox();
   viewMachines();
+}
+/** The VMs' own status shows the runner going away or coming back before the pill does. */
+function checkRunner(vms) {
+  if (vms.some((vm) => vm.status?.error) === !!state.host?.connected) refreshHost();
 }
 function poll(fn, ms = 3000) {
   clearInterval(state.timer);
@@ -606,9 +637,15 @@ async function viewMachines() {
   const render = async () => {
     let vms;
     let allVms;
-    try { vms = allVms = await api('GET', '/api/vms'); } catch (e) { $('#vm-list').innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
+    try { vms = allVms = await api('GET', '/api/vms', undefined, { timeoutMs: REFRESH_TIMEOUT }); } catch (e) {
+      const box = $('#vm-list');
+      // the machines already on the page stay while the connection is gone
+      if (box && !(e.offline && $('.vm-card', box))) box.innerHTML = `<div class="error">${esc(e.message)}</div>`;
+      return;
+    }
     const list = $('#vm-list');
     if (!list) return;
+    checkRunner(allVms);
     drawTagChips(allVms);
     const filtered = vms.filter(matchesFilter);
     const hiding = filtered.length !== vms.length;
@@ -737,7 +774,7 @@ async function viewMachines() {
     }
   };
   const pollStats = async () => {
-    const s = await api('GET', '/api/stats').catch(() => null);
+    const s = await api('GET', '/api/stats', undefined, { timeoutMs: REFRESH_TIMEOUT }).catch(() => null);
     if (!s) return;
     state.lastStats = s;
     const push = (k, v) => { (state.history[k] ||= []).push(v); if (state.history[k].length > 40) state.history[k].shift(); };
@@ -1738,7 +1775,8 @@ async function viewVm(id) {
     const wasPending = !!vm.status?.pending;
     const wasRunning = !!vm.status?.running;
     const wasBackingUp = !!vm.status?.backup;
-    try { vm = await api('GET', `/api/vms/${id}`); } catch { return; }
+    try { vm = await api('GET', `/api/vms/${id}`, undefined, { timeoutMs: REFRESH_TIMEOUT }); } catch { return; } // the strip says it when the connection is gone
+    checkRunner([vm]);
     if (wasPending && !vm.status?.pending) return viewVm(id);
     if ($('#storage-card')) drawStorage();
     if (wasBackingUp && !vm.status?.backup) { loadBackups(); lastLine(); }
