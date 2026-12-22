@@ -301,7 +301,11 @@ table.runs td.run-main { width: 100%; max-width: 0; }
   .vm-filter input[type=search] { flex: 1 1 100%; min-width: 0; }
   .drive-row select { max-width: 100%; }
   .pf-row { grid-template-columns: 70px 1fr 1fr 36px; gap: 6px; }
-  .host-strip { grid-template-columns: 1fr 1fr; gap: 8px; }
+  /* the first machine should be on the first screen: three short figures, no graph or small print (the Host page has them) */
+  .host-strip { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .host-strip .stat { padding: 10px; min-width: 0; }
+  .host-strip .stat b { font-size: 14px; }
+  .host-strip .stat-load, .host-strip .spark, .host-strip .hint, #machines-sub { display: none; }
   /* dialogs fill the screen */
   .modal-backdrop { padding: 0; place-items: end stretch; }
   .modal { width: 100%; max-height: 100dvh; height: 100dvh; border-radius: 0; border: 0; }
@@ -539,7 +543,7 @@ form.changed .save-row #discard { display: inline-flex; }
     margin: 0 -14px 12px; padding: 8px 14px; background: var(--bg); border-bottom: 1px solid var(--border); }
   .jump::-webkit-scrollbar { display: none; }
   .jump button { flex: 0 0 auto; font: inherit; font-size: 13px; font-weight: 550; min-height: 36px; padding: 6px 12px; border-radius: 999px; cursor: pointer;
-    background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
   .jump button.on { background: rgba(91,140,255,.18); border-color: rgba(91,140,255,.6); color: var(--text); }
   .jump button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .jump ~ .card, .jump ~ .section, .jump ~ .grid2 .card { scroll-margin-top: 64px; }

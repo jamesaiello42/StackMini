@@ -1,5 +1,6 @@
 // The Sandbox page: test runs in throwaway VMs, and the fake internet helper.
 import { $, $$, esc, api, act, poll, opt, toast } from '/common.js';
+import { jumpBar } from '/jump.js';
 
 // ---------------- sandbox ----------------
 const RUN_STATE = {
@@ -217,6 +218,7 @@ export async function viewSandbox() {
   v.innerHTML = `
     <div class="page-head"><div><h1>Sandbox</h1>
       <div class="sub">Test code in a throwaway VM, so mistakes (yours or an AI assistant's) can't touch your Mac. Each run copies the project into a fresh copy of a template, runs your command, reports pass or fail, and deletes the VM.</div></div></div>
+    <div class="jump" role="navigation" aria-label="On this page"></div>
     ${tpls.length ? '' : `<div class="info u-mb16"><b>First, make a sandbox template</b> (once):
       <ol class="u-ol"><li><b>⚡ Quick create</b> an Ubuntu or Debian VM (they come with the guest agent).</li>
       <li>Install what your projects need inside it, e.g. <code>sudo apt install -y git build-essential python3-pip nodejs npm</code>.</li>
@@ -263,6 +265,7 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
       <pre class="log u-mh480" id="sbx-log"></pre>
     </div>`;
 
+  jumpBar($('.jump', v), v);
   const form = $('#sbx-form');
   const srcUi = () => {
     const git = $('[name=srcType]', form).value === 'git';

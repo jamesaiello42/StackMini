@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Easier on a phone:** a machine's page and Settings have a strip of buttons under the top bar that jump to each card, so you no longer scroll through everything. After you change a machine's settings, **Save changes** stays in sight until you save or discard them, on a computer too.
+- **Easier on a phone:** a machine's page, Settings and Sandbox have a strip of buttons under the top bar that jump to each card, so you no longer scroll through everything. After you change a machine's settings, **Save changes** stays in sight until you save or discard them, on a computer too. The Machines page shows your first machine without scrolling, and a tap on a button is no longer lost when the list refreshes at that moment.
 - **Start again after a crash:** tick **Start again by itself if it crashes** in a VM's settings. If its QEMU dies, StackMini starts it within about 2 minutes and tells you if alerts are on. It gives up after 3 new starts in an hour. A VM that you shut down, suspend or force off stays off.
 - **Safer backups, moves and encryption.** Restart the runner after updating.
   - **Backing up a running VM with several disks** copied them one after the other, so in the backup they could be minutes apart. Files that span disks (LVM, a database and its log) could be broken after a restore. All disks are now copied as they are at one moment. The copies need more room while the backup is made. Make a new backup of such VMs.
