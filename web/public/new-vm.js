@@ -7,7 +7,7 @@ import {
   bindGpu3d, readHardware, WIN_LEGACY, WIN_VERSIONS, LEGACY_LABEL, LEGACY_HARDWARE,
 } from '/vm-hardware.js';
 
-function setupGithubImport(root) {
+export function setupGithubImport(root) {
   const btn = $('#gh-import', root);
   if (!btn) return;
   btn.onclick = async () => {

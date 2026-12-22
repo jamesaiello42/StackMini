@@ -9,6 +9,7 @@ import { importApplianceModal } from '/import-appliance.js';
 import { diskErrorHint, noAddressHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, userTags, recentVms } from '/vm-info.js';
 import { linkChips } from '/links.js';
 import { SORTS, sortVms, savedSort, saveSort } from '/vm-sort.js';
+import { appServerModal } from '/app-server.js';
 import { newVmModal, quickCreateModal, deployModal } from '/new-vm.js';
 
 /** Dashboard filter: every search word must appear somewhere; every selected tag must be on the VM. */
@@ -28,6 +29,7 @@ export async function viewMachines() {
     <div class="page-head">
       <div><h1>Machines</h1><div class="sub" id="machines-sub">Create, start and connect to your virtual machines.</div></div>
       <div class="btn-row" data-compact><button class="btn" id="quick-vm" title="Ready-to-SSH Linux in about a minute">⚡ Quick create</button>
+      <button class="btn" id="app-server" title="A Linux server with the Docker apps you pick">📦 App server</button>
       <button class="btn" id="import-ova" title="Import a VirtualBox or VMware appliance (.ova)">Import appliance…</button>
       <button class="btn primary" id="new-vm">+ New machine</button></div>
     </div>
@@ -44,6 +46,7 @@ export async function viewMachines() {
   $('#run-command').onclick = () => runCommandModal();
   $('#import-ova').onclick = () => importApplianceModal();
   $('#quick-vm').onclick = () => quickCreateModal();
+  $('#app-server').onclick = () => appServerModal();
   let sort = savedSort();
   let drawn = ''; // what the cards on the page were made from
   const render = async () => {
@@ -77,9 +80,11 @@ export async function viewMachines() {
       list.innerHTML = `<div class="card empty"><h2>No machines yet</h2>
         <p>Spin up a ready-to-SSH Linux server in about a minute, or install any OS from an ISO.</p>
         <div class="btn-row u-center"><button class="btn primary" id="empty-quick">⚡ Quick create Linux</button>
+        <button class="btn" id="empty-apps">📦 App server</button>
         <button class="btn" id="empty-new">Install from ISO</button></div></div>`;
       $('#empty-new').onclick = () => newVmModal();
       $('#empty-quick').onclick = () => quickCreateModal();
+      $('#empty-apps').onclick = () => appServerModal();
       return;
     }
     const html = (vms.length ? '' : `<div class="card empty u-p30"><p class="u-m0">${hiding ? 'No machines match.' : 'No machines yet. Deploy one from a template below.'}</p></div>`) + `<div class="vm-grid">${vms.map((vm) => {

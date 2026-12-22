@@ -15,7 +15,7 @@ import * as tart from './tart.js';
 import { DATA_DIR, hostArch } from './util.js';
 import { Win9xMouse } from './win9x-mouse.js';
 import { processStats, hostStats, refreshMemory, memory } from './stats.js';
-import { bridgedInfo } from './network.js';
+import { bridgedInfo, busyPorts } from './network.js';
 import { Awake } from './awake.js';
 import { withVm, busyWith } from './vmlock.js';
 import * as backup from './backup.js';
@@ -101,6 +101,7 @@ function info() {
     network: { bridged: bridgedInfo() },
     storage: storage.storageInfo(),
     awake: awake.info(),
+    apps: true, // it can set up a server with apps
   };
 }
 
@@ -110,6 +111,11 @@ const locked = (what, handler, opts) => (m, req, url) => withVm(m[1], what, () =
 const routes = [
   ['GET', /^\/api\/info$/, () => info()],
   ['GET', /^\/api\/power$/, () => powerSource()],
+  ['POST', /^\/api\/ports\/busy$/, async (m, req) => {
+    const { ports } = await readJson(req);
+    if (!Array.isArray(ports) || ports.length > 40 || !ports.every((p) => Number.isInteger(p) && p > 0 && p < 65536)) throw httpError(400, 'bad ports');
+    return { busy: await busyPorts(ports) };
+  }],
   ['PUT', /^\/api\/awake$/, async (m, req) => awake.set((await readJson(req)).on === true)],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/prepare$/, locked('being set up', async (m, req) => {
     const spec = await readJson(req);

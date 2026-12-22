@@ -8,6 +8,7 @@ import { withAgent } from './guestagent.js';
 import os from 'node:os';
 import path from 'node:path';
 import dgram from 'node:dgram';
+import net from 'node:net';
 import crypto from 'node:crypto';
 import { which, run } from './util.js';
 
@@ -41,6 +42,17 @@ function linuxBridges() {
   } catch {
     return [];
   }
+}
+
+/** Which of these TCP ports another program on this computer already has. */
+export async function busyPorts(ports) {
+  const free = (port, host) => new Promise((resolve) => {
+    // no IPv6 here is not a taken port
+    const s = net.createServer().once('error', (e) => resolve(e.code === 'EAFNOSUPPORT' || e.code === 'EADDRNOTAVAIL')).listen({ port, host, ipv6Only: true }, () => s.close(() => resolve(true)));
+  });
+  const busy = [];
+  for (const p of ports) if (!(await free(p, '0.0.0.0') && await free(p, '127.0.0.1') && await free(p, '::'))) busy.push(p);
+  return busy;
 }
 
 export function bridgedInfo() {

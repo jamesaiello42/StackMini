@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **App server:** search a list of 52 Docker apps, such as Jellyfin, Nextcloud and Home Assistant, pick the ones you want, and get a Linux server that installs them by itself. They open with one tap from the Machines page. Restart the runner after updating.
 - **Updates of Linux machines:** see on a machine's page how many are waiting, and install them with one tap, with a snapshot first. For systems with apt or dnf that have the guest agent. Nothing is restarted for you. A machine that is still going through its first start says so, instead of "Up to date".
 - **Suspend a machine by itself** when it did nothing for 1 to 12 hours, under **Schedule** on its page. Off by default.
 - **Start order:** choose which machines start first, and how long the next ones wait, when several start with the Mac or as a tag. They shut down the other way round.

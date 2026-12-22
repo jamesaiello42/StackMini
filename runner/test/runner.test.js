@@ -418,3 +418,14 @@ test('shared folders keep their PCI slot, and only they may differ when changed 
   assert.match(cannotChangeLive({ id: 'abcd1234', engine: 'qemu', os: 'windows' }), /Windows/);
   assert.equal(cannotChangeLive({ id: 'abcd1234', engine: 'qemu', os: 'linux' }), null);
 });
+
+test('ports another program has are found', async () => {
+  const { busyPorts } = await import('../src/network.js');
+  const net = await import('node:net');
+  const s = net.createServer().listen(0, '127.0.0.1');
+  await new Promise((r) => s.once('listening', r));
+  const taken = s.address().port;
+  assert.deepEqual(await busyPorts([taken]), [taken]);
+  await new Promise((r) => s.close(r));
+  assert.deepEqual(await busyPorts([taken]), []);
+});

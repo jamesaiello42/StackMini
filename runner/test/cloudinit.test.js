@@ -60,3 +60,12 @@ test('cloud-init mounts shared folders at /mnt/<name>', () => {
   assert.match(ud, /mounts:\n  - \["code", "\/mnt\/code", "9p", "trans=virtio,version=9p2000\.L,msize=524288,nofail", "0", "0"\]/);
   assert.match(ud, /"docs", "\/mnt\/docs", "9p", "[^"]*nofail,ro"/);
 });
+
+test("an app server's files and commands reach the guest unchanged", () => {
+  const content = '#!/bin/bash\necho "a: b" \\\\ $HOME # \'x\'\n\ttab\n';
+  const ud = buildUserData({ username: 'dev', packages: ['qemu-guest-agent'], files: [{ path: '/usr/local/sbin/x', content, mode: '0755' }], commands: [['systemctl', 'enable', 'x.service']] }, 'h');
+  const line = ud.match(/^ {4}content: (.*)$/m)[1];
+  assert.equal(JSON.parse(line), content);
+  assert.match(ud, /write_files:\n {2}- path: "\/usr\/local\/sbin\/x"\n {4}permissions: "0755"\n/);
+  assert.match(ud, /runcmd:\n {2}- \[systemctl, enable, --now, qemu-guest-agent\]\n {2}- \["systemctl", "enable", "x\.service"\]\n/);
+});

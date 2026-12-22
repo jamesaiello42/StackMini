@@ -393,7 +393,7 @@ check('the dialogs open without script errors and fit the screen, on a phone and
   for (const [width, phone] of [[390, true], [1280, false]]) {
     await page.size(width, 844, phone);
     await open('#/', 'Machines');
-    for (const button of ['#new-vm', '#quick-vm', '#import-ova']) {
+    for (const button of ['#new-vm', '#quick-vm', '#app-server', '#import-ova']) {
       await page.run((sel) => document.querySelector(sel).click(), button);
       await page.until(`the dialog of ${button} with its Browse button`, () => document.querySelector('.modal .browse-btn'));
       const wide = await page.run(() => { const m = document.querySelector('.modal-body'); return m.scrollWidth - m.clientWidth; });
@@ -403,6 +403,31 @@ check('the dialogs open without script errors and fit the screen, on a phone and
       await page.run(() => { document.querySelector('[data-pk=cancel]').click(); document.querySelector('.modal [data-close]').click(); });
       await page.until('the dialogs to close', () => !document.querySelector('.modal'));
     }
+  }
+  assert.deepEqual(page.problems, []);
+});
+
+check('app server: search the apps, pick some, and what you picked stays while you search on', async () => {
+  for (const [width, phone] of [[1280, false], [390, true]]) {
+    await page.size(width, 844, phone);
+    await open('#/', 'Machines');
+    await page.run(() => document.querySelector('#app-server').click());
+    await page.until('the whole list', () => document.querySelectorAll('.app-row').length > 40);
+    assert.ok(await page.run(() => document.querySelector('#app-create').disabled), 'nothing is picked yet');
+    await page.fill('#app-search', 'jellyf');
+    assert.equal(await page.run(() => document.querySelector('.app-row b').textContent), 'Jellyfin');
+    await page.click('.app-row input');
+    await page.fill('#app-search', 'photos phone');
+    assert.deepEqual(await page.run(() => [...document.querySelectorAll('.app-row b')].map((b) => b.textContent)), ['Immich'], 'words are found in the description too');
+    await page.click('.app-row input');
+    assert.equal(await page.run(() => document.querySelector('#app-picked').innerText.replace(/\s+/g, ' ').trim()), 'Jellyfin ✕ Immich ✕');
+    assert.equal(await page.run(() => document.querySelector('#app-create').textContent), 'Create server with 2 apps');
+    assert.equal(await page.run(() => document.querySelector('.modal [name=memoryGB]').value), '6', 'room for both');
+    await page.fill('#app-search', 'zzzz');
+    assert.match(await page.run(() => document.querySelector('#app-list').textContent), /No app matches/);
+    await page.click('#app-create');
+    await page.until('what is missing', () => /Choose a password/.test(document.querySelector('#app-error').textContent));
+    await page.run(() => document.querySelector('.modal [data-close]').click());
   }
   assert.deepEqual(page.problems, []);
 });

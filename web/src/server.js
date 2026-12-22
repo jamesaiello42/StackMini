@@ -32,6 +32,8 @@ import { groupRoutes } from './group-actions.js';
 import { savedCommandRoutes } from './saved-commands.js';
 import { spaceRoutes } from './space.js';
 import { updatesRoutes } from './os-updates.js';
+import { appsRoutes } from './apps.js';
+import { publicApps } from './app-catalog.js';
 import { startIdle } from './idle.js';
 import { inOrder, pauseAfter } from './start-order.js';
 import { historyRoutes, startHistory } from './history.js';
@@ -242,6 +244,7 @@ app.get('/api/host', wrap(async (req, res) => {
 app.get('/api/catalog', (req, res) => {
   res.json({
     profiles: PROFILES,
+    apps: publicApps(),
     catalog: CATALOG.map(({ resolve, ...rest }) => ({ ...rest, auto: !!(resolve || rest.url) })),
     cloudImages: CLOUD_IMAGES.map(({ id, name, family, urls }) => ({ id, name, family, arches: urls ? Object.keys(urls) : ['aarch64', 'x86_64'] })),
   });
@@ -306,6 +309,7 @@ app.use(runCommandRoutes);
 app.use(savedCommandRoutes);
 app.use(spaceRoutes);
 app.use(updatesRoutes);
+app.use(appsRoutes);
 app.use(migrateRoutes);
 app.use(encryptionRoutes);
 app.use(appliancesRoutes);

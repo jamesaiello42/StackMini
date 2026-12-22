@@ -1,5 +1,6 @@
 // A machine's web pages: chips on its card, and the card on its page where you add them.
 import { $, $$, esc, api, act, toast } from '/common.js';
+import { appLinks } from '/apps-card.js';
 
 /** Where a link leads from this browser: { href }, or { why } when it can't be reached now. */
 export function linkTarget(vm, link, host = location.hostname) {
@@ -15,7 +16,7 @@ export function linkTarget(vm, link, host = location.hostname) {
 
 /** For a machine's card: only the pages that open now. */
 export function linkChips(vm) {
-  const open = (vm.links || []).map((l) => ({ ...l, ...linkTarget(vm, l) })).filter((l) => l.href);
+  const open = [...appLinks(vm), ...(vm.links || [])].map((l) => ({ ...l, ...linkTarget(vm, l) })).filter((l) => l.href);
   return open.length ? `<div class="user-tags">${open.map((l) => `<a class="tag user-tag web-link" href="${esc(l.href)}" target="_blank" rel="noopener noreferrer" title="${esc(l.href)}">↗ ${esc(l.name)}</a>`).join('')}</div>` : '';
 }
 
