@@ -277,3 +277,36 @@ check('creating a VM opens its page; a shared folder and Remote Desktop show up 
   await page.until('Remote Desktop to be on', () => !!document.querySelector('#rdp-off'));
   assert.deepEqual(page.problems, []);
 });
+
+check('a power schedule: set on the VM page, shown on its card, and turned off again', async () => {
+  await page.size(390, 844, true);
+  await open('#/vm/aaaa0005', 'Stopped');
+  assert.equal(await page.run(() => getComputedStyle(document.querySelector('.power-more')).display), 'none', 'off: only the two times');
+  const wide = await page.run(() => {
+    for (const n of ['pstart-on', 'pstop-on']) document.querySelector(`[name=${n}]`).click();
+    document.querySelector('[name=pstart]').value = '07:30';
+    document.querySelector('[name=pday][value="0"]').click();
+    const card = document.querySelector('#power-card');
+    const right = card.getBoundingClientRect().right;
+    const out = [...card.querySelectorAll('*')].filter((el) => el.getBoundingClientRect().right > right).map((el) => el.name || el.className);
+    document.querySelector('#power-save').click();
+    return out;
+  });
+  assert.deepEqual(wide, [], 'fits on a phone');
+  const saved = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms.find((v) => v.id === 'aaaa0005').power;
+  for (let i = 0; i < 50 && !saved(); i++) await new Promise((r) => setTimeout(r, 100));
+  const { start, stop, how, days } = saved();
+  assert.deepEqual({ start, stop, how, days }, { start: '07:30', stop: '23:00', how: 'suspend', days: [1, 2, 3, 4, 5, 6] });
+  await open('#/', 'Machines');
+  await page.until('the schedule on the card', () => document.querySelector('.vm-card[data-id=aaaa0005]')?.textContent.includes('07:30–23:00'));
+  await open('#/vm/aaaa0005', 'Stopped');
+  await page.run(() => {
+    for (const n of ['pstart-on', 'pstop-on']) document.querySelector(`[name=${n}]`).click();
+    document.querySelector('#power-save').click();
+  });
+  for (let i = 0; i < 50 && saved(); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(saved(), null);
+  await open('#/vm/aaaa0006', 'macOS');
+  assert.deepEqual(await page.run(() => [...document.querySelectorAll('[name=phow] option')].map((o) => o.value)), ['shutdown'], "macOS VMs can't be suspended");
+  assert.deepEqual(page.problems, []);
+});

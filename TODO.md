@@ -9,6 +9,7 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 - [ ] IPv4 on Tart's NAT (macOS, and Linux with Rosetta) needs IPv4 forwarding on the Mac. Confirmed on 2026-12-22 on the Mac mini: with `net.inet.ip.forwarding` = 0 a macOS VM had only IPv6 internet; after `sudo sysctl -w net.inet.ip.forwarding=1` a new one had IPv4 too. Still open: what switched it off isn't known, the setting is lost when the Mac restarts, and a Rosetta VM wasn't tested again after the fix
 - [ ] A bridged Rosetta VM stopped seconds after its first start ("The virtual machine stopped unexpectedly"), started together with a second one; the next start worked. Seen once
 - [ ] Rosetta Quick create: cloud-init ends with `status: error`, because it starts the QEMU guest agent and these VMs have no port for it. The VM works. The fix is to skip that line for Rosetta in `cloudinit.js`, but a test in `runner.test.js` expects the line, so James decides
+- [ ] Power schedule on a real Mac: a start, a suspend and a shutdown at their set times
 - [ ] Attach a USB drive to a VM: needs a spare drive in the Mac
 
 ## Feature ideas (not started, from a brainstorm on 2026-12-21)
@@ -22,7 +23,7 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 - [ ] Incremental backups: after the first full backup, copy only changed blocks (QEMU dirty bitmaps). High value, large effort
 - [ ] Usage history: per-VM CPU, RAM, disk and network graphs over 24 hours and 7 days, and an optional `/metrics` page for Grafana or Home Assistant. Medium value, medium effort
 - [ ] VM names on the network: reach VMs as `name.local` instead of an IP and port, announced with the Mac's built-in `dns-sd`. Medium value, small effort
-- [ ] Scheduled power and snapshots: start or stop VMs at set times, and rolling snapshots that keep the last N. Medium value, small effort
+- [ ] Rolling snapshots that keep the last N, taken on a schedule (starting and stopping VMs at set times is built). Medium value, small effort
 - [ ] Run a command on many VMs: for example `apt upgrade` on every VM with a tag, through the guest agent, with results side by side. Medium value, medium effort
 - [ ] Passkey or two-factor sign-in (a gap the README names against Proxmox). Medium value, medium effort; touches locked security files, so James must unlock them
 

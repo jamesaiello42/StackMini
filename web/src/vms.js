@@ -71,7 +71,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const used = usedHostPorts();
-  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, ...rest } = src;
+  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, ...rest } = src;
   const vm = {
     ...rest, name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
     autostart: false, sourceImage: null, pending: { stage: 'cloning' },
@@ -100,6 +100,7 @@ vmsRoutes.post('/api/vms/:id/template', wrap(async (req, res) => {
   vm.template = on;
   if (on) {
     vm.autostart = false;
+    vm.power = null;
     vm.bootFromCd = false;
     vm.backup = { ...(vm.backup || {}), schedule: 'off' };
   }
@@ -116,7 +117,7 @@ vmsRoutes.post('/api/vms/:id/deploy', wrap(async (req, res) => {
   await refreshLibrary();
   const linked = b.linked !== false && tpl.engine === 'qemu';
   const used = usedHostPorts();
-  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, autostart, notes, ...rest } = tpl;
+  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, autostart, notes, ...rest } = tpl;
   const overrides = {
     name: b.name || `${tpl.name}-${Math.random().toString(36).slice(2, 6)}`,
     cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart, network: b.network,
@@ -246,6 +247,26 @@ vmsRoutes.delete('/api/vms/:id', wrap(async (req, res) => {
   res.json({ ok: true, permanent });
 }));
 
+/** Start a VM, from its page or on its schedule. Returns what the page should say about it. */
+export async function startVm(vm) {
+  if (vm.exportJob?.state === 'running') throw bad('The VM is being exported. Wait for the export to finish before starting it.', 409);
+  await refreshLibrary();
+  if (vm.iso && library.known && !inLibrary(vm.iso)) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
+  const fetchingDrivers = vm.iso && vm.bootFromCd !== false ? await ensureVirtioDrivers(vm) : false;
+  let started;
+  try {
+    started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+  } catch (e) {
+    // locked is not a failure: the page asks for the password and starts the VM again
+    if (e.status === 423) delete vm.startError; else vm.startError = e.message;
+    saveDb();
+    throw e;
+  }
+  delete vm.startError;
+  vm.lastAction = { action: 'start', at: new Date().toISOString() };
+  return { usbCapture: !!started?.usbCapture, warning: (fetchingDrivers ? VIRTIO_WAIT : started?.warning) || null };
+}
+
 vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'), wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
@@ -253,21 +274,7 @@ vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'
   if (vm.pending) throw bad('This VM is still being set up', 409);
   if (vm.template && a === 'start') throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (a === 'start') {
-    if (vm.exportJob?.state === 'running') throw bad('The VM is being exported. Wait for the export to finish before starting it.', 409);
-    await refreshLibrary();
-    if (vm.iso && library.known && !inLibrary(vm.iso)) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
-    const fetchingDrivers = vm.iso && vm.bootFromCd !== false ? await ensureVirtioDrivers(vm) : false;
-    let started;
-    try {
-      started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
-    } catch (e) {
-      // locked is not a failure: the page asks for the password and starts the VM again
-      if (e.status === 423) delete vm.startError; else vm.startError = e.message;
-      saveDb();
-      throw e;
-    }
-    delete vm.startError;
-    res.locals.startInfo = { usbCapture: !!started?.usbCapture, warning: (fetchingDrivers ? VIRTIO_WAIT : started?.warning) || null };
+    res.locals.startInfo = await startVm(vm);
   } else if (a === 'stop' || a === 'kill') {
     const stopped = await runner('POST', `/api/vms/${vm.id}/stop?engine=${vm.engine}`, { force: a === 'kill' });
     if (stopped?.note) res.locals.stopInfo = { note: stopped.note };

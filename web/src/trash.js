@@ -33,6 +33,7 @@ trashRoutes.post('/api/trash/:key/restore', wrap(async (req, res) => {
   const vm = { ...(r.entry || { id: item.id, name: item.name || item.id, os: 'other', engine: 'qemu' }), id: item.id };
   delete vm.pending;
   vm.autostart = false;
+  vm.power = null;
   vm.restoredAt = new Date().toISOString();
   db.vms.push(vm);
   saveDb();

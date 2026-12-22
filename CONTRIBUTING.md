@@ -50,7 +50,8 @@ CI also boots a real (emulated) VM through the API, restores its backup and comp
 | `web/src/vms.js`, `vm-disks.js`, `vm-fields.js`, `provision.js` | The VM API, disks and snapshots, checking a request's fields, making a new VM |
 | `web/src/library.js`, `backups.js`, `trash.js`, `sandbox.js`, `appliances.js`, `migrate.js`, `encryption.js`, `guest.js`, `console.js`, `share-links.js` | One part of the API each |
 | `web/src/catalog.js` | Installer ISOs, cloud images and per-OS defaults |
-| `web/src/schedule.js` | When a scheduled backup is due |
+| `web/src/schedule.js` | When a scheduled backup, start or stop is due |
+| `web/src/power.js` | Starts and stops VMs on their schedule |
 | `web/public/app.js` | The page's start: signing in and the router |
 | `web/public/page-*.js` | One file per page: Machines, a VM, Image library, Sandbox, Host, Settings |
 | `web/public/new-vm.js` | The New machine, Quick create and Deploy dialogs |

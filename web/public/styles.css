@@ -216,6 +216,8 @@ textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-siz
 .status.template { color: #c7a6ff; } .status.template .dot { background: #c7a6ff; }
 .tpl-card { border-style: dashed; }
 .backup-policy { align-items: end; }
+#power-card [type=time] { width: auto; flex: 1; min-width: 0; }
+.power-days { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .url-form { display: grid; grid-template-columns: 1fr 240px auto; gap: 10px; align-items: end; }
 
 @media (max-width: 760px) {

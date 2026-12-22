@@ -27,6 +27,7 @@ import { checkTemplateRoutes } from './check-templates.js';
 import { fileCheckRoutes } from './filechecks.js';
 import { backupsRoutes } from './backups.js';
 import { vmDisksRoutes } from './vm-disks.js';
+import { startPowerSchedule } from './power.js';
 import { migrateRoutes } from './migrate.js';
 import { encryptionRoutes } from './encryption.js';
 import { appliancesRoutes } from './appliances.js';
@@ -368,6 +369,7 @@ async function onBoot() {
 
 server.listen(PORT, LISTEN_HOST, () => {
   onBoot();
+  startPowerSchedule();
   console.log(`StackMini web UI on ${TLS ? 'https' : 'http'}://${LISTEN_HOST}:${PORT}  (runner: ${RUNNER_URL})`);
   if (TLS) console.log(`HTTPS: ${TLS.source} certificate, SHA-256 fingerprint ${TLS.fingerprint}`);
   if (!RUNNER_TOKEN) console.warn('WARNING: RUNNER_TOKEN is not set; the runner will reject requests.');

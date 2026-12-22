@@ -83,6 +83,7 @@ migrateRoutes.post('/api/vms/:id/migrate', wrap(async (req, res) => {
       vm.migration = { state: 'done', to: target, at: new Date().toISOString() };
       // this copy is now stale: never start it by itself
       vm.autostart = false;
+      vm.power = null;
       if (b.deleteSource) {
         await runner('DELETE', `/api/vms/${vm.id}?engine=qemu`).catch(() => {});
         db.vms = db.vms.filter((v) => v.id !== vm.id);

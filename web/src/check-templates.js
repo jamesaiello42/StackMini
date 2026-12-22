@@ -44,7 +44,7 @@ checkTemplateRoutes.post('/api/vms/:id/check-template', wrap(async (req, res) =>
   const next = validateVm({ isolated: true }, vm);
   await runner('POST', `/api/vms/${vm.id}/template?engine=qemu`, { on: true });
   Object.assign(vm, next, {
-    template: true, checkTemplate: true, autostart: false, bootFromCd: false,
+    template: true, checkTemplate: true, autostart: false, power: null, bootFromCd: false,
     backup: { ...(vm.backup || {}), schedule: 'off' },
     tags: [...new Set([...(vm.tags || []), 'test-template'])],
   });
