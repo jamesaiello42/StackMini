@@ -12,6 +12,7 @@ import * as qemu from './qemu.js';
 import * as tart from './tart.js';
 import * as crypt from './crypt.js';
 import { flushDisks } from './guestagent.js';
+import { withVm } from './vmlock.js';
 
 const jobs = new Map(); // jobId -> job
 const activeByVm = new Map(); // vmId -> jobId
@@ -106,7 +107,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
   const vmFolder = path.join(dest, `${slug(spec.name)}-${id}`);
   const final = path.join(vmFolder, stamp());
   const partial = `${final}.partial`;
-  (async () => {
+  const copy = async () => {
     fs.mkdirSync(partial, { recursive: true });
     const src = vmDir(id);
     let live = false;
@@ -160,7 +161,10 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
     job.result = { path: path.relative(dest, final), sizeBytes: manifest.backup.sizeBytes, live };
     prune(vmFolder, keep);
     job.state = 'done';
-  })().catch((e) => {
+  };
+  // a VM that's off must stay off until its disks are copied, or the backup would be a mix of old and new
+  const off = !(spec.engine === 'tart' ? tart : qemu).status(id).running;
+  (off ? withVm(id, 'being backed up', copy, { shared: true }) : copy()).catch((e) => {
     job.state = 'error';
     job.error = e.message;
     fs.rmSync(partial, { recursive: true, force: true });
@@ -233,7 +237,7 @@ export async function restoreBackup(dest, rel, spec) {
       return { ok: true };
     }
     for (const f of fs.readdirSync(set)) {
-      if (f === 'disk.qcow2' || /^disk-d[1-8]\.qcow2$/.test(f)) fs.copyFileSync(path.join(set, f), path.join(dir, f));
+      if (f === 'disk.qcow2' || /^disk-d[1-8]\.qcow2$/.test(f)) await fs.promises.copyFile(path.join(set, f), path.join(dir, f));
     }
     if (!fs.existsSync(path.join(dir, 'disk.qcow2'))) throw new Error('This backup has no disk.qcow2');
     for (const f of ['efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json']) {

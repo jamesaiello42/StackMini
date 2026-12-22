@@ -2,7 +2,7 @@
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, which, run, pidAlive, readPid, sleep } from './util.js';
+import { DATA_DIR, which, run, vmProcessAlive, sleep } from './util.js';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
@@ -115,7 +115,7 @@ export function ensureVars(p, fw, kind = 'standard') {
 export async function startTpm(p, password = null) {
   const swtpm = which('swtpm');
   if (!swtpm) return false;
-  if (pidAlive(readPid(p.tpmPid))) return true;
+  if (vmProcessAlive(p.tpmPid, path.basename(p.dir))) return true;
   fs.mkdirSync(p.tpmDir, { recursive: true });
   try { fs.unlinkSync(p.tpmSock); } catch {}
   // encrypted VM: swtpm encrypts the TPM state with a key derived from the VM's password

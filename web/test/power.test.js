@@ -30,6 +30,7 @@ const VMS = {
   bbbb0005: [{ name: 'Locked', power: plan({ start: minutesAgo(2) }) }, { running: false }],
   bbbb0006: [{ name: 'Already on', power: plan({ start: minutesAgo(2) }) }, { running: true }],
   bbbb0007: [{ name: 'Missed', power: plan({ stop: minutesAgo(30) }) }, { running: true }],
+  bbbb0009: [{ name: 'Busy', power: plan({ start: minutesAgo(2) }) }, { running: false }],
   bbbb0008: [{ name: 'No schedule' }, { running: true }],
 };
 let runner, web, dataDir, cookie;
@@ -49,6 +50,7 @@ before(async () => {
       if (what === 'status') out = VMS[id]?.[1] || { running: false };
       else if (id) calls.push([req.method, id, what, body]);
       if (id === 'bbbb0005' && what === 'start') { status = 423; out = { error: 'locked' }; }
+      if (id === 'bbbb0009' && what === 'start') { status = 409; out = { error: "This VM is busy: it's being backed up. Try again when that has finished." }; }
       if (req.url === '/api/isos') out = { isos: [], downloads: [] };
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(out));
@@ -105,7 +107,7 @@ test('the web app starts, suspends and shuts down VMs on their schedule, and not
   const handled = ['bbbb0001', 'bbbb0002', 'bbbb0003', 'bbbb0005', 'bbbb0006'];
   for (let i = 0; i < 80 && !handled.every((id) => saved().find((v) => v.id === id).lastPower); i++) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual(calls.map(([m, id, what]) => `${m} ${id} ${what}`).sort(), [
-    'POST bbbb0001 start', 'POST bbbb0002 suspend', 'POST bbbb0003 stop', 'POST bbbb0005 start']);
+    'POST bbbb0001 start', 'POST bbbb0002 suspend', 'POST bbbb0003 stop', 'POST bbbb0005 start', 'POST bbbb0009 start']);
   assert.deepEqual(JSON.parse(calls.find((c) => c[2] === 'stop')[3]), { force: false }, 'never forced');
   const last = async (id) => { const { ok, did, error } = (await getVm(id)).lastPower; return ok ? did : error; };
   assert.equal(await last('bbbb0001'), 'started');
@@ -114,6 +116,9 @@ test('the web app starts, suspends and shuts down VMs on their schedule, and not
   assert.match(await last('bbbb0005'), /locked/);
   assert.equal(await last('bbbb0006'), 'already running');
   assert.equal((await getVm('bbbb0004')).lastPower, undefined, 'a backup is running: it tries again later');
+  const busy = await getVm('bbbb0009');
+  assert.equal(busy.lastPower, undefined, 'another job has it: it tries again later');
+  assert.equal(busy.startError, undefined, 'and that is not a failed start');
   assert.equal((await getVm('bbbb0007')).lastPower, undefined, 'half an hour late: skipped');
 });
 

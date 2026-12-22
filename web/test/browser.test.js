@@ -29,6 +29,7 @@ const VMS = [
   ['aaaa0005', { name: 'Stopped', os: 'other' }, { running: false }, null],
   ['aaaa0006', { name: 'macOS', os: 'macos', engine: 'tart' }, { running: true, pid: 44 }, { cpuPct: 50, rssMB: 4000, diskBytes: 40 * GB }],
   ['aaaa0007', { name: 'Imported Windows', os: 'windows', arch: 'x86_64', firmware: 'bios', memoryMB: 1024, sourceImage: 'old.vdi' }, { running: false }, null],
+  ['aaaa0008', { name: 'On a full drive', os: 'linux' }, { running: true, paused: true, diskError: 'full', pid: 48 }, { cpuPct: 0, rssMB: 2048, guestMemoryMB: null, diskBytes: 30 * GB }],
 ];
 
 // a week of made-up numbers for one VM, off for a few hours yesterday, and for the Mac
@@ -129,6 +130,15 @@ const open = async (hash, title) => {
 };
 const settle = () => page.run(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r(true))); }));
 
+check('a VM frozen by a full drive says so on its card and its page, and offers Resume', async () => {
+  await open('#/', 'Machines');
+  const card = await page.until('its card', () => document.querySelector('.vm-card[data-id=aaaa0008]')?.textContent);
+  assert.match(card, /Frozen: drive full/);
+  assert.match(card, /Resume/);
+  await open('#/vm/aaaa0008', 'On a full drive');
+  assert.match(await page.run(() => document.querySelector('#view').textContent), /Free some space on the drive, then click Resume/);
+});
+
 check('VM cards: two lines of numbers and one row of buttons, at every width', async () => {
   await open('#/', 'Machines');
   await page.until('the numbers', () => document.querySelector('.live-stats')?.textContent.includes('Disk'));
@@ -169,7 +179,7 @@ check('every page opens without script errors and fits the screen, on a phone an
   for (const [width, phone] of [[390, true], [430, true], [800, false], [1280, false]]) {
     await page.size(width, 844, phone);
     for (const [hash, title] of [['#/', 'Machines'], ['#/isos', 'mage'], ['#/sandbox', 'andbox'], ['#/host', 'Host'], ['#/settings', 'ettings'],
-      ['#/vm/aaaa0002', 'Windows with'], ['#/vm/aaaa0005', 'Stopped'], ['#/vm/aaaa0006', 'macOS']]) {
+      ['#/vm/aaaa0002', 'Windows with'], ['#/vm/aaaa0005', 'Stopped'], ['#/vm/aaaa0006', 'macOS'], ['#/vm/aaaa0008', 'On a full drive']]) {
       await open(hash, title);
       await settle();
       const wide = await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

@@ -1,6 +1,7 @@
 // What the rest of the web app builds on: its settings, the saved VM list, the client for the
 // runner on the Mac, small helpers for the routes, and the audit log.
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import { sha512crypt } from './sha512crypt.js';
@@ -16,11 +17,29 @@ export const OLD_WINDOWS = ['7', 'xp', '9x']; // x86 only, on an older emulated 
 fs.mkdirSync(path.join(DATA_DIR, 'vms'), { recursive: true });
 
 // ---------- tiny JSON "database" ----------
-function loadDb() {
+const BACKUP_FILE = DB_FILE + '.bak'; // the list as it was before the last save
+
+function readDb(file) {
+  const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!Array.isArray(d?.vms)) throw new Error('it has no list of VMs');
+  return d;
+}
+/**
+ * The saved list. Only a list that was never saved starts empty: one that can't be read must not
+ * be taken for empty, because the next save would write that over it.
+ */
+export function loadDb(log = console.error) {
   try {
-    return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-  } catch {
-    return { vms: [] };
+    return readDb(DB_FILE);
+  } catch (e) {
+    if (e.code === 'ENOENT' && !fs.existsSync(BACKUP_FILE)) return { vms: [] };
+    let d;
+    try { d = readDb(BACKUP_FILE); } catch {
+      throw new Error(`The saved list of VMs (${DB_FILE}) can't be read: ${e.message}. StackMini stops here so it isn't overwritten. The VMs themselves are not affected.`);
+    }
+    if (e.code !== 'ENOENT') fs.copyFileSync(DB_FILE, `${DB_FILE}.damaged-${Date.now()}`);
+    log(`The saved list of VMs can't be read (${e.message}): using the copy from before the last change.`);
+    return d;
   }
 }
 export let db = loadDb();
@@ -33,28 +52,67 @@ export function hashStoredPassword(ci) {
   return true;
 }
 export function saveDb() {
-  fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db, null, 2));
+  // on the disk before it replaces the old one, or a power cut could leave an empty file
+  const fd = fs.openSync(DB_FILE + '.tmp', 'w');
+  try {
+    fs.writeFileSync(fd, JSON.stringify(db, null, 2));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try { readDb(DB_FILE); fs.copyFileSync(DB_FILE, BACKUP_FILE); } catch {} // never keep a damaged one as the copy
   fs.renameSync(DB_FILE + '.tmp', DB_FILE);
 }
 export const findVm = (id) => db.vms.find((v) => v.id === id);
-if (db.vms.map((v) => hashStoredPassword(v.cloudInit)).some(Boolean)) saveDb();
+if (db.vms.map((v) => hashStoredPassword(v.cloudInit)).some(Boolean)) {
+  saveDb();
+  saveDb(); // twice, so the copy has no plain password either
+}
 
 // ---------- runner client ----------
+/**
+ * A JSON request that waits for its answer as long as timeoutMs says. (fetch gives up after 5
+ * minutes without an answer, whatever its signal says, and copying a disk takes longer.)
+ */
+export function requestJson(url, { method = 'GET', headers = {}, body, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    const text = body ? JSON.stringify(body) : null;
+    const u = new URL(url);
+    const req = (u.protocol === 'https:' ? https : http).request(u, {
+      method, agent: false,
+      headers: { ...headers, 'content-type': 'application/json', 'content-length': text ? Buffer.byteLength(text) : 0 },
+      signal: AbortSignal.timeout(timeoutMs),
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('error', reject);
+      res.on('end', () => {
+        let data = {};
+        try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
+        resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, data });
+      });
+    });
+    req.on('error', reject);
+    req.end(text);
+  });
+}
+
+/** The runner has another job for this VM (runner/src/vmlock.js): it may work in a moment. */
+export const isBusy = (e) => e.status === 409 && /^This VM is busy/.test(e.message);
+
 export async function runner(method, p, body, timeoutMs) {
   let res;
   try {
-    res = await fetch(RUNNER_URL + p, {
-      method,
-      headers: { authorization: `Bearer ${RUNNER_TOKEN}`, 'content-type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeoutMs || (method === 'GET' ? 8000 : 120000)),
+    res = await requestJson(RUNNER_URL + p, {
+      method, body, headers: { authorization: `Bearer ${RUNNER_TOKEN}` },
+      timeoutMs: timeoutMs || (method === 'GET' ? 8000 : 120000),
     });
   } catch (e) {
     const err = new Error(`Cannot reach the VM runner at ${RUNNER_URL}. Is it running on the host?`);
     err.status = 502;
     throw err;
   }
-  const data = await res.json().catch(() => ({}));
+  const data = res.data;
   if (!res.ok) {
     const err = new Error(data.error || `runner error ${res.status}`);
     err.status = res.status === 401 ? 502 : res.status;

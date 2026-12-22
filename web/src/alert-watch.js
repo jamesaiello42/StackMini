@@ -16,6 +16,7 @@ export class AlertWatch {
   constructor() {
     this.running = new Set(); // ids of the VMs that were on the last time
     this.suspects = new Set(); // ids of those that looked crashed the last time
+    this.frozen = new Set(); // ids of those that are frozen because their disk can't be written
     this.misses = 0;
     this.runnerDown = false;
     this.diskLow = false;
@@ -42,6 +43,11 @@ export class AlertWatch {
     }
     for (const { vm, status } of vms) {
       if (!status) continue;
+      if (!status.diskError) this.frozen.delete(vm.id);
+      else if (!this.frozen.has(vm.id)) {
+        this.frozen.add(vm.id);
+        out.push({ event: 'disk', vm, title: `${vm.name} is frozen`, message: status.diskError === 'full' ? 'The drive with its disk is full. Free some space, then click Resume: it carries on where it was.' : "Its disk couldn't be written. Check that its drive is connected, then click Resume: it carries on where it was." });
+      }
       const suspect = this.suspects.delete(vm.id);
       if (status.running) { this.running.add(vm.id); continue; }
       const wasOn = this.running.delete(vm.id);

@@ -56,20 +56,20 @@ export function moveToTrash(id, { entry = null, now = Date.now() } = {}) {
   if (!loc.available) throw bad(`This VM's folder (${loc.path}) isn't available, so it can't go to Recently deleted. Connect its drive, or delete it permanently.`, 409);
   const key = `${id}-${now}`;
   fs.mkdirSync(TRASH_DIR, { recursive: true, mode: 0o700 });
-  let dest;
-  if (!loc.external) {
-    dest = path.join(TRASH_DIR, key);
-    fs.renameSync(link, dest);
-  } else {
-    const dir = path.join(loc.folder, '.trash');
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    dest = path.join(dir, key);
-    fs.renameSync(loc.path, dest);
-    fs.unlinkSync(link);
-  }
+  const dir = loc.external ? path.join(loc.folder, '.trash') : TRASH_DIR;
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const dest = path.join(dir, key);
   const rec = { key, id, name: entry?.name || null, deletedAt: new Date(now).toISOString(), path: dest,
     original: { link, target: loc.external ? loc.path : null }, entry };
-  fs.writeFileSync(recordFile(key), JSON.stringify(rec, null, 2), { mode: 0o600 });
+  // the record first: a folder in the trash without one can't be seen or restored any more
+  try {
+    fs.writeFileSync(recordFile(key), JSON.stringify(rec, null, 2), { mode: 0o600 });
+    fs.renameSync(loc.external ? loc.path : link, dest);
+  } catch (e) {
+    fs.rmSync(recordFile(key), { force: true });
+    throw e;
+  }
+  if (loc.external) fs.unlinkSync(link);
   return rec;
 }
 

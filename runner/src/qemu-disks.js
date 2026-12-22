@@ -7,6 +7,8 @@ import { buildSeed } from './cloudinit.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
 import { saveUnattend, legacyWindows } from './windrivers.js';
 import { hardwareSetupPatch } from './win9x.js';
+import { withVm } from './vmlock.js';
+import { checkImage } from './imagecheck.js';
 import { paths, DISK_ID_RE, extraDiskFile, allDisks, requireStopped, err409 } from './qemu-paths.js';
 
 /** Create the VM's directory and disk image (idempotent). */
@@ -24,6 +26,7 @@ export async function prepare(spec, { regenerateSeed = false } = {}) {
       // import a cloud image / existing disk (qcow2, vmdk, vdi, vhdx, raw…) as this VM's own disk
       const src = dataPath(spec.sourceImage);
       if (!fs.existsSync(src)) throw new Error(`Image not found: ${path.basename(src)}`);
+      await checkImage(src, { folder: path.dirname(src) });
       const tmp = p.disk + '.tmp';
       await run(img, ['convert', '-p', ...ko, '-O', 'qcow2', ...kc, src, tmp]);
       const virt = await virtualSize(tmp);
@@ -104,6 +107,7 @@ export async function addDisk(id, { diskId, sizeGB, source } = {}) {
     if (source) {
       const src = dataPath(source);
       if (!fs.existsSync(src)) throw Object.assign(new Error(`Image not found: ${path.basename(src)}`), { status: 404 });
+      await checkImage(src, { folder: path.dirname(src) });
       const tmp = file + '.tmp';
       try {
         await run(img, ['convert', ...ko, '-O', 'qcow2', ...kc, src, tmp]);
@@ -163,7 +167,10 @@ async function compactWith(id, k) {
 }
 
 // ---------- clone ----------
-export async function clone(id, spec, { linked = false } = {}) {
+/** The source is only read, but it mustn't start or change until its disks are copied. */
+export const clone = (id, spec, opts) => withVm(id, 'being cloned', () => cloneFrom(id, spec, opts), { shared: true });
+
+async function cloneFrom(id, spec, { linked = false } = {}) {
   requireStopped(id, 'clone it', { allowSuspended: true });
   const src = paths(id);
   const dst = paths(spec.id);

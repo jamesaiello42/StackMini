@@ -86,6 +86,14 @@ test('a VM that crashed is told once; one that was turned off is not', () => {
   assert.deepEqual(run({ lastAction: { action: 'stop', at: new Date(now - 24 * 3600e3).toISOString() } }, on, dead, dead), ['dev crashed'], 'a stop it ignored yesterday');
 });
 
+test('a VM frozen by a full drive is told once, and again only after it went on', () => {
+  const w = new AlertWatch();
+  const see = (status) => w.check({ runnerOk: true, vms: [{ vm: { id: 'a', name: 'dev' }, status }], free: [] }).map((a) => `${a.event}: ${a.title}`);
+  const full = { running: true, paused: true, diskError: 'full' };
+  assert.deepEqual([see({ running: true }), see(full), see(full), see(null), see(full)].flat(), ['disk: dev is frozen']);
+  assert.deepEqual([see({ running: true }), see(full)].flat(), ['disk: dev is frozen']);
+});
+
 test('the runner and the disk: told once, and again only after all was well', () => {
   const w = new AlertWatch();
   const see = (runnerOk, gb) => w.check({ runnerOk, vms: [], free: gb == null ? [null] : [gb * GB, 900 * GB] }).map((a) => a.title.replace('StackMini: ', ''));

@@ -9,7 +9,7 @@ import { usageCard, bindUsage, CPU, DISK, ram } from '/usage.js';
 import { powerCard, bindPower, drawPowerLast } from '/power.js';
 import { drawShareLinks } from '/shares.js';
 import {
-  addressUnseenHint, noAddressHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, openConsole,
+  addressUnseenHint, noAddressHint, diskErrorHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, openConsole,
 } from '/vm-info.js';
 import {
   setupNetworkToggle, isoOptions, hardwareFields, setupPortForwards, setupNics, bindGpu3d, readHardware,
@@ -69,6 +69,7 @@ export async function viewVm(id) {
   v.innerHTML = `
     <div class="page-head" id="vm-head"></div>
     ${vm.os === 'macos' && vm.status?.install === 'creating' ? `<div class="info u-mb16">macOS is being installed. Progress is shown in the log below.</div>` : ''}
+    ${vm.status?.diskError ? `<div class="warn u-mb16">${esc(diskErrorHint(vm.status))}</div>` : ''}
     ${vm.status?.noAddress ? `<div class="warn u-mb16">${esc(noAddressHint(vm))}</div>` : ''}
     ${vm.os === 'macos' && vm.status?.install === 'error' ? `<div class="warn u-mb16">Install failed: ${esc(vm.status.installError)}. Delete this VM and try again.</div>` : ''}
     ${vm.status?.pending && vm.status.pending.stage !== 'error' ? `<div class="info u-mb16">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
@@ -468,7 +469,7 @@ export async function viewVm(id) {
     if (!$('#log-tabs')) return; // left the page meanwhile
     const keys = Object.keys(log).filter((k) => k !== 'error');
     if (!logKey || !keys.includes(logKey)) logKey = keys.find((k) => log[k]) || keys[0];
-    const names = { serial: 'Serial console', command: 'QEMU command', install: 'Install', run: 'Run' };
+    const names = { serial: 'Serial console', command: 'QEMU command', install: 'Install', run: 'Run', previous: 'Run before' };
     $('#log-tabs').innerHTML = keys.map((k) => `<button class="btn small ${k === logKey ? 'primary' : ''}" data-k="${k}">${names[k] || k}</button>`).join('');
     $$('#log-tabs button').forEach((b) => (b.onclick = () => { logKey = b.dataset.k; loadLog(); }));
     const pre = $('#log');

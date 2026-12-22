@@ -6,7 +6,7 @@ import {
   $, $$, esc, fmtBytes, OS_LABEL, OS_ICON, ARCH_LABEL, state, copyText, sparkline, REFRESH_TIMEOUT, api, poll,
 } from '/common.js';
 import { importApplianceModal } from '/import-appliance.js';
-import { noAddressHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, userTags } from '/vm-info.js';
+import { diskErrorHint, noAddressHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, userTags } from '/vm-info.js';
 import { newVmModal, quickCreateModal, deployModal } from '/new-vm.js';
 
 /** Dashboard filter: every search word must appear somewhere; every selected tag must be on the VM. */
@@ -88,6 +88,7 @@ export async function viewMachines() {
         ${userTags(vm)}
         ${vm.notes ? `<div class="vm-notes" title="${esc(vm.notes)}">${esc(vm.notes.split('\n')[0])}</div>` : ''}
         ${vm.status?.pending?.stage === 'error' ? `<div class="error">${esc(vm.status.pending.error)}</div>` : ''}
+        ${vm.status?.diskError ? `<div class="error">${esc(diskErrorHint(vm.status))}</div>` : ''}
         ${vm.status?.startError ? `<div class="error">Couldn't start: ${esc(vm.status.startError)}</div>` : ''}
         ${vm.status?.pending?.stage === 'downloading' && vm.status.pending.total ? `<div class="progress"><div data-pct="${(vm.status.pending.received / vm.status.pending.total) * 100}"></div></div>` : ''}
         ${vm.status?.running ? `<div class="live-stats" data-stats="${vm.id}"></div>` : ''}
