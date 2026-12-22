@@ -6,7 +6,7 @@ import { which, run, dataPath, pidAlive, readPid, tailFile, sleep } from './util
 import { qmp, QmpSession } from './qmp.js';
 import { restoreInternalHubs } from './network.js';
 import { lanAddress, lanForwardCommand } from './rdp.js';
-import { paths, monitorSock, status, err409 } from './qemu-paths.js';
+import { paths, monitorSock, status, err409, diskErrors } from './qemu-paths.js';
 
 // ---------- pause / resume / suspend ----------
 export async function pause(id) {
@@ -15,6 +15,23 @@ export async function pause(id) {
   await qmp(p.qmp, 'stop');
   fs.writeFileSync(p.paused, '');
   return { ok: true };
+}
+
+/**
+ * When a disk can't be written (most often because the Mac's drive is full), QEMU freezes the VM so
+ * that nothing is lost, and says nothing. Ask it, so the page and the alerts can. Resume tries again.
+ */
+export async function checkDiskError(id) {
+  const p = paths(id);
+  const { running, pid } = status(id);
+  if (!running) return void diskErrors.delete(id);
+  const now = await qmp(p.qmp, 'query-status', null, 2000).catch(() => null);
+  if (!now) return; // the monitor is in use (a backup, for one): what is known stays
+  if (now.status !== 'io-error') return void diskErrors.delete(id);
+  const blocks = await qmp(p.qmp, 'query-block', null, 2000).catch(() => []);
+  const why = blocks.some((b) => b['io-status'] === 'nospace') ? 'full' : 'failed';
+  if (!diskErrors.has(id)) console.error(`VM ${id} is frozen: ${why === 'full' ? "the drive with its disk is full" : "its disk couldn't be written"}`);
+  diskErrors.set(id, { pid, why });
 }
 
 // ---------- removable media (live) ----------

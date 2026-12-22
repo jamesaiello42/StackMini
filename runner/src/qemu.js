@@ -16,7 +16,7 @@ import { windowsDriversDisc, legacyWindows, LEGACY_NAME } from './windrivers.js'
 import { rdpForward, rdpPort } from './rdp.js';
 import { moveToTrash } from './trash.js';
 import * as isolation from './isolation.js';
-import { paths, DISK_ID_RE, extraDiskFile, monitorSock, status, err409 } from './qemu-paths.js';
+import { paths, diskErrors, DISK_ID_RE, extraDiskFile, monitorSock, status, err409 } from './qemu-paths.js';
 import { BIN, accelFor, deviceSupported, deviceHasProp, vdagentSupported } from './qemu-features.js';
 import { secureBootOf, secureFirmware, findFirmware, ensureVars, startTpm, isoEfiArch } from './qemu-firmware.js';
 import { prepare } from './qemu-disks.js';
@@ -488,7 +488,7 @@ export async function stop(id, { force = false } = {}) {
     if (pidAlive(st.pid)) try { process.kill(st.pid, 'SIGKILL'); } catch {}
   } else {
     // a paused guest can't react to the power button
-    if (fs.existsSync(p.paused)) await resume(id);
+    if (st.paused) await resume(id);
     await qmp(p.qmp, 'system_powerdown');
   }
   return { ok: true };
@@ -499,6 +499,7 @@ export async function resume(id) {
   if (!status(id).running) throw Object.assign(new Error('The VM is not running'), { status: 409 });
   await qmp(p.qmp, 'cont');
   fs.rmSync(p.paused, { force: true });
+  diskErrors.delete(id); // still full? then it freezes again, and the next check says so
   return { ok: true };
 }
 

@@ -65,6 +65,9 @@ export function allDisks(id) {
 }
 export const monitorSock = (p, head) => path.join(p.sockDir || p.dir, `vnc-${head}.sock`);
 
+/** VMs that QEMU froze because a disk couldn't be written: id -> { pid, why: 'full' | 'failed' } (kept by checkDiskErrors). */
+export const diskErrors = new Map();
+
 export function status(id) {
   const p = paths(id);
   const pid = readPid(p.pid);
@@ -79,11 +82,12 @@ export function status(id) {
     } catch {}
   }
   const loc = vmLocation(id);
+  const frozen = running && diskErrors.get(id)?.pid === pid ? diskErrors.get(id).why : null;
   return { running, pid: running ? pid : null,
     // QEMU removes its pid file when it ends properly; one that was killed or crashed leaves it behind
     crashed: !running && !!pid,
     consoleReady: running && fs.existsSync(p.vnc), network, ip, mac: macFor(id),
-    paused: running && fs.existsSync(p.paused), suspended: !running && fs.existsSync(p.state),
+    paused: running && (!!frozen || fs.existsSync(p.paused)), ...(frozen ? { diskError: frozen } : {}), suspended: !running && fs.existsSync(p.state),
     cableConnected: !(running && fs.existsSync(p.linkDown)),
     cpuCap: running ? cpulimit.capOf(id) : null,
     ...(() => { try { return { encryption: crypt.info(id) }; } catch { return {}; } })(),
