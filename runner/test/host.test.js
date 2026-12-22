@@ -323,3 +323,27 @@ test('health check: a VM that another job has is left alone', async () => {
   assert.equal((await check()).ok, false);
   assert.equal(await resetIfFree('healthvm01', () => 'reset'), 'reset');
 });
+
+test('the log says when the runner stood still, and which question took long', async () => {
+  const { timed, watchStalls } = await import('../src/slow.js');
+  const said = [];
+  const log = (m) => said.push(m);
+  const still = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+  const stop = watchStalls({ everyMs: 20, stallMs: 400, log });
+  try {
+    await wait(100);
+    assert.deepEqual(said, []);
+    await timed('GET /api/isos', () => { still(700); return 1; }, { slowMs: 500, log });
+    await wait(100);
+    assert.equal(said.length, 2);
+    assert.match(said[0], /^Slow answer: GET \/api\/isos took 0\.\d s$/);
+    assert.match(said[1], /^The runner stood still for 0\.\d s, .*Being answered: nothing; the last was GET \/api\/isos$/);
+    // a job may take its time, and a failed question still fails
+    await timed('POST /api/x', () => wait(60), { slowMs: 30, log });
+    await assert.rejects(timed('GET /api/y', () => { throw new Error('no'); }, { slowMs: 500, log }), /no/);
+    assert.equal(said.length, 2);
+  } finally {
+    stop();
+  }
+});
