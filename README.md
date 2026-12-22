@@ -276,7 +276,7 @@ Start-Service qemu-ga
 - Times use the time zone in `.env` (`TZ`), like backups. A clone, a restored VM and a template have no schedule.
 - API: `PATCH /api/vms/:id` with `{"power": {"start": "08:00", "stop": "23:00", "how": "suspend", "days": [1,2,3,4,5]}}` (0 is Sunday), or `{"power": null}` to turn it off.
 
-**Timer** (the Schedule card on a VM's page): suspend, shut down or start the VM once, after the time you pick. It works like the schedule: nothing is forced off, and a timer that ended while the Mac was asleep is skipped after 10 minutes. API: `PUT /api/vms/:id/timer` with `action` (`start`, `suspend`, `shutdown`, or `null` to cancel) and `minutes`.
+**Timer** (the Schedule card on a VM's page, or **⋯** on its card, on a phone or a narrow window): suspend, shut down or start the VM once, after the time you pick. It works like the schedule: nothing is forced off, and a timer that ended while the Mac was asleep is skipped after 10 minutes. API: `PUT /api/vms/:id/timer` with `action` (`start`, `suspend`, `shutdown`, or `null` to cancel) and `minutes`.
 
 **Automatic snapshots** (the Snapshots card, off by default): one every day or week at the time you pick, keeping the last 1 to 30. Only automatic ones are deleted, and only after a new one was taken. A VM that's on stops while its memory is saved, so pick a quiet time. A time missed by more than an hour is skipped, and so is a VM that is suspended or was off since the last one. They're on the same drive as the VM: keep backups too.
 

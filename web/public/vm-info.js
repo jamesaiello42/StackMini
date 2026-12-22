@@ -1,4 +1,5 @@
 // What the Machines page and a VM's page both say about a VM: its state, address and buttons.
+import { timerModal } from '/power.js';
 import { $$, esc, state, api, toast, act, refreshHost } from '/common.js';
 
 const NO_ADDRESS_TEXT = 'has no network address. A VPN app on the Mac (NordVPN and others) can block the address the Mac hands to VMs: allow local network traffic in it, or pause it; the VM retries within a few minutes. Bridged network avoids this.';
@@ -59,6 +60,7 @@ export function vmActions(vm, { full = false } = {}) {
         : '<button class="btn small" data-act="pause" title="Freeze the VM in memory">⏸ Pause</button>') : ''}
       ${qemu && full ? '<button class="btn small" data-act="suspend" title="Save the VM\'s memory to disk and stop it; Start carries on where it was">Suspend</button>' : ''}
       <button class="btn small" data-act="stop" title="Send ACPI shutdown">Shut down</button>
+      ${full || s.paused ? '' : `<button class="btn small" data-act="timer" title="Suspend it or shut it down later">⏳ ${vm.timer ? 'Change timer…' : 'Timer…'}</button>`}
       <button class="btn small danger" data-act="kill" title="Pull the plug">Force off</button>`;
   }
   if (s.suspended) {
@@ -71,6 +73,7 @@ export function vmActions(vm, { full = false } = {}) {
 /** Do one of vmActions' actions. b: its button, if it has one. after: called when it's done, unless the user said no. */
 export async function runVmAction(vm, a, b = null, after = () => {}) {
   if (a === 'console') return openConsole(vm.id);
+  if (a === 'timer') return timerModal(vm, after);
   if (a === 'kill' && !confirm(`Force off "${vm.name}"? Unsaved data in the VM will be lost.`)) return;
   if (a === 'reset' && !confirm(`Hard-reset "${vm.name}"?`)) return;
   if (a === 'discard') {
