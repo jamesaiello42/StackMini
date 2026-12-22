@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **An imported Windows 98 disk sets up its new hardware by itself.** It used to ask about every device with a wizard of its own. Choose **Windows 95, 98 or Me** when you make the VM; the first starts then look like the end of Windows Setup. Only the VM's own copy of the disk is changed, never the image in the library. Restart the runner after updating.
+- Fix: **Shut down on a macOS VM pulled the plug**, and files saved seconds before could be lost. It now asks macOS to shut down, like the power button: macOS shows a question in the console, and you click **Shut Down** there. **Force off** still turns it off at once. Restart the runner after updating.
 - Small fixes for Linux VMs with Rosetta: the console no longer calls them macOS VMs, and the log that holds the console's password can only be read by your account. The README says how to spot switched-off IPv4 forwarding, the likely reason for no internet on NAT. Restart the runner after updating.
 - **The page says when it loses its connection.** When StackMini stops answering (no network, the Mac asleep), the page used to keep showing the old status, or replace the machines with "Failed to fetch". It now keeps what it showed, says that it may be out of date, and carries on by itself when StackMini is back. The runner's state at the side or top of the page now updates by itself too.
 - Fix: **opening another page before the first one had loaded** could draw the old page over the new one, or leave the new one half filled in.

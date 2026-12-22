@@ -29,6 +29,113 @@ async function drawFakenet() {
   if ($('#fn-finish')) $('#fn-finish').onclick = async (e) => { if (await act(e.target, () => api('POST', '/api/fake-internet/finish'), 'Fake internet is ready')) drawFakenet(); };
 }
 
+// File-check templates (web/src/check-templates.js): the VMs that file checks start throwaway,
+// isolated copies of. A VM is checked while it runs, then made a template once it's shut down.
+async function drawCheckTemplates() {
+  const box = $('#sbx-checktpl');
+  if (!box) return;
+  const [tpls, vms] = await Promise.all([api('GET', '/api/check-templates').catch(() => []), api('GET', '/api/vms').catch(() => [])]);
+  const cands = (Array.isArray(vms) ? vms : []).filter((v) => v.engine === 'qemu' && ['windows', 'linux'].includes(v.os) && !v.template && !v.pending && !v.fakenet);
+  const mark = (x) => (x.ok ? '✅' : x.blocking ? '❌' : '⚠️');
+  const items = (r) => (r?.items || []).map((x) => `<li>${mark(x)} ${esc(x.label)}${x.hint ? `<div class="hint">${esc(x.hint)}</div>` : ''}</li>`).join('');
+  box.innerHTML = `<h2 class="u-h2">Test templates</h2>
+    <div class="hint">File checks run a file you don't trust in a throwaway copy of a test template. Set one up like a normal VM while it has internet: install Windows (or Linux), the QEMU guest agent (Windows: <b>virtio-win-guest-tools</b> from the VirtIO drivers disc) and what your files need. Keep Microsoft Defender on: what it finds counts as a red flag. Then, while the VM runs, click <b>Check</b>; shut it down and click <b>Make test template</b>. That isolates it for good, and every copy of it too.</div>
+    ${tpls.length ? `<div class="stack">${tpls.map((t) => `<div><b>✅ ${esc(t.name)}</b> <span class="hint">${esc(t.os)} · ${esc(t.arch || '')}</span></div>`).join('')}</div>` : ''}
+    ${cands.length ? `<div class="grid2 u-items-center">
+      <label>VM<select id="ct-vm">${cands.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} (${esc(v.os)}${v.status?.running ? ', running' : ''})</option>`).join('')}</select></label>
+      <div class="btn-row"><button class="btn" id="ct-check">Check</button><button class="btn primary" id="ct-make">Make test template</button></div>
+    </div><ul class="u-ol" id="ct-result"></ul>` : '<div class="hint">No Windows or Linux VMs to make a test template from yet.</div>'}`;
+  const vmId = () => $('#ct-vm')?.value;
+  const show = (r) => { $('#ct-result').innerHTML = items(r) || ''; };
+  const cur = cands.find((v) => v.id === vmId());
+  if (cur?.checkReadiness) show(cur.checkReadiness);
+  if ($('#ct-vm')) $('#ct-vm').onchange = () => show(cands.find((v) => v.id === vmId())?.checkReadiness);
+  if ($('#ct-check')) $('#ct-check').onclick = async (e) => {
+    const r = await act(e.target, () => api('GET', `/api/vms/${encodeURIComponent(vmId())}/check-readiness`));
+    if (r) show(r);
+  };
+  if ($('#ct-make')) $('#ct-make').onclick = async (e) => {
+    if (!confirm('Make this VM a test template? It is isolated for good: no network and nothing shared with the Mac, for it and every copy of it.')) return;
+    if (await act(e.target, () => api('POST', `/api/vms/${encodeURIComponent(vmId())}/check-template`), 'Test template ready')) drawCheckTemplates();
+  };
+}
+
+// File checks (web/src/filechecks.js): a file you don't trust, opened in a throwaway, isolated
+// copy of a test template, with screenshots while it runs.
+const FC_STATE = {
+  uploading: ['installing', 'Uploading'], queued: ['installing', 'Queued'], creating: ['installing', 'Creating VM'], booting: ['installing', 'Booting'],
+  copying: ['installing', 'Copying the file in'], running: ['installing', 'Running'], done: ['running', 'Finished'], error: ['error', 'Error'], cancelled: ['stopped', 'Cancelled'],
+};
+let fcLast = '';
+async function drawFileChecks(force = false) {
+  const list = $('#fc-runs');
+  if (!list) return;
+  const runs = await api('GET', '/api/filechecks').catch(() => null);
+  if (!Array.isArray(runs)) return;
+  const key = JSON.stringify(runs.map((r) => [r.id, r.state, r.shots]));
+  if (!force && key === fcLast) return;
+  fcLast = key;
+  list.innerHTML = runs.length ? runs.map((r) => {
+    const [cls, label] = FC_STATE[r.state] || ['stopped', r.state];
+    const id = encodeURIComponent(r.id);
+    const shots = Array.from({ length: Math.min(r.shots || 0, 60) }, (_, i) => i + 1);
+    return `<div class="stack u-mb16" data-fc="${esc(r.id)}">
+      <div class="u-between u-gap8"><div><b>${esc(r.fileName)}</b> <span class="status ${cls}">${esc(label)}</span>
+        <div class="hint">${r.sha256 ? `SHA-256 <code>${esc(r.sha256)}</code> · ` : ''}${esc(r.template?.name || '')} · ${r.network === 'fakenet' ? 'fake internet' : 'no network'} · ${Math.round((r.durationSec || 0) / 60)} min${r.openedAs ? ` · opened as ${esc(r.openedAs)}` : ''}</div>
+        ${r.error ? `<div class="hint">${esc(r.error)}</div>` : ''}</div>
+        <div class="btn-row">${r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>'}
+          <button class="btn small ghost" data-fc-log>Log</button></div></div>
+      ${shots.length ? `<div class="btn-row">${shots.map((n) => `<a href="/api/filechecks/${id}/shots/${n}" target="_blank" rel="noopener"><img src="/api/filechecks/${id}/shots/${n}" alt="Screenshot ${n}" width="120" loading="lazy"></a>`).join('')}</div>` : ''}
+      <pre class="log hidden u-mh480" data-fc-logtext></pre></div>`;
+  }).join('') : '<div class="hint">No file checks yet.</div>';
+  $$('[data-fc]', list).forEach((row) => {
+    const id = encodeURIComponent(row.dataset.fc);
+    if ($('[data-fc-cancel]', row)) $('[data-fc-cancel]', row).onclick = async (e) => { await act(e.target, () => api('POST', `/api/filechecks/${id}/cancel`), 'Cancelling…'); drawFileChecks(true); };
+    if ($('[data-fc-del]', row)) $('[data-fc-del]', row).onclick = async (e) => { await act(e.target, () => api('DELETE', `/api/filechecks/${id}`), 'Deleted'); drawFileChecks(true); };
+    $('[data-fc-log]', row).onclick = async () => {
+      const pre = $('[data-fc-logtext]', row);
+      const r = await api('GET', `/api/filechecks/${id}/log`).catch((e) => ({ text: e.message }));
+      pre.textContent = r.text || '(empty)';
+      pre.classList.remove('hidden');
+    };
+  });
+}
+
+async function drawFileCheckForm() {
+  const box = $('#sbx-filecheck');
+  if (!box) return;
+  const [tpls, fake] = await Promise.all([api('GET', '/api/check-templates').catch(() => []), api('GET', '/api/fake-internet').catch(() => ({}))]);
+  box.innerHTML = `<h2 class="u-h2">Check a file</h2>
+    <div class="hint">Opens a file you don't trust in a throwaway, isolated copy of a test template, takes a screenshot every 15 seconds while it runs, then deletes the VM. The file is kept on the Mac only until it's in the VM. A check can't prove a file is safe: clever programs notice VMs or wait. Treat a quiet result as "no red flags", not "safe".</div>
+    ${tpls.length ? `<form class="stack" id="fc-form">
+      <label>File<input type="file" name="file" required></label>
+      <div class="grid3">
+        <label>Test template<select name="template">${tpls.map((t) => `<option value="${esc(t.id)}">${esc(t.name)} (${esc(t.os)})</option>`).join('')}</select></label>
+        <label>Network<select name="network">${opt(['none', 'None'], ['fakenet', `Fake internet${fake.state === 'ready' ? '' : ' (set it up first)'}`], 'none')}</select></label>
+        <label>Watch for (min)<input type="number" name="minutes" min="1" max="60" value="5"></label>
+      </div>
+      <div class="btn-row"><button class="btn primary" type="submit">🔍 Check this file</button></div>
+    </form>` : '<div class="hint">Make a test template first (below).</div>'}
+    <div id="fc-runs" class="u-mt16"><div class="hint">Loading…</div></div>`;
+  fcLast = '';
+  const form = $('#fc-form');
+  if (form) form.onsubmit = async (e) => {
+    e.preventDefault();
+    const file = $('[name=file]', form).files[0];
+    if (!file) return;
+    const q = new URLSearchParams({ template: $('[name=template]', form).value, network: $('[name=network]', form).value,
+      durationSec: String(Math.max(1, Math.min(60, parseInt($('[name=minutes]', form).value, 10) || 5)) * 60), name: file.name });
+    const ok = await act($('button[type=submit]', form), async () => {
+      const res = await fetch(`/api/filechecks?${q}`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'x-vmm': '1' }, body: file });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || `Upload failed (${res.status})`);
+      return j;
+    }, 'File check started');
+    if (ok) { form.reset(); drawFileChecks(true); }
+  };
+  drawFileChecks(true);
+}
+
 export async function viewSandbox() {
   const v = $('#view');
   v.innerHTML = '<div class="hint">Loading…</div>';
@@ -74,6 +181,8 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
           Options: <code>--no-internet</code>, <code>--timeout 600</code>, <code>--template NAME</code>, <code>--keep on-failure</code>, <code>--git URL --ref main</code>. ${origin.startsWith('https') ? 'With a self-signed certificate add <code>VMM_INSECURE=1</code>.' : ''}</div>
       </div>
     </div>
+    <div class="card stack u-mt16" id="sbx-filecheck"><h2 class="u-h2">Check a file</h2><div class="hint">Loading…</div></div>
+    <div class="card stack u-mt16" id="sbx-checktpl"><h2 class="u-h2">Test templates</h2><div class="hint">Loading…</div></div>
     <div class="card stack u-mt16" id="sbx-fakenet"><h2 class="u-h2">Fake internet</h2><div class="hint">Loading…</div></div>
     <div class="section"><h2>Runs</h2><div class="card" id="sbx-runs"><div class="hint">Loading…</div></div></div>
     <div class="card stack hidden u-mt16" id="sbx-log-card">
@@ -91,6 +200,8 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
   $('[name=srcType]', form).onchange = srcUi;
   srcUi();
   drawFakenet();
+  drawCheckTemplates();
+  drawFileCheckForm();
   if ($('#sbx-default')) $('#sbx-default').onclick = (e) => act(e.target, () => api('PUT', '/api/sandbox/settings', { template: $('[name=template]', form).value }), 'Default template saved');
 
   let logRun = null;
@@ -163,5 +274,5 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
   };
 
   await drawRuns();
-  poll(() => { drawRuns(); tailLog(); }, 2000);
+  poll(() => { drawRuns(); tailLog(); drawFileChecks(); }, 2000);
 }

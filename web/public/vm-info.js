@@ -82,6 +82,7 @@ export function bindVmActions(root, vm, after) {
     if (a === 'suspend') b.textContent = 'Saving…';
     const r = await act(b, () => api('POST', `/api/vms/${vm.id}/${a}`), msg);
     if (r?.start?.warning) toast(r.start.warning, 'err');
+    if (r?.stop?.note) toast(r.stop.note);
     if (r && a === 'start') setTimeout(() => openConsole(vm.id), 600);
     after();
   }));

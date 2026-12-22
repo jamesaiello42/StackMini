@@ -17,6 +17,8 @@ import { processStats, hostStats, refreshMemory, memory } from './stats.js';
 import { bridgedInfo } from './network.js';
 import * as backup from './backup.js';
 import * as ga from './guestagent.js';
+import * as checkready from './checkready.js';
+import * as filecheck from './filecheck.js';
 import { guestMemory } from './guestmem.js';
 import * as usb from './usb.js';
 import * as isolation from './isolation.js';
@@ -215,6 +217,14 @@ const routes = [
   ['GET', /^\/api\/sandbox\/runs\/(sbx[a-f0-9]{8})\/log$/, (m, req, url) => sandbox.readLog(m[1], parseInt(url.searchParams.get('from') || '0', 10) || 0)],
   ['POST', /^\/api\/sandbox\/runs\/(sbx[a-f0-9]{8})\/cancel$/, (m) => sandbox.cancelRun(m[1])],
   ['DELETE', /^\/api\/sandbox\/runs\/(sbx[a-f0-9]{8})$/, (m) => sandbox.deleteRun(m[1])],
+  // ---- file checks: a file you don't trust, run in a throwaway isolated VM (filecheck.js) ----
+  ['POST', /^\/api\/filechecks$/, async (m, req) => filecheck.createRun(await readJson(req))],
+  ['PUT', /^\/api\/filechecks\/(fck[a-f0-9]{8})\/file$/, (m, req) => filecheck.receiveFile(m[1], req)],
+  ['GET', /^\/api\/filechecks$/, () => filecheck.listRuns()],
+  ['GET', /^\/api\/filechecks\/(fck[a-f0-9]{8})$/, (m) => filecheck.getRun(m[1])],
+  ['GET', /^\/api\/filechecks\/(fck[a-f0-9]{8})\/log$/, (m) => filecheck.readLog(m[1])],
+  ['POST', /^\/api\/filechecks\/(fck[a-f0-9]{8})\/cancel$/, (m) => filecheck.cancelRun(m[1])],
+  ['DELETE', /^\/api\/filechecks\/(fck[a-f0-9]{8})$/, (m) => filecheck.deleteRun(m[1])],
   // ---- backups ----
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/backup$/, async (m, req) => {
     const body = await readJson(req);
@@ -249,6 +259,8 @@ const routes = [
     return { host: hostStats(), vms };
   }],
   // ---- guest integration (QEMU VMs with the guest agent installed) ----
+  // is this running VM ready to become a file-check template? (checkready.js)
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/check-readiness$/, (m) => agentDo(m[1], (a, info) => checkready.readiness(a, info), { fresh: true })],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/guest$/, async (m) => {
     try {
       return await agentDo(m[1], (a, info) => info, { fresh: true });
@@ -414,6 +426,17 @@ const server = http.createServer(async (req, res) => {
       return res.end(png);
     } catch (e) {
       return send(500, { error: e.message });
+    }
+  }
+  // a file check's screenshots
+  const fshot = url.pathname.match(/^\/api\/filechecks\/(fck[a-f0-9]{8})\/shots\/(\d{1,3})$/);
+  if (fshot && req.method === 'GET') {
+    try {
+      const png = filecheck.shot(fshot[1], fshot[2]);
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
+      return res.end(png);
+    } catch (e) {
+      return send(e.status || 500, { error: e.message });
     }
   }
   // download a file from the image library (e.g. an exported .ova)
@@ -591,6 +614,7 @@ server.listen(PORT, BIND, () => {
   console.log(`  qemu: ${i.engines.qemu.available ? Object.keys(i.engines.qemu.binaries).join(', ') : 'NOT FOUND'}; tart: ${i.engines.tart.available ? 'yes' : 'no'}; swtpm: ${i.engines.qemu.swtpm ? 'yes' : 'no'}`);
   try { qemu.restoreCpuLimits(); } catch (e) { console.error('cpu limits:', e.message); }
   sandbox.recover().catch((e) => console.error('sandbox recovery:', e.message));
+  filecheck.recover().catch((e) => console.error('file check recovery:', e.message));
   // Recently deleted: erase what's older than its 7 days, now and once a day
   const purge = () => trash.purgeExpired().catch((e) => console.error('trash purge:', e.message));
   purge();
