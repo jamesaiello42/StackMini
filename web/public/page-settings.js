@@ -1,4 +1,5 @@
 // The Settings page: storage, backups, API tokens, share links, sign-in, recently deleted.
+import { jumpBar } from '/jump.js';
 import { $, $$, esc, fmtBytes, state, copyText, api, toast, act } from '/common.js';
 import { backupRows, bindBackupRows } from '/backups.js';
 import { alertsCard, bindAlerts } from '/alerts.js';
@@ -89,6 +90,7 @@ export async function viewSettings() {
     'curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats',
   ].join('\n');
   v.innerHTML = `<div class="page-head"><div><h1>Settings &amp; API</h1><div class="sub">Automate StackMini from scripts, CI jobs, Home Assistant, or anything that speaks HTTP.</div></div></div>
+    <div class="jump" role="navigation" aria-label="On this page"></div>
     <div class="card stack">
       <div class="u-between u-gap10 u-wrap">
         <h2 class="u-h2">API tokens</h2>
@@ -273,4 +275,5 @@ export async function viewSettings() {
     first.insertAdjacentHTML('beforebegin', deviceLoginCard());
     bindDeviceLogin(v);
   }
+  jumpBar($('.jump', v), v);
 }
