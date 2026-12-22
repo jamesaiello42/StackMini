@@ -146,7 +146,7 @@ check('VM cards: two lines of numbers and one row of buttons, at every width', a
 });
 
 check('every page opens without script errors and fits the screen, on a phone and a desktop', async () => {
-  for (const [width, phone] of [[390, true], [430, true], [1280, false]]) {
+  for (const [width, phone] of [[390, true], [430, true], [800, false], [1280, false]]) {
     await page.size(width, 844, phone);
     for (const [hash, title] of [['#/', 'Machines'], ['#/isos', 'mage'], ['#/sandbox', 'andbox'], ['#/host', 'Host'], ['#/settings', 'ettings'],
       ['#/vm/aaaa0002', 'Windows with'], ['#/vm/aaaa0005', 'Stopped'], ['#/vm/aaaa0006', 'macOS']]) {
