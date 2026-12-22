@@ -136,9 +136,9 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
       try {
         await loadLive(id, name);
       } catch (e) {
-        await stop(id, { force: true }).catch(() => {});
+        const disks = await turnOffAndPutBack(id, e);
         putBack();
-        throw err409(`Couldn't load the snapshot's memory (${friendlySaveError(e)}). Its hardware may have changed since. The disks are unchanged.`);
+        throw err409(`Couldn't load the snapshot's memory (${friendlySaveError(e)}). Its hardware may have changed since. ${disks}`);
       }
       return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };
     }
@@ -156,12 +156,25 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
   try {
     await loadLive(id, name);
   } catch (e) {
-    throw err409(`Couldn't restore the snapshot: ${friendlySaveError(e)}`);
+    const why = `Couldn't restore the snapshot: ${friendlySaveError(e)}.`;
+    if (!e.undo) throw err409(`${why} The VM goes on as it was.`);
+    const disks = await turnOffAndPutBack(id, e);
+    fs.rmSync(p.paused, { force: true });
+    throw err409(`${why} Its hardware may have changed since. The VM had to be turned off. ${disks}`);
   }
   fs.rmSync(p.paused, { force: true });
   return { ok: true, live: true };
 }
 
+// What QEMU says when it refuses before it has changed anything.
+const NOTHING_LOADED = /does not exist in one or more devices|disk-only snapshot|does not support snapshots/i;
+
+/**
+ * Load a live snapshot into the running (or paused) VM. QEMU goes back on the disks first and only
+ * then loads the memory, and when that fails it leaves the VM stopped, half loaded, on the old
+ * disks. So the disks as they are now are kept in a snapshot of their own until the load has
+ * worked. An error with `undo` (its name) needs turnOffAndPutBack(); without it the VM goes on.
+ */
 async function loadLive(id, name) {
   const p = paths(id);
   const s = await QmpSession.open(p.qmp);
@@ -169,11 +182,44 @@ async function loadLive(id, name) {
     const nodes = [];
     for (const n of await diskNodes(s, id)) if ((await diskSnapshots(n.file)).includes(name)) nodes.push(n);
     if (!nodes.length || nodes[0].drive !== 'hd0') throw new Error('the boot disk has no copy of this snapshot');
-    await runJob(s, 'snapshot-load', { tag: name, vmstate: nodes[0].node, devices: nodes.map((n) => n.node) });
-    const q = await s.cmd('query-status');
-    if (q.status !== 'running') await s.cmd('cont');
+    const devices = nodes.map((n) => n.node);
+    const wasRunning = (await s.cmd('query-status')).status === 'running';
+    const undo = `before-restore-${Date.now()}`;
+    const dropUndo = () => runJob(s, 'snapshot-delete', { tag: undo, devices })
+      .catch((e) => console.error(`snapshots: ${id}: couldn't delete ${undo}: ${e.message}`));
+    await s.cmd('transaction', { actions: devices.map((device) => ({ type: 'blockdev-snapshot-internal-sync', data: { device, name: undo } })) });
+    try {
+      await runJob(s, 'snapshot-load', { tag: name, vmstate: devices[0], devices });
+    } catch (e) {
+      if (!NOTHING_LOADED.test(e.message)) throw Object.assign(e, { undo });
+      if (wasRunning) await s.cmd('cont');
+      await dropUndo();
+      throw e;
+    }
+    await dropUndo();
+    if ((await s.cmd('query-status')).status !== 'running') await s.cmd('cont');
   } finally {
     s.close();
+  }
+}
+
+/** After a failed loadLive(): turn the VM off and put its disks back. Returns what to say about them. */
+async function turnOffAndPutBack(id, { undo }) {
+  await stop(id, { force: true }).catch(() => {});
+  if (!undo) return 'The disks are unchanged.';
+  try {
+    for (let i = 0; i < 50 && status(id).running; i++) await sleep(100); // it holds the disks until it has ended
+    await crypt.withKey(id, async (k) => {
+      const snap = (what, d) => run(which('qemu-img'), ['snapshot', ...(k ? k.objects : []), what, undo, ...crypt.imgArgs(k, d.file)]);
+      const kept = [];
+      for (const d of allDisks(id)) if ((await diskSnapshots(d.file)).includes(undo)) kept.push(d);
+      for (const d of kept) await snap('-a', d);
+      for (const d of kept) await snap('-d', d);
+    });
+    return 'The disks are as they were before.';
+  } catch (e) {
+    console.error(`snapshots: ${id}: putting the disks back: ${e.message}`);
+    return `The disks as they were before are in the snapshot ${undo}: restore that one.`;
   }
 }
 

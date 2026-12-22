@@ -85,7 +85,11 @@ export async function decrypt(id, password = null) {
   return { ok: true, encrypted: false, locked: false };
 }
 
-/** Change the password: adds the new key to every disk, then removes the old one. */
+/**
+ * Change the password: every disk gets the new key, then the TPM changes over, and only then the
+ * old key is removed. Cut off anywhere before that, the old password still opens everything;
+ * after it, the new one does.
+ */
 export async function changePassword(id, oldPw, newPw) {
   crypt.checkPassword(newPw);
   if (!crypt.isEncrypted(id)) throw err409('This VM is not encrypted');
@@ -93,24 +97,33 @@ export async function changePassword(id, oldPw, newPw) {
   const p = paths(id);
   requireTpmStopped(p);
   if (!(await crypt.tryPassword(p.disk, oldPw || ''))) throw Object.assign(new Error('Wrong password'), { status: 403 });
-  const img = which('qemu-img');
+  if (newPw === oldPw) throw Object.assign(new Error("That's the password it already has"), { status: 400 });
   const o = crypt.secretFile(oldPw);
   const n = crypt.secretFile(newPw);
   try {
     const ko = crypt.imgKey(o.file, 'vmmold');
     const kn = crypt.imgKey(n.file, 'vmmnew');
-    for (const d of allDisks(id)) {
-      await run(img, ['amend', ...ko.objects, ...kn.objects, '-o', 'encrypt.state=active,encrypt.new-secret=vmmnew', ...ko.open(d.file)]);
+    const amend = (change, k, d) => run(which('qemu-img'), ['amend', ...ko.objects, ...kn.objects, '-o', change, ...k.open(d.file)]);
+    const disks = allDisks(id);
+    const added = [];
+    try {
+      for (const d of disks) { await amend('encrypt.state=active,encrypt.new-secret=vmmnew', ko, d); added.push(d); }
+      await crypt.rekeyTpm(p.tpmDir, oldPw, newPw);
+    } catch (e) {
+      for (const d of added) await amend('encrypt.state=inactive,encrypt.old-secret=vmmnew', ko, d).catch(() => {});
+      throw e;
     }
-    for (const d of allDisks(id)) {
-      await run(img, ['amend', ...ko.objects, ...kn.objects, '-o', 'encrypt.state=inactive,encrypt.old-secret=vmmold', ...kn.open(d.file)]);
+    crypt.remember(id, newPw);
+    for (const d of disks) {
+      await amend('encrypt.state=inactive,encrypt.old-secret=vmmold', kn, d).catch((e) => {
+        console.error(`encryption: ${id}: ${e.message}`);
+        throw err409('The new password works now, but the old one could not be removed from every disk, so it may still open them. Change the password again.');
+      });
     }
   } finally {
     o.remove();
     n.remove();
   }
-  await crypt.rekeyTpm(p.tpmDir, oldPw, newPw);
-  crypt.remember(id, newPw);
   return { ok: true, ...crypt.info(id) };
 }
 

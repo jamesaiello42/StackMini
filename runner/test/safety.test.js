@@ -139,6 +139,91 @@ test("live snapshot: refused when the VM's memory doesn't fit on its drive", asy
   roomForMemory(4 * GB, null); // unknown
 });
 
+test("a live snapshot that can't be loaded: the disks go back to how they were, and the VM isn't left half loaded", async (t) => {
+  const { restoreSnapshot } = await import('../src/qemu-snapshots.js');
+  // a qemu-img that knows the disk's snapshots from a file and writes down what it is asked
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-img-'));
+  const names = path.join(bin, 'names');
+  const log = path.join(bin, 'log');
+  const keep = (...list) => fs.writeFileSync(names, list.map((name) => `{"name":"${name}","date-sec":1,"vm-state-size":9}`).join(','));
+  fs.writeFileSync(path.join(bin, 'qemu-img'), `#!/bin/sh\nif [ "$1" = info ]; then echo "{\\"snapshots\\":[$(cat '${names}')]}"; else echo "$2 $3" >> '${log}'; fi\n`, { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); });
+
+  const go = async (id, error) => {
+    keep('live');
+    fs.writeFileSync(log, '');
+    const vm = spawn('sleep', ['60'], { stdio: 'ignore' });
+    cleanups.push(() => vm.kill('SIGKILL'));
+    let job;
+    const { p, asked } = await fakeQemu(id, {
+      'query-block': [{ device: 'hd0', inserted: { 'node-name': 'n0' } }], 'query-status': { status: 'running' },
+      transaction: () => { keep('live', 'before-restore-1'); return {}; },
+      'snapshot-load': () => { job = { id: 'vmm-snapshot-load-1', status: 'concluded', error }; return {}; },
+      'snapshot-delete': () => { job = { id: 'vmm-snapshot-delete-1', status: 'concluded' }; return {}; },
+      'query-jobs': () => [job],
+      quit: () => { vm.kill('SIGKILL'); fs.rmSync(p.pid); return {}; },
+    });
+    fs.writeFileSync(p.disk, '');
+    fs.writeFileSync(p.pid, String(vm.pid));
+    // the ids of the jobs and the name of the kept disks are made from the time
+    const now = mock.method(Date, 'now', () => 1);
+    try {
+      const r = await restoreSnapshot(id, 'live').catch((e) => e);
+      return { r, asked: asked.map((x) => x[0]).filter((x) => !x.startsWith('query')), did: fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean), on: status(id).running };
+    } finally { now.mock.restore(); }
+  };
+
+  const bad = await go('snapload1', 'Error -22 while loading VM state');
+  assert.match(bad.r.message, /had to be turned off\. The disks are as they were before\./);
+  assert.deepEqual(bad.asked, ['transaction', 'snapshot-load', 'job-dismiss', 'quit']);
+  assert.deepEqual(bad.did, ['-a before-restore-1', '-d before-restore-1']);
+  assert.equal(bad.on, false);
+
+  const refused = await go('snapload2', "Snapshot 'live' does not exist in one or more devices");
+  assert.match(refused.r.message, /The VM goes on as it was/);
+  assert.deepEqual(refused.asked, ['transaction', 'snapshot-load', 'job-dismiss', 'cont', 'snapshot-delete', 'job-dismiss']);
+  assert.deepEqual([refused.did, refused.on], [[], true]);
+
+  const good = await go('snapload3');
+  assert.deepEqual(good.r, { ok: true, live: true });
+  assert.deepEqual(good.asked, ['transaction', 'snapshot-load', 'job-dismiss', 'snapshot-delete', 'job-dismiss']);
+  assert.deepEqual([good.did, good.on], [[], true]);
+});
+
+test('changing the password: the old key goes last, and stays when the TPM could not change over', async (t) => {
+  const { changePassword } = await import('../src/qemu-encryption.js');
+  const crypt = await import('../src/crypt.js');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-pw-'));
+  const log = path.join(bin, 'log');
+  const tool = (name, script) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  tool('qemu-img', `[ "$1" = amend ] && echo "$@" | grep -o 'encrypt.state=[a-z]*,encrypt.[a-z]*-secret=[a-z]*' >> '${log}'; exit 0`);
+  tool('swtpm', `echo tpm >> '${log}'; exit 1`);
+  tool('swtpm_ioctl', 'exit 1');
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  const p = paths('pwchange1');
+  t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); fs.rmSync(p.dir, { recursive: true, force: true }); });
+  fs.mkdirSync(p.tpmDir, { recursive: true });
+  for (const f of [p.disk, path.join(p.dir, 'disk-d1.qcow2'), path.join(p.tpmDir, 'tpm2-00.permall')]) fs.writeFileSync(f, '');
+  crypt.markEncrypted('pwchange1', true);
+  crypt.remember('pwchange1', 'the-old-one');
+  const did = () => { const l = fs.readFileSync(log, 'utf8').trim().split('\n'); fs.rmSync(log); return l; };
+  const add = 'encrypt.state=active,encrypt.new-secret=vmmnew';
+  const drop = (which) => `encrypt.state=inactive,encrypt.old-secret=vmm${which}`;
+
+  await assert.rejects(changePassword('pwchange1', 'the-old-one', 'the-new-one'), /swtpm/);
+  assert.deepEqual(did(), [add, add, 'tpm', drop('new'), drop('new')]);
+  assert.equal(crypt.passwordFor('pwchange1'), 'the-old-one');
+
+  fs.rmSync(p.tpmDir, { recursive: true });
+  await changePassword('pwchange1', 'the-old-one', 'the-new-one');
+  assert.deepEqual(did(), [add, add, drop('old'), drop('old')]);
+  assert.equal(crypt.passwordFor('pwchange1'), 'the-new-one');
+  await assert.rejects(changePassword('pwchange1', 'the-new-one', 'the-new-one'), /already has/);
+});
+
 test('after a runner restart: a VM that was moving away goes on, or is off when it had arrived', async () => {
   const { settleOut, progressOf } = await import('../src/migrate.js');
   const moving = async (id, answers) => {
