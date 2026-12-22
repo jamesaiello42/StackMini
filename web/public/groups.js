@@ -1,6 +1,6 @@
 // What can be done with all machines of a tag at once, on the Machines page: start, shut down,
 // suspend, or run a command. Never force off.
-import { $, $$, esc, state, api } from '/common.js';
+import { $, $$, esc, state, api, toast, unlockVm } from '/common.js';
 import { runCommandModal, canRunCommand } from '/run-command.js';
 
 const many = (n) => `${n} machine${n === 1 ? '' : 's'}`;
@@ -12,7 +12,9 @@ const ACTIONS = {
   suspend: { label: 'Suspend', doing: 'Suspending', done: 'suspended', can: (vm, s) => vm.engine === 'qemu' && s.running && !s.paused && !s.backup && !s.encryption?.encrypted && ready(s) },
 };
 
-let job = null; // what runs or just finished: { action, tags, total, at, name, errors, finished }
+let job = null; // what the server runs or just finished: { id, action, finished, vms: [{ id, name, state, note, error }] }
+let jobTags = null; // the tags it was started with here
+let following = false;
 
 function confirmed(action, vms) {
   const names = vms.map((vm) => vm.name).join(', ');
@@ -26,22 +28,37 @@ function confirmed(action, vms) {
   return confirm(`Start ${many(vms.length)}?\n\n${names}\n\nTogether they can use ${gb(needMB)} of RAM, and the Mac has ${gb(freeMB)} free. It may get slow.`);
 }
 
-async function run(action, vms, tags, redraw) {
-  job = { action, tags, total: vms.length, at: 0, name: '', errors: [], finished: false };
-  for (const vm of vms) {
-    job.at++;
-    job.name = vm.name;
-    redraw();
-    try {
-      const r = await api('POST', `/api/vms/${vm.id}/${action}`);
-      const note = r.start?.warning || r.stop?.note;
-      if (note) job.errors.push([vm.name, note, true]);
-    } catch (e) {
-      job.errors.push([vm.name, e.message, false]);
-      if (e.offline) break; // the others would only fail the same way
+/** Shows a job until it's done. The server does the work, so leaving the page doesn't stop it. */
+async function follow(redraw) {
+  if (following) return;
+  following = true;
+  try {
+    while (job && !job.finished) {
+      await new Promise((r) => setTimeout(r, 700));
+      const now = await api('GET', '/api/groups/latest').catch((e) => (e.offline ? null : {}));
+      if (now) job = now.id ? now : null; // gone when StackMini was restarted
+      redraw();
     }
+  } finally { following = false; }
+}
+
+async function run(action, vms) {
+  const ids = [];
+  for (const vm of vms) {
+    // the password is asked for now, while someone is here to type it
+    if (action !== 'start' || !vm.status?.encryption?.locked || await unlockVm(vm.id)) ids.push(vm.id);
   }
-  job.finished = true;
+  if (!ids.length) return;
+  try { job = await api('POST', '/api/groups', { action, ids }); } catch (e) { toast(e.message, 'err'); }
+}
+
+let asked = false;
+/** A job started before this page was opened (or on another device) is shown too. */
+async function findJob(redraw) {
+  if (asked) return;
+  asked = true;
+  const now = await api('GET', '/api/groups/latest').catch(() => null);
+  if (now?.id && !now.finished && !job) { job = now; redraw(); follow(redraw); }
 }
 
 /** Draws the bar for the shown machines. Without a tag there is no group, so there is no bar. */
@@ -50,6 +67,8 @@ export function drawGroupBar(shown, render) {
   if (!box) return;
   const tags = state.vmTags || [];
   const busy = job && !job.finished;
+  const redraw = () => drawGroupBar(shown, render);
+  findJob(redraw);
   $('#run-command').classList.toggle('hidden', tags.length > 0 || !!busy); // the bar has its own
   if (!tags.length && !busy) { box.innerHTML = ''; return; }
   const key = JSON.stringify(tags);
@@ -57,11 +76,13 @@ export function drawGroupBar(shown, render) {
   const on = vms.filter((vm) => vm.status?.running).length;
   const lists = Object.fromEntries(Object.entries(ACTIONS).map(([a, x]) => [a, vms.filter((vm) => x.can(vm, vm.status || {}))]));
   const commandable = vms.filter(canRunCommand);
-  const failed = job ? job.errors.filter((e) => !e[2]).length : 0;
+  const done = job ? job.vms.filter((r) => ['done', 'failed'].includes(r.state)).length : 0;
+  const failed = job ? job.vms.filter((r) => r.state === 'failed').length : 0;
+  const now = busy ? job.vms.find((r) => r.state === 'running') : null;
   const report = !job ? '' : busy
-    ? `<div class="hint" role="status">${ACTIONS[job.action].doing} ${job.at} of ${job.total}: ${esc(job.name)}…</div>`
-    : job.tags !== key ? '' : `<div class="hint" role="status">${job.at - failed} of ${job.total} ${ACTIONS[job.action].done}.</div>${
-      job.errors.map(([name, text, isNote]) => `<div class="${isNote ? 'hint' : 'error'}">${esc(name)}: ${esc(text)}</div>`).join('')}`;
+    ? `<div class="hint" role="status">${ACTIONS[job.action].doing} ${Math.min(done + 1, job.vms.length)} of ${job.vms.length}${now ? `: ${esc(now.name)}` : ''}… It goes on if you leave.</div>`
+    : jobTags !== key ? '' : `<div class="hint" role="status">${done - failed} of ${job.vms.length} ${ACTIONS[job.action].done}.</div>${
+      job.vms.filter((r) => r.error || r.note).map((r) => `<div class="${r.error ? 'error' : 'hint'}">${esc(r.name)}: ${esc(r.error || r.note)}</div>`).join('')}`;
   // redrawn every few seconds: leave it alone when nothing changed, so a press isn't lost
   const html = `<div class="card group-bar"><div><b>${esc(tags.join(' + ') || 'Group')}</b> <span class="hint">${many(vms.length)}, ${on} on</span></div>
     <div class="btn-row">${Object.entries(ACTIONS).map(([a, x]) => `<button type="button" class="btn small" data-group="${a}" ${busy || !lists[a].length ? 'disabled' : ''}>${x.label} ${lists[a].length || ''}</button>`).join('')}
@@ -73,7 +94,10 @@ export function drawGroupBar(shown, render) {
   $$('[data-group]', box).forEach((b) => (b.onclick = async () => {
     const action = b.dataset.group;
     if (!confirmed(action, lists[action])) return;
-    await run(action, lists[action], key, () => drawGroupBar(shown, render));
+    jobTags = key;
+    await run(action, lists[action]);
+    redraw();
+    await follow(redraw);
     render();
   }));
   $('#group-run', box).onclick = () => runCommandModal(commandable.map((vm) => vm.id));

@@ -13,8 +13,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 22000 + Math.floor(Math.random() * 1000);
 const BASE = `http://127.0.0.1:${PORT}`;
 const SECRET = 'hunter2-in-a-command';
-const VMS = { cccc0001: {}, cccc0002: {}, cccc0003: {}, cccc0004: { isolated: true, network: { mode: 'none' } }, cccc0005: { template: true }, cccc0006: { engine: 'tart', os: 'macos' } };
+const STATUS = { dddd0001: { running: true }, dddd0002: { running: true, backup: { phase: 'copying', progress: 5 } }, dddd0003: { running: true, paused: true }, dddd0004: { running: false }, dddd0005: { running: false } };
+const VMS = { ...Object.fromEntries(Object.keys(STATUS).map((id) => [id, {}])), cccc0001: {}, cccc0002: {}, cccc0003: {}, cccc0004: { isolated: true, network: { mode: 'none' } }, cccc0005: { template: true }, cccc0006: { engine: 'tart', os: 'macos' } };
 const started = [];
+const actions = [];
 let runner, web, dataDir, cookie, polls = 0;
 
 before(async () => {
@@ -30,6 +32,12 @@ before(async () => {
       if (id && !pid) { started.push([id, JSON.parse(body).command]); out = { pid: 5 }; }
       if (id === 'cccc0003') { status = 503; out = { error: 'The guest agent is not answering' }; }
       if (id && pid) out = id === 'cccc0001' && ++polls < 3 ? { done: false } : { done: true, code: id === 'cccc0002' ? 100 : 0, output: `from ${id}`, truncated: false };
+      const [, on, what] = req.url.match(/^\/api\/vms\/(dddd\w+)\/(\w+)/) || [];
+      if (what === 'status') out = STATUS[on];
+      else if (on) {
+        actions.push([on, what, JSON.parse(body || '{}').force]);
+        if (on === 'dddd0005') { status = 423; out = { error: 'locked' }; }
+      }
       if (req.url === '/api/isos') out = { isos: [], downloads: [] };
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(out));
@@ -99,4 +107,30 @@ test('usage history: only for VMs that exist, in the two ranges', async () => {
   assert.equal((await api('GET', '/api/history/cccc0001?range=constructor')).status, 400);
   assert.equal((await api('GET', '/api/history/constructor')).status, 404);
   assert.equal((await api('GET', '/api/history/host', undefined, {})).status, 401);
+});
+
+test('a group: each VM as it is now, one after another, and never forced off', async () => {
+  const ids = Object.keys(STATUS);
+  const group = async (action) => {
+    actions.length = 0;
+    const r = await api('POST', '/api/groups', { action, ids });
+    assert.equal(r.status, 200);
+    assert.equal((await api('POST', '/api/groups', { action, ids })).status, 409, 'one group at a time');
+    let j = await r.json();
+    for (let i = 0; i < 100 && !j.finished; i++) {
+      await new Promise((ok) => setTimeout(ok, 50));
+      j = await (await api('GET', '/api/groups/latest')).json();
+    }
+    return j.vms.map((x) => [x.state, x.error || x.note]);
+  };
+  assert.deepEqual(await group('stop'), [['done', undefined], ['failed', "It's being backed up, so it was left on"], ['failed', "It's paused, so it was left as it is"], ['done', 'It was already off.'], ['done', 'It was already off.']]);
+  assert.deepEqual(actions, [['dddd0001', 'stop', false]]);
+  assert.equal((await (await api('GET', '/api/vms/dddd0001')).json()).lastAction.action, 'stop', 'so no crash alert is sent for it');
+  const start = await group('start');
+  assert.deepEqual(start.map((x) => x[0]), ['done', 'done', 'done', 'done', 'failed']);
+  assert.match(start[4][1], /encrypted and locked/);
+  assert.deepEqual(actions.map((a) => a.slice(0, 2)), [['dddd0004', 'start'], ['dddd0005', 'start']]);
+  for (const body of [{ action: 'kill', ids }, { action: 'stop', ids: [] }, { action: 'stop', ids: [5] }, {}]) assert.equal((await api('POST', '/api/groups', body)).status, 400);
+  assert.equal((await api('POST', '/api/groups', { action: 'stop', ids: ['nope'] })).status, 404);
+  assert.equal((await api('POST', '/api/groups', { action: 'stop', ids }, {})).status, 401);
 });
