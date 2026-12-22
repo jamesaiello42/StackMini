@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Usage history:** a VM's page shows its CPU, RAM and disk over the last 24 hours or 7 days, and the **Host** page shows the Mac's CPU and RAM. Point at a graph, or drag a finger along it, to read a moment. It starts filling after this update.
 - **The Mac stays awake while a VM runs.** On by default, with a switch on the **Host** page. The screen can still turn off, and on battery the Mac sleeps as usual. Restart the runner after updating.
 - **Alerts on your phone:** turn them on in **Settings → Alerts** and get a message when a VM crashes, a scheduled backup, start or stop fails, a drive has less than 20 GB left, or the runner is offline. They go through the free ntfy app, your own ntfy server, or a webhook. Off by default. Restart the runner after updating.
 - **Quick switcher:** press **⌘K** (Ctrl+K on Windows and Linux) on any page, or tap the magnifier at the top on a phone, and type part of a machine's name. Enter opens the console of a running machine, or the page of one that's off. Add an action to do it from there: `dev start`, `win remote`, `lab shut`. The machines you used last come first, and pages are in the list too. Force off isn't offered.

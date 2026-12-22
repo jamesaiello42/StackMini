@@ -31,6 +31,17 @@ const VMS = [
   ['aaaa0007', { name: 'Imported Windows', os: 'windows', arch: 'x86_64', firmware: 'bios', memoryMB: 1024, sourceImage: 'old.vdi' }, { running: false }, null],
 ];
 
+// a week of made-up numbers for one VM, off for a few hours yesterday, and for the Mac
+const USED = 'aaaa0001';
+const madeUpHistory = () => {
+  const step = 5 * 60e3, now = Math.floor(Date.now() / step) * step;
+  const rows = (off) => Array.from({ length: 7 * 288 }, (_, i) => now - (7 * 288 - i) * step).map((t, i) => {
+    const hours = (now - t) / 3600e3;
+    return off && hours > 9 && hours < 13 ? [t, null, null, 14] : [t, 20 + 15 * Math.sin(i / 20) + (i % 7), 1800 + 600 * Math.sin(i / 50), 12 + i / 1000];
+  });
+  return { [USED]: rows(true), host: rows(false).map(([t, cpu, mb]) => [t, cpu, mb * 15, null]) };
+};
+
 let runner, web, dataDir, browser, page;
 let runnerDown = false;
 let runnerDelay = 0; // ms
@@ -46,7 +57,7 @@ function runnerAnswer(url, method) {
     engines: { qemu: { available: true, binaries: { aarch64: '/opt/homebrew/bin/qemu-system-aarch64', x86_64: '/opt/homebrew/bin/qemu-system-x86_64' }, swtpm: true }, tart: { available: true } }, accel: { aarch64: 'hvf', x86_64: 'tcg' }, network: { interfaces: [] }, awake };
   if (url.pathname === '/api/stats') {
     return { host: { cpuPct: 12, memoryMB: 65536, usedMemoryMB: 40000, freeMemoryMB: 25536, cachedMemoryMB: 9000, load: [1.2, 1.1, 1] },
-      vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], v[3]])) };
+      vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], { running: v[2].running, ...v[3] }])) };
   }
   if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }] };
   if (url.pathname === '/api/usb/devices') return { available: true, devices: [] };
@@ -63,6 +74,7 @@ before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmmbrowser_with_a_long_name_that_has_no_place_to_break_the_line_'));
   fs.writeFileSync(path.join(dataDir, 'vms.json'), JSON.stringify({ vms: VMS.map(([id, vm]) => ({
     id, engine: 'qemu', arch: 'aarch64', cpus: 2, memoryMB: 4096, diskGB: 20, firmware: 'uefi', portForwards: [], createdAt: '2026-01-01T00:00:00.000Z', ...vm })) }));
+  fs.writeFileSync(path.join(dataDir, 'history.json'), JSON.stringify(madeUpHistory()));
   runner = http.createServer((req, res) => {
     if (runnerDown) { res.writeHead(500, { 'content-type': 'application/json' }); return res.end('{"error":"The runner is stopping"}'); }
     setTimeout(() => {
@@ -440,6 +452,45 @@ check('alerts: turned on in Settings with an address nobody can guess, a test se
     await page.run(() => { document.querySelector('[name=al-on]').click(); document.querySelector('#alerts-form .primary').click(); });
     await page.until('alerts to be off', async () => (await (await fetch('/api/alerts')).json()).on === false);
   } finally { receiver.closeAllConnections(); receiver.close(); }
+  assert.deepEqual(page.problems, []);
+});
+
+check('usage history: graphs on a VM and the Host page, readable by touch and by keyboard', async () => {
+  await page.size(390, 844, true);
+  await open('#/', 'Machines');
+  await open('#/host', 'Host');
+  await page.until('the Mac to have two graphs', () => document.querySelectorAll('.us-plot svg .us-line').length >= 2);
+  await open('#/', 'Machines');
+  await page.run((id) => { location.hash = `#/vm/${id}`; }, USED);
+  await page.until('three graphs', () => document.querySelectorAll('.us-plot svg').length === 3 && document.querySelector('.us-line'));
+  const seen = await page.run(async () => {
+    const charts = [...document.querySelectorAll('.us-chart')];
+    const reads = () => charts.map((c) => c.querySelector('.us-read').textContent);
+    const now = reads();
+    const plot = charts[0].querySelector('.us-plot');
+    plot.focus();
+    plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    const key = reads()[0];
+    const box = plot.getBoundingClientRect();
+    plot.dispatchEvent(new PointerEvent('pointerdown', { clientX: box.left + box.width / 2, clientY: box.top + 5 }));
+    const touch = reads()[0];
+    plot.dispatchEvent(new PointerEvent('pointerleave'));
+    const table = document.querySelector('#usage-table');
+    table.open = true;
+    await new Promise((r) => setTimeout(r, 100));
+    return { now, key, touch, after: reads()[0], lines: charts[0].querySelectorAll('.us-line').length, rows: table.querySelectorAll('tbody tr').length,
+      wide: document.documentElement.scrollWidth > innerWidth, cut: charts.some((c) => c.querySelector('svg').getBoundingClientRect().right > innerWidth) };
+  });
+  assert.match(seen.now[0], /^[\d.]+% now$/);
+  assert.match(seen.now[1], /^[\d.]+ GB now$/);
+  assert.match(seen.key, /^[\d.]+% at /);
+  assert.match(seen.touch, /^[\d.]+% at /);
+  assert.equal(seen.after, seen.now[0]);
+  assert.equal(seen.lines, 2, 'no line across the time it was off');
+  assert.ok(seen.rows > 200);
+  assert.deepEqual([seen.wide, seen.cut], [false, false]);
+  await page.run(() => document.querySelector('[data-range=week]').click());
+  await page.until('the week', () => document.querySelector('#usage-note').textContent.includes('30 minutes'));
   assert.deepEqual(page.problems, []);
 });
 

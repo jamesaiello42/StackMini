@@ -500,3 +500,20 @@ nav .short { display: none; }
   .qs-row { padding: 12px 10px; }
   .qs-state { display: none; }
 }
+
+/* ---------- usage history (usage.js) ---------- */
+.us-charts { display: flex; flex-direction: column; gap: 14px; transition: opacity .15s; }
+.us-charts.us-old { opacity: .55; }
+.us-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.us-read { color: var(--text); font-weight: 600; }
+/* the graph has a fixed width until it's drawn again, so it must not hold the page wide */
+.us-plot { position: relative; overflow: hidden; height: 96px; border-radius: 6px; touch-action: pan-y; cursor: crosshair; }
+.us-plot svg { position: absolute; left: 0; top: 0; }
+.us-grid { stroke: var(--border); stroke-width: 1; }
+.us-axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.us-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.us-area { fill: var(--accent); opacity: .1; }
+.us-cross { stroke: var(--muted); stroke-width: 1; }
+.us-dot { fill: var(--accent); }
+.us-ring { stroke: var(--panel); stroke-width: 2; }
+.us-scroll { max-height: 260px; overflow: auto; }
