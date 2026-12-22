@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Small fixes for Linux VMs with Rosetta: the console no longer calls them macOS VMs, and the log that holds the console's password can only be read by your account. The README says how to spot switched-off IPv4 forwarding, the likely reason for no internet on NAT. Restart the runner after updating.
 - **The page says when it loses its connection.** When StackMini stops answering (no network, the Mac asleep), the page used to keep showing the old status, or replace the machines with "Failed to fetch". It now keeps what it showed, says that it may be out of date, and carries on by itself when StackMini is back. The runner's state at the side or top of the page now updates by itself too.
 - Fix: **opening another page before the first one had loaded** could draw the old page over the new one, or leave the new one half filled in.
 - **Windows 95, 98 and Me.** New choice under **Windows version**: an older PC with only the hardware they know (IDE disk, AMD PCnet network, Sound Blaster 16, PS/2 mouse, 1 vCPU, at most 512 MB). Tested with an imported Windows 98 SE disk. **Windows version** is now also in a VM's settings, so a disk imported as the wrong version can be fixed without importing it again. Restart the runner after updating.
