@@ -135,7 +135,7 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 **Remote Desktop on a phone or tablet.** Open the VM's page on the phone and tap **Remote Desktop → Open in the browser**. Windows takes the phone's shape, with a floating bar you can drag along the top and side edges.
 
 - **Zoom:** tap to zoom in or back out; hold to choose how much. Pinching works too.
-- **StackMini button** (the blue one): the session menu: **Mouse pointer** (drag moves the pointer, tap clicks, two-finger tap or hold right-clicks, double-tap and drag drags) or **Touch** (tap what you want), Start, Switch apps, Ctrl+Alt+Del, Back to StackMini, Disconnect.
+- **StackMini button** (the blue one): the session menu: **Mouse pointer** (drag moves the pointer, tap clicks, two-finger tap or hold right-clicks, double-tap and drag drags) or **Touch** (tap what you want), Start, Switch apps, Ctrl+Alt+Del, Test sound, Back to StackMini, Disconnect.
 - **Keyboard:** the phone's keyboard plus Esc, Tab, Ctrl, Alt, Shift, Win, arrows and F-keys. Ctrl, Alt and Shift stay on for the next key. Tapping Win opens Start; hold it for shortcuts such as Win+R.
 
 For the whole screen without Safari's bars, add StackMini to the Home Screen and open it from there.
