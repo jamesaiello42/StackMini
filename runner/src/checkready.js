@@ -17,6 +17,8 @@ $r.powershell = $PSVersionTable.PSVersion.ToString()
 $r.arch = $env:PROCESSOR_ARCHITECTURE
 $r.build = [Environment]::OSVersion.Version.Build
 $r.users = @(Get-LocalUser | Where-Object { $_.Enabled -and $_.Name -notin @('Administrator','DefaultAccount','Guest','WDAGUtilityAccount') } | ForEach-Object { $_.Name })
+$r.fastStartup = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power' -ErrorAction SilentlyContinue).HiberbootEnabled
+$r.autoSignIn = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' -ErrorAction SilentlyContinue).AutoAdminLogon -eq '1'
 $r | ConvertTo-Json -Compress -Depth 3
 `;
 
@@ -42,6 +44,12 @@ export function windowsItems(out) {
       'Update them while the VM still has internet: Windows Security → Virus & threat protection → Protection updates.'),
     item('user', users.length > 0, users.length ? `A local account to run files as (${users.join(', ')})` : 'A local account to run files as',
       'Create a local (non-Microsoft) account and sign in to it once.'),
+    // with it on, a shut-down Windows is only hibernated, and the agent never answers in a copy
+    item('faststartup', r.fastStartup !== 1, 'Fast Startup is off',
+      "File checks get stuck with it on. In an administrator PowerShell in the VM: Set-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power' HiberbootEnabled 0. Then shut the VM down.", { blocking: r.fastStartup === 1 }),
+    // without it, a check's copy sits at the lock screen: files open as SYSTEM, with no visible window
+    item('autosignin', r.autoSignIn === true, 'Windows signs in by itself',
+      "Without it, files open as SYSTEM behind the lock screen, and the screenshots show little. In an administrator PowerShell in the VM: $w = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'; Set-ItemProperty $w AutoAdminLogon '1'; Set-ItemProperty $w DefaultUserName 'ACCOUNT'; Set-ItemProperty $w DefaultPassword 'PASSWORD'. That keeps the test account's password in the VM: use one made only for this VM."),
   ];
 }
 

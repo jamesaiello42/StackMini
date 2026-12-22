@@ -184,6 +184,13 @@ export function isWindows(osinfo) {
   return osinfo?.id === 'mswindows' || /windows/i.test(osinfo?.['kernel-name'] || '');
 }
 
+/** Windows 11 still calls itself "Windows 10" in the registry the agent reads; its build number tells them apart. */
+export function windowsName(osinfo) {
+  const name = osinfo?.['pretty-name'] || osinfo?.name || null;
+  const build = parseInt(osinfo?.['kernel-release'], 10);
+  return name && build >= 22000 ? name.replace(/\bWindows 10\b/, 'Windows 11') : name;
+}
+
 /** What the guest is, who uses it, and where dropped files should go. */
 export async function guestInfo(a) {
   const osinfo = await a.cmd('guest-get-osinfo').catch(() => ({}));
@@ -192,7 +199,7 @@ export async function guestInfo(a) {
   const info = {
     agent: true,
     os: win ? 'windows' : 'linux',
-    osName: osinfo['pretty-name'] || osinfo.name || null,
+    osName: win ? windowsName(osinfo) : osinfo['pretty-name'] || osinfo.name || null,
     user: null,
     downloads: null,
     canExec: true,

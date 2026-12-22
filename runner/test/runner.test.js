@@ -704,7 +704,8 @@ test('Windows on ARM: the answer file installs the x64 guest agent at first sign
   assert.match(GA_SCRIPT_TEXT, /msiexec\.exe -Wait -PassThru -ArgumentList @\('\/a', [^\r]*'TARGETDIR="' \+ \$dir[^\r]*'\/qn'\)/);
   assert.match(GA_SCRIPT_TEXT, /\$dir = 'C:\\qga'/);
   assert.match(GA_SCRIPT_TEXT, /Join-Path \$PSScriptRoot 'guest-agent\\qemu-ga-x86_64\.msi'/);
-  assert.match(GA_SCRIPT_TEXT, /New-Service -Name qemu-ga [^\r]*-BinaryPathName \('"' \+ \$exe \+ '" -d'\) -StartupType Automatic/);
+  assert.match(GA_SCRIPT_TEXT, /New-Service -Name qemu-ga [^\r]*-BinaryPathName \('"' \+ \$exe \+ '" -d --retry-path'\) -StartupType Automatic/);
+  assert.match(GA_SCRIPT_TEXT, /Session Manager\\Power' -Name HiberbootEnabled -Value 0/, 'Fast Startup off');
   assert.match(GA_SCRIPT_TEXT, /Start-Service -Name qemu-ga/);
   assert.match(GA_SCRIPT_TEXT, /Start-Transcript -Path \(Join-Path \$dir 'stackmini-install\.log'\)/);
   assert.ok(GA_SCRIPT_TEXT.split('\n').slice(0, -1).every((l) => l.endsWith('\r')), 'CRLF line ends');
@@ -1631,13 +1632,20 @@ test('An imported Windows 98 disk gets the one byte that makes it set up its har
 
 test('test template readiness: Windows and Linux answers become a checklist', async () => {
   const { windowsItems, linuxItems, WINDOWS_SCRIPT } = await import('../src/checkready.js');
-  const good = windowsItems('noise\n{"defender":{"on":true,"realtime":true,"signatureAgeDays":1},"powershell":"5.1.26100","arch":"ARM64","build":26100,"users":["tester"]}');
+  const good = windowsItems('noise\n{"defender":{"on":true,"realtime":true,"signatureAgeDays":1},"powershell":"5.1.26100","arch":"ARM64","build":26100,"users":["tester"],"autoSignIn":true}');
   assert.ok(good.every((x) => x.ok), JSON.stringify(good));
   assert.match(good.find((x) => x.id === 'user').label, /tester/);
   const off = windowsItems('{"defender":{"on":true,"realtime":false,"signatureAgeDays":40},"users":[]}');
   assert.equal(off.find((x) => x.id === 'defender').ok, false);
   assert.match(off.find((x) => x.id === 'signatures').label, /40 days/);
-  assert.ok(off.every((x) => !x.blocking), 'Defender and definitions are warnings, not blockers');
+  assert.ok(off.every((x) => !x.blocking), 'Defender, definitions and signing in are warnings, not blockers');
+  const sign = off.find((x) => x.id === 'autosignin');
+  assert.equal(sign.ok, false);
+  assert.match(sign.hint, /AutoAdminLogon/);
+  assert.match(WINDOWS_SCRIPT, /AutoAdminLogon/);
+  const fast = windowsItems('{"defender":{"on":true,"realtime":true,"signatureAgeDays":1},"users":["tester"],"fastStartup":1}').find((x) => x.id === 'faststartup');
+  assert.deepEqual([fast.ok, fast.blocking], [false, true], 'copies of a hibernated Windows never answer');
+  assert.match(fast.hint, /HiberbootEnabled 0/);
   const broken = windowsItems('not json');
   assert.equal(broken[0].blocking, true);
   assert.equal(broken[0].ok, false);
@@ -1794,4 +1802,20 @@ test('Windows 98 mouse: buttons wait for the pointer, keys for the clicks before
   const { packets } = b.vm;
   b.vm.settle();
   assert.equal(b.vm.packets, packets);
+});
+
+test('file check: Windows 11 is named as such, and what Defender found becomes red flags', async () => {
+  const { windowsName } = await import('../src/guestagent.js');
+  assert.equal(windowsName({ 'pretty-name': 'Windows 10 Pro', 'kernel-release': '26100' }), 'Windows 11 Pro');
+  assert.equal(windowsName({ 'pretty-name': 'Windows 10 Pro', 'kernel-release': '19045' }), 'Windows 10 Pro');
+  assert.equal(windowsName({}), null);
+  const fc = await import('../src/filecheck.js');
+  assert.match(fc.DEFENDER_SCRIPT, /LastBootUpTime/, "only this copy's detections");
+  const one = fc.parseDefender('x\n{"ok":true,"detections":{"name":"Virus:DOS/EICAR_Test_File","severity":5,"files":["file:_C:\\\\Users\\\\Public\\\\Downloads\\\\sample-275a021b.com"],"removed":true}}');
+  assert.equal(one.checked, true);
+  assert.deepEqual(one.detections.map((d) => [d.name, d.severity, d.removed]), [['Virus:DOS/EICAR_Test_File', 'severe', true]]);
+  assert.match(one.detections[0].files[0], /sample-275a021b\.com/);
+  assert.deepEqual(fc.parseDefender('{"ok":true,"detections":[]}'), { checked: true, detections: [] });
+  assert.equal(fc.parseDefender('{"ok":false,"error":"Access denied"}').error, 'Access denied');
+  assert.equal(fc.parseDefender('').checked, false);
 });

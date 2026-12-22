@@ -252,6 +252,57 @@ function pump() {
   });
 }
 
+// ---------- what Defender found ----------
+// Prints one line of JSON: the detections Defender made in this copy. Nothing from outside the
+// VM goes into the script. The template's own old detections came before this copy booted, so
+// only ones since its boot count (the guest's own clock, which can differ from the Mac's).
+export const DEFENDER_SCRIPT = `
+$since = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+$r = [ordered]@{ ok = $true; detections = @() }
+try {
+  $names = @{}
+  Get-MpThreat -ErrorAction SilentlyContinue | ForEach-Object { $names[[string]$_.ThreatID] = @($_.ThreatName, [int]$_.SeverityID) }
+  $r.detections = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $since } | ForEach-Object {
+    $n = $names[[string]$_.ThreatID]
+    [ordered]@{ name = if ($n) { $n[0] } else { 'ThreatID ' + $_.ThreatID }; severity = if ($n) { $n[1] } else { 0 }; files = @($_.Resources | Select-Object -First 5 | ForEach-Object { [string]$_ }); removed = [bool]$_.ActionSuccess }
+  })
+} catch { $r.ok = $false; $r.error = $_.Exception.Message }
+$r | ConvertTo-Json -Compress -Depth 4
+`;
+const SEVERITY = { 1: 'low', 2: 'moderate', 4: 'high', 5: 'severe' };
+
+/** { checked, detections: [{ name, severity, files, removed }], error? } from the script's output. */
+export function parseDefender(out) {
+  let r = null;
+  try { r = JSON.parse(String(out).trim().split('\n').pop()); } catch {}
+  if (!r || typeof r !== 'object') return { checked: false, detections: [], error: 'Defender gave no answer' };
+  if (!r.ok) return { checked: false, detections: [], error: String(r.error || 'Defender gave no answer').slice(0, 300) };
+  const list = Array.isArray(r.detections) ? r.detections : r.detections ? [r.detections] : [];
+  return {
+    checked: true,
+    detections: list.slice(0, 50).map((d) => ({
+      name: String(d?.name || '?').slice(0, 200),
+      severity: SEVERITY[d?.severity] || 'unknown',
+      files: (Array.isArray(d?.files) ? d.files : []).slice(0, 5).map((f) => String(f).slice(0, 300)),
+      removed: !!d?.removed,
+    })),
+  };
+}
+
+async function askDefender(r, qga) {
+  try {
+    const res = await withAgent(qga, (a) => powershell(a, DEFENDER_SCRIPT, { timeoutMs: 60000 }));
+    r.defender = parseDefender(res.out);
+  } catch (e) {
+    r.defender = { checked: false, detections: [], error: String(e.message).slice(0, 300) };
+  }
+  const d = r.defender;
+  if (!d.checked) note(r, `Couldn't ask Microsoft Defender: ${d.error}`);
+  else if (!d.detections.length) note(r, 'Microsoft Defender found nothing.');
+  else for (const x of d.detections) note(r, `RED FLAG: Microsoft Defender found ${x.name} (${x.severity}${x.removed ? ', removed' : ''})${x.files.length ? ` in ${x.files.join(', ')}` : ''}`);
+  save(r);
+}
+
 // ---------- one run ----------
 async function execute(r, ctl) {
   const id = r.id;
@@ -314,6 +365,7 @@ async function execute(r, ctl) {
       await takeShot(r);
     }
     note(r, 'Time is up.');
+    if (info.os === 'windows' && qemu.status(id).running) await askDefender(r, p.qga);
     setState(r, 'done');
   } catch (e) {
     if (e.cancelled || ctl.cancel) {
