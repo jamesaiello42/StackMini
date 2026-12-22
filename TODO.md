@@ -11,7 +11,6 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 - [ ] `install-macos.sh` (locked file): running it again can stop with "Bootstrap failed: 5" when launchd is still ending the old runner, and `setup.sh` stops with it. Wait after `bootout` until `launchctl print` no longer finds the runner, or try `bootstrap` a few times. Found by a dry run with stand-ins for the Mac's tools, not seen on a Mac
 - [ ] Rosetta Quick create: cloud-init ends with `status: error`, because it starts the QEMU guest agent and these VMs have no port for it. The VM works. The fix is to skip that line for Rosetta in `cloudinit.js`, but a test in `runner.test.js` expects the line, so James decides
 - [ ] Alerts on a real phone: the test message, and one for a VM whose QEMU was killed
-- [ ] Keep awake on a real Mac: `pmset -g assertions` lists caffeinate while a VM runs, and not after
 - [ ] Power schedule on a real Mac: a start, a suspend and a shutdown at their set times
 - [ ] Attach a USB drive to a VM: needs a spare drive in the Mac
 
@@ -30,6 +29,7 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 
 ## Done
 
+- [x] Keep awake on the Mac mini on 2026-12-22, with a stand-in for a VM: `caffeinate` held the Mac awake while it ran and let go when it ended, when the switch was turned off and when the runner's process ended. Not tried on battery
 - [x] HTTPS mode, bridged VM creation, and a live backup with just-saved files, on the Mac mini on 2026-12-22 (TESTING.md)
 - [x] Windows on ARM guest agent installed at first sign-in: fresh Windows 11 Pro ARM64 install (build 26300) with a local account; the agent answered at the first sign-in and again after a shutdown and start, file copy both ways (73b2b1c)
 - [x] Demo GIF of the main flows in the README (docs/demo.gif), launch post drafts in LAUNCH-POST.md (not posted)

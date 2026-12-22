@@ -527,3 +527,25 @@ nav .short { display: none; }
 .run-vm { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .run-vm .log, .run-command { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
 .run-vm .log.hidden { display: none; }
+
+/* ---------- finding your way on a long page (jump.js) ---------- */
+.jump { display: none; }
+.save-row .hint, .save-row #discard { display: none; }
+form.changed .save-row { position: sticky; bottom: 0; z-index: 3; align-items: center; margin: 0 -14px -8px; padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--border); }
+form.changed .save-row .hint { display: inline; }
+form.changed .save-row #discard { display: inline-flex; }
+@media (max-width: 900px) {
+  .jump { position: sticky; top: 0; z-index: 10; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    margin: 0 -14px 12px; padding: 8px 14px; background: var(--bg); border-bottom: 1px solid var(--border); }
+  .jump::-webkit-scrollbar { display: none; }
+  .jump button { flex: 0 0 auto; font: inherit; font-size: 13px; font-weight: 550; min-height: 36px; padding: 6px 12px; border-radius: 999px; cursor: pointer;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+  .jump button.on { background: rgba(91,140,255,.18); border-color: rgba(91,140,255,.6); color: var(--text); }
+  .jump button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .jump ~ .card, .jump ~ .section, .jump ~ .grid2 .card { scroll-margin-top: 64px; }
+}
+@media (max-width: 760px) { /* under the top bar, above the tab bar */
+  .jump { top: calc(max(8px, env(safe-area-inset-top)) + 45px); }
+  .jump ~ .card, .jump ~ .section, .jump ~ .grid2 .card { scroll-margin-top: calc(max(8px, env(safe-area-inset-top)) + 109px); }
+  form.changed .save-row { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 53px); }
+}
