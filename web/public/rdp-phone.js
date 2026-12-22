@@ -120,6 +120,7 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
     tapped = null;
     press(id);
   });
+  bar.addEventListener('touchstart', (e) => { if (keyboardUp) e.preventDefault(); }, { passive: false });
   bar.addEventListener('mousedown', (e) => e.preventDefault());
   // a mouse, or VoiceOver and hardware keyboards, which click without a pointer (detail 0)
   bar.addEventListener('click', (e) => {
@@ -130,7 +131,7 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
   function press(id) {
     if (id === 'rdp-zoom') { showZoomer(false); touch.setZoom(touch.zoom > 1 ? 1 : 2); }
     if (id === 'rdp-menu') openSheet();
-    if (id === 'rdp-kbd') { if (keyboardUp) field.blur(); else field.focus({ preventScroll: true }); }
+    if (id === 'rdp-kbd') { if (keyboardUp) closeKeyboard(); else field.focus({ preventScroll: true }); }
   }
 
   // ---------- zoom slider ----------
@@ -182,7 +183,15 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
     if (name) { e.preventDefault(); key(KEYS[name]); }
   });
   field.addEventListener('focus', () => { room(); resetField(); setKeyboard(true); });
-  field.addEventListener('blur', () => setKeyboard(false)); // also the phone's own "Done"
+  let keepFocus = 0; // until when a lost focus is the key row's doing, not the person closing the keyboard
+  field.addEventListener('blur', () => { // also the phone's own "Done"
+    if (Date.now() < keepFocus) {
+      field.focus({ preventScroll: true });
+      if (document.activeElement === field) return;
+    }
+    setKeyboard(false);
+  });
+  function closeKeyboard() { keepFocus = 0; field.blur(); }
   function setKeyboard(up) {
     if (keyboardUp && !up) closedAt = Date.now();
     keyboardUp = up;
@@ -192,29 +201,64 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
     $('#rdp-kbd').setAttribute('aria-pressed', String(up));
     layout();
   }
-  // The row must not take the focus, or the phone's keyboard closes and the row with it, before the
-  // click arrives. An iPhone only leaves the focus alone when the touch itself is handled, so a tap
-  // acts when the finger lifts; a finger that moved was scrolling the row.
-  function pressRow(b) {
-    if (b?.dataset.mod) setMod(b.dataset.mod, !mods.has(b.dataset.mod));
+  // The row must not take the focus, or the phone's keyboard closes, and the row with it, before the
+  // key is sent. The only sure way on an iPhone is to handle the touch from its start, which also
+  // stops the browser's own scrolling, so swiping the row is done here too.
+  function pressRow(b, held = false) {
+    const mod = b?.dataset.mod;
+    // Win alone opens Start, so a tap sends it; hold it to use it with the next key (Win+R)
+    if (mod === 'win' && !held && !mods.has('win')) key(KEYS.win);
+    else if (mod) setMod(mod, !mods.has(mod));
     else if (b) key(KEYS[b.dataset.key]);
   }
-  let rowTap = null;
+  let row = null; // a finger on the key row
+  let glide = 0;
+  function letGo() {
+    clearTimeout(row?.timer);
+    row?.button?.classList.remove('down');
+    row = null;
+  }
   keyRow.addEventListener('touchstart', (e) => {
-    const t = e.touches[0];
-    rowTap = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, button: e.target.closest('button') } : null;
-  }, { passive: true });
+    e.preventDefault();
+    cancelAnimationFrame(glide);
+    letGo();
+    keepFocus = Infinity;
+    if (e.touches.length !== 1) return;
+    const button = e.target.closest('button');
+    row = { x: e.touches[0].clientX, from: keyRow.scrollLeft, button, moved: false, last: e.touches[0].clientX, t: e.timeStamp, speed: 0 };
+    button?.classList.add('down');
+    if (button?.dataset.mod === 'win') row.timer = setTimeout(() => { const b = row.button; letGo(); pressRow(b, true); }, HOLD_MS);
+  }, { passive: false });
   keyRow.addEventListener('touchmove', (e) => {
-    const t = e.touches[0];
-    if (rowTap && Math.hypot(t.clientX - rowTap.x, t.clientY - rowTap.y) > SLOP) rowTap = null;
-  }, { passive: true });
-  keyRow.addEventListener('touchcancel', () => { rowTap = null; });
-  keyRow.addEventListener('touchend', (e) => {
-    if (e.cancelable) e.preventDefault(); // no mouse events or click after this
-    const b = rowTap?.button;
-    rowTap = null;
-    pressRow(b);
-  });
+    e.preventDefault();
+    if (!row) return;
+    const x = e.touches[0].clientX;
+    if (!row.moved && Math.abs(x - row.x) < SLOP) return;
+    if (!row.moved) { row.moved = true; clearTimeout(row.timer); row.button?.classList.remove('down'); }
+    row.speed = (row.last - x) / Math.max(1, e.timeStamp - row.t); // px per ms
+    row.last = x; row.t = e.timeStamp;
+    keyRow.scrollLeft = row.from + row.x - x;
+  }, { passive: false });
+  const lift = (e) => {
+    e.preventDefault();
+    keepFocus = Date.now() + 400;
+    const r = row;
+    letGo();
+    if (!r || e.type === 'touchcancel') return;
+    if (!r.moved) return pressRow(r.button);
+    let speed = e.timeStamp - r.t < 60 ? r.speed : 0, at = keyRow.scrollLeft, then = performance.now();
+    const step = (now) => { // carry on a little after a flick
+      const ms = Math.max(0, now - then);
+      then = now;
+      at += speed * ms;
+      keyRow.scrollLeft = at;
+      speed *= 0.995 ** ms;
+      if (Math.abs(speed) > 0.03) glide = requestAnimationFrame(step);
+    };
+    if (speed) glide = requestAnimationFrame(step);
+  };
+  keyRow.addEventListener('touchend', lift, { passive: false });
+  keyRow.addEventListener('touchcancel', lift, { passive: false });
   keyRow.addEventListener('mousedown', (e) => e.preventDefault());
   keyRow.addEventListener('click', (e) => pressRow(e.target.closest('button'))); // a mouse or VoiceOver
   // The phone's keyboard covers the page's bottom. The desktop keeps its size and slides so the
@@ -237,7 +281,7 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
     $('#rdp-touch-hint').textContent = HINTS[touch.mode];
   }
   function openSheet() {
-    field.blur();
+    closeKeyboard();
     showZoomer(false);
     $('#rdp-sheet-vm').textContent = getName();
     drawMode();
@@ -277,7 +321,7 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
       placeBar();
     },
     stop() {
-      field.blur();
+      closeKeyboard();
       for (const el of [bar, field, keyRow]) el.classList.add('hidden');
       showZoomer(false);
       closeSheet();
