@@ -17,7 +17,7 @@ import { Win9xMouse } from './win9x-mouse.js';
 import { processStats, hostStats, refreshMemory, memory } from './stats.js';
 import { bridgedInfo } from './network.js';
 import { Awake } from './awake.js';
-import { withVm } from './vmlock.js';
+import { withVm, busyWith } from './vmlock.js';
 import * as backup from './backup.js';
 import * as ga from './guestagent.js';
 import { startCommand, commandResult } from './guestrun.js';
@@ -644,9 +644,8 @@ server.listen(PORT, BIND, () => {
   console.log(`  host: ${i.platform}/${i.hostArch}, accel: aarch64=${i.accel.aarch64} x86_64=${i.accel.x86_64}`);
   console.log(`  qemu: ${i.engines.qemu.available ? Object.keys(i.engines.qemu.binaries).join(', ') : 'NOT FOUND'}; tart: ${i.engines.tart.available ? 'yes' : 'no'}; swtpm: ${i.engines.qemu.swtpm ? 'yes' : 'no'}`);
   try { qemu.restoreCpuLimits(); } catch (e) { console.error('cpu limits:', e.message); }
-  let ids = [];
-  try { ids = fs.readdirSync(`${DATA_DIR}/vms`).filter((x) => /^[a-z0-9]{4,32}$/.test(x)); } catch {}
-  for (const id of ids) {
+  const vmIds = () => { try { return fs.readdirSync(`${DATA_DIR}/vms`).filter((x) => /^[a-z0-9]{4,32}$/.test(x)); } catch { return []; } };
+  for (const id of vmIds()) {
     withVm(id, 'being checked after a restart', () => qemu.settle(id))
       .then((r) => r && console.log(`VM ${id}: ${r} after a runner restart`))
       .catch((e) => console.error(`VM ${id} after a runner restart:`, e.message));
@@ -654,6 +653,14 @@ server.listen(PORT, BIND, () => {
   sandbox.recover().catch((e) => console.error('sandbox recovery:', e.message));
   filecheck.recover().catch((e) => console.error('file check recovery:', e.message));
   awake.start();
+  // a VM that froze because its drive is full
+  let looking = false;
+  setInterval(async () => {
+    if (looking) return;
+    looking = true;
+    for (const id of vmIds()) if (!busyWith(id) && !backup.activeJob(id)) await qemu.checkDiskError(id).catch(() => {});
+    looking = false;
+  }, 15_000).unref();
   // Recently deleted: erase what's older than its 7 days, now and once a day
   const purge = () => trash.purgeExpired().catch((e) => console.error('trash purge:', e.message));
   purge();

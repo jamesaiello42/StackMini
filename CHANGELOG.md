@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A VM frozen by a full drive says so.** QEMU freezes a VM when its disk can't be written, and the page kept calling it Running. It now shows **Frozen: drive full** with what to do, and sends an alert if those are on. Free some space and click **Resume**: the VM carries on where it was. Restart the runner after updating.
 - **Safer VMs: fixes from a full review of the code.** Restart the runner after updating.
   - **One job at a time per VM.** A VM could be started while it was being moved, compacted, encrypted, backed up or cloned, or started twice at the same moment, which could lose what it wrote to its disk. The second job is now refused with a message that says what the VM is busy with.
   - **Resuming a suspended VM that takes long to load** could leave the saved memory behind. Loading it again later would have damaged the VM's files. It now waits, and the saved memory is gone before the VM runs. A VM caught halfway by a runner restart is put right when the runner starts.

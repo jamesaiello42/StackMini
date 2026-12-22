@@ -7,6 +7,9 @@ const ADDRESS_UNSEEN_LINUX = "StackMini can't see this VM's address. Open the co
 const ADDRESS_UNSEEN_MACOS = "StackMini can't see this VM's address. In the VM, look in System Settings → Network.";
 const ADDRESS_SILENT = "Your router lists this address for the VM, but the VM isn't answering from this Mac. Open the console to check its network.";
 export const addressUnseenHint = (vm) => vm.status?.ipUnconfirmed ? ADDRESS_SILENT : (vm.os === 'linux' ? ADDRESS_UNSEEN_LINUX : ADDRESS_UNSEEN_MACOS);
+/** What to do about a VM that QEMU froze because its disk couldn't be written. */
+export const diskErrorHint = (s) => (s.diskError === 'full' ? 'The drive with this VM\'s disk is full, so the VM is frozen to keep its files safe. Free some space on the drive, then click Resume: it carries on where it was.'
+  : 'This VM\'s disk couldn\'t be written, so the VM is frozen to keep its files safe. Check that its drive is connected, then click Resume: it carries on where it was.');
 export const noAddressHint = (vm) => `This ${vm.os === 'linux' ? 'Linux VM (x86 apps, Rosetta)' : 'macOS VM'} ${NO_ADDRESS_TEXT}`;
 export function sshCommand(vm) {
   const user = vm.cloudInit?.username || 'user';
@@ -39,6 +42,7 @@ export function statusOf(vm) {
   if (s.install === 'error') return { cls: 'error', label: 'Install failed' };
   if (vm.template) return { cls: 'template', label: 'Template' };
   if (s.running && vm.migration?.state === 'running') return { cls: 'installing', label: `Migrating${s.migration?.pct ? ` ${s.migration.pct}%` : ''}` };
+  if (s.running && s.diskError) return { cls: 'error', label: s.diskError === 'full' ? 'Frozen: drive full' : 'Frozen: disk error' };
   if (s.running && s.paused) return { cls: 'paused', label: 'Paused' };
   if (s.running) return { cls: 'running', label: 'Running' };
   if (s.suspended) return { cls: 'suspended', label: 'Suspended' };

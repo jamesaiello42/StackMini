@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { withVm, busyWith } from '../src/vmlock.js';
 import { filesNamedBy } from '../src/imagecheck.js';
 import { vmDir, isoDir, vmProcessAlive } from '../src/util.js';
-import { argsHash, buildArgs, finishResume, settle, paths } from '../src/qemu.js';
+import { argsHash, buildArgs, finishResume, settle, paths, status, resume, checkDiskError } from '../src/qemu.js';
 
 const cleanups = [];
 after(() => cleanups.forEach((f) => f()));
@@ -113,6 +113,19 @@ test('after a runner restart: a resumed VM loses its old saved memory', async ()
   fs.writeFileSync(p.state, 'memory');
   assert.equal(await settle('settle02'), 'resumed');
   assert.equal(fs.existsSync(p.state), false);
+});
+
+test('a VM frozen by a full drive says so, until it goes on', async () => {
+  let state = 'io-error';
+  const { asked } = await fakeQemu('frozen01', { 'query-status': () => ({ status: state }), 'query-block': [{ 'io-status': 'nospace' }] });
+  assert.equal(status('frozen01').diskError, undefined);
+  await checkDiskError('frozen01');
+  assert.equal(status('frozen01').diskError, 'full');
+  assert.equal(status('frozen01').paused, true, 'so the page offers Resume');
+  state = 'running';
+  await resume('frozen01');
+  assert.deepEqual(asked.at(-1), ['cont', false]);
+  assert.equal(status('frozen01').paused, false);
 });
 
 test("deleting: a VM that can't be recorded stays where it is", async () => {
