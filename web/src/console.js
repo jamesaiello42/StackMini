@@ -5,7 +5,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { RfbInputFilter } from './shares.js';
 import { SizeOwners, CLIENT_RE } from './sizeowner.js';
 import { RUNNER_URL, RUNNER_TOKEN, findVm, runner, canResize, sameOrigin, wrap, bad } from './core.js';
-import { shares, shareSockets, shareFor, shareRoute, shareRdpAllowed } from './share-links.js';
+import { shareGuestRoutes, shares, shareSockets, shareFor, shareRoute, shareRdpAllowed } from './share-links.js';
 
 export const consoleRoutes = express.Router();
 
@@ -29,10 +29,11 @@ consoleRoutes.post('/api/vms/:id/console-size', wrap(async (req, res) => {
   sizeOwners.take(vm.id, client);
   res.json(sizeOwners.state(vm.id, client));
 }));
-consoleRoutes.get('/api/share/:token/console-size', shareRoute(async (req, res, vm) => {
+// on the guest routes: a guest has no session, so these must come before the sign-in check
+shareGuestRoutes.get('/api/share/:token/console-size', shareRoute(async (req, res, vm) => {
   res.json(sizeOwners.state(vm.id, String(req.query.client || '')));
 }));
-consoleRoutes.post('/api/share/:token/console-size', shareRoute(async (req, res, vm, share) => {
+shareGuestRoutes.post('/api/share/:token/console-size', shareRoute(async (req, res, vm, share) => {
   const client = String(req.body?.client || '');
   if (share.perm === 'view') return res.status(403).json({ error: 'A view-only link can\'t change the screen size.' });
   if (!sizeOwners.shareClient(vm.id, client, share.id)) throw bad('This console isn\'t connected', 409);
