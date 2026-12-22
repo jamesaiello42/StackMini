@@ -1,0 +1,119 @@
+// A VM's disks: snapshots, extra disks, moving and compacting.
+import express from 'express';
+import { LONG, db, saveDb, findVm, runner, specFor, wrap, bad, audit, qemuVmFor } from './core.js';
+import { ISO_RE, cleanLocation, DISK_RE } from './names.js';
+import { refreshLibrary, inLibrary } from './library.js';
+import { withStatus } from './provision.js';
+
+export const vmDisksRoutes = express.Router();
+
+// ---------- snapshots ----------
+vmDisksRoutes.get('/api/vms/:id/snapshots', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.pending) return res.json([]);
+  res.json(await runner('GET', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`));
+}));
+vmDisksRoutes.post('/api/vms/:id/snapshots', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  const name = String(req.body?.name || '').trim() || new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+  res.json(await runner('POST', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`, { name }, LONG));
+}));
+vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.pending) throw bad('This VM is busy', 409);
+  // a live snapshot of a shut-down VM is restored by starting the VM from it
+  const body = vm.engine === 'qemu' && !vm.template ? { spec: specFor(vm) } : {};
+  const r = await runner('POST', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}/restore?engine=${vm.engine}`, body, LONG);
+  audit(req, 'snapshot-restore', vm, { snapshot: req.params.name });
+  if (r.started) {
+    delete vm.startError;
+    vm.lastAction = { action: 'start', at: new Date().toISOString() };
+    saveDb();
+  }
+  res.json(r);
+}));
+vmDisksRoutes.delete('/api/vms/:id/snapshots/:name', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  const r = await runner('DELETE', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}?engine=${vm.engine}`, undefined, LONG);
+  audit(req, 'snapshot-delete', vm, { snapshot: req.params.name });
+  res.json(r);
+}));
+
+vmDisksRoutes.post('/api/vms/:id/disks', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  const disks = vm.disks || [];
+  const diskId = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'].find((x) => !disks.some((d) => d.id === x));
+  if (!diskId) throw bad('A VM can have up to 8 extra disks', 409);
+  const b = req.body || {};
+  const sizeGB = parseInt(b.sizeGB ?? 16, 10);
+  if (!(sizeGB >= 1 && sizeGB <= 4096)) throw bad('sizeGB must be between 1 and 4096');
+  let source = null;
+  if (b.source) {
+    if (typeof b.source !== 'string' || !ISO_RE.test(b.source) || !DISK_RE.test(b.source)) throw bad('Disk images must be .qcow2, .img, .vmdk, .vdi, .vhdx or .raw');
+    await refreshLibrary({ strict: true });
+    if (!inLibrary(b.source)) throw bad(`Image not found: ${b.source}`, 404);
+    source = `isos/${b.source}`;
+  }
+  const r = await runner('POST', `/api/vms/${vm.id}/disks`, { diskId, sizeGB, source }, LONG);
+  vm.disks = [...disks, { id: diskId, sizeGB: r.sizeGB || sizeGB, ...(b.source ? { source: b.source } : {}), addedAt: new Date().toISOString() }];
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+
+vmDisksRoutes.patch('/api/vms/:id/disks/:diskId', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  const d = (vm.disks || []).find((x) => x.id === req.params.diskId);
+  if (!d) throw bad('No such disk', 404);
+  const sizeGB = parseInt(req.body?.sizeGB, 10);
+  if (!(sizeGB >= 1 && sizeGB <= 4096)) throw bad('sizeGB must be between 1 and 4096');
+  if (sizeGB < d.sizeGB) throw bad('Disks can only grow, not shrink');
+  if (sizeGB > d.sizeGB) await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: sizeGB, diskId: d.id });
+  d.sizeGB = sizeGB;
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+
+vmDisksRoutes.delete('/api/vms/:id/disks/:diskId', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  if (!(vm.disks || []).some((x) => x.id === req.params.diskId)) throw bad('No such disk', 404);
+  if (db.vms.some((v) => v.baseTemplate === vm.id)) throw bad('Linked VMs depend on this VM\'s disks', 409);
+  await runner('DELETE', `/api/vms/${vm.id}/disks/${req.params.diskId}`);
+  audit(req, 'disk-delete', vm, { disk: req.params.diskId });
+  vm.disks = vm.disks.filter((x) => x.id !== req.params.diskId);
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+
+// ---------- move a VM to another folder or drive ----------
+vmDisksRoutes.post('/api/vms/:id/move', wrap(async (req, res) => {
+  const vm = qemuVmFor(req, { template: true });
+  const location = cleanLocation(req.body?.location);
+  const st = await withStatus(vm);
+  if (st.status.running) throw bad('Shut the VM down before you move it', 409);
+  if (vm.exportJob?.state === 'running') throw bad('Wait for the export to finish', 409);
+  vm.pending = { stage: 'moving' };
+  saveDb();
+  (async () => {
+    try {
+      const r = await runner('POST', `/api/vms/${vm.id}/move?engine=${vm.engine}`, { location, name: vm.name }, LONG);
+      vm.lastMove = { ok: true, at: new Date().toISOString(), path: r.path };
+    } catch (e) {
+      console.error(`moving ${vm.name}:`, e.message);
+      vm.lastMove = { ok: false, at: new Date().toISOString(), error: e.message };
+    }
+    delete vm.pending;
+    saveDb();
+  })();
+  res.json(await withStatus(vm));
+}));
+
+// ---------- compact disks ----------
+vmDisksRoutes.post('/api/vms/:id/compact', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  const r = await runner('POST', `/api/vms/${vm.id}/compact`, {}, LONG);
+  res.json({ ...(await withStatus(vm)), compact: r });
+}));

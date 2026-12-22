@@ -9,6 +9,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// every file of the web app's server, for the checks on what it may write to the log
+const WEB_SOURCE = fs.readdirSync(path.join(ROOT, 'src')).filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(path.join(ROOT, 'src', f), 'utf8')).join('\n');
 const TOKEN = 'test-runner-token-123456';
 const PORT = 18000 + Math.floor(Math.random() * 1000);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -1344,9 +1346,9 @@ test('share links: QR codes pick the smallest version and refuse text that is to
 });
 
 test('share links: a failed guest request does not write the token to the log', async () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'server.js'), 'utf8');
-  const line = src.split('\n').find((l) => l.includes('console.error(req.method'));
-  assert.match(line, /replace\(\/\\\/share\\\/\[\\w-\]\+\//, 'request errors are logged with the share token removed');
+  const lines = WEB_SOURCE.split('\n').filter((l) => l.includes('console.error(req.method'));
+  assert.ok(lines.length, 'request errors are logged somewhere');
+  for (const line of lines) assert.match(line, /replace\(\/\\\/share\\\/\[\\w-\]\+\//, 'request errors are logged with the share token removed');
 });
 
 test('share links: a view-only console never asks for the VM\'s clipboard; a console link does', async () => {
@@ -1515,9 +1517,18 @@ test('console: the VM follows the window (VirtIO GPU), or says where its size is
   assert.match(html, /canSend: \(\) => !viewOnly\(\) && !head/, 'view-only links and extra monitors never resize the VM');
 });
 
+test('every route after the sign-in check refuses a request without a session', async () => {
+  const routes = [...WEB_SOURCE.matchAll(/^(\w+)\.(get|post|put|patch|delete)\('(\/api\/[^']+)'/gm)]
+    .filter(([, , , p]) => !/^\/api\/(share\/|device-login|login$|logout$)/.test(p));
+  assert.ok(routes.length > 80, `found the routes (${routes.length})`);
+  for (const [, , method, p] of routes) {
+    const r = await fetch(BASE + p.replace(/:\w+/g, 'x'), { method: method.toUpperCase(), headers: { 'x-vmm': '1' } });
+    assert.equal(r.status, 401, `${method.toUpperCase()} ${p}`);
+  }
+});
+
 test('the generated admin password is never printed to the log', () => {
-  const src = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
-  for (const line of src.split('\n').filter((l) => /console\.(log|error|warn)\(/.test(l))) {
+  for (const line of WEB_SOURCE.split('\n').filter((l) => /console\.(log|error|warn)\(/.test(l))) {
     assert.ok(!/\$\{\s*ADMIN_PASSWORD\s*\}/.test(line), `logs the password: ${line.trim()}`);
   }
 });

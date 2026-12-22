@@ -1,0 +1,292 @@
+// VMs: list, create, clone, change, start, stop and delete.
+import express from 'express';
+import crypto from 'node:crypto';
+import { PROFILES } from './catalog.js';
+import {
+  RUNNER_URL, RUNNER_TOKEN, LONG, OLD_WINDOWS, db, saveDb, findVm, runner, specFor, actionOf, wrap, bad,
+  audit, qemuVmFor,
+} from './core.js';
+import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
+import { library, refreshLibrary, inLibrary, ensureVirtioDrivers, VIRTIO_WAIT } from './library.js';
+import { cleanLocalAccount, validateVm, usedHostPorts, freePort } from './vm-fields.js';
+import { provision, withStatus, quickCreate } from './provision.js';
+import { refuseIfSandboxBusy } from './sandbox.js';
+import { refuseIfNeededInTrash } from './trash.js';
+
+export const vmsRoutes = express.Router();
+
+vmsRoutes.get('/api/vms', wrap(async (req, res) => {
+  res.json(await Promise.all(db.vms.map(withStatus)));
+}));
+
+vmsRoutes.get('/api/vms/:id', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  res.json(await withStatus(vm));
+}));
+
+vmsRoutes.post('/api/vms', wrap(async (req, res) => {
+  await refreshLibrary();
+  const location = cleanLocation(req.body?.location);
+  const os = req.body?.os || 'linux';
+  const base = { ...(PROFILES[os] || PROFILES.other), os, bootFromCd: true, portForwards: [] };
+  const vm = validateVm(req.body || {}, base);
+  vm.arch = vm.arch || 'aarch64';
+  // a Linux desktop (Ubuntu Desktop, Fedora Workstation) gets a sound card unless one was chosen
+  if (os === 'linux' && req.body?.audio === undefined && /desktop|workstation/i.test(vm.iso || '')) vm.audio = 'auto';
+  vm.id = crypto.randomBytes(4).toString('hex');
+  vm.createdAt = new Date().toISOString();
+  // only the name is saved; the password goes to the runner once, for the setup answer file
+  // 7 and older don't read this answer file (their Setup asks for the account itself)
+  const account = os === 'windows' && !vm.sourceImage && !OLD_WINDOWS.includes(vm.winVersion) ? cleanLocalAccount(req.body?.localAccount) : null;
+  if (account) vm.localAccount = { name: account.name };
+  if (vm.sourceImage) {
+    // converting an imported disk can take minutes: do it in the background
+    vm.bootFromCd = false;
+    vm.pending = { stage: 'preparing' };
+    db.vms.push(vm);
+    saveDb();
+    provision(vm, { start: !!req.body.start, location });
+    return res.json(await withStatus(vm));
+  }
+  await runner('POST', `/api/vms/${vm.id}/prepare`, { ...specFor(vm), location, ...(account ? { localAccount: account } : {}) });
+  db.vms.push(vm);
+  saveDb();
+  const fetchingDrivers = await ensureVirtioDrivers(vm);
+  if (req.body.start) {
+    await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm)).catch((e) => { vm.startError = e.message; saveDb(); });
+  }
+  res.json({ ...(await withStatus(vm)), ...(fetchingDrivers ? { warning: VIRTIO_WAIT } : {}) });
+}));
+
+// Quick Create: cloud image + cloud-init => a ready-to-SSH Linux VM
+vmsRoutes.post('/api/vms/quick', wrap(async (req, res) => res.json(await quickCreate(req.body || {}, req))));
+
+vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
+  const src = findVm(req.params.id);
+  if (!src) throw bad('not found', 404);
+  if (src.pending) throw bad('That VM is still being set up', 409);
+  const st = await runner('GET', `/api/vms/${src.id}/status?engine=${src.engine}`);
+  if (st.running) throw bad('Shut the VM down before you clone it', 409);
+  const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
+  if (!NAME_RE.test(name)) throw bad(NAME_MSG);
+  const used = usedHostPorts();
+  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, ...rest } = src;
+  const vm = {
+    ...rest, name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
+    autostart: false, sourceImage: null, pending: { stage: 'cloning' },
+    // forwarded host ports must be unique, so the copy gets the next free ones
+    portForwards: (src.portForwards || []).map((f) => ({ ...f, host: freePort(f.host + 1, used, f.proto) })),
+  };
+  db.vms.push(vm);
+  saveDb();
+  provision(vm, { cloneFrom: src.id, location: cleanLocation(req.body?.location) });
+  res.json(await withStatus(vm));
+}));
+
+// ---------- templates ----------
+vmsRoutes.post('/api/vms/:id/template', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.pending) throw bad('This VM is still being set up', 409);
+  const on = req.body?.on !== false;
+  if (!on) {
+    const children = db.vms.filter((v) => v.baseTemplate === vm.id);
+    if (children.length) throw bad(`Linked VMs depend on this template: ${children.map((v) => v.name).join(', ')}`, 409);
+    if (vm.template) refuseIfNeededInTrash(vm.id, await runner('GET', '/api/trash'));
+    await refuseIfSandboxBusy(vm);
+  }
+  await runner('POST', `/api/vms/${vm.id}/template?engine=${vm.engine}`, { on });
+  vm.template = on;
+  if (on) {
+    vm.autostart = false;
+    vm.bootFromCd = false;
+    vm.backup = { ...(vm.backup || {}), schedule: 'off' };
+  }
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+
+vmsRoutes.post('/api/vms/:id/deploy', wrap(async (req, res) => {
+  const tpl = findVm(req.params.id);
+  if (!tpl) throw bad('not found', 404);
+  if (!tpl.template) throw bad('That VM is not a template', 400);
+  const b = req.body || {};
+  const location = cleanLocation(b.location);
+  await refreshLibrary();
+  const linked = b.linked !== false && tpl.engine === 'qemu';
+  const used = usedHostPorts();
+  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, autostart, notes, ...rest } = tpl;
+  const overrides = {
+    name: b.name || `${tpl.name}-${Math.random().toString(36).slice(2, 6)}`,
+    cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart, network: b.network,
+  };
+  if (tpl.cloudInit || b.cloudInit) overrides.cloudInit = { ...(tpl.cloudInit || {}), ...(b.cloudInit || {}) };
+  const vm = validateVm(overrides, { ...rest, sourceImage: null });
+  if (vm.diskGB < tpl.diskGB) throw bad(`Disk can't be smaller than the template's ${tpl.diskGB} GB`);
+  Object.assign(vm, {
+    id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), fromTemplate: tpl.id,
+    baseTemplate: linked ? tpl.id : null, template: false, backup: { schedule: 'off' }, pending: { stage: 'cloning' },
+    portForwards: (vm.network?.mode || 'nat') !== 'nat' ? [] : (tpl.portForwards || []).map((f) => ({ ...f, host: freePort(f.host + 1, used, f.proto) })),
+  });
+  db.vms.push(vm);
+  saveDb();
+  provision(vm, { cloneFrom: tpl.id, linked, start: b.start !== false, location });
+  res.json(await withStatus(vm));
+}));
+
+// ---------- live screen thumbnail & stats ----------
+vmsRoutes.get('/api/vms/:id/screenshot', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  const r = await fetch(`${RUNNER_URL}/api/vms/${vm.id}/screenshot?engine=${vm.engine}`, {
+    headers: { authorization: `Bearer ${RUNNER_TOKEN}` }, signal: AbortSignal.timeout(8000),
+  }).catch(() => null);
+  if (!r || !r.ok) return res.status(204).end();
+  res.set({ 'content-type': 'image/png', 'cache-control': 'no-store' });
+  res.end(Buffer.from(await r.arrayBuffer()));
+}));
+
+vmsRoutes.get('/api/stats', wrap(async (req, res) => {
+  const ids = db.vms.filter((v) => !v.pending).map((v) => `${v.engine}:${v.id}`).join(',');
+  res.json(await runner('GET', `/api/stats?ids=${ids}`));
+}));
+
+vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.pending) throw bad('This VM is still being set up', 409);
+  // the engine (and with it Rosetta) is chosen when the VM is made
+  const { engine, arch, os, sourceImage, cloudInit, rosetta, ...changes } = req.body || {};
+  if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
+  const next = validateVm(changes, vm);
+  const changed = (k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]);
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated']
+    .some(changed);
+  // shared folders can change while a Linux VM runs (the runner says when they can't)
+  const sharesChanged = changed('shares') && JSON.stringify((next.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly])) !== JSON.stringify((vm.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly]));
+  // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
+  for (const sh of next.shares || []) {
+    if (!(vm.shares || []).some((o) => o.path === sh.path)) await runner('POST', '/api/shares/check', { path: sh.path });
+  }
+  const st = await withStatus(vm);
+  if (hwChanged && st.status.running) throw bad('Stop the VM before changing its hardware', 409);
+  if (sharesChanged && st.status.suspended) throw bad('This VM is suspended. Start it (or discard its saved state) before you change its shared folders.', 409);
+  if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
+  if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
+  let live = null;
+  if (sharesChanged && st.status.running) {
+    if (vm.engine !== 'qemu') throw bad("macOS and Rosetta VMs (Tart) get their shared folders when they start. Shut the VM down to change them.", 409);
+    if (vm.os === 'windows') throw bad('Windows has no driver for this kind of shared folder. Shut the VM down to change them.', 409);
+    live = await runner('POST', `/api/vms/${vm.id}/shares/live`, { spec: specFor({ ...vm, ...next }), oldShares: specFor(vm).shares }, 6 * 60e3);
+    audit(req, 'shares-live', vm, { added: (live.added || []).map((a) => a.tag), removed: live.removed || [] });
+    // the runner may move a new folder to another slot (a removed one's stays taken until restart)
+    for (const sh of next.shares || []) if (Number.isInteger(live.slots?.[sh.tag])) sh.slot = live.slots[sh.tag];
+  }
+  const mediaChanged = ['iso', 'extraIso'].filter((k) => changes[k] !== undefined && (next[k] || null) !== (vm[k] || null));
+  const usbChanged = changes.usb !== undefined && JSON.stringify(next.usb) !== JSON.stringify(vm.usb);
+  if (st.status.suspended && (hwChanged || mediaChanged.length || usbChanged)) {
+    throw bad('This VM is suspended. Start it (or discard its saved state) before you change its hardware or discs.', 409);
+  }
+  // a running QEMU VM gets the new disc right away
+  if (st.status.running && vm.engine === 'qemu') {
+    for (const k of mediaChanged) await runner('POST', `/api/vms/${vm.id}/media`, { slot: k === 'extraIso' ? 1 : 0, iso: next[k] ? `isos/${next[k]}` : null });
+  }
+  // the CPU limit changes on a running VM right away
+  const cpuChanged = ['cpuCap', 'cpuPriority'].some((k) => changes[k] !== undefined && next[k] !== vm[k]);
+  if (cpuChanged && st.status.running && vm.engine === 'qemu') {
+    await runner('POST', `/api/vms/${vm.id}/cpu-limit`, { cap: next.cpuCap || 100, priority: next.cpuPriority || 'normal' });
+  }
+  if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
+  if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
+  if (next.diskGB > vm.diskGB && vm.engine === 'qemu') await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: next.diskGB });
+  Object.assign(vm, next);
+  saveDb();
+  res.json({ ...(await withStatus(vm)), ...(live?.changed ? { sharesLive: live } : {}) });
+}));
+
+// ---------- pause / resume / suspend ----------
+vmsRoutes.post('/api/vms/:id/:action', actionOf('pause', 'resume', 'suspend'), wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  const a = req.params.action;
+  const r = await runner('POST', `/api/vms/${vm.id}/${a}`, {}, a === 'suspend' ? 6 * 60e3 : undefined);
+  vm.lastAction = { action: a, at: new Date().toISOString() };
+  saveDb();
+  res.json({ ...(await withStatus(vm)), ...(a === 'suspend' ? { savedBytes: r.bytes } : {}) });
+}));
+
+vmsRoutes.delete('/api/vms/:id/suspend', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  await runner('DELETE', `/api/vms/${vm.id}/suspend`);
+  vm.lastAction = { action: 'discard-state', at: new Date().toISOString() };
+  saveDb();
+  res.json(await withStatus(vm));
+}));
+
+vmsRoutes.delete('/api/vms/:id', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.pending && !['error'].includes(vm.pending.stage)) throw bad('Wait for setup to finish before deleting', 409);
+  const children = db.vms.filter((v) => v.baseTemplate === vm.id);
+  if (children.length) throw bad(`These VMs are linked to this template: ${children.map((v) => v.name).join(', ')}. Delete them first.`, 409);
+  if (vm.template) await refuseIfSandboxBusy(vm);
+  const permanent = ['1', 'true'].includes(String(req.query.permanent || '')) || vm.engine === 'tart';
+  if (permanent) {
+    if (vm.template) refuseIfNeededInTrash(vm.id, await runner('GET', '/api/trash'));
+    await runner('DELETE', `/api/vms/${vm.id}?engine=${vm.engine}`);
+    audit(req, 'delete-permanent', vm);
+  } else {
+    const { status, ...entry } = vm;
+    const r = await runner('POST', `/api/vms/${vm.id}/trash`, { engine: vm.engine, entry }, LONG);
+    const deletedAt = Date.parse(r?.trash?.deletedAt || '') || Date.now();
+    audit(req, 'delete', vm, { trash: r?.trash?.key || null, restorableUntil: new Date(deletedAt + 7 * 86400000).toISOString() });
+  }
+  db.vms = db.vms.filter((v) => v.id !== vm.id);
+  saveDb();
+  res.json({ ok: true, permanent });
+}));
+
+vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'), wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  const a = req.params.action;
+  if (vm.pending) throw bad('This VM is still being set up', 409);
+  if (vm.template && a === 'start') throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
+  if (a === 'start') {
+    if (vm.exportJob?.state === 'running') throw bad('The VM is being exported. Wait for the export to finish before starting it.', 409);
+    await refreshLibrary();
+    if (vm.iso && library.known && !inLibrary(vm.iso)) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
+    const fetchingDrivers = vm.iso && vm.bootFromCd !== false ? await ensureVirtioDrivers(vm) : false;
+    let started;
+    try {
+      started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+    } catch (e) {
+      // locked is not a failure: the page asks for the password and starts the VM again
+      if (e.status === 423) delete vm.startError; else vm.startError = e.message;
+      saveDb();
+      throw e;
+    }
+    delete vm.startError;
+    res.locals.startInfo = { usbCapture: !!started?.usbCapture, warning: (fetchingDrivers ? VIRTIO_WAIT : started?.warning) || null };
+  } else if (a === 'stop' || a === 'kill') {
+    await runner('POST', `/api/vms/${vm.id}/stop?engine=${vm.engine}`, { force: a === 'kill' });
+  } else {
+    await runner('POST', `/api/vms/${vm.id}/reset?engine=${vm.engine}`, {});
+  }
+  vm.lastAction = { action: a, at: new Date().toISOString() };
+  saveDb();
+  res.json({ ...(await withStatus(vm)), ...(res.locals.startInfo ? { start: res.locals.startInfo } : {}) });
+}));
+
+vmsRoutes.get('/api/vms/:id/log', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  res.json(await runner('GET', `/api/vms/${vm.id}/log?engine=${vm.engine}`));
+}));
+
+// ---------- network cable ----------
+vmsRoutes.post('/api/vms/:id/cable', wrap(async (req, res) => {
+  const vm = qemuVmFor(req);
+  await runner('POST', `/api/vms/${vm.id}/link`, { up: req.body?.connected !== false });
+  res.json(await withStatus(vm));
+}));

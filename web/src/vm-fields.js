@@ -1,0 +1,294 @@
+// Checks everything a request can set on a VM before it is saved or sent to the runner.
+import { sha512crypt, isSha512Crypt } from './sha512crypt.js';
+import { OLD_WINDOWS, db, bad } from './core.js';
+import { NAME_RE, NAME_MSG, ISO_RE, DISK_RE } from './names.js';
+import { library, inLibrary } from './library.js';
+
+const TAG_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._+#-]{0,23}$/u;
+/** Up to 12 short tags, trimmed, duplicates (any case) removed. */
+function cleanTags(input) {
+  if (input === null) return [];
+  if (!Array.isArray(input) || input.length > 12) throw bad('Up to 12 tags');
+  const out = [];
+  for (const raw of input) {
+    const t = String(raw ?? '').trim().replace(/\s+/g, ' ');
+    if (!t) continue;
+    if (!TAG_RE.test(t)) throw bad(`Tags use letters, numbers, spaces and . _ + # - (up to 24): ${t.slice(0, 30)}`);
+    if (!out.some((x) => x.toLowerCase() === t.toLowerCase())) out.push(t);
+  }
+  return out;
+}
+
+// Windows local account made by the setup disc's answer file (runner/src/windrivers.js has the same rules)
+const WIN_RESERVED_USERS = ['administrator', 'guest', 'defaultaccount', 'wdagutilityaccount', 'system', 'none', 'user$',
+  'everyone', 'users', 'administrators', 'guests', 'local', 'network', 'service', 'batch', 'interactive', 'defaultuser0', 'defaultuser100000'];
+export function cleanLocalAccount(input) {
+  if (!input) return null;
+  const name = input.name === undefined || input.name === '' ? 'user' : input.name;
+  if (typeof name !== 'string' || !/^[^/\\[\]:;|=,+*?<>@"\u0000-\u001f]{1,20}$/.test(name)) throw bad('The Windows user name must be 1-20 characters, without / \\ [ ] : ; | = , + * ? < > @ or "');
+  if (name !== name.trim() || name.endsWith('.')) throw bad('The Windows user name can\'t start or end with a space or end with a dot');
+  if (WIN_RESERVED_USERS.includes(name.toLowerCase())) throw bad(`Windows keeps the name "${name}" for itself; choose another`);
+  const password = input.password ?? '';
+  if (typeof password !== 'string' || password.length > 127 || /[\u0000-\u001f]/.test(password)) throw bad('The Windows password must be up to 127 characters');
+  return { name, password };
+}
+
+export function validateVm(input, existing = {}) {
+  const vm = { ...existing };
+  const str = (k, re) => {
+    if (input[k] === undefined) return;
+    if (input[k] === null || input[k] === '') { vm[k] = null; return; }
+    if (typeof input[k] !== 'string' || (re && !re.test(input[k]))) throw bad(re === NAME_RE ? NAME_MSG : `invalid ${k}`);
+    vm[k] = input[k];
+  };
+  const int = (k, min, max) => {
+    if (input[k] === undefined) return;
+    const n = parseInt(input[k], 10);
+    if (!(n >= min && n <= max)) throw bad(`${k} must be between ${min} and ${max}`);
+    vm[k] = n;
+  };
+  const oneOf = (k, list) => {
+    if (input[k] === undefined) return;
+    if (input[k] === null || input[k] === '') { vm[k] = null; return; }
+    if (!list.includes(input[k])) throw bad(`invalid ${k}`);
+    vm[k] = input[k];
+  };
+  str('name', NAME_RE);
+  oneOf('os', ['linux', 'windows', 'macos', 'other']);
+  oneOf('engine', ['qemu', 'tart']);
+  oneOf('arch', ['aarch64', 'x86_64']);
+  int('cpus', 1, 64);
+  int('memoryMB', 256, 262144);
+  int('diskGB', 1, 4096);
+  str('iso', ISO_RE);
+  str('extraIso', ISO_RE);
+  oneOf('firmware', ['uefi', 'bios']);
+  oneOf('nic', ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'pcnet', 'usb-net']);
+  oneOf('display', ['virtio', 'ramfb', 'std']);
+  if (input.screen !== undefined) {
+    // the screen size at start: "1920x1080", or "1440x900@2x" (Retina, macOS VMs only)
+    if (input.screen === null || input.screen === '') vm.screen = null;
+    else {
+      const m = /^(\d{3,4})x(\d{3,4})(@2x)?$/.exec(String(input.screen));
+      if (!m || +m[1] < 640 || +m[1] > 5120 || +m[2] < 480 || +m[2] > 2880) throw bad('Screen size must look like 1920x1080 (640x480 to 5120x2880)');
+      if (m[3] && (input.os || vm.os) !== 'macos') throw bad('Retina (HiDPI) sizes are for macOS VMs');
+      vm.screen = m[0];
+    }
+  }
+  oneOf('diskBus', ['virtio', 'nvme']);
+  oneOf('cdBus', ['scsi', 'usb', 'ide']);
+  oneOf('audio', ['off', 'auto', 'hda', 'usb']);
+  // experimental 3D (see runner/src/gpu3d.js)
+  oneOf('gpu3d', ['off', 'opengl', 'vulkan', 'neptune']);
+  oneOf('gpu3dDisplay', ['browser', 'window']);
+  int('gpu3dHostmemMB', 256, 8192);
+  if (input.clipboard !== undefined) vm.clipboard = !!input.clipboard;
+  if (input.usb !== undefined) {
+    // USB devices that attach whenever the VM starts (matched by vendor:product)
+    if (!Array.isArray(input.usb) || input.usb.length > 8) throw bad('up to 8 USB devices');
+    vm.usb = input.usb.map((d) => {
+      const vendorId = String(d?.vendorId || '').toLowerCase();
+      const productId = String(d?.productId || '').toLowerCase();
+      if (!/^[0-9a-f]{4}$/.test(vendorId) || !/^[0-9a-f]{4}$/.test(productId)) throw bad('USB devices need a 4-digit hex vendor and product ID');
+      return { vendorId, productId, name: String(d.name || 'USB device').slice(0, 80) };
+    }).filter((d, i, all) => all.findIndex((x) => x.vendorId === d.vendorId && x.productId === d.productId) === i);
+  }
+  if (input.shares !== undefined) {
+    if (!Array.isArray(input.shares) || input.shares.length > 8) throw bad('up to 8 shared folders');
+    const tags = new Set();
+    vm.shares = input.shares.map((sh) => {
+      const tag = String(sh?.tag || '');
+      const p = String(sh?.path || '').trim();
+      if (!/^[A-Za-z0-9_-]{1,31}$/.test(tag)) throw bad('Share names use letters, digits, - and _ (up to 31)');
+      if (tags.has(tag)) throw bad(`Two shared folders are named ${tag}`);
+      tags.add(tag);
+      if (!p.startsWith('/') || p.length > 1024 || p.split('/').includes('..') || /[\u0000-\u001f]/.test(p)) throw bad(`Shared folder path must be absolute: ${p || '(empty)'}`);
+      return { tag, path: p, readonly: !!sh.readonly };
+    });
+    // each share keeps its PCI slot (0-7) for as long as it exists, so the others never move
+    // (that is what lets a running VM add or remove one: see runner/src/liveshares.js)
+    const prev = new Map((existing.shares || []).filter((o) => Number.isInteger(o.slot)).map((o) => [o.tag, o.slot]));
+    const used = new Set();
+    for (const sh of vm.shares) if (prev.has(sh.tag) && !used.has(prev.get(sh.tag))) { sh.slot = prev.get(sh.tag); used.add(sh.slot); }
+    for (const sh of vm.shares) {
+      if (Number.isInteger(sh.slot)) continue;
+      let k = 0;
+      while (used.has(k)) k++;
+      sh.slot = k;
+      used.add(k);
+    }
+  }
+  if (input.tpm !== undefined) vm.tpm = !!input.tpm;
+  if (input.secureBoot !== undefined) vm.secureBoot = input.secureBoot === null || input.secureBoot === 'auto' ? undefined : !!input.secureBoot;
+  if (input.autostart !== undefined) vm.autostart = !!input.autostart;
+  if (input.network !== undefined) vm.network = cleanNetwork(input.network);
+  if (input.nics !== undefined) {
+    // network cards 2-4
+    if (input.nics !== null && (!Array.isArray(input.nics) || input.nics.length > 3)) throw bad('up to 3 extra network cards');
+    vm.nics = (input.nics || []).map((n) => {
+      const c = cleanNetwork(n, { extra: true });
+      if (n?.model) {
+        if (!['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'pcnet', 'usb-net'].includes(n.model)) throw bad('invalid network card model');
+        c.model = n.model;
+      }
+      return c;
+    });
+  }
+  if (input.bootMenu !== undefined) vm.bootMenu = !!input.bootMenu;
+  // Windows 7 and older run on an older emulated PC (BIOS, IDE; see runner/src/qemu.js)
+  oneOf('winVersion', ['11', '10', ...OLD_WINDOWS]);
+  if (OLD_WINDOWS.includes(vm.winVersion) && vm.os === 'windows') {
+    if (!vm.arch && input.arch === undefined) vm.arch = 'x86_64';
+    if (vm.arch !== 'x86_64') throw bad('Windows 7 and older need the x86-64 CPU type');
+    if ((vm.disks || []).length > 1) throw bad('Windows 7 and older VMs use IDE, which has room for one extra disk');
+    vm.firmware = 'bios';
+    vm.tpm = false;
+    delete vm.secureBoot;
+  }
+  if (vm.winVersion === '9x' && vm.os === 'windows') {
+    // 95, 98 and Me: one CPU and at most 512 MB, the same limits the runner starts them with
+    vm.cpus = 1;
+    vm.memoryMB = Math.min(vm.memoryMB || 256, 512);
+    if ((vm.usb || []).length) throw bad("Windows 95, 98 and Me VMs can't have USB devices");
+    if (vm.sourceImage && !vm.display) vm.display = 'std';
+  }
+  int('monitors', 1, 4);
+  int('cpuCap', 10, 100);
+  oneOf('cpuPriority', ['normal', 'low']);
+  if (input.backup !== undefined) {
+    const b = input.backup || {};
+    if (!['off', 'daily', 'weekly'].includes(b.schedule || 'off')) throw bad('backup.schedule must be off, daily or weekly');
+    if (b.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) throw bad('backup.time must be HH:MM');
+    vm.backup = {
+      schedule: b.schedule || 'off', time: b.time || '03:00',
+      weekday: Math.min(6, Math.max(0, parseInt(b.weekday ?? 0, 10) || 0)),
+      keep: Math.min(365, Math.max(1, parseInt(b.keep ?? 7, 10) || 7)),
+    };
+  }
+  str('sourceImage', ISO_RE);
+  if (vm.sourceImage && !DISK_RE.test(vm.sourceImage)) throw bad('Disk images must be .qcow2, .img, .vmdk, .vdi, .vhdx or .raw');
+  if (input.cloudInit !== undefined) vm.cloudInit = input.cloudInit ? validateCloudInit(input.cloudInit) : null;
+  if (input.bootFromCd !== undefined) vm.bootFromCd = !!input.bootFromCd;
+  if (input.notes !== undefined) vm.notes = String(input.notes ?? '').slice(0, 10000);
+  if (input.tags !== undefined) vm.tags = cleanTags(input.tags);
+  if (input.portForwards !== undefined) {
+    if (!Array.isArray(input.portForwards) || input.portForwards.length > 20) throw bad('invalid portForwards');
+    vm.portForwards = input.portForwards.map((f) => ({
+      proto: f.proto === 'udp' ? 'udp' : 'tcp',
+      host: parseInt(f.host, 10), guest: parseInt(f.guest, 10),
+    })).filter((f) => f.host > 0 && f.host < 65536 && f.guest > 0 && f.guest < 65536);
+  }
+  if (input.tart !== undefined) {
+    const t = input.tart || {};
+    vm.tart = {
+      source: t.source === 'image' ? 'image' : 'ipsw',
+      image: typeof t.image === 'string' && /^[\w.\-/:@]{1,200}$/.test(t.image) ? t.image : undefined,
+      ipsw: typeof t.ipsw === 'string' && /^(latest|https:\/\/[\w.\-/%]+\.ipsw)$/.test(t.ipsw) ? t.ipsw : 'latest',
+    };
+  }
+  if (input.rosetta !== undefined) vm.rosetta = !!input.rosetta;
+  if (!vm.name) throw bad('name is required');
+  if (vm.rosetta) {
+    // x86 apps (Rosetta): a Linux VM run by Virtualization.framework (through Tart), because
+    // only that gives the guest Apple's Rosetta
+    if (vm.os !== 'linux') throw bad('x86 apps (Rosetta) are for Linux VMs');
+    if (vm.arch && vm.arch !== 'aarch64') throw bad('Rosetta runs x86 programs inside an ARM64 Linux VM; pick ARM64');
+    vm.engine = 'tart';
+  }
+  if (vm.os === 'macos') vm.engine = 'tart';
+  if (vm.engine === 'tart') {
+    const what = vm.rosetta ? 'Linux VMs with Rosetta' : 'macOS VMs';
+    vm.arch = 'aarch64';
+    if (!vm.rosetta) vm.os = 'macos';
+    if (['internal', 'none'].includes(vm.network?.mode)) throw bad(`${what} support NAT and bridged networking`);
+    if ((vm.nics || []).length) throw bad(`${what} have one network card`);
+    if (vm.rosetta) {
+      if ((vm.portForwards || []).length) throw bad('Linux VMs with Rosetta have no port forwards: reach them at their own address from this Mac, or use bridged networking');
+      if ((vm.shares || []).length) throw bad('Shared folders are not available yet for Linux VMs with Rosetta');
+      if ((vm.disks || []).length) throw bad('Linux VMs with Rosetta have one disk');
+      if (vm.tpm) throw bad('Linux VMs with Rosetta have no TPM');
+    }
+  }
+  if (input.rdp !== undefined) {
+    const on = typeof input.rdp === 'object' && input.rdp !== null ? !!input.rdp.enabled : !!input.rdp;
+    // "from my network" is changed only by POST /api/vms/:id/rdp/lan (audited), never here
+    vm.rdp = on ? { enabled: true, port: vm.rdp?.port || null, ...(vm.rdp?.lan ? { lan: true } : {}) } : { enabled: false };
+  }
+  if (vm.rdp?.enabled) {
+    // Remote Desktop: a forward from the Mac's loopback (127.0.0.1 only) to the guest's 3389
+    if (vm.os !== 'windows' || (vm.engine && vm.engine !== 'qemu')) throw bad('Remote Desktop is for Windows VMs');
+    if ((vm.network?.mode || 'nat') !== 'nat') throw bad('Remote Desktop needs the NAT network for now (it reaches the VM through a forward on this Mac)');
+    const used = usedHostPorts(existing.id);
+    for (const f of vm.portForwards || []) used.add(`${f.proto || 'tcp'}:${f.host}`); // and this VM's own
+    if (!vm.rdp.port || used.has(`tcp:${vm.rdp.port}`)) vm.rdp = { ...vm.rdp, enabled: true, port: freePort(33890, used) };
+  }
+  if (vm.gpu3d && vm.gpu3d !== 'off') {
+    if (vm.engine !== 'qemu') throw bad('3D acceleration is for QEMU VMs');
+    if (vm.os === 'windows' && vm.gpu3d === 'opengl') throw bad('Windows VMs use the "vulkan" or "neptune" 3D mode (they come with the viogpu3d driver)');
+    if (vm.gpu3d === 'neptune' && (vm.os !== 'windows' || vm.arch !== 'aarch64')) throw bad('Neptune (Direct3D 11) is for Windows on ARM VMs');
+    if (vm.os === 'windows' && vm.arch !== 'aarch64') throw bad('3D for Windows needs a Windows on ARM (ARM64) VM');
+  }
+  // Isolated VMs (for files you don't trust): no network to the Mac, LAN or internet, and
+  // nothing shared with the Mac. The runner enforces it too (runner/src/isolation.js).
+  if (input.isolated !== undefined) {
+    if (existing.isolated && !input.isolated) throw bad("An isolated VM stays isolated. Delete it when you're done with it.");
+    if (input.isolated && !existing.isolated) {
+      // turning it on switches off everything that reaches the Mac
+      Object.assign(vm, { isolated: true, shares: [], usb: [], portForwards: [], clipboard: false, audio: 'off', gpu3d: 'off', rdp: { enabled: false } });
+      if (vm.network?.mode !== 'internal') vm.network = { mode: 'none' };
+      vm.nics = (vm.nics || []).filter((n) => n.mode === 'internal');
+    }
+  }
+  if (vm.isolated) {
+    if ([vm.network || { mode: 'nat' }, ...(vm.nics || [])].some((n) => !['none', 'internal'].includes(n.mode || 'nat'))) {
+      throw bad('An isolated VM can only have "No network" or an internal network');
+    }
+    const loose = [(vm.shares || []).length && 'shared folders', (vm.usb || []).length && 'USB devices', (vm.portForwards || []).length && 'port forwards',
+      vm.clipboard !== false && 'a shared clipboard', (vm.audio || 'off') !== 'off' && 'sound', (vm.gpu3d || 'off') !== 'off' && '3D', vm.rdp?.enabled && 'Remote Desktop'].filter(Boolean);
+    if (loose.length) throw bad(`An isolated VM can't have ${loose.join(', ')}`);
+  }
+  // checked against the library as last read (refreshLibrary() first); skipped if it couldn't be read
+  for (const k of ['iso', 'extraIso', ...(vm.pending ? [] : ['sourceImage'])]) {
+    if (input[k] !== undefined && vm[k] && library.known && !inLibrary(vm[k])) throw bad(`ISO not found: ${vm[k]}`);
+  }
+  return vm;
+}
+
+/** One network card's settings: { mode, iface?, name? }. */
+function cleanNetwork(input, { extra = false } = {}) {
+  const n = input || {};
+  const modes = extra ? ['nat', 'bridged', 'internal'] : ['nat', 'bridged', 'internal', 'none'];
+  if (!modes.includes(n.mode || 'nat')) throw bad(`network mode must be ${modes.join(', ')}`);
+  if (n.iface && !/^[\w.\-]{1,32}$/.test(n.iface)) throw bad('invalid network interface');
+  const name = n.mode === 'internal' ? String(n.name || 'intnet').trim() : null;
+  if (name !== null && !/^[\w.\-]{1,32}$/.test(name)) throw bad('Internal network names use letters, numbers, . _ - (up to 32)');
+  return { mode: n.mode || 'nat', iface: n.mode === 'bridged' ? n.iface || null : null, ...(name ? { name } : {}) };
+}
+
+function validateCloudInit(ci) {
+  const username = String(ci.username || 'dev').trim();
+  if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(username) || ['root', 'daemon', 'bin', 'sys'].includes(username)) throw bad('Username: lowercase letters, digits, _ or -');
+  const sshKeys = (Array.isArray(ci.sshKeys) ? ci.sshKeys : String(ci.sshKeys || '').split('\n'))
+    .map((k) => String(k).trim()).filter(Boolean);
+  for (const k of sshKeys) if (!/^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-\S+|sk-\S+) [A-Za-z0-9+/=]+( .*)?$/.test(k)) throw bad(`That doesn't look like an SSH public key: ${k.slice(0, 40)}…`);
+  // the guest password is kept only as a SHA-512 crypt hash, which cloud-init writes to /etc/shadow
+  const passwordHash = ci.password ? sha512crypt(String(ci.password)) : isSha512Crypt(ci.passwordHash) ? ci.passwordHash : '';
+  if (!sshKeys.length && !passwordHash) throw bad('Add an SSH key or a password so you can log in');
+  const packages = (Array.isArray(ci.packages) ? ci.packages : String(ci.packages || '').split(/[\s,]+/)).filter((x) => /^[\w.+\-]{1,64}$/.test(x));
+  const customUserData = ci.customUserData ? String(ci.customUserData).slice(0, 64000) : '';
+  if (customUserData && !customUserData.startsWith('#cloud-config')) throw bad('Custom user-data must start with #cloud-config');
+  return { username, sshKeys, ...(passwordHash ? { passwordHash } : {}), packages, customUserData };
+}
+
+export function usedHostPorts(exceptId) {
+  return new Set(db.vms.filter((v) => v.id !== exceptId).flatMap((v) => [
+    ...(v.portForwards || []).map((f) => `${f.proto}:${f.host}`),
+    ...(v.rdp?.enabled && v.rdp.port ? [`tcp:${v.rdp.port}`] : []),
+  ]));
+}
+export function freePort(start, used, proto = 'tcp') {
+  let p = start;
+  while (used.has(`${proto}:${p}`)) p++;
+  used.add(`${proto}:${p}`);
+  return p;
+}
