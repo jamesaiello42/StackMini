@@ -23,7 +23,7 @@ export function jumpBar(bar, root) {
     }
   };
   const draw = () => {
-    const found = [...root.querySelectorAll('h2')].map((h) => ({ name: h.textContent.trim(), box: h.closest('.section, .card') || h }));
+    const found = [...root.querySelectorAll('h2')].filter((h) => !h.closest('.hidden')).map((h) => ({ name: h.textContent.trim(), box: h.closest('.section, .card') || h }));
     if (found.length !== targets.length || found.some((f, i) => f.name !== targets[i].name || f.box !== targets[i].box)) {
       targets = found.map((f) => {
         const button = document.createElement('button');
@@ -50,7 +50,7 @@ export function jumpBar(bar, root) {
   };
   const onScroll = later(mark);
   const seen = new MutationObserver(later(draw));
-  seen.observe(root, { childList: true, subtree: true });
+  seen.observe(root, { childList: true, subtree: true, attributeFilter: ['class'] });
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onScroll);
   draw();

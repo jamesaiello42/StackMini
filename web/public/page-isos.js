@@ -24,16 +24,22 @@ export async function viewIsos() {
     </div>
     <div class="section"><h2>Popular images ${arch ? `<span class="tag">your Mac: ${ARCH_LABEL[arch] || arch}</span>` : ''}</h2>
       <div class="catalog" id="catalog"></div>
+      <details id="other-arch" class="u-mt16"><summary>For another kind of processor (emulated, slow)</summary>
+        <div class="catalog" id="catalog-other"></div></details>
     </div>`;
 
   const items = [...state.catalog.catalog].sort((a, b) => (b.arch === arch || b.arch === 'any') - (a.arch === arch || a.arch === 'any'));
-  $('#catalog').innerHTML = items.map((c) => `
+  const emulated = (c) => arch && c.arch !== 'any' && c.arch !== arch;
+  const card = (c) => `
     <div class="card cat-item">
-      <div class="row"><b>${esc(c.name)}</b><span class="tag">${c.arch === 'any' ? 'any' : ARCH_LABEL[c.arch]}${c.arch !== 'any' && arch && c.arch !== arch ? ' · emulated' : ''}</span></div>
+      <div class="row"><b>${esc(c.name)}</b><span class="tag">${c.arch === 'any' ? 'any' : ARCH_LABEL[c.arch]}${emulated(c) ? ' · emulated' : ''}</span></div>
       ${c.note ? `<div class="hint">${esc(c.note)}</div>` : ''}
       <div>${c.manual ? `<a class="btn small" href="${esc(c.page)}" target="_blank" rel="noopener">Open Microsoft download page ↗</a>`
         : `<button class="btn small" data-cat="${c.id}">Download latest</button>`}</div>
-    </div>`).join('');
+    </div>`;
+  $('#catalog').innerHTML = items.filter((c) => !emulated(c)).map(card).join('');
+  $('#catalog-other').innerHTML = items.filter(emulated).map(card).join('');
+  $('#other-arch').classList.toggle('hidden', !items.some(emulated));
   $$('[data-cat]').forEach((b) => (b.onclick = () => act(b, () => api('POST', '/api/isos/download', { catalogId: b.dataset.cat }).then(render), 'Download started')));
 
   $('#url-form').onsubmit = async (e) => {

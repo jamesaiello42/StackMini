@@ -189,12 +189,42 @@ check('every page opens without script errors and fits the screen, on a phone an
   assert.deepEqual(page.problems, []);
 });
 
+check('phone: the first machine is on the first screen, and its buttons stay the same ones while nothing changes', async () => {
+  await page.size(390, 844, true);
+  await open('#/settings', 'ettings');
+  await open('#/', 'Machines');
+  await page.until('the cards and the figures', () => document.querySelector('.vm-card') && document.querySelector('.host-strip .stat'));
+  await settle();
+  assert.ok(await page.run(() => document.querySelector('.vm-card').getBoundingClientRect().top) < 420, 'the first card starts in the top half');
+  assert.equal(await page.run(() => [...document.querySelectorAll('.page-head .btn')].filter((b) => b.getClientRects().length).map((b) => Math.round(b.getBoundingClientRect().top)).filter((y, i, all) => y !== all[0]).length), 0, 'one row of buttons');
+  await page.run(() => { window.firstButton = document.querySelector('.vm-card .btn'); });
+  await new Promise((r) => setTimeout(r, 6000)); // the list refreshes every 5 seconds
+  assert.ok(await page.run(() => window.firstButton.isConnected), 'the same button after a refresh');
+  VMS[4][2].running = true;
+  try {
+    await page.until('a machine that started elsewhere', () => document.querySelector('.vm-card[data-id=aaaa0005] .status').textContent.includes('Running'));
+  } finally { VMS[4][2].running = false; }
+  await page.until('and stopped again', () => document.querySelector('.vm-card[data-id=aaaa0005] .status').textContent.includes('Stopped'));
+  assert.deepEqual(page.problems, []);
+});
+
+check('image library: images for the other kind of processor are folded away', async () => {
+  await open('#/isos', 'mage');
+  const seen = await page.until('the catalog', () => document.querySelector('#catalog .cat-item') && {
+    main: document.querySelector('#catalog').textContent.includes('emulated'),
+    other: [...document.querySelectorAll('#catalog-other .cat-item')].every((c) => c.textContent.includes('emulated')),
+    some: document.querySelectorAll('#catalog-other .cat-item').length > 0,
+    open: document.querySelector('#other-arch').open,
+  });
+  assert.deepEqual(seen, { main: false, other: true, some: true, open: false });
+});
+
 check('phone: a strip under the top bar jumps to each card of a long page', async () => {
   await page.size(390, 844, true);
-  for (const [hash, title, name] of [['#/vm/aaaa0001', 'Small Linux', 'Backups'], ['#/settings', 'ettings', 'Storage locations']]) {
+  for (const [hash, title, name] of [['#/vm/aaaa0001', 'Small Linux', 'Backups'], ['#/settings', 'ettings', 'Storage locations'], ['#/sandbox', 'andbox', 'Test templates']]) {
     await open(hash, title);
     await page.until(`the button for ${name}`, (n) => [...document.querySelectorAll('.jump button')].some((b) => b.textContent === n), name);
-    const names = await page.run(() => [[...document.querySelectorAll('.jump button')].map((b) => b.textContent), [...document.querySelectorAll('#view h2')].map((h) => h.textContent.trim())]);
+    const names = await page.run(() => [[...document.querySelectorAll('.jump button')].map((b) => b.textContent), [...document.querySelectorAll('#view h2')].filter((h) => h.getClientRects().length).map((h) => h.textContent.trim())]);
     assert.deepEqual(names[0], names[1], 'one button per card');
     await page.run((n) => [...document.querySelectorAll('.jump button')].find((b) => b.textContent === n).click(), name);
     await page.until(`${name} right under the strip, and marked`, (n) => {
