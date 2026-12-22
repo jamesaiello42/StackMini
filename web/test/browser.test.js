@@ -1,0 +1,201 @@
+// The page itself in a real, headless Chrome: real web server, fake runner, made-up VMs.
+// Checks what the API tests can't see: layout at phone and desktop widths, script errors, and
+// what the page says when the runner or the connection goes away.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { findChrome, launch } from './chrome.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TOKEN = 'test-runner-token-123456';
+const PORT = 19000 + Math.floor(Math.random() * 1000);
+const BASE = `http://127.0.0.1:${PORT}`;
+const GB = 1024 ** 3;
+const chrome = findChrome();
+if (!chrome && process.env.CI) throw new Error('CI must have Chrome: without it nothing checks the page');
+
+// Every kind of card: [id, what is saved, what the runner says, live numbers]
+const VMS = [
+  ['aaaa0001', { name: 'Small Linux', os: 'linux' }, { running: true, pid: 41 }, { cpuPct: 1, rssMB: 900, guestMemoryMB: 512, diskBytes: 2 * GB }],
+  ['aaaa0002', { name: 'Windows with a very long name that has to fit on a phone as well', os: 'windows', cpus: 16, memoryMB: 131072, diskGB: 2000, notes: 'A long note '.repeat(12), tags: ['production', 'windows', 'long-tag-name'] },
+    { running: true, pid: 42 }, { cpuPct: 1600, rssMB: 131072, guestMemoryMB: null, diskBytes: 1999.9 * GB }],
+  ['aaaa0003', { name: 'Paused', os: 'linux' }, { running: true, paused: true, pid: 43 }, { cpuPct: 0, rssMB: 4096, guestMemoryMB: 3900, diskBytes: 100.5 * GB }],
+  ['aaaa0004', { name: 'Suspended', os: 'linux' }, { running: false, suspended: true }, null],
+  ['aaaa0005', { name: 'Stopped', os: 'other' }, { running: false }, null],
+  ['aaaa0006', { name: 'macOS', os: 'macos', engine: 'tart' }, { running: true, pid: 44 }, { cpuPct: 50, rssMB: 4000, diskBytes: 40 * GB }],
+];
+
+let runner, web, dataDir, browser, page;
+let runnerDown = false;
+let runnerDelay = 0; // ms
+
+function runnerAnswer(url) {
+  const id = url.pathname.match(/^\/api\/vms\/(\w+)\//)?.[1];
+  const vm = VMS.find((v) => v[0] === id);
+  if (url.pathname.endsWith('/status') && vm) return vm[2];
+  if (/\/(snapshots|usb)$/.test(url.pathname)) return [];
+  if (url.pathname === '/api/info') return { hostname: 'test-mac', hostArch: 'aarch64', platform: 'darwin', cpus: 10, memoryMB: 65536, freeMemoryMB: 20000, dataDir,
+    engines: { qemu: { available: true, binaries: { aarch64: '/opt/homebrew/bin/qemu-system-aarch64', x86_64: '/opt/homebrew/bin/qemu-system-x86_64' }, swtpm: true }, tart: { available: true } }, accel: { aarch64: 'hvf', x86_64: 'tcg' }, network: { interfaces: [] } };
+  if (url.pathname === '/api/stats') {
+    return { host: { cpuPct: 12, memoryMB: 65536, usedMemoryMB: 40000, freeMemoryMB: 25536, cachedMemoryMB: 9000, load: [1.2, 1.1, 1] },
+      vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], v[3]])) };
+  }
+  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }] };
+  if (url.pathname === '/api/usb/devices') return { available: true, devices: [] };
+  if (url.pathname === '/api/storage') return { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false } };
+  if (url.pathname === '/api/trash') return { days: 7, items: [], totalBytes: 0 };
+  if (url.pathname === '/api/sandbox/runs' || url.pathname === '/api/backups') return [];
+  return { ok: true };
+}
+
+before(async () => {
+  if (!chrome) return;
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-browser-'));
+  fs.writeFileSync(path.join(dataDir, 'vms.json'), JSON.stringify({ vms: VMS.map(([id, vm]) => ({
+    id, engine: 'qemu', arch: 'aarch64', cpus: 2, memoryMB: 4096, diskGB: 20, firmware: 'uefi', portForwards: [], createdAt: '2026-01-01T00:00:00.000Z', ...vm })) }));
+  runner = http.createServer((req, res) => {
+    if (runnerDown) { res.writeHead(500, { 'content-type': 'application/json' }); return res.end('{"error":"The runner is stopping"}'); }
+    setTimeout(() => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(runnerAnswer(new URL(req.url, 'http://runner'))));
+    }, runnerDelay);
+  }).listen(0, '127.0.0.1');
+  await new Promise((r) => runner.once('listening', r));
+  web = spawn(process.execPath, ['src/server.js'], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: TOKEN, ADMIN_PASSWORD: 'secret' },
+    stdio: 'ignore',
+  });
+  for (let i = 0; i < 50; i++) {
+    try { await fetch(BASE); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
+  }
+  browser = await launch(chrome);
+  page = browser.page;
+  await page.size(1280, 900);
+  await page.goto(BASE);
+  await page.until('the sign-in form', () => !document.querySelector('#login').classList.contains('hidden'));
+  await page.run(() => {
+    document.querySelector('[name=password]').value = 'secret';
+    document.querySelector('#login-form button[type=submit]').click();
+  });
+  await page.until('the VM cards with their numbers', (n) => document.querySelectorAll('.vm-card').length === n && document.querySelector('.live-stats')?.textContent.includes('Disk'), VMS.length);
+});
+
+after(async () => {
+  web?.kill();
+  runner?.closeAllConnections();
+  runner?.close();
+  await browser?.close();
+  if (dataDir) fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+/** A browser check. Without Chrome on this computer it is reported as skipped; CI always has one. */
+const check = (name, fn) => test(name, async (t) => {
+  if (!chrome) return t.skip('no Chrome, Chromium or Edge installed');
+  await fn(t);
+});
+
+const open = async (hash, title) => {
+  await page.run((h) => { location.hash = h; }, hash);
+  await page.until(`the page ${hash} (script errors: ${page.problems.join('; ') || 'none'})`, (want) => document.querySelector('#view h1')?.textContent.includes(want), title);
+};
+const settle = () => page.run(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r(true))); }));
+
+check('VM cards: two lines of numbers and one row of buttons, at every width', async () => {
+  await open('#/', 'Machines');
+  await page.until('the numbers', () => document.querySelector('.live-stats')?.textContent.includes('Disk'));
+  for (const width of [360, 390, 430, 700, 820, 1024, 1280, 1700]) {
+    await page.size(width, 900, width < 760);
+    await settle();
+    const wrong = await page.run(() => {
+      const out = [];
+      const shown = (el) => el.getClientRects().length > 0;
+      // things on one line overlap vertically; count the separate lines
+      const lines = (els) => {
+        const rows = [];
+        for (const r of els.filter(shown).map((el) => el.getBoundingClientRect()).sort((a, b) => a.top - b.top)) {
+          const row = rows[rows.length - 1];
+          if (row && r.top < row.bottom - 2) row.bottom = Math.max(row.bottom, r.bottom); else rows.push({ bottom: r.bottom });
+        }
+        return rows.length;
+      };
+      for (const card of document.querySelectorAll('.vm-card')) {
+        const name = card.querySelector('.vm-name').textContent.slice(0, 20);
+        const box = card.getBoundingClientRect();
+        const buttons = lines([...card.querySelector('.btn-row').children]);
+        if (buttons !== 1) out.push(`${name}: buttons on ${buttons} lines`);
+        const stats = lines([...(card.querySelector('.live-stats')?.children || [])]);
+        if (stats > 2) out.push(`${name}: numbers on ${stats} lines`);
+        for (const el of card.querySelectorAll('*')) {
+          const r = el.getBoundingClientRect();
+          if (shown(el) && r.right > box.right + 1 && !el.closest('.ssh-line, .vm-notes, .vm-name')) { out.push(`${name}: ${el.className || el.tagName} sticks out by ${Math.round(r.right - box.right)} px`); break; }
+        }
+      }
+      return out;
+    });
+    assert.deepEqual(wrong, [], `at ${width} px`);
+  }
+});
+
+check('every page opens without script errors and fits the screen, on a phone and a desktop', async () => {
+  for (const [width, phone] of [[390, true], [1280, false]]) {
+    await page.size(width, 844, phone);
+    for (const [hash, title] of [['#/', 'Machines'], ['#/isos', 'mage'], ['#/sandbox', 'andbox'], ['#/host', 'Host'], ['#/settings', 'ettings'],
+      ['#/vm/aaaa0002', 'Windows with'], ['#/vm/aaaa0005', 'Stopped'], ['#/vm/aaaa0006', 'macOS']]) {
+      await open(hash, title);
+      await settle();
+      const wide = await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(wide <= 0, `${hash} is ${wide} px wider than a ${width} px screen`);
+    }
+  }
+  assert.deepEqual(page.problems, []);
+});
+
+check('leaving a page before it has loaded: no script errors, and it never draws over the next one', async () => {
+  await page.size(1280, 900);
+  runnerDelay = 150;
+  try {
+    for (const from of ['#/settings', '#/isos', '#/sandbox', '#/host', '#/vm/aaaa0001', '#/']) {
+      await page.run((h) => { location.hash = h; }, from);
+      await new Promise((r) => setTimeout(r, 60)); // it has asked for its data, which isn't here yet
+      const [to, title] = from === '#/host' ? ['#/', 'Machines'] : ['#/host', 'Host'];
+      await open(to, title);
+      await new Promise((r) => setTimeout(r, 600));
+      assert.equal(await page.run(() => document.querySelector('#view h1').textContent), title, `after leaving ${from}`);
+    }
+  } finally { runnerDelay = 0; }
+  assert.deepEqual(page.problems, []);
+});
+
+check('the runner goes away and comes back: the page says so by itself', async () => {
+  await page.size(1280, 900);
+  await open('#/', 'Machines');
+  await page.until('the runner to be connected', () => document.querySelector('#runner-pill').textContent.includes('test-mac'));
+  runnerDown = true;
+  try {
+    await page.until('"Runner offline" on the pill and the cards', () => document.querySelector('#runner-pill').textContent.includes('offline')
+      && document.querySelector('.vm-card .status').textContent.includes('Runner offline'));
+  } finally { runnerDown = false; }
+  await page.until('the runner to be back', () => document.querySelector('#runner-pill').textContent.includes('test-mac')
+    && document.querySelector('.vm-card .status').textContent.includes('Running'));
+});
+
+check('the connection is lost and comes back: the page keeps the VMs and says they may be out of date', async () => {
+  const warned = () => !document.querySelector('#conn').classList.contains('hidden');
+  for (const [hash, title, shows] of [['#/', 'Machines', '.vm-card'], ['#/vm/aaaa0001', 'Small Linux', '#settings'], ['#/settings', 'ettings', '.card']]) {
+    await open(hash, title);
+    assert.equal(await page.run(warned), false, `${hash}: no warning while all is well`);
+    await page.offline(true);
+    try {
+      await page.until(`the warning on ${hash}`, warned);
+      assert.ok(await page.run((sel) => document.querySelectorAll(sel).length > 0, shows), `${hash} keeps what it showed`);
+    } finally { await page.offline(false); }
+    await page.until(`the warning to go away on ${hash}`, () => document.querySelector('#conn').classList.contains('hidden')
+      && document.querySelector('#runner-pill').textContent.includes('test-mac'));
+  }
+});
