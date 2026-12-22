@@ -1,5 +1,7 @@
 // The Host page.
-import { $, esc, ARCH_LABEL, state, refreshHost } from '/common.js';
+import { $, esc, ARCH_LABEL, state, api, act, refreshHost } from '/common.js';
+
+const awakeNow = (a) => (!a.on ? 'Off: VMs stop working while the Mac sleeps.' : a.active ? 'Working now, because a VM is on.' : 'No VM is on, so the Mac can sleep.');
 
 // ---------------- host ----------------
 export async function viewHost() {
@@ -29,9 +31,18 @@ export async function viewHost() {
       ${h.storage ? `<div>Machines folder</div><div class="mono">${esc(h.storage.vmsDir)}</div><div>Image library</div><div class="mono">${esc(h.storage.isoDir)}</div>` : ''}
       <div>Runner URL</div><div class="mono">${esc(h.runnerUrl)}</div>
     </div>
+    ${h.awake?.supported ? `<div class="section"><h2>Sleep</h2><div class="card stack">
+      <label class="check"><input type="checkbox" id="awake" ${h.awake.on ? 'checked' : ''}> Keep the Mac awake while a VM runs</label>
+      <div class="hint"><span id="awake-now">${awakeNow(h.awake)}</span> The screen can still turn off. On battery the Mac sleeps as usual, and so does a MacBook whose lid you close.</div></div></div>` : ''}
     <div class="section"><h2>Engines</h2><div class="card kv">
       <div>QEMU (Linux, Windows, other)</div><div>${q.available ? Object.entries(q.binaries).map(([a, p]) => `<div><b>${ARCH_LABEL[a]}</b>: ${accelLabel(h.accel[a])} <span class="hint mono">${esc(p)}</span></div>`).join('') : '<span class="error">Not installed. Run: brew install qemu</span>'}</div>
       <div>swtpm (TPM for Windows 11)</div><div>${q.swtpm ? 'Installed' : '<span class="hint">Not installed (optional): brew install swtpm</span>'}</div>
       <div>Tart (macOS guests)</div><div>${t.available ? 'Installed' : `<span class="hint">${h.platform === 'darwin' && h.hostArch === 'aarch64' ? 'Not installed (optional): brew install openai/tools/tart' : 'Needs an Apple Silicon Mac'}</span>`}</div>
     </div></div>`;
+  if ($('#awake')) $('#awake').onchange = async (e) => {
+    const on = e.target.checked;
+    const r = await act(null, () => api('PUT', '/api/host/awake', { on }), on ? 'The Mac stays awake while a VM runs' : 'The Mac can sleep while VMs run');
+    if (!r) e.target.checked = !on;
+    else $('#awake-now').textContent = awakeNow(r);
+  };
 }

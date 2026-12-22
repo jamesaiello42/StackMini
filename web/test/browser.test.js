@@ -34,14 +34,16 @@ const VMS = [
 let runner, web, dataDir, browser, page;
 let runnerDown = false;
 let runnerDelay = 0; // ms
+const awake = { supported: true, on: true, active: true };
 
-function runnerAnswer(url) {
+function runnerAnswer(url, method) {
+  if (url.pathname === '/api/awake' && method === 'PUT') return Object.assign(awake, { on: !awake.on, active: !awake.on });
   const id = url.pathname.match(/^\/api\/vms\/(\w+)\//)?.[1];
   const vm = VMS.find((v) => v[0] === id);
   if (url.pathname.endsWith('/status') && vm) return vm[2];
   if (/\/(snapshots|usb)$/.test(url.pathname)) return [];
   if (url.pathname === '/api/info') return { hostname: 'test-mac', hostArch: 'aarch64', platform: 'darwin', cpus: 10, memoryMB: 65536, freeMemoryMB: 20000, dataDir,
-    engines: { qemu: { available: true, binaries: { aarch64: '/opt/homebrew/bin/qemu-system-aarch64', x86_64: '/opt/homebrew/bin/qemu-system-x86_64' }, swtpm: true }, tart: { available: true } }, accel: { aarch64: 'hvf', x86_64: 'tcg' }, network: { interfaces: [] } };
+    engines: { qemu: { available: true, binaries: { aarch64: '/opt/homebrew/bin/qemu-system-aarch64', x86_64: '/opt/homebrew/bin/qemu-system-x86_64' }, swtpm: true }, tart: { available: true } }, accel: { aarch64: 'hvf', x86_64: 'tcg' }, network: { interfaces: [] }, awake };
   if (url.pathname === '/api/stats') {
     return { host: { cpuPct: 12, memoryMB: 65536, usedMemoryMB: 40000, freeMemoryMB: 25536, cachedMemoryMB: 9000, load: [1.2, 1.1, 1] },
       vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], v[3]])) };
@@ -65,7 +67,7 @@ before(async () => {
     if (runnerDown) { res.writeHead(500, { 'content-type': 'application/json' }); return res.end('{"error":"The runner is stopping"}'); }
     setTimeout(() => {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(runnerAnswer(new URL(req.url, 'http://runner'))));
+      res.end(JSON.stringify(runnerAnswer(new URL(req.url, 'http://runner'), req.method)));
     }, runnerDelay);
   }).listen(0, '127.0.0.1');
   await new Promise((r) => runner.once('listening', r));
@@ -438,6 +440,20 @@ check('alerts: turned on in Settings with an address nobody can guess, a test se
     await page.run(() => { document.querySelector('[name=al-on]').click(); document.querySelector('#alerts-form .primary').click(); });
     await page.until('alerts to be off', async () => (await (await fetch('/api/alerts')).json()).on === false);
   } finally { receiver.closeAllConnections(); receiver.close(); }
+  assert.deepEqual(page.problems, []);
+});
+
+check('keep awake: a switch on the Host page', async () => {
+  await page.size(390, 844, true);
+  await open('#/', 'Machines');
+  await open('#/host', 'Host');
+  const text = () => page.run(() => `${document.querySelector('#awake').checked} ${document.querySelector('#awake-now').textContent}`);
+  assert.match(await text(), /^true Working now/);
+  await page.run(() => document.querySelector('#awake').click());
+  await page.until('it to be off', () => document.querySelector('#awake-now').textContent.startsWith('Off'));
+  await open('#/', 'Machines');
+  await open('#/host', 'Host');
+  assert.match(await text(), /^false Off/);
   assert.deepEqual(page.problems, []);
 });
 

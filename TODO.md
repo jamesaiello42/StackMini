@@ -10,6 +10,7 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 - [ ] A bridged Rosetta VM stopped seconds after its first start ("The virtual machine stopped unexpectedly"), started together with a second one; the next start worked. Seen once
 - [ ] Rosetta Quick create: cloud-init ends with `status: error`, because it starts the QEMU guest agent and these VMs have no port for it. The VM works. The fix is to skip that line for Rosetta in `cloudinit.js`, but a test in `runner.test.js` expects the line, so James decides
 - [ ] Alerts on a real phone: the test message, and one for a VM whose QEMU was killed
+- [ ] Keep awake on a real Mac: `pmset -g assertions` lists caffeinate while a VM runs, and not after
 - [ ] Power schedule on a real Mac: a start, a suspend and a shutdown at their set times
 - [ ] Attach a USB drive to a VM: needs a spare drive in the Mac
 
@@ -18,7 +19,7 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 Ranked, best first. Nothing here is being built yet; pick one before starting it.
 
 - [ ] Stacks: group VMs (web, database, worker) to start in order with delays, stop in reverse, and back up or snapshot together. High value, medium effort
-- [ ] Keep the Mac awake while VMs run (`caffeinate`), and on battery or UPS power (`pmset`) shut down or suspend VMs cleanly. High value, small effort
+- [ ] On battery or UPS power (`pmset`), shut down or suspend VMs cleanly. High value, small effort
 - [ ] Watchdog: restart a VM by itself when its guest agent or a health check (a port or URL) stops answering. High value, small to medium effort
 - [ ] Incremental backups: after the first full backup, copy only changed blocks (QEMU dirty bitmaps). High value, large effort
 - [ ] Usage history: per-VM CPU, RAM, disk and network graphs over 24 hours and 7 days, and an optional `/metrics` page for Grafana or Home Assistant. Medium value, medium effort

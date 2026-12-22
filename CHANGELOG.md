@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The Mac stays awake while a VM runs.** On by default, with a switch on the **Host** page. The screen can still turn off, and on battery the Mac sleeps as usual. Restart the runner after updating.
 - **Alerts on your phone:** turn them on in **Settings → Alerts** and get a message when a VM crashes, a scheduled backup, start or stop fails, a drive has less than 20 GB left, or the runner is offline. They go through the free ntfy app, your own ntfy server, or a webhook. Off by default. Restart the runner after updating.
 - **Quick switcher:** press **⌘K** (Ctrl+K on Windows and Linux) on any page, or tap the magnifier at the top on a phone, and type part of a machine's name. Enter opens the console of a running machine, or the page of one that's off. Add an action to do it from there: `dev start`, `win remote`, `lab shut`. The machines you used last come first, and pages are in the list too. Force off isn't offered.
 - **Schedule:** a VM can start, and suspend or shut down, by itself at times you choose on its page, on the days you pick. Off by default. Nothing is forced off, a VM that's being backed up is left running, and a time missed by more than 10 minutes is skipped. The Machines page shows the times on the VM's card.
