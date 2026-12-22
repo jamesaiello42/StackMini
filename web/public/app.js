@@ -847,7 +847,7 @@ function hardwareFields(vm, { isNew }) {
           <label>Firmware<select name="firmware">${opt(['uefi', 'UEFI'], ['bios', 'BIOS (x86 only)'], vm.firmware)}</select></label>
           <label>Disk bus<select name="diskBus">${opt(['', 'Auto'], ['virtio', 'VirtIO'], ['nvme', 'NVMe'], vm.diskBus || '')}</select></label>
           <label>CD-ROM bus<select name="cdBus">${opt(['', 'Auto'], ['scsi', 'VirtIO SCSI'], ['usb', 'USB'], ['ide', 'IDE/SATA (x86)'], vm.cdBus || '')}</select></label>
-          <label>Network card<select name="nic">${opt(['', 'Auto'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], ['usb-net', 'USB network'], vm.nic || '')}</select></label>
+          <label>Network card<select name="nic">${opt(['', 'Auto'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], ['pcnet', 'AMD PCnet'], ['usb-net', 'USB network'], vm.nic || '')}</select></label>
           <label>Display<select name="display">${opt(['', 'Auto'], ['virtio', 'VirtIO GPU'], ['ramfb', 'ramfb (Windows ARM)'], ['std', 'Standard VGA'], vm.display || '')}</select></label>
           <label title="2 to 4 monitors need the VirtIO GPU display (and no 3D). Each extra monitor opens in its own console window (🖥 buttons).">Monitors<select name="monitors">${opt(['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], String(vm.monitors || 1))}</select></label>
           <label title="Like VirtualBox's execution cap: the VM may use at most this share of each CPU. Changes apply right away, even while it runs.">CPU limit<select name="cpuCap">${opt(['100', 'No limit'], ['90', '90%'], ['75', '75%'], ['50', '50%'], ['25', '25%'], ['10', '10%'], String(vm.cpuCap || 100))}</select></label>
@@ -907,7 +907,7 @@ function setupNics(root, list) {
     row.innerHTML = `<select data-nic="mode">${opt(['nat', 'NAT'], ['bridged', 'Bridged'], ['internal', 'Internal network'], n.mode)}</select>
       <select data-nic="iface" title="LAN interface">${ifaces.map((i) => `<option ${n.iface === i ? 'selected' : ''}>${esc(i)}</option>`).join('') || '<option value="">no bridge set up</option>'}</select>
       <input data-nic="name" placeholder="network name" value="${esc(n.name || 'intnet')}" maxlength="32">
-      <select data-nic="model" title="Card model">${opt(['', 'Same as card 1'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], n.model || '')}</select>
+      <select data-nic="model" title="Card model">${opt(['', 'Same as card 1'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], ['pcnet', 'AMD PCnet'], n.model || '')}</select>
       <button type="button" class="btn small ghost">✕</button>`;
     const sync = () => {
       const m = $('[data-nic=mode]', row).value;
@@ -1050,10 +1050,18 @@ function isoArchFromName(name) {
   return null;
 }
 
-// Windows 7 and XP: smaller defaults (both are emulated on Apple Silicon; XP is 32-bit)
+// Windows 7 and older: smaller defaults (all are emulated on Apple Silicon; XP and 9x are 32-bit)
 const WIN_LEGACY = {
   7: { cpus: 2, memoryMB: 4096, diskGB: 40 },
   xp: { cpus: 1, memoryMB: 1024, diskGB: 16, audio: 'auto' },
+  '9x': { cpus: 1, memoryMB: 512, diskGB: 8, audio: 'auto' },
+};
+const WIN_VERSIONS = [['11', 'Windows 11'], ['10', 'Windows 10'], ['7', 'Windows 7 (x86-64, emulated)'], ['xp', 'Windows XP (emulated)'], ['9x', 'Windows 95, 98 or Me (emulated)']];
+const LEGACY_LABEL = { 7: 'Windows 7', xp: 'Windows XP', '9x': 'Windows 98' };
+const LEGACY_HARDWARE = {
+  7: 'BIOS, IDE disk, Intel e1000 network and HD Audio, USB 1.1 mouse',
+  xp: 'BIOS, IDE disk, RTL8139 network, Cirrus display and AC97 sound, USB 1.1 mouse',
+  '9x': 'BIOS, IDE disk, AMD PCnet network, Sound Blaster 16, PS/2 mouse, 1 vCPU and at most 512 MB of memory',
 };
 
 function archHint(root, os) {
@@ -1112,7 +1120,7 @@ async function newVmModal(presetOs = 'linux') {
     if (legacyWin) Object.assign(vm, legacyWin, { arch: 'x86_64', firmware: 'bios', tpm: false });
     const options = [
       ['linux', 'Linux', 'Ubuntu, Debian, Fedora…', qemuOk],
-      ['windows', 'Windows', 'Windows 11, 10, 7, XP', qemuOk],
+      ['windows', 'Windows', 'Windows 11, 10, 7, XP, 98', qemuOk],
       ['macos', 'macOS', 'Apple Silicon only', tartOk],
       ['other', 'Other', 'BSD, any ISO', qemuOk],
     ];
@@ -1121,7 +1129,7 @@ async function newVmModal(presetOs = 'linux') {
         <div class="os-badge os-${k}">${OS_ICON[k]}</div>${l}<small>${s}</small></div>`).join('')}</div>
       ${!host.connected ? `<div class="warn">The runner on your Mac isn't reachable, so machines can't be created yet. See the Host page.</div>` : ''}
       ${os === 'macos' && !tartOk ? `<div class="warn">macOS guests need an Apple Silicon Mac with Tart installed on the host (<code>brew install openai/tools/tart</code>), then restart the runner.</div>` : ''}
-      <label>Name<input name="name" placeholder="${os === 'windows' ? `Windows ${winVer === 'xp' ? 'XP' : winVer}` : os === 'macos' ? 'macOS Sandbox' : 'ubuntu-server'}" maxlength="64"></label>
+      <label>Name<input name="name" placeholder="${os === 'windows' ? (LEGACY_LABEL[winVer] || `Windows ${winVer}`) : os === 'macos' ? 'macOS Sandbox' : 'ubuntu-server'}" maxlength="64"></label>
       ${os !== 'macos' ? `<div class="seg" id="src-seg"><button type="button" class="${src === 'iso' ? 'on' : ''}" data-src="iso">Install from ISO</button><button type="button" class="${src === 'disk' ? 'on' : ''}" data-src="disk">Import existing disk</button></div>
       ${src === 'disk' ? `<label>Disk image (qcow2, img, vmdk, vdi, vhdx, raw; upload it in the library first)<select name="sourceImage">${isoOptions(null, { none: 'Choose a disk image…', kind: 'disk' })}</select></label>
         <div class="hint">The image is copied and converted to this VM's own disk, so the original stays untouched. Great for bringing over VMs from UTM, VirtualBox or Parallels (pick the matching CPU architecture).</div>` : ''}` : ''}
@@ -1134,8 +1142,8 @@ async function newVmModal(presetOs = 'linux') {
       ${os === 'windows' ? `${legacyWin ? '' : `<div class="info">Windows tips: download the ISO from Microsoft and upload it in the ISO library. Add the <b>VirtIO drivers</b> ISO for networking.
         If setup says the PC doesn't meet requirements, press Shift+F10 and run <code>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1</code> (same for BypassSecureBootCheck and BypassRAMCheck), then go back.
         To skip the online account without the option below, press Shift+F10 at the network screen and run <code>start ms-cxh:localonly</code>.</div>`}
-      <label>Windows version<select name="winVersion">${[['11', 'Windows 11'], ['10', 'Windows 10'], ['7', 'Windows 7 (x86-64, emulated)'], ['xp', 'Windows XP (emulated)']].map(([v, l]) => `<option value="${v}" ${v === winVer ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      ${legacyWin ? `<div class="hint">Windows ${winVer === 'xp' ? 'XP' : '7'} gets an older PC it has drivers for: BIOS, IDE disk, ${winVer === 'xp' ? 'RTL8139 network, Cirrus display and AC97 sound' : 'Intel e1000 network and HD Audio'}, USB 1.1 mouse. Setup asks for the account itself. On Apple Silicon it is emulated, so expect it to be slow. <b>Windows 11 on ARM is much faster</b>, and runs most x64 apps itself (its built-in Prism emulation).</div>` : ''}
+      <label>Windows version<select name="winVersion">${opt(...WIN_VERSIONS, winVer)}</select></label>
+      ${legacyWin ? `<div class="hint">${winVer === '9x' ? 'Windows 95, 98 and Me get' : `${LEGACY_LABEL[winVer]} gets`} an older PC it has drivers for: ${LEGACY_HARDWARE[winVer]}. Setup asks for the account itself.${winVer === '9x' ? ' The mouse can feel fast or jumpy in the console: see the README. These systems get no security fixes, so choose <b>No network</b> unless you need one.' : ''} On Apple Silicon it is emulated, so expect it to be slow. <b>Windows 11 on ARM is much faster</b>, and runs most x64 apps itself (its built-in Prism emulation).</div>` : ''}
       ${src === 'iso' && !legacyWin ? `<label class="check"><input type="checkbox" name="localAccount" checked> Local account (skip Microsoft account)</label>
       <div class="grid3" id="local-account-fields">
         <label>Windows user name<input name="localUser" value="user" maxlength="20" autocomplete="off"></label>
@@ -1177,7 +1185,7 @@ async function newVmModal(presetOs = 'linux') {
       if (guess) { isoSel.value = guess.name; isoSel.dispatchEvent(new Event('change')); }
     }
     const drv = $('[name=extraIso]', m.root);
-    if (drv) { const v = state.isos.find((i) => /virtio/i.test(i.name)); if (v) drv.value = v.name; }
+    if (drv && !(os === 'windows' && WIN_LEGACY[winVer])) { const v = state.isos.find((i) => /virtio/i.test(i.name)); if (v) drv.value = v.name; }
   };
   draw();
 
@@ -1808,6 +1816,8 @@ async function viewVm(id) {
       <form class="card stack" id="settings">
         <h2 class="u-h2">Settings</h2>
         <label>Name<input name="name" value="${esc(vm.name)}" maxlength="64"></label>
+        ${vm.os === 'windows' && vm.arch === 'x86_64' ? `<label>Windows version<select name="winVersion">${opt(...WIN_VERSIONS, vm.winVersion || '11')}</select>
+          <span class="hint">Windows 7 and older get older PC hardware that they have drivers for (an IDE disk, for example).</span></label>` : ''}
         ${hardwareFields(vm, { isNew: false })}
         <label class="check"><input type="checkbox" name="autostart" ${vm.autostart ? 'checked' : ''}> Start automatically when the Mac boots</label>
         <label>Notes<textarea name="notes" rows="3" maxlength="10000" placeholder="Password hints, IPs, what this VM is for…">${esc(vm.notes || '')}</textarea></label>
@@ -2145,6 +2155,9 @@ async function viewVm(id) {
     e.preventDefault();
     const body = { name: $('[name=name]', e.target).value.trim(), notes: $('[name=notes]', e.target).value, autostart: $('[name=autostart]', e.target).checked,
       tags: $('[name=tags]', e.target).value.split(',').map((t) => t.trim()).filter(Boolean), ...readHardware(e.target) };
+    // only when it was changed: older VMs have none saved, and it counts as new hardware
+    const ver = $('[name=winVersion]', e.target)?.value;
+    if (ver && ver !== (vm.winVersion || '11')) body.winVersion = ver;
     delete body.arch;
     const r = await act($('button[type=submit]', e.target), () => api('PATCH', `/api/vms/${id}`, body), 'Saved');
     if (r) { vm = r; drawHead(); }
