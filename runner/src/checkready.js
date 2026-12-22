@@ -185,6 +185,10 @@ if ($p -eq '') {
 }
 Set-ItemProperty -Path $w -Name AutoAdminLogon -Value '1'
 Remove-ItemProperty -Path $w -Name AutoLogonCount -ErrorAction SilentlyContinue
+# "Only allow Windows Hello sign-in" (on by default in Windows 11) stops a password sign-in
+$h = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\PasswordLess\\Device'
+if (-not (Test-Path $h)) { New-Item -Path $h -Force | Out-Null }
+Set-ItemProperty -Path $h -Name DevicePasswordLessBuildVersion -Value 0 -Type DWord
 Write-Output 'on'`;
 }
 
@@ -246,7 +250,7 @@ export function autoSignInItem(out, on) {
   if (!s || typeof s !== 'object') return item('autosignin', on === true, label, base);
   const user = String(s.user || '').slice(0, 20);
   if (!s.on) return item('autosignin', false, label, base);
-  if (Number(s.passwordless) === 2) return item('autosignin', false, `${label} (as ${user})`, 'It is on, but Windows only allows Windows Hello sign-in, which stops it. In Settings → Accounts → Sign-in options, turn off "For improved security, only allow Windows Hello sign-in", then turn auto sign-in on again.');
+  if (Number(s.passwordless) === 2) return item('autosignin', false, `${label} (as ${user})`, 'It is on, but Windows only allows Windows Hello sign-in, which stops it. Turn auto sign-in on again: that turns this setting off. Or in Settings → Accounts → Sign-in options, turn off "For improved security, only allow Windows Hello sign-in".');
   if (s.logonCount !== null && s.logonCount !== undefined && Number(s.logonCount) <= 0) return item('autosignin', false, `${label} (as ${user})`, 'It is on, but its count of automatic sign-ins (AutoLogonCount) has run out. Turn it on again: that removes the count.');
   if (!s.userEnabled) return item('autosignin', false, `${label} (as ${user})`, `It is on, but there's no enabled local account named ${user}. Turn it on again with the right account.`);
   if (s.domain && s.computer && String(s.domain).toLowerCase() !== String(s.computer).toLowerCase() && s.domain !== '.') return item('autosignin', false, `${label} (as ${user})`, `It is on, but it signs in to "${String(s.domain).slice(0, 40)}", not this computer ("${String(s.computer).slice(0, 40)}"). Turn it on again.`);

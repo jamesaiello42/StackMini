@@ -228,3 +228,10 @@ test('auto sign-in: the account from setup is read back from the answer file', a
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('auto sign-in: turning it on also turns off "only allow Windows Hello sign-in"', async () => {
+  const c = await import('../src/checkready.js');
+  const script = c.autoSignInScript('tester', 'pw');
+  assert.match(script, /DevicePasswordLessBuildVersion -Value 0 -Type DWord/);
+  assert.ok(script.indexOf('[VmmLsa]::Logon') < script.indexOf('DevicePasswordLessBuildVersion'), 'only after the password is checked');
+});
