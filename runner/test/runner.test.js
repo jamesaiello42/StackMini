@@ -1927,3 +1927,20 @@ test("behaviour report: Microsoft's own per-user apps aren't flagged, a copied p
   assert.match(text, /outside the system folders: C:\\Users\\Public\\Documents\\stackmini-test\.exe/);
   assert.match(text, /outside the system folders: \/tmp\/stackmini-test/);
 });
+
+test('file check: cancelled while the file is uploading, it stays cancelled', async () => {
+  const fc = await import('../src/filecheck.js');
+  const { PassThrough } = await import('node:stream');
+  const spec = { id: 'tplzzzz2', os: 'linux', arch: 'aarch64', engine: 'qemu' };
+  const run = fc.createRun({ template: { id: 'tplzzzz2', name: 't', spec }, fileName: 'slow.bin', durationSec: 60 });
+  const body = new PassThrough();
+  const got = fc.receiveFile(run.id, body);
+  body.write('first half ');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await fc.cancelRun(run.id)).state, 'cancelled');
+  body.end('second half');
+  await assert.rejects(got, /cancelled while the file was uploading/);
+  assert.equal(fc.getRun(run.id).state, 'cancelled', 'the check never runs');
+  assert.ok(!fs.existsSync(path.join(process.env.VMM_DATA_DIR, 'filecheck', run.id, 'sample')), 'and its file is gone');
+  fc.deleteRun(run.id);
+});
