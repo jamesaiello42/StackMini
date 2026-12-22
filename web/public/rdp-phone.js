@@ -15,7 +15,7 @@ const HINTS = {
   mouse: 'Drag to move the pointer and tap to click. Tap with two fingers, or hold, to right-click. Double-tap and drag to drag. Two fingers scroll; pinch to zoom.',
   touch: 'Tap what you want to click. Hold to right-click. Drag to drag. Two fingers scroll; pinch to zoom.',
 };
-export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect }) {
+export function initPhone({ Guacamole, getClient, getName, testSound, onHome, onDisconnect }) {
   document.body.classList.add('rdp-phone');
   const screen = $('#rdp-screen'), bar = $('#rdp-bar'), field = $('#rdp-type'), keyRow = $('#rdp-keys');
   const zoomer = $('#rdp-zoomer'), range = $('#rdp-zoom-range'), sheet = $('#rdp-sheet');
@@ -290,6 +290,7 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
     closeKeyboard();
     showZoomer(false);
     $('#rdp-sheet-vm').textContent = getName();
+    sheet.querySelector('[data-do="sound"]').textContent = 'Test sound';
     drawMode();
     sheet.classList.remove('hidden');
   }
@@ -303,6 +304,7 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
       touch.showPointer();
       return drawMode();
     }
+    if (b.dataset.do === 'sound') { b.textContent = testSound(); return; }
     closeSheet();
     ({
       start: () => key(KEYS.win),
