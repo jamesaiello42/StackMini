@@ -33,6 +33,7 @@ import * as isolation from './isolation.js';
 import * as gpu3d from './gpu3d.js';
 import * as rdp from './rdp.js';
 import { makeKeychain } from './keychain.js';
+import { timed, watchStalls } from './slow.js';
 import * as guac from './guac.js';
 
 const rdpTickets = new guac.Tickets();
@@ -546,7 +547,7 @@ const server = http.createServer({ requestTimeout: 0 }, async (req, res) => {
     const m = url.pathname.match(re);
     if (m && req.method === method) {
       try {
-        return send(200, (await handler(m, req, url)) ?? { ok: true });
+        return send(200, (await timed(`${method} ${url.pathname}`, () => handler(m, req, url))) ?? { ok: true });
       } catch (e) {
         console.error(`${req.method} ${url.pathname}:`, e.message);
         return send(e.status || 500, { error: e.message });
@@ -671,6 +672,7 @@ server.on('upgrade', (req, socket, head) => {
 refreshMemory();
 setInterval(refreshMemory, 30_000).unref();
 server.listen(PORT, BIND, () => {
+  watchStalls();
   const i = info();
   console.log(`StackMini runner listening on http://${BIND}:${PORT}`);
   console.log(`  data dir: ${DATA_DIR}`);
