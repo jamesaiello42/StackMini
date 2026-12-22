@@ -79,6 +79,10 @@ libraryRoutes.get('/api/isos/:name/download', wrap(async (req, res) => {
 }));
 
 // ---------- storage locations ----------
+libraryRoutes.put('/api/host/awake', wrap(async (req, res) => {
+  if (typeof req.body.on !== 'boolean') throw bad('on must be true or false');
+  res.json(await runner('PUT', '/api/awake', { on: req.body.on }));
+}));
 libraryRoutes.get('/api/storage', wrap(async (req, res) => res.json(await runner('GET', '/api/storage'))));
 libraryRoutes.put('/api/storage', wrap(async (req, res) => {
   const b = req.body || {};

@@ -74,6 +74,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **🧩 Templates:** turn a configured VM into a locked template, then deploy new VMs from it in seconds. Linked clones only store their changes, so 10 copies of a 20 GB VM start out at a few MB each.
 - **🧪 AI test sandbox:** run your project's tests in a throwaway VM, so code written by an AI coding assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. Copies your folder or clones a repo, runs the command, reports pass or fail, and deletes the VM. Optional no-internet mode, a time limit, and a small CLI that exits with the test's exit code.
 - **🔁 Autostart:** chosen VMs come back up after the host reboots.
+- **☕ Keeps the Mac awake** while a VM runs, and lets it sleep when none does.
 - **🔔 Alerts:** a message on your phone when a VM crashes, a scheduled backup fails, the disk is nearly full or the runner goes offline.
 - **⏰ Schedule:** start a VM and suspend or shut it down at set times, on the days you pick.
 - **🔗 Share links:** let someone use one machine's screen from a link for a set time (30 minutes to 30 days), view only or with keyboard and mouse, without your login.
@@ -277,6 +278,8 @@ Start-Service qemu-ga
 - Type part of a name, tag, OS or IP address. Enter opens the console of a running VM, or the page of one that's off. The arrow keys pick another row, and Esc closes it.
 - Add an action after the name: `dev start`, `win remote`, `lab suspend`, `lab shut`. Only what the VM can do now is listed, and **Force off** never is.
 - The VMs you used last in this browser come first. The shortcut doesn't work inside the console, where keys go to the VM.
+
+**Sleep:** StackMini keeps the Mac awake while a VM runs, with macOS's own `caffeinate`. The screen can still turn off. It has no effect on battery, or on a MacBook whose lid you close. Turn it off on the **Host** page. When no VM is on the Mac can sleep, and a scheduled start is skipped if the Mac is asleep at that time.
 
 **Alerts:** turn them on in **Settings → Alerts**.
 - **On your phone:** install the free [ntfy](https://ntfy.sh) app and subscribe to the topic StackMini made up for you (the last part of the address). Save, then **Send a test**. No account is needed.

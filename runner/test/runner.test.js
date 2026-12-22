@@ -1841,6 +1841,49 @@ test('a VM whose QEMU died is told apart from one that was turned off', async ()
   fs.rmSync(dir, { recursive: true });
 });
 
+test('keeps the Mac awake only while a VM runs, and only when it is on', async () => {
+  const { Awake, anyVmRunning } = await import('../src/awake.js');
+  const { vmDir } = await import('../src/util.js');
+  const dir = fs.mkdtempSync('/tmp/awake-');
+  const bin = path.join(dir, 'caffeinate'); // a stand-in for macOS's: writes down its arguments and waits
+  fs.writeFileSync(bin, `#!/bin/sh\necho "$@" >> ${dir}/calls\nexec sleep 30\n`, { mode: 0o755 });
+  const calls = () => { try { return fs.readFileSync(`${dir}/calls`, 'utf8').trim().split('\n'); } catch { return []; } };
+  let on = false;
+  const a = new Awake({ bin, file: `${dir}/awake.json`, running: () => on });
+  a.check();
+  assert.deepEqual(a.info(), { supported: true, on: true, active: false });
+  on = true;
+  a.check();
+  a.check();
+  assert.equal(a.info().active, true);
+  const first = a.child;
+  first.ref(); // the runner's server keeps the process going; here only this does
+  for (let i = 0; i < 50 && !calls().length; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(calls(), [`-s -w ${process.pid}`], 'started once');
+  const ended = new Promise((r) => first.once('exit', r));
+  assert.equal(a.set(false).active, false);
+  await ended;
+  assert.equal(new Awake({ bin, file: `${dir}/awake.json` }).on, false, 'remembered');
+  assert.equal(a.set(true).active, true);
+  const second = a.child;
+  second.ref();
+  second.kill();
+  await new Promise((r) => second.once('exit', r));
+  assert.equal(a.info().active, false, 'ended by something else: the next check starts it again');
+  a.check();
+  on = false;
+  a.check();
+  assert.equal(a.info().active, false);
+  assert.equal(new Awake({ bin: null }).info().supported, false, 'not on Linux');
+
+  assert.equal(anyVmRunning(), false);
+  fs.mkdirSync(vmDir('awakevm01'), { recursive: true });
+  fs.writeFileSync(path.join(vmDir('awakevm01'), 'tart.pid'), String(process.pid));
+  assert.equal(anyVmRunning(), true);
+  fs.rmSync(vmDir('awakevm01'), { recursive: true });
+  fs.rmSync(dir, { recursive: true });
+});
+
 test('behaviour report: new programs, autostarts, connections and dropped programs become flags', async () => {
   const b = await import('../src/behaviour.js');
   const sample = 'C:\\Users\\Public\\Downloads\\sample-275a021b.exe';

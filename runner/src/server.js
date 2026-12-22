@@ -16,6 +16,7 @@ import { DATA_DIR, hostArch } from './util.js';
 import { Win9xMouse } from './win9x-mouse.js';
 import { processStats, hostStats, refreshMemory, memory } from './stats.js';
 import { bridgedInfo } from './network.js';
+import { Awake } from './awake.js';
 import * as backup from './backup.js';
 import * as ga from './guestagent.js';
 import * as checkready from './checkready.js';
@@ -77,6 +78,8 @@ async function readJson(req) {
   return body ? JSON.parse(body) : {};
 }
 
+const awake = new Awake();
+
 function info() {
   return {
     hostname: os.hostname(),
@@ -89,11 +92,13 @@ function info() {
     engines: { qemu: qemu.qemuInfo(), tart: tart.tartInfo() },
     network: { bridged: bridgedInfo() },
     storage: storage.storageInfo(),
+    awake: awake.info(),
   };
 }
 
 const routes = [
   ['GET', /^\/api\/info$/, () => info()],
+  ['PUT', /^\/api\/awake$/, async (m, req) => awake.set((await readJson(req)).on === true)],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/prepare$/, async (m, req) => {
     const spec = await readJson(req);
     spec.id = m[1];
@@ -617,6 +622,7 @@ server.listen(PORT, BIND, () => {
   try { qemu.restoreCpuLimits(); } catch (e) { console.error('cpu limits:', e.message); }
   sandbox.recover().catch((e) => console.error('sandbox recovery:', e.message));
   filecheck.recover().catch((e) => console.error('file check recovery:', e.message));
+  awake.start();
   // Recently deleted: erase what's older than its 7 days, now and once a day
   const purge = () => trash.purgeExpired().catch((e) => console.error('trash purge:', e.message));
   purge();
