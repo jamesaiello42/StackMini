@@ -17,8 +17,11 @@ export const WINDOWS_SNAPSHOT = `
 $r = [ordered]@{ now = (Get-Date).ToString('o'); processes = @(); autoruns = @(); connections = @(); dns = @() }
 try {
   $ps = @(Get-CimInstance Win32_Process)
-  # the guest agent, which runs this script: what it starts is the check's own doing
-  $r.agent = [int](@($ps | Where-Object { $_.ProcessId -eq $PID })[0].ParentProcessId)
+  # the guest agent's service, which runs this script (through a helper process per command):
+  # what it starts is the check's own doing. Asked of Windows' service list, not by a process
+  # name, which a program could copy.
+  $svc = @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'QEMU-GA' -and $_.ProcessId -gt 0 })
+  $r.agent = if ($svc.Count) { [int]$svc[0].ProcessId } else { [int](@($ps | Where-Object { $_.ProcessId -eq $PID })[0].ParentProcessId) }
   $r.processes = @($ps | ForEach-Object { $c = [string]$_.CommandLine; [ordered]@{ pid = [int]$_.ProcessId; name = [string]$_.Name; path = [string]$_.ExecutablePath; parent = [int]$_.ParentProcessId; cmd = $c.Substring(0, [Math]::Min(400, $c.Length)) } })
 } catch {}
 $a = New-Object System.Collections.Generic.List[string]

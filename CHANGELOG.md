@@ -8,12 +8,13 @@
   - If the runner stopped just as a run or check ended, its throwaway VM stayed behind, still running and not listed anywhere. It's now removed when the runner starts.
   - A template could be deleted or turned back into a VM while a file check was using it.
   - A full drive during a run could stop the runner.
+- **Easier on a phone:** a machine's page, Settings and Sandbox have a strip of buttons under the top bar that jump to each card, so you no longer scroll through everything. After you change a machine's settings, **Save changes** stays in sight until you save or discard them, on a computer too. The Machines page shows your first machine without scrolling, and a tap on a button is no longer lost when the list refreshes at that moment.
+- **On a phone, the buttons that jump to a card** sometimes stopped short of it, when a card above was still loading. They now end at the card.
 - **Suspend and live snapshots no longer fill the drive your VMs are on.** A live snapshot needs room for the VM's memory plus 2 GB, and says so if that's missing. A suspend that would leave less than 1 GB stops, and the VM goes on. A suspend that took longer than 5 minutes could freeze the VM afterwards; it now goes on properly. Restart the runner after updating.
 - **Moving a running VM to another Mac survives a restart of StackMini.** Restart the runner on both Macs after updating.
   - If StackMini restarted halfway (an update, for example), a VM with autostart could be started here while it already ran on the other Mac. It now waits for how the move ended, and the old copy never starts by itself.
   - If the runner restarted during the last step, the VM stayed frozen. It now goes on, and what the move left behind is cleaned up.
   - The other Mac told you to delete the VM that was arriving. Its page now has **It has arrived** and **Stop waiting** for when a move was interrupted.
-- **Easier on a phone:** a machine's page and Settings have a strip of buttons under the top bar that jump to each card, so you no longer scroll through everything. After you change a machine's settings, **Save changes** stays in sight until you save or discard them, on a computer too.
 - **Start again after a crash:** tick **Start again by itself if it crashes** in a VM's settings. If its QEMU dies, StackMini starts it within about 2 minutes and tells you if alerts are on. It gives up after 3 new starts in an hour. A VM that you shut down, suspend or force off stays off.
 - **Safer backups, moves and encryption.** Restart the runner after updating.
   - **Backing up a running VM with several disks** copied them one after the other, so in the backup they could be minutes apart. Files that span disks (LVM, a database and its log) could be broken after a restore. All disks are now copied as they are at one moment. The copies need more room while the backup is made. Make a new backup of such VMs.

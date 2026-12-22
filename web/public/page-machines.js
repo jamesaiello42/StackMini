@@ -24,8 +24,8 @@ export async function viewMachines() {
   const v = $('#view');
   v.innerHTML = `
     <div class="page-head">
-      <div><h1>Machines</h1><div class="sub">Create, start and connect to your virtual machines.</div></div>
-      <div class="btn-row"><button class="btn" id="quick-vm" title="Ready-to-SSH Linux in about a minute">⚡ Quick create</button>
+      <div><h1>Machines</h1><div class="sub" id="machines-sub">Create, start and connect to your virtual machines.</div></div>
+      <div class="btn-row" data-compact><button class="btn" id="quick-vm" title="Ready-to-SSH Linux in about a minute">⚡ Quick create</button>
       <button class="btn" id="import-ova" title="Import a VirtualBox or VMware appliance (.ova)">Import appliance…</button>
       <button class="btn primary" id="new-vm">+ New machine</button></div>
     </div>
@@ -40,13 +40,14 @@ export async function viewMachines() {
   $('#run-command').onclick = () => runCommandModal();
   $('#import-ova').onclick = () => importApplianceModal();
   $('#quick-vm').onclick = () => quickCreateModal();
+  let drawn = ''; // what the cards on the page were made from
   const render = async () => {
     let vms;
     let allVms;
     try { vms = allVms = await api('GET', '/api/vms', undefined, { timeoutMs: REFRESH_TIMEOUT }); } catch (e) {
       const box = $('#vm-list');
       // the machines already on the page stay while the connection is gone
-      if (box && !(e.offline && $('.vm-card', box))) box.innerHTML = `<div class="error">${esc(e.message)}</div>`;
+      if (box && !(e.offline && $('.vm-card', box))) { drawn = ''; box.innerHTML = `<div class="error">${esc(e.message)}</div>`; }
       return;
     }
     const list = $('#vm-list');
@@ -59,11 +60,13 @@ export async function viewMachines() {
     let templates = filtered.filter((v) => v.template);
     vms = filtered.filter((v) => !v.template);
     if (hiding && !vms.length && !templates.length) {
+      drawn = '';
       list.innerHTML = `<div class="card empty u-p30"><p class="u-m0">No machines match. <a href="#" id="clear-filter">Clear the search</a></p></div>`;
       $('#clear-filter').onclick = (e) => { e.preventDefault(); clearFilter(); };
       return;
     }
     if (!vms.length && !templates.length) {
+      drawn = '';
       list.innerHTML = `<div class="card empty"><h2>No machines yet</h2>
         <p>Spin up a ready-to-SSH Linux server in about a minute, or install any OS from an ISO.</p>
         <div class="btn-row u-center"><button class="btn primary" id="empty-quick">⚡ Quick create Linux</button>
@@ -72,12 +75,12 @@ export async function viewMachines() {
       $('#empty-quick').onclick = () => quickCreateModal();
       return;
     }
-    list.innerHTML = (vms.length ? '' : `<div class="card empty u-p30"><p class="u-m0">${hiding ? 'No machines match.' : 'No machines yet. Deploy one from a template below.'}</p></div>`) + `<div class="vm-grid">${vms.map((vm) => {
+    const html = (vms.length ? '' : `<div class="card empty u-p30"><p class="u-m0">${hiding ? 'No machines match.' : 'No machines yet. Deploy one from a template below.'}</p></div>`) + `<div class="vm-grid">${vms.map((vm) => {
       const st = statusOf(vm);
       const live = vm.status?.running && vm.engine === 'qemu';
       const ssh = vm.status?.running && sshCommand(vm);
       return `<div class="card vm-card" data-id="${vm.id}">
-        ${live ? `<a class="thumb" href="#" data-act="console" title="Open console"><img alt="" data-shot="${vm.id}" ${state.shots?.[vm.id] ? `src="${state.shots[vm.id]}" class="loaded"` : ''}></a>` : ''}
+        ${live ? `<a class="thumb" href="#" data-act="console" title="Open console"><img alt="" data-shot="${vm.id}"></a>` : ''}
         <div class="vm-top">
           <div class="os-badge os-${vm.os}">${OS_ICON[vm.os] || '?'}</div>
           <div class="u-minw0"><div class="vm-name"><a href="#/vm/${vm.id}" class="u-inherit">${esc(vm.name)}</a></div>
@@ -106,6 +109,15 @@ export async function viewMachines() {
         ${userTags(t)}
         <div class="btn-row"><button class="btn small primary" data-deploy="${t.id}">Deploy</button><a class="btn small ghost u-ml-auto" href="#/vm/${t.id}">Details</a></div>
       </div>`).join('')}</div></div>` : '');
+    // Cards that didn't change stay as they are: replacing them would swallow a tap at that moment
+    const from = html + JSON.stringify(allVms);
+    if (from === drawn) return drawStats(vms);
+    drawn = from;
+    list.innerHTML = html;
+    $$('img[data-shot]', list).forEach((img) => {
+      const shot = state.shots?.[img.dataset.shot];
+      if (shot) { img.src = shot; img.classList.add('loaded'); }
+    });
     vms.forEach((vm) => bindVmActions($(`[data-id="${vm.id}"]`, list), vm, render));
     $$('[data-deploy]', list).forEach((b) => (b.onclick = () => deployModal(templates.find((t) => t.id === b.dataset.deploy))));
     $$('[data-copy]', list).forEach((b) => (b.onclick = () => copyText(b.dataset.copy, b)));
@@ -168,8 +180,8 @@ export async function viewMachines() {
       const running = lastVms.filter((v) => v.status?.running).length;
       strip.innerHTML = `<div class="stat"><span>Host CPU</span><b>${h.cpuPct ?? '–'}%</b>${sparkline(state.history.host || [])}</div>
         <div class="stat"><span>Memory used${h.memoryPressure && h.memoryPressure !== 'normal' ? ` <span class="tag warn-tag">${h.memoryPressure === 'critical' ? 'pressure high' : 'pressure rising'}</span>` : ''}</span><b>${(memUsed / 1024).toFixed(1)} / ${(h.memoryMB / 1024).toFixed(0)} GB</b>${h.cachedMemoryMB != null ? `<span class="hint">+ ${(h.cachedMemoryMB / 1024).toFixed(1)} GB cached files (given back when needed)</span>` : ''}</div>
-        <div class="stat"><span>Load</span><b>${h.load.join(' · ')}</b></div>
-        <div class="stat"><span>Running VMs</span><b>${running} / ${lastVms.length}</b></div>`;
+        <div class="stat stat-load"><span>Load</span><b>${h.load.join(' · ')}</b></div>
+        <div class="stat"><span>Running</span><b>${running} / ${lastVms.length}</b></div>`;
     }
     for (const vm of lastVms) {
       const el = $(`[data-stats="${vm.id}"]`);
