@@ -2289,9 +2289,11 @@ test('health check: what counts as an answer', async () => {
   assert.equal((await checkAgent(sock)).ok, true);
   let free;
   const copy = withAgent(sock, () => new Promise((r) => { free = r; }));
-  assert.equal((await checkAgent(sock)).ok, null, 'a file copy uses the agent');
+  assert.equal((await checkAgent(sock, 50)).ok, null, 'a file copy uses the agent');
+  const waited = checkAgent(sock); // a short reading only delays the answer
   while (!free) await new Promise((r) => setTimeout(r, 5));
-  free();
+  setTimeout(free, 150);
+  assert.equal((await waited).ok, true, 'it did not wait for a short use of the agent');
   await copy;
   await new Promise((r) => agent.close(r));
 });
