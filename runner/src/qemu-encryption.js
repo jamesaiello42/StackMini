@@ -5,6 +5,7 @@ import path from 'node:path';
 import { which, run, vmProcessAlive } from './util.js';
 import { paths, allDisks, requireStopped, err409 } from './qemu-paths.js';
 import { diskSnapshots } from './qemu-disks.js';
+import { onDisk } from './durable.js';
 
 // ---------- encryption ----------
 async function requireNoSnapshots(id, what) {
@@ -14,11 +15,18 @@ async function requireNoSnapshots(id, what) {
 }
 
 function requireTpmStopped(p) {
+  // said now, not after the disks have been copied
+  if (fs.existsSync(path.join(p.tpmDir, 'tpm2-00.permall')) && !which('swtpm_ioctl')) throw err409('Changing the encryption of a VM with a TPM needs swtpm_ioctl (brew install swtpm)');
   if (vmProcessAlive(p.tpmPid, path.basename(p.dir))) throw err409('The VM\'s TPM is still running. Try again in a moment.');
 }
 
-/** Re-write every disk: plain -> encrypted (to = password) or encrypted -> plain (to = null). */
+/**
+ * Re-write every disk: plain -> encrypted (toPw) or encrypted -> plain (toPw = null). The copies can take
+ * long, so everything else (the TPM, then the disks) only changes over when they're all there:
+ * a runner that stops halfway leaves the VM as it was.
+ */
 async function rewriteDisks(id, fromPw, toPw) {
+  const { tpmDir } = paths(id);
   const img = which('qemu-img');
   const done = [];
   const from = fromPw ? crypt.secretFile(fromPw) : null;
@@ -29,9 +37,11 @@ async function rewriteDisks(id, fromPw, toPw) {
     for (const d of allDisks(id)) {
       const tmp = `${d.file}.crypt`;
       fs.rmSync(tmp, { force: true });
-      await run(img, ['convert', ...(kf ? kf.objects : []), ...(kt ? kt.objects : []), '-O', 'qcow2', ...(kt ? kt.create : []), ...crypt.imgArgs(kf, d.file), tmp]);
       done.push({ file: d.file, tmp });
+      await run(img, ['convert', ...(kf ? kf.objects : []), ...(kt ? kt.objects : []), '-O', 'qcow2', ...(kt ? kt.create : []), ...crypt.imgArgs(kf, d.file), tmp]);
+      await onDisk(tmp);
     }
+    await crypt.rekeyTpm(tpmDir, fromPw, toPw);
   } catch (e) {
     for (const x of done) fs.rmSync(x.tmp, { force: true });
     throw e;
@@ -54,13 +64,7 @@ export async function encrypt(id, password) {
   requireTpmStopped(p);
   await requireNoSnapshots(id, 'encrypt it');
   fs.rmSync(p.snapDir, { recursive: true, force: true });
-  await crypt.rekeyTpm(p.tpmDir, null, password);
-  try {
-    await rewriteDisks(id, null, password);
-  } catch (e) {
-    await crypt.rekeyTpm(p.tpmDir, password, null).catch(() => {});
-    throw e;
-  }
+  await rewriteDisks(id, null, password);
   crypt.markEncrypted(id, true);
   crypt.remember(id, password);
   return { ok: true, ...crypt.info(id) };
@@ -75,13 +79,7 @@ export async function decrypt(id, password = null) {
   if (password) await crypt.unlock(id, p.disk, password);
   const pw = crypt.passwordFor(id);
   await requireNoSnapshots(id, 'remove its encryption');
-  await crypt.rekeyTpm(p.tpmDir, pw, null);
-  try {
-    await rewriteDisks(id, pw, null);
-  } catch (e) {
-    await crypt.rekeyTpm(p.tpmDir, null, pw).catch(() => {});
-    throw e;
-  }
+  await rewriteDisks(id, pw, null);
   crypt.markEncrypted(id, false);
   crypt.forget(id);
   return { ok: true, encrypted: false, locked: false };

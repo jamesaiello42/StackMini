@@ -6,7 +6,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { which, run, vmDir, sleep } from './util.js';
-import { createVmDir, removeVmDir } from './storage.js';
+import { createVmDir, removeVmDir, freeBytes } from './storage.js';
+import { onDisk } from './durable.js';
 import { QmpSession } from './qmp.js';
 import * as qemu from './qemu.js';
 import * as tart from './tart.js';
@@ -21,7 +22,11 @@ export function checkDest(dest) {
   if (typeof dest !== 'string' || !path.isAbsolute(dest) || dest.split(/[\\/]/).includes('..')) {
     throw Object.assign(new Error('Backup folder must be an absolute path'), { status: 400 });
   }
-  fs.mkdirSync(dest, { recursive: true });
+  try {
+    fs.mkdirSync(dest, { recursive: true });
+  } catch (e) {
+    throw Object.assign(new Error(`Can't use the backup folder ${dest} (${e.code || e.message}). Is its drive connected?`), { status: 400 });
+  }
   const probe = path.join(dest, `.vmm-write-test-${process.pid}`);
   try {
     fs.writeFileSync(probe, 'ok');
@@ -49,51 +54,94 @@ function dirSize(p) {
   return total;
 }
 
-/** Run qemu-img with -p and report progress (0-100). */
-function runProgress(args, onPct) {
+const KEEP_FREE = 2 * 1024 ** 3;
+
+/**
+ * Backups on the drive the VM is on could fill it, and then every running VM there freezes.
+ * Returns a check that throws before that happens. On a drive of their own they may fill it.
+ */
+function roomCheck(dest, id) {
+  const dev = (p) => { try { return fs.statSync(p).dev; } catch { return null; } };
+  if (dev(dest) !== dev(vmDir(id))) return () => {};
+  return () => {
+    const free = freeBytes(dest);
+    if (free != null && free < KEEP_FREE) throw new Error('Stopped before the backup filled the drive your VM is on. Free some space, or choose a backup folder on another drive in Settings.');
+  };
+}
+
+/** Run qemu-img with -p and report progress (0-100). room() throws when it has to stop. */
+function runProgress(args, onPct, room) {
   return new Promise((resolve, reject) => {
     const child = spawn(which('qemu-img'), args);
     let err = '';
+    const watch = setInterval(() => {
+      try { room(); } catch (e) { clearInterval(watch); reject(e); child.kill(); }
+    }, 1000);
+    child.once('close', () => clearInterval(watch));
     child.stdout.on('data', (d) => {
       const m = String(d).match(/\(([\d.]+)\/100%\)/g);
       if (m) onPct(parseFloat(m[m.length - 1].slice(1)));
     });
     child.stderr.on('data', (d) => (err += d));
     child.on('error', reject);
-    child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`qemu-img: ${err.trim() || code}`))));
+    child.on('exit', (code, signal) => (signal ? reject(new Error(`qemu-img was stopped (${signal})`)) : code === 0 ? resolve() : reject(new Error(`qemu-img: ${err.trim() || code}`))));
   });
 }
 
-async function liveCopy(id, disk, target, onPct) {
-  const p = qemu.paths(id);
-  const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', disk.file]);
-  const size = JSON.parse(stdout)['virtual-size'];
+const NODE_RE = /^vmmbk[0-9a-f]{6}$/;
+
+/** Stops the given copies in QEMU, and lets go of the files they write to. */
+async function dropCopies(s, nodes) {
+  const left = async () => (await s.cmd('query-block-jobs')).filter((j) => nodes.includes(j.device));
+  for (const j of await left()) await s.cmd('block-job-cancel', { device: j.device, force: true }).catch(() => {});
+  for (let i = 0; i < 100 && (await left()).length; i++) await sleep(100);
+  for (const n of nodes) await s.cmd('blockdev-del', { 'node-name': n }).catch(() => {});
+}
+
+/** Copies all disks of a running VM as they are at one moment. copies: [{ disk, target }] */
+export async function liveCopy(id, copies, onPct, room = () => {}) {
   // an encrypted VM's backup is encrypted too, with the key QEMU already holds
   const encrypted = crypt.isEncrypted(id);
-  await crypt.withKey(id, (k) => run(which('qemu-img'), ['create', '-q', '-f', 'qcow2', ...(k ? [...k.objects, ...k.create] : []), target, String(size)]));
-  const node = `vmmbk${crypto.randomBytes(3).toString('hex')}`;
-  const s = await QmpSession.open(p.qmp);
+  const s = await QmpSession.open(qemu.paths(id).qmp);
+  const nodes = [];
   try {
-    await s.cmd('blockdev-add', { driver: 'qcow2', 'node-name': node, discard: 'unmap', 'detect-zeroes': 'unmap',
-      ...(encrypted ? { encrypt: { format: 'luks', 'key-secret': crypt.KEY_ID } } : {}),
-      file: { driver: 'file', filename: target } });
-    await s.cmd('blockdev-backup', { 'job-id': node, device: disk.drive, target: node, sync: 'full' });
+    // a backup that was cut off by a restart of the runner still goes on in QEMU
+    const old = (await s.cmd('query-named-block-nodes', { flat: true })).map((n) => n['node-name']).filter((n) => NODE_RE.test(n));
+    if (old.length) await dropCopies(s, old);
+    for (const { disk, target } of copies) {
+      const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', disk.file]);
+      const size = JSON.parse(stdout)['virtual-size'];
+      await crypt.withKey(id, (k) => run(which('qemu-img'), ['create', '-q', '-f', 'qcow2', ...(k ? [...k.objects, ...k.create] : []), target, String(size)]));
+      const node = `vmmbk${crypto.randomBytes(3).toString('hex')}`;
+      await s.cmd('blockdev-add', { driver: 'qcow2', 'node-name': node, discard: 'unmap', 'detect-zeroes': 'unmap',
+        ...(encrypted ? { encrypt: { format: 'luks', 'key-secret': crypt.KEY_ID } } : {}),
+        file: { driver: 'file', filename: target } });
+      nodes.push(node);
+    }
+    // together, so that disks that belong together (LVM, a database and its log) match
+    await s.cmd('transaction', {
+      actions: copies.map(({ disk }, i) => ({ type: 'blockdev-backup', data: { 'job-id': nodes[i], device: disk.drive, target: nodes[i], sync: 'full' } })),
+      ...(copies.length > 1 ? { properties: { 'completion-mode': 'grouped' } } : {}),
+    });
     for (;;) {
       await sleep(1000);
-      const ev = s.events.find((e) => ['BLOCK_JOB_COMPLETED', 'BLOCK_JOB_CANCELLED'].includes(e.event) && e.data?.device === node);
-      if (ev) {
-        if (ev.event === 'BLOCK_JOB_CANCELLED') throw new Error('Backup job was cancelled');
-        if (ev.data.error) throw new Error(`Backup job failed: ${ev.data.error}`);
-        break;
-      }
-      const j = (await s.cmd('query-block-jobs')).find((x) => x.device === node);
-      if (j && j.len) onPct((j.offset / j.len) * 100);
+      const ends = s.events.filter((e) => ['BLOCK_JOB_COMPLETED', 'BLOCK_JOB_CANCELLED'].includes(e.event) && nodes.includes(e.data?.device));
+      const failed = ends.find((e) => e.data.error); // the others are cancelled with it
+      if (failed) throw new Error(`Backup job failed: ${failed.data.error}`);
+      if (ends.some((e) => e.event === 'BLOCK_JOB_CANCELLED')) throw new Error('Backup job was cancelled');
+      if (ends.length === nodes.length) break;
+      room();
+      const jobs = (await s.cmd('query-block-jobs')).filter((j) => nodes.includes(j.device));
+      const sum = (key) => jobs.reduce((t, j) => t + j[key], 0);
+      if (sum('len')) onPct((sum('offset') / sum('len')) * 100);
     }
   } finally {
-    await s.cmd('blockdev-del', { 'node-name': node }).catch(() => {});
+    await dropCopies(s, nodes).catch(() => {});
     s.close();
   }
 }
+
+const PARTIAL_RE = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.partial$/;
 
 /** Start a backup job. spec = the VM's config from the web app (saved as vm.json). */
 export function startBackup(spec, { dest, keep = 7, compress = true }) {
@@ -107,7 +155,11 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
   const vmFolder = path.join(dest, `${slug(spec.name)}-${id}`);
   const final = path.join(vmFolder, stamp());
   const partial = `${final}.partial`;
+  const room = roomCheck(dest, id);
   const copy = async () => {
+    room();
+    // what a backup left that was cut off (only one runs at a time)
+    if (fs.existsSync(vmFolder)) for (const d of fs.readdirSync(vmFolder)) if (PARTIAL_RE.test(d)) fs.rmSync(path.join(vmFolder, d), { recursive: true, force: true });
     fs.mkdirSync(partial, { recursive: true });
     const src = vmDir(id);
     let live = false;
@@ -121,30 +173,29 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
       // encrypted disks don't compress (encrypted data looks random); they're copied as they are
       const encrypted = crypt.isEncrypted(id);
       if (encrypted) { compress = false; crypt.passwordFor(id); }
-      const disks = qemu.allDisks(id);
-      // only disks the running VM has attached can be copied live (a disk added while it runs isn't)
-      disks.forEach((disk, n) => {
-        disk.share = 1 / disks.length;
-        disk.base = n / disks.length;
-      });
-      for (const disk of disks) {
+      const copies = qemu.allDisks(id).map((disk) => {
         const name = path.basename(disk.file);
-        const pct = (x, half) => (job.progress = (disk.base + disk.share * (compress ? (half ? 0.5 + x / 200 : x / 200) : x / 100)) * 100);
-        const tmp = path.join(partial, compress ? `${name}.raw-copy` : name);
-        const label = disks.length > 1 ? ` ${name}` : '';
-        if (live) {
-          // Linux keeps new files in memory for up to about 30 seconds: without this they'd be empty in the backup
-          await flushDisks(p.qga);
-          job.phase = `copying (live)${label}`;
-          await liveCopy(id, disk, tmp, (x) => pct(x, false));
-        } else {
-          job.phase = `copying${label}`;
-          await crypt.withKey(id, (k) => runProgress(['convert', '-p', ...(k ? k.objects : []), '-O', 'qcow2', ...(k ? k.create : []), ...crypt.imgArgs(k, disk.file), tmp], (x) => pct(x, false)));
+        return { disk, name, target: path.join(partial, compress ? `${name}.raw-copy` : name) };
+      });
+      const half = compress ? 0.5 : 1; // copying is the first half when compressing follows
+      const part = (n, x) => (n + x / 100) / copies.length * 100;
+      const label = (c) => (copies.length > 1 ? ` ${c.name}` : '');
+      if (live) {
+        // Linux keeps new files in memory for up to about 30 seconds: without this they'd be empty in the backup
+        await flushDisks(p.qga);
+        job.phase = 'copying (live)';
+        await liveCopy(id, copies, (x) => (job.progress = x * half), room);
+      } else {
+        for (const [n, c] of copies.entries()) {
+          job.phase = `copying${label(c)}`;
+          await crypt.withKey(id, (k) => runProgress(['convert', '-p', ...(k ? k.objects : []), '-O', 'qcow2', ...(k ? k.create : []), ...crypt.imgArgs(k, c.disk.file), c.target], (x) => (job.progress = part(n, x) * half), room));
         }
-        if (compress) {
-          job.phase = `compressing${label}`;
-          await runProgress(['convert', '-p', '-c', '-O', 'qcow2', tmp, path.join(partial, name)], (x) => pct(x, true));
-          fs.rmSync(tmp);
+      }
+      if (compress) {
+        for (const [n, c] of copies.entries()) {
+          job.phase = `compressing${label(c)}`;
+          await runProgress(['convert', '-p', '-c', '-O', 'qcow2', c.target, path.join(partial, c.name)], (x) => (job.progress = 50 + part(n, x) / 2), room);
+          fs.rmSync(c.target);
         }
       }
       for (const f of ['efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json']) {
@@ -155,6 +206,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
     const manifest = { vm: spec, backup: { createdAt: new Date().toISOString(), live, compressed: compress, engine: spec.engine || 'qemu' } };
     manifest.backup.sizeBytes = dirSize(partial);
     fs.writeFileSync(path.join(partial, 'vm.json'), JSON.stringify(manifest, null, 2));
+    await onDisk(partial); // older backups are deleted below
     fs.renameSync(partial, final);
     job.progress = 100;
     job.phase = 'done';
@@ -171,7 +223,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
   }).finally(() => {
     job.finishedAt = new Date().toISOString();
     activeByVm.delete(id);
-    setTimeout(() => jobs.delete(job.id), 3600_000);
+    setTimeout(() => jobs.delete(job.id), 3600_000).unref();
   });
   return job;
 }
@@ -188,11 +240,11 @@ export const activeJob = (vmId) => (activeByVm.has(vmId) ? jobs.get(activeByVm.g
 export function listBackups(dest) {
   if (!dest || !fs.existsSync(dest)) return [];
   const out = [];
-  for (const vmFolder of fs.readdirSync(dest)) {
-    const vf = path.join(dest, vmFolder);
-    if (!fs.statSync(vf).isDirectory()) continue;
-    for (const set of fs.readdirSync(vf)) {
-      const mf = path.join(vf, set, 'vm.json');
+  // a drive's own folder also holds things that can't be opened (.Trashes, .Spotlight-V100)
+  const inside = (dir) => { try { return fs.readdirSync(dir).filter((n) => !n.startsWith('.')); } catch { return []; } };
+  for (const vmFolder of inside(dest)) {
+    for (const set of inside(path.join(dest, vmFolder))) {
+      const mf = path.join(dest, vmFolder, set, 'vm.json');
       if (set.endsWith('.partial') || !fs.existsSync(mf)) continue;
       try {
         const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
@@ -200,7 +252,7 @@ export function listBackups(dest) {
       } catch {}
     }
   }
-  return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return out.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 }
 
 function resolveSet(dest, rel) {
@@ -231,6 +283,12 @@ export async function restoreBackup(dest, rel, spec) {
     ? (fs.mkdirSync(vmDir(spec.id)), vmDir(spec.id)) // macOS VMs live in Tart's own storage
     : createVmDir(spec.id, { location: spec.location || null, name: spec.name });
   try {
+    const need = dirSize(set);
+    const free = fs.existsSync(path.join(set, 'vm.tvm')) ? null : freeBytes(dir);
+    if (free != null && free < need) {
+      const gb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
+      throw Object.assign(new Error(`Not enough free space to restore this backup: it needs ${gb(need)}, ${gb(free)} is free`), { status: 409 });
+    }
     if (fs.existsSync(path.join(set, 'vm.tvm'))) {
       await run(which('tart'), ['import', path.join(set, 'vm.tvm'), `vmm-${spec.id}`]);
       fs.writeFileSync(path.join(dir, 'tart-state.json'), JSON.stringify({ state: 'ready' }));
