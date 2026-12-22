@@ -4,6 +4,7 @@ import { withAgent, agentBusy } from './guestagent.js';
 import { busyWith, withVm } from './vmlock.js';
 
 const TIMEOUT_MS = 10_000;
+const FREE_MS = 20_000;
 
 /** GET a page: any answer below 500 counts, a redirect or a sign-in page too. */
 export function checkWeb(host, port, path = '/') {
@@ -17,8 +18,13 @@ export function checkWeb(host, port, path = '/') {
   });
 }
 
-/** ok: null means that it can't be told right now. */
-export async function checkAgent(sock) {
+/**
+ * ok: null means that it can't be told right now. StackMini's own readings (memory, free space) hold a
+ * silent agent for a few seconds, often just when this looks, so wait for them: otherwise a VM that
+ * hangs would look busy for ever.
+ */
+export async function checkAgent(sock, freeMs = FREE_MS) {
+  for (const until = Date.now() + freeMs; agentBusy(sock) && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
   // a file copy or a command has it: neither good nor bad
   if (agentBusy(sock)) return { ok: null, why: 'The guest agent is busy' };
   try {

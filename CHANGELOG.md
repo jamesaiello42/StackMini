@@ -5,6 +5,7 @@
 - **A copy of a VM no longer takes over its jobs.** A VM cloned, or made from a template, while the original was being exported said "being exported" for good, so it could never start.
 - **Space inside a machine:** its page shows how full its drives are, the Machines page marks one that's nearly full, and an alert can tell you. Needs the guest agent. Restart the runner after updating.
 - **Health check:** get an alert, or a restart, when a machine stops answering. It's on a machine's page and off by default, and the Machines page marks one that doesn't answer.
+- **The health check notices a machine that hangs.** StackMini's own readings of memory and free space could hold the silent guest agent each time the check looked, so it could think the machine was only busy, for ever. Restart the runner after updating.
 - **Network traffic** in the usage graphs, for machines with the guest agent.
 - **Power cut:** StackMini can suspend your machines when the Mac runs on a battery or UPS, and start them again when the power is back. It's on the **Host** page and off by default.
 - **Metrics** for Prometheus, Grafana and Home Assistant at `/api/metrics`.
