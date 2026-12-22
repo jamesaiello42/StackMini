@@ -1,0 +1,178 @@
+// Snapshots, stored inside the qcow2 disks.
+import * as crypt from './crypt.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { which, run, sleep } from './util.js';
+import { QmpSession } from './qmp.js';
+import { paths, allDisks, status, requireStopped, err409 } from './qemu-paths.js';
+import { diskSnapshots } from './qemu-disks.js';
+import { start, stop } from './qemu.js';
+
+// ---------- snapshots (stored inside the qcow2 disks; UEFI vars saved alongside) ----------
+// Taken while the VM is shut down, a snapshot holds the disks. Taken while it runs (a "live"
+// snapshot, like VirtualBox and VMware), it also holds the VM's memory and device state, and
+// restoring it puts the VM back exactly where it was, running.
+const SNAP_RE = /^[\w.\-]{1,40}$/;
+
+export async function listSnapshots(id) {
+  const p = paths(id);
+  if (!fs.existsSync(p.disk)) return [];
+  const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', p.disk]);
+  return (JSON.parse(stdout).snapshots || []).map((s) => ({
+    name: s.name,
+    created: new Date(s['date-sec'] * 1000).toISOString(),
+    live: (s['vm-state-size'] || 0) > 0,
+    memoryBytes: s['vm-state-size'] || 0,
+  }));
+}
+
+/** The running VM's disks as QMP block nodes: [{ drive, node, file }] (boot disk first). */
+async function diskNodes(s, id) {
+  const blocks = await s.cmd('query-block');
+  const files = new Map(allDisks(id).map((d) => [d.drive, d.file]));
+  return blocks.filter((b) => files.has(b.device) && b.inserted?.['node-name'])
+    .map((b) => ({ drive: b.device, node: b.inserted['node-name'], file: files.get(b.device) }))
+    .sort((a, b) => (a.drive === 'hd0' ? -1 : b.drive === 'hd0' ? 1 : a.drive.localeCompare(b.drive)));
+}
+
+/** Run a QMP job (snapshot-save/load/delete) to the end. */
+async function runJob(s, cmd, args, { timeoutMs = 30 * 60e3 } = {}) {
+  const jobId = `vmm-${cmd}-${Date.now()}`;
+  await s.cmd(cmd, { 'job-id': jobId, ...args });
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const j = (await s.cmd('query-jobs')).find((x) => x.id === jobId);
+    if (!j) return;
+    if (j.status === 'concluded' || j.status === 'null') {
+      await s.cmd('job-dismiss', { id: jobId }).catch(() => {});
+      if (j.error) throw new Error(j.error);
+      return;
+    }
+    if (Date.now() > until) throw new Error(`${cmd} took too long`);
+    await sleep(100);
+  }
+}
+
+function friendlySaveError(e) {
+  let why = e.message;
+  if (/vdagent/i.test(why)) why = "this QEMU can't save the shared clipboard channel (QEMU 10.1 or newer can). Update QEMU, or turn off Shared clipboard under Advanced hardware";
+  else if (/virtfs|9p/i.test(why)) why = 'a shared folder is mounted in the VM. Unmount it in the guest first';
+  else if (/usb-host|host device/i.test(why)) why = 'a USB device from the host is attached. Detach it first';
+  return why;
+}
+
+export async function createSnapshot(id, name) {
+  if (!SNAP_RE.test(name || '')) throw new Error('Snapshot names: letters, numbers, . _ - (max 40)');
+  const p = paths(id);
+  const st = status(id);
+  if (st.suspended) throw err409('The VM is suspended. Start it first, then take the snapshot');
+  if ((await listSnapshots(id)).some((s) => s.name === name)) throw new Error('A snapshot with that name exists');
+  if (st.running) {
+    let cmd = '';
+    try { cmd = fs.readFileSync(path.join(p.dir, 'last-command.txt'), 'utf8'); } catch {}
+    if (/-display (cocoa|sdl|gtk|egl-headless)/.test(cmd)) throw err409("VMs with 3D acceleration can't take live snapshots. Shut it down and take the snapshot then.");
+    // the memory would be saved unencrypted, and QEMU can't write it into an encrypted disk
+    if (crypt.isEncrypted(id)) throw err409("Encrypted VMs can't take live snapshots (their memory would be saved unencrypted). Shut it down and take the snapshot then.");
+    const s = await QmpSession.open(p.qmp);
+    try {
+      const nodes = await diskNodes(s, id);
+      if (!nodes.length) throw new Error('no disks found');
+      await runJob(s, 'snapshot-save', { tag: name, vmstate: nodes[0].node, devices: nodes.map((n) => n.node) });
+    } catch (e) {
+      throw err409(`Couldn't take a live snapshot: ${friendlySaveError(e)}. You can still take one while the VM is shut down.`);
+    } finally {
+      s.close();
+    }
+  } else {
+    await crypt.withKey(id, async (k) => {
+      for (const d of allDisks(id)) await run(which('qemu-img'), ['snapshot', ...(k ? k.objects : []), '-c', name, ...crypt.imgArgs(k, d.file)]);
+    });
+  }
+  fs.mkdirSync(p.snapDir, { recursive: true });
+  if (fs.existsSync(p.vars)) fs.copyFileSync(p.vars, path.join(p.snapDir, `${name}.vars.fd`));
+  return { ok: true, live: st.running };
+}
+
+/**
+ * Go back to a snapshot. A live snapshot is loaded into the running VM, or, with the VM shut
+ * down, the VM is started (with the spec) and the snapshot loaded before it runs.
+ */
+export async function restoreSnapshot(id, name, { spec = null } = {}) {
+  if (!SNAP_RE.test(name || '')) throw new Error('bad snapshot name');
+  const p = paths(id);
+  const snap = (await listSnapshots(id)).find((x) => x.name === name);
+  if (!snap) throw Object.assign(new Error('No such snapshot'), { status: 404 });
+  const st = status(id);
+  if (st.suspended) throw err409('The VM is suspended. Start it and shut it down (or discard its saved state) before you restore a snapshot');
+  const vars = path.join(p.snapDir, `${name}.vars.fd`);
+  if (st.running && !snap.live) throw err409('This snapshot was taken while the VM was shut down. Shut the VM down to restore it.');
+  if (!st.running) {
+    if (snap.live && spec) {
+      if (fs.existsSync(vars)) fs.copyFileSync(vars, p.vars);
+      const started = await start(spec, { paused: true });
+      try {
+        await loadLive(id, name);
+      } catch (e) {
+        await stop(id, { force: true }).catch(() => {});
+        throw err409(`Couldn't load the snapshot's memory (${friendlySaveError(e)}). Its hardware may have changed since. The disks are unchanged.`);
+      }
+      return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };
+    }
+    // disks added after the snapshot have no copy of it and keep their contents
+    await crypt.withKey(id, async (k) => {
+      for (const d of allDisks(id)) {
+        if (d.diskId && !(await diskSnapshots(d.file)).includes(name)) continue;
+        await run(which('qemu-img'), ['snapshot', ...(k ? k.objects : []), '-a', name, ...crypt.imgArgs(k, d.file)]);
+      }
+    });
+    if (fs.existsSync(vars)) fs.copyFileSync(vars, p.vars);
+    return { ok: true, live: false };
+  }
+  // running: load memory and disks in place (the firmware's variables come back with memory)
+  try {
+    await loadLive(id, name);
+  } catch (e) {
+    throw err409(`Couldn't restore the snapshot: ${friendlySaveError(e)}`);
+  }
+  fs.rmSync(p.paused, { force: true });
+  return { ok: true, live: true };
+}
+
+async function loadLive(id, name) {
+  const p = paths(id);
+  const s = await QmpSession.open(p.qmp);
+  try {
+    const nodes = [];
+    for (const n of await diskNodes(s, id)) if ((await diskSnapshots(n.file)).includes(name)) nodes.push(n);
+    if (!nodes.length || nodes[0].drive !== 'hd0') throw new Error('the boot disk has no copy of this snapshot');
+    await runJob(s, 'snapshot-load', { tag: name, vmstate: nodes[0].node, devices: nodes.map((n) => n.node) });
+    const q = await s.cmd('query-status');
+    if (q.status !== 'running') await s.cmd('cont');
+  } finally {
+    s.close();
+  }
+}
+
+export async function deleteSnapshot(id, name) {
+  if (!SNAP_RE.test(name || '')) throw new Error('bad snapshot name');
+  const p = paths(id);
+  if (status(id).running) {
+    const s = await QmpSession.open(p.qmp);
+    try {
+      const nodes = await diskNodes(s, id);
+      await runJob(s, 'snapshot-delete', { tag: name, devices: nodes.map((n) => n.node) });
+    } finally {
+      s.close();
+    }
+  } else {
+    requireStopped(id, 'delete a snapshot', { allowSuspended: true });
+    await crypt.withKey(id, async (k) => {
+      for (const d of allDisks(id)) {
+        if (d.diskId && !(await diskSnapshots(d.file)).includes(name)) continue;
+        await run(which('qemu-img'), ['snapshot', ...(k ? k.objects : []), '-d', name, ...crypt.imgArgs(k, d.file)]);
+      }
+    });
+  }
+  fs.rmSync(path.join(p.snapDir, `${name}.vars.fd`), { force: true });
+  return { ok: true };
+}

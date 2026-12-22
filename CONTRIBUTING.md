@@ -33,7 +33,8 @@ CI also boots a real (emulated) VM through the API, restores its backup and comp
 
 | Path | What |
 |---|---|
-| `runner/src/qemu.js` | QEMU command line, disks, snapshots, clones, screenshots |
+| `runner/src/qemu.js` | QEMU command line, starting, stopping, suspending and deleting a VM |
+| `runner/src/qemu-*.js` | The parts it is built from: paths and status, QEMU's features, firmware and TPM, disks and clones, encryption, changes to a running VM, snapshots |
 | `runner/src/tart.js` | macOS guests via Tart |
 | `runner/src/cloudinit.js` | Pure-JS ISO9660 writer for cloud-init seeds |
 | `runner/src/network.js` | NAT/bridged networking, MAC addresses, IP discovery (guest agent, ARP) |
