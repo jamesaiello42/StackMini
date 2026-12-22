@@ -1,6 +1,6 @@
 // Things that must never lose a VM's disk or stop the runner.
 import './scratch-data.js';
-import { test, after } from 'node:test';
+import { test, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -126,6 +126,50 @@ test('a VM frozen by a full drive says so, until it goes on', async () => {
   await resume('frozen01');
   assert.deepEqual(asked.at(-1), ['cont', false]);
   assert.equal(status('frozen01').paused, false);
+});
+
+test('backups: a list survives folders that are no backups, and a cut-off backup is cleaned up', async () => {
+  const { listBackups, startBackup, getJob } = await import('../src/backup.js');
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-bk-'));
+  cleanups.push(() => fs.rmSync(dest, { recursive: true, force: true }));
+  const id = 'bkclean1';
+  const set = (name, vm) => {
+    fs.mkdirSync(path.join(dest, name), { recursive: true });
+    fs.writeFileSync(path.join(dest, name, 'vm.json'), JSON.stringify(vm));
+  };
+  set(`web-${id}/2026-01-01T00-00-00`, { vm: { id, name: 'web' }, backup: { createdAt: '2026-01-01T00:00:00Z' } });
+  set(`web-${id}/2025-01-01T00-00-00`, { vm: { id, name: 'web' } }); // a manifest without its date
+  set('.Trashes/501', { vm: { id: 'x' } });
+  fs.symlinkSync('/nonexistent/drive', path.join(dest, 'gone'));
+  fs.writeFileSync(path.join(dest, 'notes.txt'), 'mine');
+  assert.deepEqual(listBackups(dest).map((b) => b.path), [`web-${id}/2026-01-01T00-00-00`, `web-${id}/2025-01-01T00-00-00`]);
+
+  fs.mkdirSync(path.join(dest, `web-${id}`, '2026-01-02T00-00-00.partial'));
+  fs.mkdirSync(path.join(dest, `web-${id}`, 'my own.partial'));
+  const job = startBackup({ id, name: 'web' }, { dest, keep: 7 }); // there is no such VM, so it fails
+  while (getJob(job.id).state === 'running') await wait(20);
+  assert.equal(getJob(job.id).state, 'error');
+  assert.deepEqual(fs.readdirSync(path.join(dest, `web-${id}`)).sort(), ['2025-01-01T00-00-00', '2026-01-01T00-00-00', 'my own.partial']);
+});
+
+test("a backup or a restore never fills the VMs' drive", async () => {
+  const { startBackup, getJob, restoreBackup } = await import('../src/backup.js');
+  const id = 'bkfull01';
+  fs.mkdirSync(vmDir(id), { recursive: true });
+  const dest = path.join(vmDir(id), '..', '..', 'backups-full');
+  const set = path.join(dest, 'web-1', '2026-01-01T00-00-00');
+  fs.mkdirSync(set, { recursive: true });
+  fs.writeFileSync(path.join(set, 'vm.json'), '{}');
+  fs.writeFileSync(path.join(set, 'disk.qcow2'), Buffer.alloc(8192));
+  cleanups.push(() => { for (const d of [vmDir(id), dest]) fs.rmSync(d, { recursive: true, force: true }); });
+  const stat = mock.method(fs, 'statfsSync', () => ({ bavail: 1, bsize: 4096 }));
+  try {
+    const job = startBackup({ id, name: 'web' }, { dest });
+    while (getJob(job.id).state === 'running') await wait(20);
+    assert.match(getJob(job.id).error, /before the backup filled the drive/);
+    await assert.rejects(restoreBackup(dest, 'web-1/2026-01-01T00-00-00', { id: 'bkfull02', name: 'r' }), /Not enough free space/);
+    assert.equal(fs.existsSync(vmDir('bkfull02')), false, 'nothing is left of it');
+  } finally { stat.mock.restore(); }
 });
 
 test("deleting: a VM that can't be recorded stays where it is", async () => {

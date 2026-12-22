@@ -2056,3 +2056,34 @@ test('behaviour report: fixes from the first Windows test-file run', async () =>
   assert.match(files, /Sort-Object FullName -Unique/, 'a folder inside another is listed once');
   assert.match(b.LINUX_FILES_SCRIPT, /-newerct/);
 });
+
+test('behaviour report: programs from Windows\' start log, and program files hidden in Microsoft folders', async () => {
+  const b = await import('../src/behaviour.js');
+  const sample = 'C:\\Users\\Public\\Downloads\\sample-1234abcd.bat';
+  const before = b.parseSnapshot(JSON.stringify({ now: '2026-12-22T09:03:10.1234567-08:00', agent: 700, processes: [
+    { pid: 700, name: 'qemu-ga.exe', path: 'C:\\Program Files\\Qemu-ga\\qemu-ga.exe', parent: 600 },
+  ], autoruns: [], connections: [], dns: [] }));
+  assert.equal(before.now, '2026-12-22T09:03:10.1234567-08:00');
+  const w = b.newWatch(before);
+  // what the start log said: the agent's PowerShell that opened the file, the cmd.exe running it
+  // (named in its command line), what that started and ended before any sample, and a later snapshot's own PowerShell
+  const started = b.parseStarted(JSON.stringify({ ok: true, started: [
+    { pid: 710, parent: 700, path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', cmd: 'powershell.exe -EncodedCommand AAAA' },
+    { pid: 720, parent: 710, path: 'C:\\Windows\\System32\\cmd.exe', cmd: `cmd.exe /c start "" "${sample}"` },
+    { pid: 730, parent: 720, path: 'C:\\Windows\\System32\\nslookup.exe', cmd: 'nslookup stackmini-test.example' },
+    { pid: 740, parent: 720, path: 'C:\\Users\\Public\\Documents\\dropper.exe', cmd: 'dropper.exe' },
+    { pid: 750, parent: 700, path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', cmd: 'powershell.exe -EncodedCommand BBBB' },
+  ] }));
+  b.addStarted(w, started, sample);
+  const rep = b.buildReport(w, { sample });
+  assert.deepEqual(rep.processes.map((p) => p.pid).sort(), [720, 730, 740], "the agent's own PowerShell is left out, the file's chain isn't");
+  assert.equal(rep.sampleRan, true);
+  assert.match(rep.flags.map((f) => f.text).join('\n'), /outside the system folders: C:\\Users\\Public\\Documents\\dropper\.exe/);
+  assert.equal(b.parseStarted('{"ok":false}'), null, "no start log: say so, don't pretend nothing started");
+  assert.deepEqual(b.parseStarted('{"ok":true,"started":[]}'), []);
+  const ps = b.windowsStartedScript(before.now);
+  assert.doesNotMatch(ps, /2026-12-22/, 'the time arrives base64-encoded');
+  assert.match(b.WINDOWS_AUDIT_ON, /0CCE922B-69AE-11D9-BED3-505054503030/);
+  assert.equal(b.parseSnapshot(JSON.stringify({ now: '$(evil)', processes: [] })).now, null);
+  assert.match(b.windowsFilesScript(sample), /-like 'C:\\Users\\\*' -and \$_\.Name -match \$prog/, 'a program file in a user\'s Microsoft folder still counts');
+});
