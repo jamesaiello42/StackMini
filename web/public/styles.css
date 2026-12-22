@@ -229,6 +229,8 @@ textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-siz
   main { padding: 18px; }
   .grid2, .grid3, .os-picker { grid-template-columns: 1fr 1fr; }
   .kv { grid-template-columns: 1fr; }
+  code, .mono { overflow-wrap: anywhere; } /* a long folder path must not make the page wider than the screen */
+  .u-between { flex-wrap: wrap; }
 }
 
 /* NAT selected: the network dropdown takes the full row */
