@@ -82,6 +82,9 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **⏳ Timer:** suspend, shut down or start a VM in half an hour to 12 hours.
 - **📸 Automatic snapshots:** daily or weekly, keeping only the last few.
 - **📜 Activity:** what happened to your VMs, when, and who did it.
+- **🩺 Health check:** an alert, or a restart, when a VM stops answering.
+- **🔋 Power cut:** suspends your VMs when the Mac runs on a battery or UPS, and starts them again after.
+- **📊 Metrics** for Grafana (Prometheus) and Home Assistant.
 - **🔗 Share links:** let someone use one machine's screen from a link for a set time (30 minutes to 30 days), view only or with keyboard and mouse, without your login.
 - **🪶 Tiny footprint:** no frameworks and no build step, three runtime dependencies in total.
 
@@ -279,6 +282,35 @@ Start-Service qemu-ga
 
 **Activity** (a card on a VM's page and on the **Host** page): starts, stops, backups, snapshots, deletions, share links and sign-ins, newest first. It's read from `audit.log` in the data folder.
 
+**Health check** (a card on a VM's page, off by default): StackMini asks the VM once a minute, through its guest agent or a web page in it (`http://`, any answer below 500 counts). When it has answered before and then stays silent for the time you pick, you get an alert.
+- **Restart it:** optional, and like the reset button: what isn't saved in the VM is lost. It's done once, and not again until the VM has answered. For Windows the wait is at least 1 hour, because an update can keep it busy.
+- On the default network, a web page needs a port forward to its port. Time off, paused, being backed up or asleep doesn't count.
+- API: `GET` and `PUT /api/vms/:id/health` with `{"health": {"kind": "web", "port": 80, "path": "/", "minutes": 10, "action": "alert"}}`, or `{"health": null}`.
+
+**Power cut** (the **Host** page, off by default): when the Mac runs on its battery or a UPS (connected by USB) for some minutes, or little charge is left, StackMini suspends the VMs that are on. One that can't be suspended is asked to shut down. When the power has been back for 2 minutes they start again, except VMs you started or stopped yourself in between. On a MacBook it also happens whenever you unplug it.
+
+**Metrics:** `GET /api/metrics` gives Prometheus text and `GET /api/metrics?format=json` the same as JSON, with an API token. For Prometheus:
+
+```yaml
+scrape_configs:
+  - job_name: stackmini
+    metrics_path: /api/metrics
+    authorization: { credentials: vmm_YOUR_TOKEN }
+    static_configs: [{ targets: ["mac-mini.local:8080"] }]
+```
+
+For Home Assistant:
+
+```yaml
+sensor:
+  - platform: rest
+    name: Mac CPU
+    resource: http://mac-mini.local:8080/api/metrics?format=json
+    headers: { Authorization: "Bearer vmm_YOUR_TOKEN" }
+    value_template: "{{ value_json.host.cpu_percent }}"
+    unit_of_measurement: "%"
+```
+
 **Discs and extra disks** (QEMU VMs): use the VM page's **Drives & disks** card.
 - Every QEMU VM has two CD drives. Discs change immediately on a running VM and are remembered for the next start. VMs started before 3.7.0 need one restart before discs can change while running.
 - Extra disks are added and removed while the VM is shut down, and use the same controller as the boot disk (`/dev/vdb`… or `nvme1n1`… in Linux). They're new and unformatted: partition and format them in the guest. **Remove** deletes the disk's contents permanently.
@@ -303,14 +335,14 @@ Start-Service qemu-ga
 - The audit log says when a command ran on which machine, not the command itself, because it can hold a password.
 - Isolated machines, templates and macOS machines are refused, and so are API tokens. Fedora and RHEL switch commands off in their guest agent.
 
-**Usage history:** on a VM's page and on the **Host** page. StackMini measures once a minute and keeps averages for 7 days: of 5 minutes for the last day, of 30 minutes before that. CPU is a share of the VM's own CPUs. RAM is what the VM's system reports through the guest agent; without the agent it's the Mac's figure, which can read high. For macOS VMs only the disk is measured. API: `GET /api/history/VM_ID?range=day` (or `week`), and `/api/history/host`.
+**Usage history:** on a VM's page and on the **Host** page. StackMini measures once a minute and keeps averages for 7 days: of 5 minutes for the last day, of 30 minutes before that. CPU is a share of the VM's own CPUs. RAM is what the VM's system reports through the guest agent; without the agent it's the Mac's figure, which can read high. For macOS VMs only the disk is measured. API: `GET /api/history/VM_ID?range=day` (or `week`), and `/api/history/host`. Network traffic and the space on the drives inside a VM come from its guest agent; without one they aren't shown.
 
 **Alerts:** turn them on in **Settings → Alerts**.
 - **On your phone:** install the free [ntfy](https://ntfy.sh) app and subscribe to the topic StackMini made up for you (the last part of the address). Save, then **Send a test**. No account is needed.
 - **Privacy:** alerts, with the names of your VMs and the error, pass through ntfy.sh, a public service. Anyone who knows the topic can read them, so keep it to yourself, or enter the address of your own ntfy server.
-- **Webhook:** StackMini posts JSON with `app`, `event` (`crash`, `failed`, `disk`, `runner` or `test`), `title`, `message`, `vm` and `at`.
+- **Webhook:** StackMini posts JSON with `app`, `event` (`crash`, `failed`, `disk`, `space`, `health`, `power`, `runner` or `test`), `title`, `message`, `vm` and `at`.
 - **When:** a VM's QEMU dies (not a normal shutdown, from StackMini or from inside), a scheduled backup, start or stop fails, a drive with machines or images has less than 20 GB left, or the runner doesn't answer for about 2 minutes. Each is told once. If the internet is down, StackMini keeps trying for an hour.
-- **Not covered:** macOS and Rosetta VMs that crash, a guest that hangs while its VM keeps running, and the Mac itself being off or asleep.
+- **Not covered:** macOS and Rosetta VMs that crash, a guest that hangs while its VM keeps running (unless its **Health check** is on), and the Mac itself being off or asleep.
 - **API:** `GET` and `PUT /api/alerts` (`on`, `kind`, `url`, `events`), `POST /api/alerts/test`.
 
 **Clipboard, files and shared folders**

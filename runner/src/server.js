@@ -24,6 +24,9 @@ import { startCommand, commandResult } from './guestrun.js';
 import * as checkready from './checkready.js';
 import * as filecheck from './filecheck.js';
 import { guestMemory } from './guestmem.js';
+import { guestWatch } from './guestwatch.js';
+import { checkVm, resetIfFree } from './health.js';
+import { powerSource } from './powersource.js';
 import * as usb from './usb.js';
 import * as isolation from './isolation.js';
 import * as gpu3d from './gpu3d.js';
@@ -105,6 +108,7 @@ const locked = (what, handler, opts) => (m, req, url) => withVm(m[1], what, () =
 
 const routes = [
   ['GET', /^\/api\/info$/, () => info()],
+  ['GET', /^\/api\/power$/, () => powerSource()],
   ['PUT', /^\/api\/awake$/, async (m, req) => awake.set((await readJson(req)).on === true)],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/prepare$/, locked('being set up', async (m, req) => {
     const spec = await readJson(req);
@@ -121,6 +125,7 @@ const routes = [
     return engineOf(url.searchParams.get('engine')).stop(m[1], { force: !!body.force });
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/reset$/, (m, req, url) => engineOf(url.searchParams.get('engine')).reset(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/reset-if-free$/, (m, req, url) => resetIfFree(m[1], () => engineOf(url.searchParams.get('engine')).reset(m[1]))],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/resize$/, locked('getting a bigger disk', async (m, req) => {
     const body = await readJson(req);
     await qemu.resizeDisk(m[1], body.diskGB, body.diskId || null);
@@ -142,7 +147,16 @@ const routes = [
     // a QEMU VM with no folder at all (deleted, or not made yet) isn't just "off": say so. A VM on
     // an unplugged drive still has its link, so it isn't "missing".
     if ('location' in st && st.location === null && !st.running) st.missing = true;
+    if (st.running && !st.paused && url.searchParams.get('engine') !== 'tart') st.space = guestWatch(qemu.paths(m[1]).qga, st.pid).space;
     return { ...st, backup: backup.activeJob(m[1]), migration: migrate.progressOf(m[1]) };
+  }],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/health$/, async (m, req, url) => {
+    const b = await readJson(req);
+    const port = (n) => Number.isInteger(n) && n > 0 && n < 65536;
+    if (b.kind !== 'agent' && !(b.kind === 'web' && port(b.port) && (b.forward == null || port(b.forward)) && /^\/[\x21-\x7e]{0,199}$/.test(b.path))) throw httpError(400, 'bad health check');
+    const engine = url.searchParams.get('engine');
+    if (engine === 'tart' && b.kind === 'agent') throw httpError(400, 'this VM has no guest agent');
+    return checkVm(m[1], () => engineOf(engine).status(m[1]), engine === 'tart' ? null : qemu.paths(m[1]).qga, b);
   }],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/log$/, (m, req, url) => engineOf(url.searchParams.get('engine')).log(m[1])],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, (m, req, url) => engineOf(url.searchParams.get('engine')).listSnapshots(m[1])],
@@ -266,7 +280,11 @@ const routes = [
     for (const x of st) {
       vms[x.id] = { running: x.s.running, diskBytes: engines[x.engine].diskUsage(x.id), ...(x.s.pid && ps[x.s.pid] ? ps[x.s.pid] : {}) };
       // a paused guest can't answer
-      if (x.engine === 'qemu' && x.s.running && !x.s.paused) vms[x.id].guestMemoryMB = guestMemory(qemu.paths(x.id).qga, x.s.pid);
+      if (x.engine === 'qemu' && x.s.running && !x.s.paused) {
+        const { qga } = qemu.paths(x.id);
+        vms[x.id].guestMemoryMB = guestMemory(qga, x.s.pid);
+        Object.assign(vms[x.id], guestWatch(qga, x.s.pid));
+      }
     }
     await refreshMemory();
     return { host: hostStats(), vms };

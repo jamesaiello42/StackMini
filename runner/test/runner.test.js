@@ -2238,3 +2238,93 @@ test('auto sign-in: the answer from the VM becomes a result or a clear error', a
   await assert.rejects(c.autoSignIn(agent('???'), win, body), (e) => e.status === 502);
   await assert.rejects(c.autoSignIn(agent('on'), { os: 'linux' }, body), (e) => e.status === 400);
 });
+
+test('space and traffic inside a VM: only real drives and its own network cards', async () => {
+  const { parseSpace, parseTraffic, rateOf, guestWatch } = await import('../src/guestwatch.js');
+  const GB = 1024 ** 3;
+  const drive = (name, mountpoint, type, total, used) => ({ name, mountpoint, type, 'total-bytes': total * GB, 'used-bytes': used * GB, disk: [] });
+  const linux = parseSpace([drive('vda2', '/var/snap/firefox/common/host-hunspell', 'ext4', 100, 60), drive('vda2', '/', 'ext4', 100, 60),
+    drive('vda1', '/boot/efi', 'vfat', 1, 1), drive('loop3', '/snap/core', 'squashfs', 4, 4), drive('sr0', '/media/cd', 'iso9660', 5, 5),
+    drive('vdb1', '/data', 'xfs', 50, 46), { name: 'old', mountpoint: '/old', type: 'ext4' }]);
+  assert.deepEqual(linux.map((d) => [d.mount, d.freeBytes / GB, d.low]), [['/data', 4, true], ['/', 40, false]]);
+  assert.equal(parseSpace([drive('C', 'C:\\', 'NTFS', 2000, 1850)])[0].low, false, '150 GB is enough, whatever share it is');
+  assert.deepEqual(parseSpace(null), []);
+
+  const card = (name, mac, rx, tx) => ({ name, 'hardware-address': mac, statistics: { 'rx-bytes': rx, 'tx-bytes': tx } });
+  assert.deepEqual(parseTraffic([card('lo', '00:00:00:00:00:00', 9, 9), card('enp0s2', '52:54:00:AA:00:01', 100, 10), card('br0', '52:54:00:aa:00:01', 90, 9),
+    card('enp0s3', '52:54:00:aa:00:02', 1000, 1), card('virbr0', '52:54:00:bb:00:01', 5000, 5000), card('docker0', '02:42:00:00:00:01', 7, 7)]), { rx: 1100, tx: 11 });
+  assert.equal(parseTraffic([card('lo', '00:00:00:00:00:00', 9, 9)]), null);
+  assert.deepEqual(rateOf({ rx: 0, tx: 0, at: 0 }, { rx: 6000, tx: 600, at: 60_000 }), { rxBps: 100, txBps: 10 });
+  assert.equal(rateOf({ rx: 50, tx: 50, at: 0 }, { rx: 1, tx: 1, at: 1000 }), null, 'the VM started again');
+  assert.deepEqual(guestWatch('/nonexistent/qga.sock', 1), { space: null, net: null });
+});
+
+test('health check: what counts as an answer', async () => {
+  const { checkHealth, checkAgent } = await import('../src/health.js');
+  const http_ = await import('node:http');
+  const net_ = await import('node:net');
+  let status = 200;
+  const server = http_.createServer((req, res) => { if (status) { res.writeHead(status, { location: 'http://127.0.0.1:1/' }); res.end(req.url); } });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const st = { running: true, ip: '127.0.0.1' };
+  const web = { kind: 'web', port, path: '/x' };
+  for (const [code, ok] of [[200, true], [302, true], [401, true], [404, true], [500, false], [503, false]]) {
+    status = code;
+    assert.equal((await checkHealth(st, null, web)).ok, ok, `status ${code}`);
+  }
+  status = 200;
+  assert.equal((await checkHealth({ running: true, ip: null }, null, { ...web, port: 9, forward: port })).ok, true, 'NAT: through the forward');
+  assert.equal((await checkHealth({ running: true, ip: null }, null, web)).ok, null, 'no address yet');
+  assert.equal((await checkHealth({ ...st, paused: true }, null, web)).ok, null);
+  server.closeAllConnections();
+  await new Promise((r) => server.close(r));
+  const gone = await checkHealth(st, null, web);
+  assert.deepEqual([gone.ok, /ECONNREFUSED/.test(gone.why)], [false, true]);
+  assert.equal((await checkAgent('/nonexistent/qga.sock')).ok, false);
+  const { withAgent } = await import('../src/guestagent.js');
+  const sock = `/tmp/vmm-health-${process.pid}.sock`;
+  const agent = net_.createServer((c) => { c.on('error', () => {}); c.on('data', (d) => { const q = JSON.parse(d); c.write(`${JSON.stringify({ return: q.execute === 'guest-sync' ? q.arguments.id : {} })}\n`); }); });
+  await new Promise((r) => agent.listen(sock, r));
+  assert.equal((await checkAgent(sock)).ok, true);
+  let free;
+  const copy = withAgent(sock, () => new Promise((r) => { free = r; }));
+  assert.equal((await checkAgent(sock)).ok, null, 'a file copy uses the agent');
+  while (!free) await new Promise((r) => setTimeout(r, 5));
+  free();
+  await copy;
+  await new Promise((r) => agent.close(r));
+});
+
+test('the power source, as pmset tells it', async () => {
+  const { parsePmset } = await import('../src/powersource.js');
+  assert.deepEqual(parsePmset("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1234567)\t85%; charging; 0:40 remaining present: true\n"), { source: 'mains', percent: 85, present: true });
+  assert.deepEqual(parsePmset("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1234567)\t9%; discharging; (no estimate) present: true\n"), { source: 'battery', percent: 9, present: true });
+  assert.deepEqual(parsePmset("Now drawing from 'UPS Power'\n -Back-UPS ES 700G (id=1234567)\t61%; discharging; 0:21 remaining present: true\n"), { source: 'ups', percent: 61, present: true });
+  assert.deepEqual(parsePmset("Now drawing from 'AC Power'\n"), { source: 'mains', percent: null, present: false });
+  assert.equal(parsePmset(''), null);
+});
+
+test('health check: a VM that another job has is left alone', async () => {
+  const { checkVm, resetIfFree } = await import('../src/health.js');
+  const { withVm } = await import('../src/vmlock.js');
+  const down = () => ({ running: true, ip: '127.0.0.1' });
+  const web = { kind: 'web', port: 9, path: '/' };
+  const check = () => checkVm('healthvm01', down, null, web);
+  assert.equal((await check()).ok, false);
+  await withVm('healthvm01', 'taking a snapshot', async () => {
+    const r = await check();
+    assert.deepEqual([r.ok, r.job], [null, true]);
+    assert.match(r.why, /taking a snapshot/);
+    await assert.rejects(resetIfFree('healthvm01', () => assert.fail('must not be reset')), (e) => e.status === 409 && /^This VM is busy/.test(e.message));
+  });
+  // a job that starts while the VM is being asked
+  let end;
+  let job;
+  const r = await checkVm('healthvm01', () => { job = withVm('healthvm01', 'being suspended', () => new Promise((x) => { end = x; })); return down(); }, null, web);
+  assert.deepEqual([r.ok, r.job], [null, true]);
+  end();
+  await job;
+  assert.equal((await check()).ok, false);
+  assert.equal(await resetIfFree('healthvm01', () => 'reset'), 'reset');
+});

@@ -21,7 +21,7 @@ if (!chrome && process.env.CI) throw new Error('CI must have Chrome: without it 
 
 // Every kind of card: [id, what is saved, what the runner says, live numbers]
 const VMS = [
-  ['aaaa0001', { name: 'Small Linux', os: 'linux' }, { running: true, pid: 41 }, { cpuPct: 1, rssMB: 900, guestMemoryMB: 512, diskBytes: 2 * GB }],
+  ['aaaa0001', { name: 'Small Linux', os: 'linux' }, { running: true, pid: 41 }, { cpuPct: 1, rssMB: 900, guestMemoryMB: 512, diskBytes: 2 * GB, net: { rxBps: 300_000, txBps: 100_000 } }],
   ['aaaa0002', { name: 'Windows with a very long name that has to fit on a phone as well', os: 'windows', cpus: 16, memoryMB: 131072, diskGB: 2000, notes: 'A long note '.repeat(12), tags: ['production', 'windows', 'long-tag-name'] },
     { running: true, pid: 42 }, { cpuPct: 1600, rssMB: 131072, guestMemoryMB: null, diskBytes: 1999.9 * GB }],
   ['aaaa0003', { name: 'Paused', os: 'linux' }, { running: true, paused: true, pid: 43 }, { cpuPct: 0, rssMB: 4096, guestMemoryMB: 3900, diskBytes: 100.5 * GB }],
@@ -38,7 +38,7 @@ const madeUpHistory = () => {
   const step = 5 * 60e3, now = Math.floor(Date.now() / step) * step;
   const rows = (off) => Array.from({ length: 7 * 288 }, (_, i) => now - (7 * 288 - i) * step).map((t, i) => {
     const hours = (now - t) / 3600e3;
-    return off && hours > 9 && hours < 13 ? [t, null, null, 14] : [t, 20 + 15 * Math.sin(i / 20) + (i % 7), 1800 + 600 * Math.sin(i / 50), 12 + i / 1000];
+    return off && hours > 9 && hours < 13 ? [t, null, null, 14] : [t, 20 + 15 * Math.sin(i / 20) + (i % 7), 1800 + 600 * Math.sin(i / 50), 12 + i / 1000, 3 + 2 * Math.sin(i / 9)];
   });
   return { [USED]: rows(true), host: rows(false).map(([t, cpu, mb]) => [t, cpu, mb * 15, null]) };
 };
@@ -47,6 +47,7 @@ let runner, web, dataDir, browser, page;
 let runnerDown = false;
 let runnerDelay = 0; // ms
 const awake = { supported: true, on: true, active: true };
+let health = { ok: true };
 
 let commandPolls = 0;
 const groupCalls = [];
@@ -67,6 +68,8 @@ function runnerAnswer(url, method) {
       vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], { running: v[2].running, ...v[3] }])) };
   }
   if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }] };
+  if (url.pathname === '/api/power') return { supported: true, source: 'ups', percent: 80, present: true };
+  if (url.pathname.endsWith('/health')) return health;
   if (url.pathname === '/api/usb/devices') return { available: true, devices: [] };
   if (url.pathname === '/api/storage') return { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false } };
   if (url.pathname === '/api/appliances/inspect') return { name: 'From VirtualBox', os: 'linux', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
@@ -219,6 +222,38 @@ check('image library: images for the other kind of processor are folded away', a
   assert.deepEqual(seen, { main: false, other: true, some: true, open: false });
 });
 
+check('phone: space inside a VM, the health check, a power cut, and a network graph only when it is known', async () => {
+  await page.size(390, 844, true);
+  const st = VMS.find((v) => v[0] === 'aaaa0001')[2];
+  st.space = [{ mount: '/srv/a-folder-with-a-very-long-name-that-has-no-place-to-break-the-line', totalBytes: 50 * GB, freeBytes: 2 * GB, low: true }, { mount: '/', totalBytes: 100 * GB, freeBytes: 60 * GB, low: false }];
+  try {
+    await open('#/', 'Machines');
+    await page.until('the tag', () => /nearly full/.test(document.querySelector('.vm-card[data-id=aaaa0001]')?.textContent));
+    await open('#/vm/aaaa0001', 'Small Linux');
+    assert.match(await page.run(() => document.querySelector('#vm-space').textContent), /Nearly full: 2 GB free of 50.*60 GB free of 100/s);
+    await page.run(() => {
+      const kind = document.querySelector('[name=hkind]');
+      kind.value = 'agent';
+      kind.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    assert.deepEqual(await page.run(() => ['#health-more', '#health-web', '#health-restart'].map((s) => document.querySelector(s).classList.contains('hidden'))), [false, true, true]);
+    await page.run(() => document.querySelector('#health-card button').click());
+    await page.until('the answer', () => /It answers/.test(document.querySelector('#health-now').textContent));
+    await page.until('that no message will come', () => /Alerts are off/.test(document.querySelector('#health-alerts').textContent));
+    assert.equal(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+    await open('#/vm/aaaa0003', 'Paused');
+    await page.until('what the network graph needs', () => { const c = document.querySelectorAll('.us-chart')[3]; return /needs the guest agent/.test(c?.textContent) && getComputedStyle(c.querySelector('.us-plot')).display === 'none'; });
+    await open('#/host', 'Host');
+    await page.until('the UPS', () => /runs on its UPS now, 80% left/.test(document.querySelector('#battery-now')?.textContent));
+    await page.run(() => { document.querySelector('[name=bat-minutes]').value = '9'; document.querySelector('#battery-form button').click(); });
+    const saved = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).settings?.battery;
+    for (let i = 0; i < 50 && !saved(); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(saved(), { on: false, minutes: 9, percent: 30, resume: true });
+    assert.equal(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+    assert.deepEqual(page.problems, []);
+  } finally { delete st.space; }
+});
+
 check('phone: a favourite on top, a timer, automatic snapshots, and the activity page', async () => {
   await page.size(390, 844, true);
   await open('#/', 'Machines');
@@ -256,6 +291,10 @@ check('phone: a favourite on top, a timer, automatic snapshots, and the activity
   const crash = await page.until('the crash', () => [...document.querySelectorAll('.act-row')].find((r) => r.textContent.includes('Crashed'))?.textContent);
   assert.match(crash, /<img src=x/, 'shown as text');
   assert.equal(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+  await open('#/activity/aaaa0002', 'Activity');
+  await page.until('whose it is', () => document.querySelector('.sub a[href="#/vm/aaaa0002"]') && document.querySelector('.act-row') && !document.querySelector('.act-row b'));
+  await open('#/activity', 'Activity');
+  await page.until('all of it', () => document.querySelector('.act-row b'));
   await page.run(() => { const f = document.querySelector('#act-search'); f.value = 'nothing like it'; f.dispatchEvent(new Event('input')); });
   assert.match(await page.run(() => document.querySelector('#act-all').textContent), /Nothing matches/);
   assert.deepEqual(page.problems, []);
@@ -587,7 +626,7 @@ check('alerts: turned on in Settings with an address nobody can guess, a test se
   try {
     await page.size(390, 844, true);
     await open('#/settings', 'ettings');
-    await page.until('the alert settings', () => document.querySelectorAll('[name=al-event]:checked').length === 4);
+    await page.until('the alert settings', () => document.querySelectorAll('[name=al-event]:checked').length === 7);
     const first = await page.run(() => {
       const more = document.querySelector('#alerts-more');
       const hidden = more.classList.contains('hidden');
@@ -621,7 +660,7 @@ check('usage history: graphs on a VM and the Host page, readable by touch and by
   await page.until('the Mac to have two graphs', () => document.querySelectorAll('.us-plot svg .us-line').length >= 2);
   await open('#/', 'Machines');
   await page.run((id) => { location.hash = `#/vm/${id}`; }, USED);
-  await page.until('three graphs', () => document.querySelectorAll('.us-plot svg').length === 3 && document.querySelector('.us-line'));
+  await page.until('four graphs', () => document.querySelectorAll('.us-plot svg').length === 4 && document.querySelector('.us-line'));
   const seen = await page.run(async () => {
     const charts = [...document.querySelectorAll('.us-chart')];
     const reads = () => charts.map((c) => c.querySelector('.us-read').textContent);
@@ -642,6 +681,7 @@ check('usage history: graphs on a VM and the Host page, readable by touch and by
   });
   assert.match(seen.now[0], /^[\d.]+% now$/);
   assert.match(seen.now[1], /^[\d.]+ GB now$/);
+  assert.match(seen.now[3], /^[\d.]+ Mbit\/s now$/);
   assert.match(seen.key, /^[\d.]+% at /);
   assert.match(seen.touch, /^[\d.]+% at /);
   assert.equal(seen.after, seen.now[0]);

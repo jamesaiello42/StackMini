@@ -5,8 +5,11 @@ const KEEP_MS = RANGES.week[0];
 
 const mean = (list) => { const n = list.filter((x) => x != null); return n.length ? n.reduce((a, b) => a + b, 0) / n.length : null; };
 const round = (x, d) => (x == null ? null : Math.round(x * 10 ** d) / 10 ** d);
-/** Averages rows of [time, cpu %, RAM MB, disk GB] into one row that starts at `at`. */
-const average = (at, rows) => [at, round(mean(rows.map((r) => r[1])), 1), round(mean(rows.map((r) => r[2])), 0), round(mean(rows.map((r) => r[3])), 2)];
+/** Averages rows of [time, cpu %, RAM MB, disk GB, network Mbit/s] into one row that starts at `at`. The network is left out when it isn't known. */
+const average = (at, rows) => {
+  const net = round(mean(rows.map((r) => r[4])), 3);
+  return [at, round(mean(rows.map((r) => r[1])), 1), round(mean(rows.map((r) => r[2])), 0), round(mean(rows.map((r) => r[3])), 2), ...(net == null ? [] : [net])];
+};
 
 /** Joins rows into steps of `step` ms. */
 function joined(rows, step) {
@@ -25,7 +28,7 @@ export class History {
     this.open = null; // the step being measured: { at, samples: { id: rows } }
   }
 
-  /** samples: { id: [cpu, ram, disk] }. Returns true when a step was finished, so it's time to save. */
+  /** samples: { id: [cpu, ram, disk, network?] }. Returns true when a step was finished, so it's time to save. */
   add(samples, now = Date.now()) {
     const at = Math.floor(now / STEP_MS) * STEP_MS;
     const finished = !!this.open && this.open.at !== at;
@@ -72,7 +75,8 @@ export function samplesFrom(stats, vms) {
     // without the guest agent only the Mac's figure is left, which can count memory twice
     const ram = s.running ? s.guestMemoryMB ?? (s.rssMB ? Math.min(s.rssMB, vm.memoryMB) : null) : null;
     const disk = Number.isFinite(s.diskBytes) ? s.diskBytes / 1024 ** 3 : null;
-    out[vm.id] = [cpu, ram, disk];
+    const net = s.running && s.net ? [((s.net.rxBps + s.net.txBps) * 8) / 1e6] : [];
+    out[vm.id] = [cpu, ram, disk, ...net];
   }
   return out;
 }

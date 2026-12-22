@@ -4,7 +4,8 @@ import { $, esc, state, api } from '/common.js';
 const TEXT = {
   start: 'Started', stop: 'Asked to shut down', kill: 'Forced off', reset: 'Reset', pause: 'Paused', resume: 'Resumed', suspend: 'Suspended',
   'schedule-start': 'Started on schedule', 'schedule-stop': 'Stopped on schedule', 'timer-start': 'Started by its timer', 'timer-stop': 'Stopped by its timer',
-  crash: 'Crashed', backup: 'Backed up', 'backup-ask': 'Asked for a backup', 'backup-delete': 'Backup deleted',
+  crash: 'Crashed', health: "Didn't answer", 'health-on': 'Health check turned on', 'health-off': 'Health check turned off',
+  'battery-on': 'Suspending during a power cut turned on', 'battery-off': 'Suspending during a power cut turned off', backup: 'Backed up', 'backup-ask': 'Asked for a backup', 'backup-delete': 'Backup deleted',
   snapshot: 'Snapshot taken', 'snapshot-restore': 'Went back to a snapshot', 'snapshot-delete': 'Snapshot deleted',
   delete: 'Moved to Recently deleted', 'delete-permanent': 'Deleted for good', 'restore-from-trash': 'Restored from Recently deleted',
   'disk-delete': 'Disk removed', encrypt: 'Encrypted', decrypt: 'Decrypted', 'password-change': 'Encryption password changed',
@@ -43,7 +44,8 @@ export const activityCard = () => `<div class="card stack" id="activity-card"><d
 /** Fills an activityCard: of one VM, or of everything. */
 export async function drawActivity(card, id = null) {
   if (id) $('a', card).href = `#/activity/${id}`;
-  const list = await api('GET', `/api/activity?limit=6${id ? `&vm=${id}` : ''}`).catch((e) => ({ error: e.message }));
+  const [list, vms] = await Promise.all([api('GET', `/api/activity?limit=6${id ? `&vm=${id}` : ''}`).catch((e) => ({ error: e.message })), id ? null : api('GET', '/api/vms').catch(() => null)]);
+  if (vms) state.knownVms = new Set(vms.map((vm) => vm.id));
   const box = $('.act-list', card);
   box.classList.remove('hint');
   box.innerHTML = list.error ? `<div class="error">${esc(list.error)}</div>` : rows(list, { names: !id });
@@ -57,11 +59,14 @@ export async function viewActivity(id = null) {
   const [vms, list] = await Promise.all([api('GET', '/api/vms').catch(() => []), api('GET', `/api/activity?limit=200${id ? `&vm=${encodeURIComponent(id)}` : ''}`).catch((e) => ({ error: e.message }))]);
   state.knownVms = new Set(vms.map((vm) => vm.id));
   const box = $('#act-all');
+  if (!box) return; // another page was opened meanwhile
+  const one = vms.find((vm) => vm.id === id);
+  if (one) $('.page-head .sub').innerHTML = `Of <a href="#/vm/${esc(id)}">${esc(one.name)}</a>, newest first. <a href="#/activity">Show all machines</a>`;
   if (list.error) { box.innerHTML = `<div class="error">${esc(list.error)}</div>`; return; }
   const draw = () => {
     const find = $('#act-search').value.toLowerCase().split(/\s+/).filter(Boolean);
     const shown = list.filter((e) => { const text = [e.vmName, TEXT[e.action], e.action, e.snapshot, e.error, e.source, e.error ? 'failed' : ''].join(' ').toLowerCase(); return find.every((w) => text.includes(w)); });
-    box.innerHTML = list.length && !shown.length ? '<div class="hint">Nothing matches.</div>' : rows(shown);
+    box.innerHTML = list.length && !shown.length ? '<div class="hint">Nothing matches.</div>' : rows(shown, { names: !one });
   };
   $('#act-search').oninput = draw;
   draw();

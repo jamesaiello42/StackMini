@@ -43,5 +43,5 @@ historyRoutes.get('/api/history/:id', wrap(async (req, res) => {
   if (id !== 'host' && !findVm(id)) throw bad('not found', 404);
   const [length, step] = RANGES[range];
   const now = Date.now();
-  res.json({ from: now - length, to: now, step, columns: ['time', 'cpuPct', 'memoryMB', 'diskGB'], rows: history.read(id, range, now) });
+  res.json({ from: now - length, to: now, step, columns: ['time', 'cpuPct', 'memoryMB', 'diskGB', 'networkMbps'], rows: history.read(id, range, now) });
 }));

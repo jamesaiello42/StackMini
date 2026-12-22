@@ -5,10 +5,11 @@ import {
 } from '/common.js';
 import { pickPath, locationField } from '/folder-picker.js';
 import { backupRows, bindBackupRows } from '/backups.js';
-import { usageCard, bindUsage, CPU, DISK, ram } from '/usage.js';
+import { usageCard, bindUsage, CPU, DISK, NET, ram, drawSpace } from '/usage.js';
 import { powerCard, bindPower, drawPowerLast, drawTimer } from '/power.js';
 import { drawShareLinks } from '/shares.js';
 import { autoSnapForm, bindAutoSnap, drawAutoSnapLast } from '/auto-snap.js';
+import { healthCard, bindHealth, drawHealthNow } from '/health.js';
 import { activityCard, drawActivity } from '/activity.js';
 import { jumpBar, trackChanges } from '/jump.js';
 import {
@@ -64,6 +65,8 @@ export async function viewVm(id) {
     drawPowerLast(vm);
     drawTimer(vm, powerSaved);
     drawAutoSnapLast(vm);
+    if (vm.health) drawHealthNow(id);
+    drawSpace(vm);
     if (wasBackingUp && !vm.status?.backup) { loadBackups(); lastLine(); }
     if ($('#vm-head')) drawHead();
     if (wasRunning !== !!vm.status?.running) { loadSnaps(); drawDrives(); }
@@ -120,6 +123,7 @@ export async function viewVm(id) {
         </div>
         ${vm.template ? '' : usageCard(vm.engine === 'tart' ? 'Only the disk is measured for this kind of VM.' : '')}
         ${powerCard(vm)}
+        ${healthCard(vm)}
         <div class="card stack" id="backup-card">
           <div class="u-between u-gap8">
             <h2 class="u-h2">Backups</h2>
@@ -160,7 +164,9 @@ export async function viewVm(id) {
   bindGpu3d(hwRoot);
   const saved = trackChanges($('#settings'));
   jumpBar($('.jump', v), v);
-  bindUsage(v, id, vm.engine === 'tart' ? [DISK] : [CPU, ram(vm.memoryMB), DISK]);
+  bindHealth(v, id);
+  drawSpace(vm);
+  bindUsage(v, id, vm.engine === 'tart' ? [DISK] : [CPU, ram(vm.memoryMB), DISK, NET]);
 
   if ($('#copy-ssh')) $('#copy-ssh').onclick = (e) => copyText(sshCommand(vm), e.target);
   if (vm.baseTemplate) api('GET', `/api/vms/${vm.baseTemplate}`).then((t) => { state.tplName = t.name; const a = $(`a[href="#/vm/${vm.baseTemplate}"]`); if (a) a.textContent = t.name; }).catch(() => {});

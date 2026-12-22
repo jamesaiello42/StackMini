@@ -71,7 +71,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const used = usedHostPorts();
-  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, timer, autoSnap, autoSnaps, lastAutoSnap, favorite, migration, ...rest } = src;
+  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, timer, autoSnap, autoSnaps, lastAutoSnap, favorite, health, migration, ...rest } = src;
   const vm = {
     ...rest, name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
     autostart: false, sourceImage: null, pending: { stage: 'cloning' },
@@ -126,7 +126,7 @@ vmsRoutes.post('/api/vms/:id/deploy', wrap(async (req, res) => {
   await refreshLibrary();
   const linked = b.linked !== false && tpl.engine === 'qemu';
   const used = usedHostPorts();
-  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, timer, autoSnap, autoSnaps, lastAutoSnap, favorite, autostart, notes, ...rest } = tpl;
+  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, timer, autoSnap, autoSnaps, lastAutoSnap, favorite, health, autostart, notes, ...rest } = tpl;
   const overrides = {
     name: b.name || `${tpl.name}-${Math.random().toString(36).slice(2, 6)}`,
     cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart, network: b.network,
