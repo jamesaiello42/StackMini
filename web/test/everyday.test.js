@@ -1,0 +1,95 @@
+// Protection, web pages, notes on snapshots, and what the activity list says about settings.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { BASE, cookie, calls, running, runner } from './web-app.js';
+import { describeChanges } from '../src/changes.js';
+import { cleanLinks, parseAddress } from '../src/web-links.js';
+
+const api = (method, p, body) => fetch(BASE + p, { method, headers: { cookie, 'x-vmm': '1', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+const make = async (extra = {}) => (await api('POST', '/api/vms', { name: 'everyday', os: 'linux', cpus: 1, memoryMB: 1024, diskGB: 5, ...extra })).json();
+
+test('a protected machine: nothing that could lose its data, until it is unprotected', async () => {
+  const vm = await make();
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { protected: 'yes' })).status, 400);
+  assert.equal((await (await api('PATCH', `/api/vms/${vm.id}`, { protected: true })).json()).protected, true);
+  const from = calls.length;
+  for (const [method, p] of [['DELETE', ''], ['DELETE', '?permanent=1'], ['POST', '/kill'], ['POST', '/reset'], ['DELETE', '/suspend'], ['POST', '/snapshots/a/restore']]) {
+    const r = await api(method, `/api/vms/${vm.id}${p}`);
+    assert.equal(r.status, 409, `${method} ${p}`);
+    assert.match((await r.json()).error, /is protected/);
+  }
+  assert.deepEqual(calls.slice(from).filter((c) => !c.startsWith('GET')), [], 'the runner was asked for nothing');
+  running.add(vm.id);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/stop`)).status, 200, 'shutting down still works');
+  assert.equal((await api('POST', `/api/vms/${vm.id}/snapshots`, { name: 'a' })).status, 200);
+  running.delete(vm.id);
+  await api('PATCH', `/api/vms/${vm.id}`, { protected: false });
+  assert.equal((await api('DELETE', `/api/vms/${vm.id}`)).status, 200);
+});
+
+test('web pages: a port or an address, and nothing that could run in the page', async () => {
+  assert.deepEqual(parseAddress('8080'), { port: 8080, https: false, path: '/' });
+  assert.deepEqual(parseAddress(':8123/lovelace?x=1'), { port: 8123, https: false, path: '/lovelace?x=1' });
+  assert.deepEqual(parseAddress('https:8443'), { port: 8443, https: true, path: '/' });
+  assert.deepEqual(parseAddress('https://nas.example/a'), { url: 'https://nas.example/a' });
+  for (const wrong of ['', '0', '70000', 'javascript:alert(1)', 'data:text/html,x', 'ftp://x/', 'http://me:secret@x/', 'some words', null]) assert.throws(() => parseAddress(wrong), undefined, String(wrong));
+  assert.deepEqual(cleanLinks([{ name: ' My  app ', address: '80' }, { address: 'https://a.example' }]).map((l) => l.name), ['My app', 'a.example']);
+  assert.throws(() => cleanLinks(Array(9).fill({ address: '80' })));
+  const vm = await make();
+  const save = async (links) => api('PATCH', `/api/vms/${vm.id}`, { links });
+  const one = await (await save([{ name: 'App', address: 'https:8443/x' }])).json();
+  assert.deepEqual(one.links, [{ name: 'App', port: 8443, https: true, path: '/x' }]);
+  assert.deepEqual((await (await save([...one.links, { address: '3000' }])).json()).links.map((l) => l.port), [8443, 3000], 'saved ones can be sent back');
+  assert.equal((await save([{ name: 'x', url: 'javascript:alert(1)' }])).status, 400);
+});
+
+test('a note on a snapshot is kept with it, and goes when the snapshot does', async () => {
+  const vm = await make();
+  const handlers = runner.listeners('request');
+  runner.removeAllListeners('request');
+  let names = [];
+  // a runner that remembers its snapshots
+  runner.on('request', (req, res) => {
+    const m = req.url.match(/\/snapshots(?:\/([\w.-]+))?\?/);
+    if (!m) return handlers.forEach((h) => h(req, res));
+    let body = '';
+    req.on('data', (c) => (body += c)).on('end', () => {
+      if (req.method === 'POST') names.push(JSON.parse(body).name);
+      if (req.method === 'DELETE') names = names.filter((n) => n !== m[1]);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(req.method === 'GET' ? names.map((name) => ({ name })) : { ok: true }));
+    });
+  });
+  try {
+    const list = async () => (await api('GET', `/api/vms/${vm.id}/snapshots`)).json();
+    const note = (name, text) => api('PUT', `/api/vms/${vm.id}/snapshots/${name}/note`, { note: text });
+    await api('POST', `/api/vms/${vm.id}/snapshots`, { name: 'one', note: ' before the update ' });
+    await api('POST', `/api/vms/${vm.id}/snapshots`, { name: 'constructor' });
+    assert.deepEqual(await list(), [{ name: 'one', note: 'before the update' }, { name: 'constructor' }]);
+    assert.equal((await note('constructor', 'x'.repeat(400))).status, 200);
+    assert.equal((await list())[1].note.length, 300);
+    assert.equal((await note('nope', 'x')).status, 404);
+    await note('constructor', '');
+    await api('DELETE', `/api/vms/${vm.id}/snapshots/one`);
+    await api('POST', `/api/vms/${vm.id}/snapshots`, { name: 'one' });
+    assert.deepEqual(await list(), [{ name: 'constructor' }, { name: 'one' }], 'a new one with the same name has no old note');
+  } finally {
+    runner.removeAllListeners('request');
+    handlers.forEach((h) => runner.on('request', h));
+  }
+});
+
+test('the activity list says what changed in the settings, and quotes no notes or secrets', async () => {
+  const vm = await make();
+  await api('PATCH', `/api/vms/${vm.id}`, { memoryMB: 2048, notes: 'the password is hunter2', tags: ['lab'], autostart: false });
+  const [e] = await (await api('GET', `/api/activity?vm=${vm.id}`)).json();
+  assert.equal(e.action, 'settings');
+  assert.deepEqual(e.changes, ['Memory from 1 GB to 2 GB', 'Tags from none to lab', 'Notes changed']);
+  await api('PATCH', `/api/vms/${vm.id}`, { favorite: true, memoryMB: 2048 });
+  assert.equal((await (await api('GET', `/api/activity?vm=${vm.id}`)).json()).length, 1, 'a star is not worth a line');
+  assert.deepEqual(describeChanges({}, { audio: 'off', clipboard: true, monitors: 1, cpuCap: 100, network: { mode: 'nat' }, autostart: false }), [], 'a default that is now written down');
+  const power = (start, days, savedAt) => ({ power: { start, stop: null, how: 'suspend', days, savedAt } });
+  assert.deepEqual(describeChanges(power('08:00', [1], 'a'), power('08:00', [1], 'b')), [], 'saved again');
+  assert.deepEqual(describeChanges(power('08:00', [1], 'a'), power('08:00', [2], 'b')), ['Schedule changed']);
+  assert.deepEqual(describeChanges({ cloudInit: { username: 'a' } }, { cloudInit: { username: 'b' } }), []);
+});

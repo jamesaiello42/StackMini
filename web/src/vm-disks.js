@@ -4,28 +4,51 @@ import { LONG, db, saveDb, findVm, runner, specFor, wrap, bad, audit, qemuVmFor 
 import { ISO_RE, cleanLocation, DISK_RE } from './names.js';
 import { refreshLibrary, inLibrary } from './library.js';
 import { withStatus } from './provision.js';
+import { refuseIfProtected } from './protect.js';
 
 export const vmDisksRoutes = express.Router();
 
 // ---------- snapshots ----------
+const NOTE_MAX = 300;
+const noteOf = (vm, name) => (Object.hasOwn(vm.snapNotes || {}, name) ? vm.snapNotes[name] : '');
+/** Keeps what the owner wrote about a snapshot; an empty note forgets it. */
+function setNote(vm, name, text) {
+  const note = String(text ?? '').trim().slice(0, NOTE_MAX);
+  if (note === noteOf(vm, name)) return;
+  const { [name]: _old, ...rest } = vm.snapNotes || {};
+  vm.snapNotes = note ? { ...rest, [name]: note } : rest;
+  saveDb();
+}
 vmDisksRoutes.get('/api/vms/:id/snapshots', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
   if (vm.pending) return res.json([]);
-  res.json(await runner('GET', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`));
+  const snaps = await runner('GET', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`);
+  res.json(snaps.map((s) => (noteOf(vm, s.name) ? { ...s, note: noteOf(vm, s.name) } : s)));
 }));
 vmDisksRoutes.post('/api/vms/:id/snapshots', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
   const name = String(req.body?.name || '').trim() || new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
   const r = await runner('POST', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`, { name }, LONG);
+  setNote(vm, name, req.body?.note);
   audit(req, 'snapshot', vm, { snapshot: name });
   res.json(r);
+}));
+vmDisksRoutes.put('/api/vms/:id/snapshots/:name/note', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (typeof req.body?.note !== 'string') throw bad('note must be text');
+  const snaps = await runner('GET', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`);
+  if (!snaps.some((s) => s.name === req.params.name)) throw bad('No such snapshot', 404);
+  setNote(vm, req.params.name, req.body.note);
+  res.json({ ok: true, note: noteOf(vm, req.params.name) });
 }));
 vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
   if (vm.pending) throw bad('This VM is busy', 409);
+  refuseIfProtected(vm, 'put back to a snapshot');
   // a live snapshot of a shut-down VM is restored by starting the VM from it
   const body = vm.engine === 'qemu' && !vm.template ? { spec: specFor(vm) } : {};
   const r = await runner('POST', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}/restore?engine=${vm.engine}`, body, LONG);
@@ -41,6 +64,7 @@ vmDisksRoutes.delete('/api/vms/:id/snapshots/:name', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
   const r = await runner('DELETE', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}?engine=${vm.engine}`, undefined, LONG);
+  setNote(vm, req.params.name, '');
   audit(req, 'snapshot-delete', vm, { snapshot: req.params.name });
   res.json(r);
 }));
@@ -83,6 +107,7 @@ vmDisksRoutes.delete('/api/vms/:id/disks/:diskId', wrap(async (req, res) => {
   const vm = qemuVmFor(req);
   if (!(vm.disks || []).some((x) => x.id === req.params.diskId)) throw bad('No such disk', 404);
   if (db.vms.some((v) => v.baseTemplate === vm.id)) throw bad('Linked VMs depend on this VM\'s disks', 409);
+  refuseIfProtected(vm, 'separated from its disk');
   await runner('DELETE', `/api/vms/${vm.id}/disks/${req.params.diskId}`);
   audit(req, 'disk-delete', vm, { disk: req.params.diskId });
   vm.disks = vm.disks.filter((x) => x.id !== req.params.diskId);

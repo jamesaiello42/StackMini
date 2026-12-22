@@ -3,6 +3,7 @@ import { sha512crypt, isSha512Crypt } from './sha512crypt.js';
 import { OLD_WINDOWS, db, bad } from './core.js';
 import { NAME_RE, NAME_MSG, ISO_RE, DISK_RE } from './names.js';
 import { library, inLibrary } from './library.js';
+import { cleanLinks } from './web-links.js';
 
 const TAG_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._+#-]{0,23}$/u;
 /** Up to 12 short tags, trimmed, duplicates (any case) removed. */
@@ -123,6 +124,11 @@ export function validateVm(input, existing = {}) {
   if (input.autostart !== undefined) vm.autostart = !!input.autostart;
   if (input.restartOnCrash !== undefined) vm.restartOnCrash = input.restartOnCrash === true;
   if (input.favorite !== undefined) vm.favorite = input.favorite === true;
+  if (input.protected !== undefined) {
+    if (typeof input.protected !== 'boolean') throw bad('protected must be true or false');
+    vm.protected = input.protected;
+  }
+  if (input.links !== undefined) vm.links = cleanLinks(input.links);
   if (input.network !== undefined) vm.network = cleanNetwork(input.network);
   if (input.nics !== undefined) {
     // network cards 2-4

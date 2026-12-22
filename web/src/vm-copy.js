@@ -5,7 +5,7 @@ const OWN = [
   'template', 'baseTemplate',
   'backup', 'lastBackup', 'exportJob', 'migration', // its jobs: one that's running isn't the copy's
   'power', 'lastPower', 'timer', 'autoSnap', 'autoSnaps', 'lastAutoSnap', 'health', // what happens to it by itself
-  'favorite',
+  'favorite', 'protected', 'links', 'snapNotes',
 ];
 
 /** A VM's saved record without what is its own. */

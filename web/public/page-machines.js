@@ -3,10 +3,12 @@ import { powerTag } from '/power.js';
 import { drawGroupBar } from '/groups.js';
 import { runCommandModal } from '/run-command.js';
 import {
-  $, $$, esc, fmtBytes, OS_LABEL, OS_ICON, ARCH_LABEL, state, copyText, sparkline, REFRESH_TIMEOUT, api, poll, toast,
+  $, $$, esc, fmtBytes, OS_LABEL, OS_ICON, ARCH_LABEL, state, copyText, sparkline, REFRESH_TIMEOUT, api, poll, toast, opt,
 } from '/common.js';
 import { importApplianceModal } from '/import-appliance.js';
-import { diskErrorHint, noAddressHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, userTags } from '/vm-info.js';
+import { diskErrorHint, noAddressHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, userTags, recentVms } from '/vm-info.js';
+import { linkChips } from '/links.js';
+import { SORTS, sortVms, savedSort, saveSort } from '/vm-sort.js';
 import { newVmModal, quickCreateModal, deployModal } from '/new-vm.js';
 
 /** Dashboard filter: every search word must appear somewhere; every selected tag must be on the VM. */
@@ -32,14 +34,17 @@ export async function viewMachines() {
     <div id="host-strip" class="host-strip"></div>
     <div class="vm-filter"><input type="search" id="vm-search" placeholder="Search name, notes, tags, IP…" value="${esc(state.vmSearch || '')}" aria-label="Search machines">
       <div id="tag-chips" class="tag-chips"></div>
+      <select id="vm-sort" aria-label="Sort machines">${opt(...SORTS, savedSort())}</select>
       <button type="button" class="btn small ghost" id="run-command">Run a command…</button></div>
     <div id="group-bar"></div>
     <div id="vm-list"><div class="hint">Loading…</div></div>`;
   $('#vm-search').oninput = (e) => { state.vmSearch = e.target.value; render(); };
+  $('#vm-sort').onchange = (e) => { sort = e.target.value; saveSort(sort); render(); };
   $('#new-vm').onclick = () => newVmModal();
   $('#run-command').onclick = () => runCommandModal();
   $('#import-ova').onclick = () => importApplianceModal();
   $('#quick-vm').onclick = () => quickCreateModal();
+  let sort = savedSort();
   let drawn = ''; // what the cards on the page were made from
   const render = async () => {
     let vms;
@@ -59,7 +64,8 @@ export async function viewMachines() {
     const hiding = filtered.length !== vms.length;
     let templates = filtered.filter((v) => v.template);
     vms = filtered.filter((v) => !v.template);
-    vms.sort((a, b) => !!b.favorite - !!a.favorite); // the rest keep their order
+    vms = sortVms(vms, sort, recentVms());
+    templates = sortVms(templates, sort === 'name' ? sort : 'added');
     if (hiding && !vms.length && !templates.length) {
       drawn = '';
       list.innerHTML = `<div class="card empty u-p30"><p class="u-m0">No machines match. <a href="#" id="clear-filter">Clear the search</a></p></div>`;
@@ -89,8 +95,9 @@ export async function viewMachines() {
           <span class="status ${st.cls}"><span class="dot"></span>${st.label}</span>
           <button type="button" class="fav${vm.favorite ? ' on' : ''}" data-fav="${vm.id}" aria-pressed="${!!vm.favorite}" aria-label="Keep ${esc(vm.name)} at the top" title="Keep at the top">${vm.favorite ? '★' : '☆'}</button>
         </div>
-        <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span>${vm.autostart ? '<span class="tag">autostart</span>' : ''}${powerTag(vm)}${(vm.status?.space || []).filter((d) => d.low).slice(0, 1).map((d) => `<span class="tag warn-tag" title="${esc(`Little space is left on ${d.mount} in the VM`)}">nearly full</span>`).join('')}${vm.status?.notAnswering ? '<span class="tag err-tag" title="Its health check gets no answer">not answering</span>' : ''}${vm.network?.mode === 'bridged' ? `<span class="tag accent">${vm.status?.ip ? esc(vm.status.ip) : 'bridged'}</span>` : ''}${vm.status?.noAddress ? `<span class="tag warn-tag" title="${esc(noAddressHint(vm))}">no network</span>` : ''}${vm.baseTemplate ? '<span class="tag">linked</span>' : ''}${(vm.disks || []).length ? `<span class="tag">+${vm.disks.length} disk${vm.disks.length > 1 ? 's' : ''}</span>` : ''}${vm.status?.backup ? `<span class="tag warn-tag">backing up ${Math.round(vm.status.backup.progress)}%</span>` : ''}${vm.lastBackup && !vm.lastBackup.ok ? '<span class="tag err-tag" title="Last backup failed">backup failed</span>' : ''}</div>
+        <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span>${vm.protected ? '<span class="tag" title="It can\'t be deleted, forced off or put back to a snapshot">protected</span>' : ''}${vm.autostart ? '<span class="tag">autostart</span>' : ''}${powerTag(vm)}${(vm.status?.space || []).filter((d) => d.low).slice(0, 1).map((d) => `<span class="tag warn-tag" title="${esc(`Little space is left on ${d.mount} in the VM`)}">nearly full</span>`).join('')}${vm.status?.notAnswering ? '<span class="tag err-tag" title="Its health check gets no answer">not answering</span>' : ''}${vm.network?.mode === 'bridged' ? `<span class="tag accent">${vm.status?.ip ? esc(vm.status.ip) : 'bridged'}</span>` : ''}${vm.status?.noAddress ? `<span class="tag warn-tag" title="${esc(noAddressHint(vm))}">no network</span>` : ''}${vm.baseTemplate ? '<span class="tag">linked</span>' : ''}${(vm.disks || []).length ? `<span class="tag">+${vm.disks.length} disk${vm.disks.length > 1 ? 's' : ''}</span>` : ''}${vm.status?.backup ? `<span class="tag warn-tag">backing up ${Math.round(vm.status.backup.progress)}%</span>` : ''}${vm.lastBackup && !vm.lastBackup.ok ? '<span class="tag err-tag" title="Last backup failed">backup failed</span>' : ''}</div>
         ${userTags(vm)}
+        ${linkChips(vm)}
         ${vm.notes ? `<div class="vm-notes" title="${esc(vm.notes)}">${esc(vm.notes.split('\n')[0])}</div>` : ''}
         ${vm.status?.pending?.stage === 'error' ? `<div class="error">${esc(vm.status.pending.error)}</div>` : ''}
         ${vm.status?.diskError ? `<div class="error">${esc(diskErrorHint(vm.status))}</div>` : ''}

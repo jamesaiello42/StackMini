@@ -254,6 +254,9 @@ textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-siz
 .tag-chip:focus-visible { outline: 2px solid #5b8cff; outline-offset: 2px; }
 .user-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .tag.user-tag { color: #b9cdff; text-decoration: none; }
+.link-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
+.vm-filter select { width: auto; flex: 0 0 auto; padding: 6px 8px; font-size: 13px; }
+.snap-note { font-size: 13px; }
 .tag.user-tag:hover { border-color: rgba(91,140,255,.6); }
 .vm-notes { margin-top: 6px; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drive-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
@@ -307,6 +310,8 @@ table.runs td.run-main { width: 100%; max-width: 0; }
   .vm-filter .tag-chips::-webkit-scrollbar { display: none; }
   .vm-filter .tag-chips > * { flex: 0 0 auto; }
   .vm-filter .tag-chips:empty { display: none; }
+  .vm-filter select { max-width: 130px; }
+  .link-add { grid-template-columns: 1fr; }
   .drive-row select { max-width: 100%; }
   .pf-row { grid-template-columns: 70px 1fr 1fr 36px; gap: 6px; }
   /* the first machine should be on the first screen: three short figures, no graph or small print (the Host page has them) */

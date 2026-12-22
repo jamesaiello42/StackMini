@@ -4,7 +4,7 @@ import { $, esc, state, api } from '/common.js';
 const TEXT = {
   start: 'Started', stop: 'Asked to shut down', kill: 'Forced off', reset: 'Reset', pause: 'Paused', resume: 'Resumed', suspend: 'Suspended',
   'schedule-start': 'Started on schedule', 'schedule-stop': 'Stopped on schedule', 'timer-start': 'Started by its timer', 'timer-stop': 'Stopped by its timer',
-  crash: 'Crashed', restarted: 'Restarted', health: "Didn't answer", 'health-on': 'Health check turned on', 'health-off': 'Health check turned off',
+  settings: 'Settings changed', crash: 'Crashed', restarted: 'Restarted', health: "Didn't answer", 'health-on': 'Health check turned on', 'health-off': 'Health check turned off',
   'battery-on': 'Suspending during a power cut turned on', 'battery-off': 'Suspending during a power cut turned off', backup: 'Backed up', 'backup-ask': 'Asked for a backup', 'backup-delete': 'Backup deleted',
   snapshot: 'Snapshot taken', 'snapshot-restore': 'Went back to a snapshot', 'snapshot-delete': 'Snapshot deleted',
   delete: 'Moved to Recently deleted', 'delete-permanent': 'Deleted for good', 'restore-from-trash': 'Restored from Recently deleted',
@@ -32,7 +32,7 @@ function rows(list, { names = true } = {}) {
     const head = today !== day ? `<div class="act-day">${esc(today)}</div>` : '';
     day = today;
     const vm = names && e.vmName ? (state.knownVms?.has(e.vmId) ? `<a href="#/vm/${esc(e.vmId)}">${esc(e.vmName)}</a>` : esc(e.vmName)) : '';
-    const more = [e.snapshot, e.error ? '' : e.did, who(e)].filter(Boolean).map(esc).join(' · ');
+    const more = [e.snapshot, ...(e.changes || []), e.error ? '' : e.did, who(e)].filter(Boolean).map(esc).join(' · ');
     return `${head}<div class="act-row"><time datetime="${esc(e.at)}">${esc(d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</time>
       <div class="u-minw0"><div class="u-break-word">${vm ? `<b>${vm}</b> ` : ''}${esc(TEXT[e.action] || words(e.action))}${e.error ? ' <span class="tag err-tag">failed</span>' : ''}</div>
       ${more ? `<div class="hint u-break-word">${more}</div>` : ''}${e.error ? `<div class="error u-break-word">${esc(e.error)}</div>` : ''}</div></div>`;
@@ -65,7 +65,7 @@ export async function viewActivity(id = null) {
   if (list.error) { box.innerHTML = `<div class="error">${esc(list.error)}</div>`; return; }
   const draw = () => {
     const find = $('#act-search').value.toLowerCase().split(/\s+/).filter(Boolean);
-    const shown = list.filter((e) => { const text = [e.vmName, TEXT[e.action], e.action, e.snapshot, e.error, e.source, e.error ? 'failed' : ''].join(' ').toLowerCase(); return find.every((w) => text.includes(w)); });
+    const shown = list.filter((e) => { const text = [e.vmName, TEXT[e.action], e.action, e.snapshot, ...(e.changes || []), e.error, e.source, e.error ? 'failed' : ''].join(' ').toLowerCase(); return find.every((w) => text.includes(w)); });
     box.innerHTML = list.length && !shown.length ? '<div class="hint">Nothing matches.</div>' : rows(shown, { names: !one });
   };
   $('#act-search').oninput = draw;

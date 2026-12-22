@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ShareStore, RateLimiter } from './shares.js';
+import { refuseIfProtected } from './protect.js';
 import {
   DATA_DIR, saveDb, findVm, runner, canResize, vncPassword, specFor, parseCookies, actionOf, wrap, bad, audit, clientIp,
   runnerStream,
@@ -134,6 +135,7 @@ shareGuestRoutes.post('/api/share/:token/:action', actionOf('start', 'stop', 're
     saveDb();
   } else {
     if (!st.running) throw bad('The machine is not running.', 409);
+    refuseIfProtected(vm, 'reset');
     await runner('POST', `/api/vms/${vm.id}/reset?engine=${vm.engine}`, {});
   }
   audit(req, `share-${a}`, vm, { shareId: share.id });
