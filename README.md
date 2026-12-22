@@ -198,7 +198,7 @@ Start-Service qemu-ga
 
 **Snapshots** are stored inside each qcow2 disk, with the UEFI variables saved next to them. A disk added after a snapshot keeps its contents when you restore it.
 - Taken while the VM is **shut down**, a snapshot holds the disks. Restore it while the VM is shut down.
-- Taken while the VM **runs** (QEMU VMs), it's a **live snapshot** that also holds the VM's memory, marked *with memory*. Restoring it on a running VM jumps back to that moment; restoring it on a shut-down VM starts the VM from that moment. Live snapshots need the same limits as Suspend: QEMU 10.1+ with the shared clipboard on, no 3D, no mounted shared folder, no USB device from the Mac attached. If the hardware settings changed since, the memory can't be loaded (the disks stay untouched).
+- Taken while the VM **runs** (QEMU VMs), it's a **live snapshot** that also holds the VM's memory, marked *with memory*. Restoring it on a running VM jumps back to that moment; restoring it on a shut-down VM starts the VM from that moment. Live snapshots need the same limits as Suspend: QEMU 10.1+ with the shared clipboard on, no 3D, no mounted shared folder, no USB device from the Mac attached. If the hardware settings changed since, the memory can't be loaded: the disks are put back as they were just before, and a VM that was running is turned off.
 - Snapshots can be deleted while the VM runs.
 
 **Storage locations** (**Settings → Storage locations**)
