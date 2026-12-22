@@ -20,6 +20,7 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
   const screen = $('#rdp-screen'), bar = $('#rdp-bar'), field = $('#rdp-type'), keyRow = $('#rdp-keys');
   const zoomer = $('#rdp-zoomer'), range = $('#rdp-zoom-range'), sheet = $('#rdp-sheet');
   let keyboardUp = false;
+  let closedAt = 0; // when the keyboard last closed
   let full = null; // the space for the desktop without the keyboard
 
   // ---------- pointer and gestures ----------
@@ -50,7 +51,9 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
 
   // ---------- space ----------
   function room() {
-    if (keyboardUp && full) return full;
+    // Some iPhone browsers (Brave) shrink the page for the keyboard, and it is still small for a
+    // moment after the keyboard closes: the desktop must not shrink with it
+    if ((keyboardUp || Date.now() - closedAt < 500) && full) return full;
     const wasHidden = screen.classList.contains('hidden'); // on the sign-in form: show it just to measure
     screen.classList.remove('hidden');
     full = { width: screen.clientWidth, height: screen.clientHeight };
@@ -109,8 +112,16 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
   };
   bar.addEventListener('pointerup', drop);
   bar.addEventListener('pointercancel', drop);
-  // act on the click, not on lifting the finger: the click would land on the menu that just opened.
-  // VoiceOver and hardware keyboards click without a finger (detail 0).
+  // On an iPhone, the mouse events and click that follow a tap take the focus from the typing field,
+  // which closes the keyboard. So a tap acts here and those never come.
+  bar.addEventListener('touchend', (e) => {
+    if (e.cancelable) e.preventDefault();
+    const id = tapped;
+    tapped = null;
+    press(id);
+  });
+  bar.addEventListener('mousedown', (e) => e.preventDefault());
+  // a mouse, or VoiceOver and hardware keyboards, which click without a pointer (detail 0)
   bar.addEventListener('click', (e) => {
     const id = tapped || (e.detail === 0 ? e.target.closest('button')?.id : null);
     tapped = null;
@@ -173,6 +184,7 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
   field.addEventListener('focus', () => { room(); resetField(); setKeyboard(true); });
   field.addEventListener('blur', () => setKeyboard(false)); // also the phone's own "Done"
   function setKeyboard(up) {
+    if (keyboardUp && !up) closedAt = Date.now();
     keyboardUp = up;
     if (!up) { word = ''; for (const m of [...mods]) setMod(m, false); }
     keyRow.classList.toggle('hidden', !up);
@@ -180,13 +192,31 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
     $('#rdp-kbd').setAttribute('aria-pressed', String(up));
     layout();
   }
-  // the row must not take the focus, or the phone's keyboard closes on every tap
-  keyRow.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
-  keyRow.addEventListener('click', (e) => {
-    const b = e.target.closest('button');
+  // The row must not take the focus, or the phone's keyboard closes and the row with it, before the
+  // click arrives. An iPhone only leaves the focus alone when the touch itself is handled, so a tap
+  // acts when the finger lifts; a finger that moved was scrolling the row.
+  function pressRow(b) {
     if (b?.dataset.mod) setMod(b.dataset.mod, !mods.has(b.dataset.mod));
     else if (b) key(KEYS[b.dataset.key]);
+  }
+  let rowTap = null;
+  keyRow.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    rowTap = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, button: e.target.closest('button') } : null;
+  }, { passive: true });
+  keyRow.addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    if (rowTap && Math.hypot(t.clientX - rowTap.x, t.clientY - rowTap.y) > SLOP) rowTap = null;
+  }, { passive: true });
+  keyRow.addEventListener('touchcancel', () => { rowTap = null; });
+  keyRow.addEventListener('touchend', (e) => {
+    if (e.cancelable) e.preventDefault(); // no mouse events or click after this
+    const b = rowTap?.button;
+    rowTap = null;
+    pressRow(b);
   });
+  keyRow.addEventListener('mousedown', (e) => e.preventDefault());
+  keyRow.addEventListener('click', (e) => pressRow(e.target.closest('button'))); // a mouse or VoiceOver
   // The phone's keyboard covers the page's bottom. The desktop keeps its size and slides so the
   // pointer stays in sight, instead of shrinking.
   function layout() {

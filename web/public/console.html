@@ -459,6 +459,8 @@
     };
     // the key row must not take focus, or the phone keyboard closes on every tap
     $('#keys').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+    // an iPhone moves the focus on the mouse event that follows a tap
+    for (const el of [$('#keys'), $('#kbd')]) el.addEventListener('mousedown', (e) => e.preventDefault());
     $('#keys').addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
