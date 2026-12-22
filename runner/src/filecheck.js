@@ -16,6 +16,7 @@ import { Transform } from 'node:stream';
 import { DATA_DIR, sleep } from './util.js';
 import * as qemu from './qemu.js';
 import { withAgent, guestInfo, powershell, exec, writeFile, safeName } from './guestagent.js';
+import * as behaviour from './behaviour.js';
 
 const ROOT = () => path.join(DATA_DIR, 'filecheck');
 const KEEP_RUNS = 30;
@@ -328,6 +329,38 @@ async function waitForDefender(r, qga, ctl) {
   note(r, `Defender's real-time protection didn't come on (${last === 'False' ? 'off' : 'no answer'}); copying the file in anyway.`);
 }
 
+// ---------- the behaviour report ----------
+async function snapshot(qga, info) {
+  try {
+    const res = await withAgent(qga, (a) => (info.os === 'windows'
+      ? powershell(a, behaviour.WINDOWS_SNAPSHOT, { timeoutMs: 90000 })
+      : exec(a, '/bin/sh', ['-c', behaviour.LINUX_SNAPSHOT, 'sh'], { timeoutMs: 60000 })));
+    return behaviour.parseSnapshot(res.out);
+  } catch {
+    return null;
+  }
+}
+
+async function newFiles(qga, info, sample) {
+  try {
+    const res = await withAgent(qga, (a) => (info.os === 'windows'
+      ? powershell(a, behaviour.windowsFilesScript(sample), { timeoutMs: 120000 })
+      : exec(a, '/bin/sh', ['-c', behaviour.LINUX_FILES_SCRIPT, 'sh', sample], { timeoutMs: 120000 })));
+    return behaviour.parseFiles(res.out);
+  } catch {
+    return null;
+  }
+}
+
+function report(r, rep, complete) {
+  r.report = { ...rep, complete };
+  note(r, `Verdict: ${behaviour.VERDICT_TEXT[rep.verdict]}${complete ? '' : ' (the VM stopped or a snapshot failed, so this saw less than usual)'}.`);
+  // Defender's finds are already in the log, as RED FLAG lines
+  for (const f of rep.flags.filter((x) => x.level !== 'malicious').slice(0, 30)) note(r, `Flag: ${f.text}`);
+  note(r, `It ${rep.sampleRan ? 'was seen running' : 'was not seen running (it may have ended between samples, or not started)'}; ${rep.processes.length} new program${rep.processes.length === 1 ? '' : 's'} ran; ${rep.files ? `${rep.files.total} new or changed file${rep.files.total === 1 ? '' : 's'}` : 'files not checked'}.`);
+  save(r);
+}
+
 async function askDefender(r, qga) {
   try {
     const res = await withAgent(qga, (a) => powershell(a, defenderScript(r.guestPath), { timeoutMs: 180000 }));
@@ -378,6 +411,9 @@ async function execute(r, ctl) {
     checkCancel();
 
     if (info.os === 'windows') await waitForDefender(r, p.qga, ctl);
+    // what the VM looks like before the file: the report is the difference
+    const watch = behaviour.newWatch(await snapshot(p.qga, info));
+    if (!watch.before) note(r, "Couldn't take the \"before\" snapshot: the report will be thin.");
     setState(r, 'copying');
     const name = guestFileName(r.fileName, r.sha256);
     const dir = info.downloads || (info.os === 'windows' ? 'C:\\Users\\Public\\Downloads' : '/tmp');
@@ -408,9 +444,17 @@ async function execute(r, ctl) {
       }
       await sleep(Math.min(SHOT_EVERY_MS, Math.max(0, until - Date.now())));
       await takeShot(r);
+      if (qemu.status(id).running) behaviour.addSample(watch, await snapshot(p.qga, info));
     }
     note(r, 'Time is up.');
-    if (info.os === 'windows' && qemu.status(id).running) await askDefender(r, p.qga);
+    if (qemu.status(id).running) {
+      if (info.os === 'windows') await askDefender(r, p.qga);
+      behaviour.addSample(watch, await snapshot(p.qga, info));
+      const files = await newFiles(p.qga, info, put.path);
+      report(r, behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender }), !!watch.before);
+    } else {
+      report(r, behaviour.buildReport(watch, { sample: put.path, defender: r.defender }), false);
+    }
     setState(r, 'done');
   } catch (e) {
     if (e.cancelled || ctl.cancel) {

@@ -72,6 +72,21 @@ const FC_STATE = {
   copying: ['installing', 'Copying the file in'], running: ['installing', 'Running'], done: ['running', 'Finished'], error: ['error', 'Error'], cancelled: ['stopped', 'Cancelled'],
 };
 let fcLast = '';
+const VERDICT = { malicious: ['error', 'Clearly malicious'], suspicious: ['installing', 'Suspicious'], clean: ['running', 'No red flags found'] };
+function reportBlock(rep) {
+  if (!rep || !VERDICT[rep.verdict]) return '';
+  const [cls, label] = VERDICT[rep.verdict];
+  const list = (title, items) => (items.length ? `<div class="hint"><b>${esc(title)}</b></div><ul class="u-ol">${items.map((x) => `<li><code>${esc(x)}</code></li>`).join('')}</ul>` : '');
+  return `<div><span class="status ${cls}">${esc(label)}</span>${rep.complete === false ? ' <span class="hint">(saw less than usual)</span>' : ''}</div>
+    ${rep.flags?.length ? `<ul class="u-ol">${rep.flags.slice(0, 20).map((f) => `<li class="u-break-word">${esc(f.text)}</li>`).join('')}</ul>` : '<div class="hint">A quiet run is not proof that a file is safe.</div>'}
+    <details><summary class="hint">What it saw: ${rep.processes?.length || 0} new programs, ${rep.files?.total ?? '?'} new files, ${rep.connections?.length || 0} connections</summary>
+      ${list('New programs', (rep.processes || []).map((p) => `${p.name}${p.path ? ` (${p.path})` : ''}`))}
+      ${list('New ways to start automatically', rep.autoruns || [])}
+      ${list('Connections', (rep.connections || []).map((c) => `${c.remote}:${c.port} ${c.state}`))}
+      ${list('Names looked up', rep.dns || [])}
+      ${list('New or changed files', (rep.files?.list || []).map((f) => `${f.path} (${f.size} bytes)`))}
+    </details>`;
+}
 function defenderLine(d) {
   if (!d) return '';
   if (!d.checked) return `<div class="hint">Microsoft Defender: couldn't ask (${esc(d.error || '?')})</div>`;
@@ -85,7 +100,7 @@ async function drawFileChecks(force = false) {
   if (!list) return;
   const runs = await api('GET', '/api/filechecks').catch(() => null);
   if (!Array.isArray(runs)) return;
-  const key = JSON.stringify(runs.map((r) => [r.id, r.state, r.shots, !!r.defender]));
+  const key = JSON.stringify(runs.map((r) => [r.id, r.state, r.shots, !!r.defender, r.report?.verdict]));
   if (!force && key === fcLast) return;
   fcLast = key;
   list.innerHTML = runs.length ? runs.map((r) => {
@@ -95,6 +110,7 @@ async function drawFileChecks(force = false) {
     return `<div class="stack u-mb16" data-fc="${esc(r.id)}">
       <div class="u-between u-gap8"><div><b>${esc(r.fileName)}</b> <span class="status ${cls}">${esc(label)}</span>
         <div class="hint">${r.sha256 ? `SHA-256 <code>${esc(r.sha256)}</code> · ` : ''}${esc(r.template?.name || '')} · ${r.network === 'fakenet' ? 'fake internet' : 'no network'} · ${Math.round((r.durationSec || 0) / 60)} min${r.openedAs ? ` · opened as ${esc(r.openedAs)}` : ''}</div>
+        ${reportBlock(r.report)}
         ${defenderLine(r.defender)}
         ${r.error ? `<div class="hint">${esc(r.error)}</div>` : ''}</div>
         <div class="btn-row">${r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>'}

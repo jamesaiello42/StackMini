@@ -1840,3 +1840,50 @@ test('a VM whose QEMU died is told apart from one that was turned off', async ()
   assert.deepEqual([qemu.status('crashvm01').running, qemu.status('crashvm01').crashed], [false, true]);
   fs.rmSync(dir, { recursive: true });
 });
+
+test('behaviour report: new programs, autostarts, connections and dropped programs become flags', async () => {
+  const b = await import('../src/behaviour.js');
+  const sample = 'C:\\Users\\Public\\Downloads\\sample-275a021b.exe';
+  const before = b.parseSnapshot(JSON.stringify({
+    processes: [{ pid: 4, name: 'System', path: '', parent: 0 }, { pid: 900, name: 'svchost.exe', path: 'C:\\Windows\\System32\\svchost.exe', parent: 600 }],
+    autoruns: ['Service : WinDefend = C:\\ProgramData\\Microsoft\\Windows Defender\\MsMpEng.exe'],
+    connections: [], dns: ['ocsp.example'],
+  }));
+  const w = b.newWatch(before);
+  b.addSample(w, b.parseSnapshot(JSON.stringify({
+    processes: [...before.processes, { pid: 1200, name: 'sample-275a021b.exe', path: sample, parent: 900 }, { pid: 1300, name: 'svc.exe', path: 'C:\\Users\\tester\\AppData\\Roaming\\svc.exe', parent: 1200 }],
+    autoruns: before.autoruns, connections: [{ remote: '203.0.113.9', port: 443, state: 'SynSent', pid: 1300 }], dns: ['ocsp.example', 'c2.example'],
+  })));
+  // a single entry, not a list: PowerShell 5.1's ConvertTo-Json does that
+  b.addSample(w, b.parseSnapshot(JSON.stringify({ processes: before.processes, autoruns: [...before.autoruns, 'Run key HKEY_USERS\\S-1\\...\\Run : svc = C:\\Users\\tester\\AppData\\Roaming\\svc.exe'], connections: { remote: '203.0.113.9', port: 443, state: 'SynSent', pid: 1300 }, dns: [] })));
+  const files = b.parseFiles(JSON.stringify({ total: 2, files: [{ path: 'C:\\Users\\tester\\AppData\\Roaming\\svc.exe', size: 9000 }, { path: 'C:\\Users\\tester\\Documents\\note.txt', size: 10 }] }));
+  const rep = b.buildReport(w, { sample, files, defender: { checked: true, detections: [] } });
+  assert.equal(rep.verdict, 'suspicious');
+  assert.equal(rep.sampleRan, true);
+  const text = rep.flags.map((f) => f.text).join('\n');
+  assert.match(text, /ran from outside the system folders: C:\\Users\\tester\\AppData\\Roaming\\svc\.exe/);
+  assert.doesNotMatch(text, /outside the system folders: .*sample-275a021b/, 'the file itself running is expected');
+  assert.match(text, /New way to start automatically: Run key/);
+  assert.match(text, /wrote 1 program file/);
+  assert.match(text, /203\.0\.113\.9 port 443/);
+  assert.match(text, /Looked up 1 name: c2\.example/);
+  assert.equal(rep.connections.length, 1, 'one connection seen twice is listed once');
+  assert.equal(b.buildReport(w, { sample, files, defender: { checked: true, detections: [{ name: 'Virus:DOS/EICAR_Test_File' }] } }).verdict, 'malicious');
+  const quiet = b.newWatch(before);
+  b.addSample(quiet, before);
+  assert.deepEqual([b.buildReport(quiet, { sample, files: { total: 0, files: [] } }).verdict, b.VERDICT_TEXT.clean], ['clean', 'No red flags found']);
+  assert.equal(b.parseSnapshot('not json'), null);
+  assert.doesNotMatch(b.windowsFilesScript(sample), /sample-275a021b/, 'the path arrives base64-encoded');
+});
+
+test('behaviour report: the Linux scripts run and print what the parser reads', async (t) => {
+  if (process.platform !== 'linux') return t.skip('Linux only');
+  const b = await import('../src/behaviour.js');
+  const { execFileSync } = await import('node:child_process');
+  const snap = b.parseSnapshot(execFileSync('/bin/sh', ['-c', b.LINUX_SNAPSHOT, 'sh'], { encoding: 'utf8' }));
+  assert.ok(snap && snap.processes.some((p) => p.pid === process.pid), 'this test is in the list');
+  const dir = fs.mkdtempSync('/tmp/vmm-beh-');
+  const files = b.parseFiles(execFileSync('/bin/sh', ['-c', b.LINUX_FILES_SCRIPT, 'sh', path.join(dir, 'sample')], { encoding: 'utf8' }));
+  assert.ok(files && Number.isInteger(files.total));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
