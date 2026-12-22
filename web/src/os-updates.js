@@ -28,7 +28,8 @@ async function install(vm, job, snapshot) {
     audit(null, 'snapshot', vm, { snapshot: name });
   }
   job.state = 'installing';
-  const started = await runInVm(vm.id, INSTALL);
+  // a small update can restart the guest agent before it has said that the installation started; its progress tells then
+  const started = await runInVm(vm.id, INSTALL).catch((e) => { if (e.agentRestarted) return { code: 0 }; throw e; });
   if (started.code !== 0) throw new Error(started.output || `The installation didn't start (${started.code})`);
   const since = Date.now();
   let missed = 0;

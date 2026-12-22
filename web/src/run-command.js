@@ -34,7 +34,7 @@ export async function runInVm(id, command) {
       missed = 0;
     } catch (e) {
       // a busy agent can miss a turn; a VM that was restarted by the command never answers for it
-      if (++missed >= 5 || e.status === 404) throw bad(`The VM stopped answering while the command ran (${e.message})`);
+      if (++missed >= 5 || e.status === 404) throw Object.assign(bad(`The VM stopped answering while the command ran (${e.message})`), { agentRestarted: e.status === 404 });
       continue;
     }
     if (res.done) return { code: res.code, output: res.output, truncated: !!res.truncated };
