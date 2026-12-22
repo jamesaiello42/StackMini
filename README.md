@@ -103,7 +103,11 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 
 | Quick create | VM details | Console |
 |---|---|---|
-| ![The Quick create dialog with a choice of Linux images](docs/screenshots/quick-create.png) | ![A machine's page with its settings, logs and snapshots](docs/screenshots/vm-details.png) | ![A Linux desktop in the browser console](docs/screenshots/console.png) |
+| ![The Quick create dialog with a choice of Linux images](docs/screenshots/quick-create.png) | ![A machine's page with its settings, logs and a snapshot](docs/screenshots/vm-details.png) | ![A Linux desktop in the browser console](docs/screenshots/console.png) |
+
+| Quick switcher (⌘K) | Activity | Storage |
+|---|---|---|
+| ![The quick switcher: typing "de" lists matching machines and what can be done with them](docs/screenshots/quick-switcher.png) | ![The Activity page: what happened to each machine, when, and who did it](docs/screenshots/activity.png) | ![The Storage page: machines, backups and images, biggest first](docs/screenshots/storage.png) |
 
 ## 🚀 Install (Mac mini)
 
@@ -295,6 +299,8 @@ Start-Service qemu-ga
 - Times use the time zone in `.env` (`TZ`), like backups. A clone, a restored VM and a template have no schedule.
 - API: `PATCH /api/vms/:id` with `{"power": {"start": "08:00", "stop": "23:00", "how": "suspend", "days": [1,2,3,4,5]}}` (0 is Sunday), or `{"power": null}` to turn it off.
 
+<img src="docs/screenshots/automation.png" alt="A machine's Schedule card with a timer, set times and suspend when idle, and its Health check card" width="420">
+
 **Timer** (the Schedule card on a VM's page, or **⋯** on its card, on a phone or a narrow window): suspend, shut down or start the VM once, after the time you pick. It works like the schedule: nothing is forced off, and a timer that ended while the Mac was asleep is skipped after 10 minutes. API: `PUT /api/vms/:id/timer` with `action` (`start`, `suspend`, `shutdown`, or `null` to cancel) and `minutes`.
 
 **Automatic snapshots** (the Snapshots card, off by default): one every day or week at the time you pick, keeping the last 1 to 30. Only automatic ones are deleted, and only after a new one was taken. A VM that's on stops while its memory is saved, so pick a quiet time. A time missed by more than an hour is skipped, and so is a VM that is suspended or was off since the last one. They're on the same drive as the VM: keep backups too.
@@ -352,6 +358,8 @@ sensor:
 **Suspend when idle:** under **Schedule** on a machine's page. Idle means that for all of the hours you choose it used under 5% of its CPUs, had next to no network traffic (known only with the guest agent) and had no console open. Hours that StackMini didn't see, because the Mac slept, don't count. Not for macOS and encrypted machines or ones with 3D, which can't be suspended.
 
 **Linux updates:** **Look for updates** on a machine's page asks apt or dnf what is waiting, and **Install** takes a snapshot and installs it. It uses the guest agent, and runs apart from it, so an update of the agent itself is fine. Changed settings files are kept. Nothing is restarted: the page says when a restart is needed. Not with an API token. Fedora and RHEL switch commands off in their guest agent, so it doesn't work there until you allow `guest-exec`.
+
+<img src="docs/screenshots/updates.png" alt="The Updates card: 51 updates waiting, 36 for security, with a snapshot first" width="420">
 
 **Run a command on several machines:** click **Run a command…** on the Machines page.
 
@@ -518,6 +526,8 @@ File checks run a file you don't trust in a throwaway, isolated copy of a test t
 
 **Check a file**
 
+![A finished file check on a Linux template: the harmless test file is marked Suspicious, with what it changed and screenshots](docs/screenshots/file-check.png)
+
 On the **Sandbox** page, under **Check a file**, pick a file, a test template, the network (**None**, or **Fake internet** once it's set up) and how long to watch (5 minutes by default), and click **Check this file**.
 
 - **What happens:** StackMini makes a throwaway, isolated copy of the template, boots it, copies the file into the user's Downloads folder (as `sample-<hash>`, keeping a simple extension like `.exe`), opens it as the signed-in user, and takes a screenshot every 15 seconds. When the time is up it deletes the VM. The run keeps the file's name, SHA-256, the screenshots and a log.
@@ -532,7 +542,7 @@ On the **Sandbox** page, under **Check a file**, pick a file, a test template, t
 
 ### On your phone
 
-<img src="docs/screenshots/phone.png" alt="VM cards on a phone, with live CPU, RAM and disk figures and the tab bar at the bottom" width="300">
+<img src="docs/screenshots/phone.png" alt="VM cards on a phone, with live CPU, RAM and disk figures and the tab bar at the bottom" width="300"> <img src="docs/screenshots/phone-vm.png" alt="A machine's page on a phone, with buttons that jump to each card" width="300">
 
 - **Add to Home Screen:** in Safari, tap Share → **Add to Home Screen** (on Android, Chrome's menu → **Install app**). StackMini then opens full screen like an app, and you can **pull down** on a page to refresh it.
 - **Find a VM:** the magnifier at the top opens the quick switcher from any page.
@@ -563,7 +573,7 @@ What has really been installed and run on StackMini, on an Apple Silicon Mac min
 
 ## 🤖 REST API
 
-![Settings & API: an API token named ci, share links and recently deleted machines](docs/screenshots/api.png)
+![Settings & API: an API token named ci, alerts and share links](docs/screenshots/api.png)
 
 Create a token under **Settings & API**, then:
 
