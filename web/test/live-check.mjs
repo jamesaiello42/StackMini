@@ -5,6 +5,7 @@
 //     node web/test/live-check.mjs
 //     LIVE_ONLY=updates node web/test/live-check.mjs     only the updates of a Linux VM, and back to the snapshot before them
 //     LIVE_ONLY=idle node web/test/live-check.mjs        only suspending idle VMs, with a clock that runs faster
+//     LIVE_ONLY=everyday node web/test/live-check.mjs    protection, web pages, snapshot notes, activity, sorting, saved commands, storage, start order
 //
 // It downloads an Ubuntu image (about 600 MB) and takes about 15 minutes on a Mac, because the
 // features count in minutes. LIVE_IMAGE=file uses an image that is there already. Needs QEMU.
@@ -16,6 +17,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
+import { sortVms } from '../public/vm-sort.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MIN = 60_000;
@@ -36,6 +38,7 @@ function startProgram(folder, env) {
   const p = spawn(process.execPath, ['src/server.js'], { cwd: path.join(ROOT, folder), env: { ...inherited, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { output = (output + d).slice(-6000); });
   programs.push(p);
+  return p;
 }
 function cleanUp() {
   for (const p of programs) p.kill();
@@ -107,12 +110,13 @@ async function checkUpdates({ snapshot }) {
 }
 const snaps = async () => (await api('GET', `/api/vms/${id}/snapshots`)).map((s) => s.name);
 
-async function makeVm(name) {
+async function makeVm(name, extra = {}, forwards = []) {
   const made = await api('POST', '/api/vms/quick', { name, image: 'ubuntu-24.04', cpus: 2, memoryMB: 1024, diskGB: 8, sshPort: await freePort(), start: false,
-    cloudInit: { username: 'live', password: crypto.randomUUID() } });
+    cloudInit: { username: 'live', password: crypto.randomUUID() }, ...extra });
   const ready = async () => { const v = await api('GET', `/api/vms/${made.id}`); if (v.pending?.stage === 'error') throw new Error(v.pending.error); return !v.pending; };
   await until(`${name} is set up`, 20, ready);
-  await api('PATCH', `/api/vms/${made.id}`, { clipboard: false }); // before QEMU 10.1 its memory can't be saved otherwise
+  await api('PATCH', `/api/vms/${made.id}`, { clipboard: false, // before QEMU 10.1 its memory can't be saved otherwise
+    portForwards: [...(await api('GET', `/api/vms/${made.id}`)).portForwards, ...forwards] });
   await api('POST', `/api/vms/${made.id}/start`);
   await until(`the guest agent of ${name} answers`, 25, () => bootId(made.id), 5000);
   return made.id;
@@ -154,6 +158,89 @@ async function checkIdle() {
   assert.ok(await on(quiet), 'it was suspended again right after it was started');
 }
 
+const same = (what, a, b) => { assert.deepEqual(a, b, what); say(`ok: ${what}`); };
+
+/** The features used by hand, on two small VMs. restartWeb: ends StackMini's web app and starts it again. */
+async function checkEveryday(restartWeb) {
+  const host = await freePort();
+  const first = await makeVm('first', {}, [{ host, guest: 8080, proto: 'tcp' }]);
+  const last = await makeVm('last', { memoryMB: 1536 });
+  id = first;
+  const patch = (vmId, body) => api('PATCH', `/api/vms/${vmId}`, body);
+  const on = async (vmId) => (await api('GET', `/api/vms/${vmId}`)).status.running;
+  const refused = async (method, p) => { await assert.rejects(api(method, p), /409 .* is protected/, `${method} ${p}`); };
+
+  // a web page: a port in the VM, forwarded to this computer
+  await inVm("mkdir -p /srv/www && echo 'hello from the VM' > /srv/www/index.html && systemd-run python3 -m http.server 8080 -d /srv/www");
+  await patch(first, { links: [{ name: 'Hello', address: '8080' }] });
+  const [link] = (await vm()).links;
+  same('the web page is saved', [link.name, link.port], ['Hello', 8080]);
+  await until('the web page opens through its port', 2, async () => (await (await fetch(`http://127.0.0.1:${host}${link.path}`, { signal: AbortSignal.timeout(5000) })).text()).trim() === 'hello from the VM');
+
+  // a snapshot with a note, and protection
+  await inVm('echo before > /srv/state; sync');
+  await api('POST', `/api/vms/${first}/snapshots`, { name: 'noted', note: 'before the change' });
+  same('the snapshot has its note', (await api('GET', `/api/vms/${first}/snapshots`)).map((x) => [x.name, x.note]), [['noted', 'before the change']]);
+  await inVm('echo after > /srv/state; sync');
+  const boot = await bootId();
+  await patch(first, { protected: true });
+  for (const [m, p] of [['DELETE', ''], ['DELETE', '?permanent=1'], ['POST', '/kill'], ['POST', '/reset'], ['POST', '/snapshots/noted/restore']]) await refused(m, `/api/vms/${first}${p}`);
+  same('protected: still on, and nothing was put back', [await bootId(), await inVm('cat /srv/state')], [boot, 'after']);
+  await patch(first, { protected: false });
+  await api('POST', `/api/vms/${first}/snapshots/noted/restore`);
+  await until('unprotected: it goes back to the snapshot', 5, async () => await inVm('cat /srv/state') === 'before');
+
+  // saved commands, run on both
+  const saved = await api('POST', '/api/commands', { name: 'Who', command: 'hostname; id -un' });
+  const { command } = (await api('GET', '/api/commands')).find((c) => c.id === saved.id);
+  for (const x of [first, last]) assert.match(await inVm(command, x), /\nroot$/);
+  await api('DELETE', `/api/commands/${saved.id}`);
+  same('a saved command runs on both and can be removed', await api('GET', '/api/commands'), []);
+
+  const space = await api('GET', '/api/space');
+  assert.deepEqual([space.machines, space.images, space.backups, space.trash].map((x) => x.error), [undefined, undefined, undefined, undefined]);
+  const row = space.machines.items.find((m) => m.id === first);
+  assert.ok(row.bytes > 100e6 && row.snapshots === 1 && row.snapshotMemoryBytes > 10e6 && space.freeBytes > 1e9 && space.images.bytes > 100e6, JSON.stringify(space));
+  say(`ok: storage: this VM ${(row.bytes / 1e9).toFixed(1)} GB, its snapshot's memory ${(row.snapshotMemoryBytes / 1e6).toFixed(0)} MB, images ${(space.images.bytes / 1e9).toFixed(1)} GB`);
+
+  // the start order: stops back to front, each when the one before is off
+  await patch(first, { order: { n: 1, wait: 20 }, autostart: true });
+  await patch(last, { order: { n: 2, wait: 0 }, autostart: true });
+  const group = async (action) => {
+    await api('POST', '/api/groups', { action, ids: [last, first] });
+    return until(`the group: ${action}`, 6, async () => { const j = await api('GET', '/api/groups/latest'); return j.finished && j; }, 500);
+  };
+  let overlap = false;
+  const watch = setInterval(async () => { try { if (!(await on(first)) && await on(last)) overlap = true; } catch { /* asked again in a moment */ } }, 1000);
+  const stopped = await group('stop').finally(() => clearInterval(watch));
+  assert.deepEqual(stopped.vms.map((v) => [v.name, v.state]), [['last', 'done'], ['first', 'done']], JSON.stringify(stopped));
+  assert.equal(overlap, false, 'the first one was off while the last one was still on');
+  await until('both are off', 3, async () => !(await on(first)) && !(await on(last)));
+  const inTurn = async (what, start) => {
+    const seen = {};
+    await start();
+    await until(what, 5, async () => { for (const x of [first, last]) if (!seen[x] && await on(x)) seen[x] = Date.now(); return seen[first] && seen[last]; }, 500);
+    assert.ok(seen[last] - seen[first] >= 15_000, `only ${seen[last] - seen[first]} ms between them`);
+  };
+  await inTurn('they start in order with StackMini', restartWeb);
+  await until('the first one answers', 25, bootId, 5000);
+  await until('the last one answers', 25, () => bootId(last), 5000);
+  for (const x of [first, last]) await inVm('systemctl is-system-running --wait || true', x); // Linux ignores a shutdown while it is still starting
+  await group('stop');
+  await until('both are off again', 3, async () => !(await on(first)) && !(await on(last)));
+  await inTurn('they start in order as a group', () => api('POST', '/api/groups', { action: 'start', ids: [last, first] }));
+
+  const all = await api('GET', '/api/vms');
+  same('sorted by memory', sortVms(all, 'memory').map((v) => v.name), ['last', 'first']);
+  same('sorted by name', sortVms(all, 'name').map((v) => v.name), ['first', 'last']);
+  const changes = (await did('settings')).flatMap((e) => e.changes || []);
+  for (const c of changes) say(`  activity: ${c}`);
+  assert.ok(changes.length >= 5 && changes.some((c) => /protect/i.test(c)), JSON.stringify(changes));
+
+  for (const x of [first, last]) { await api('POST', `/api/vms/${x}/kill`); await api('DELETE', `/api/vms/${x}?permanent=1`); }
+  same('both are deleted', [await api('GET', '/api/vms'), (await api('GET', '/api/space')).machines.items], [[], []]);
+}
+
 async function main() {
   const [runnerPort, webPort, sshPort] = [await freePort(), await freePort(), await freePort()];
   const RUNNER_TOKEN = crypto.randomUUID();
@@ -165,12 +252,22 @@ async function main() {
   startProgram('runner', { VMM_DATA_DIR: path.join(dir, 'vmm'), TART_HOME: path.join(dir, 'tart'), RUNNER_PORT: String(runnerPort), RUNNER_TOKEN });
   base = `http://127.0.0.1:${webPort}`;
   await sleep(1500);
-  startProgram('web', { DATA_DIR: path.join(dir, 'web'), LISTEN_HOST: '127.0.0.1', PORT: String(webPort), RUNNER_URL: `http://127.0.0.1:${runnerPort}`, RUNNER_TOKEN, ADMIN_PASSWORD,
+  const startWeb = () => startProgram('web', { DATA_DIR: path.join(dir, 'web'), LISTEN_HOST: '127.0.0.1', PORT: String(webPort), RUNNER_URL: `http://127.0.0.1:${runnerPort}`, RUNNER_TOKEN, ADMIN_PASSWORD,
     ...(process.env.LIVE_ONLY === 'idle' ? { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(CLOCK)}` } : {}) });
+  let web = startWeb();
   await until('StackMini answers', 1, () => fetch(base), 200);
   const l = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }) });
   cookie = l.headers.get('set-cookie').split(';')[0];
 
+  if (process.env.LIVE_ONLY === 'everyday') {
+    await checkEveryday(async () => {
+      web.kill();
+      await new Promise((r) => web.once('exit', r));
+      web = startWeb();
+      await until('StackMini is back', 1, () => api('GET', '/api/vms'), 200);
+    });
+    return say('ALL OK');
+  }
   if (process.env.LIVE_ONLY === 'idle') {
     await checkIdle();
     return say('ALL OK');
