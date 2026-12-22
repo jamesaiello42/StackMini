@@ -27,6 +27,7 @@ const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const DB_FILE = path.join(DATA_DIR, 'vms.json');
 const TOKENS_FILE = path.join(DATA_DIR, 'api-tokens.json');
 const LONG = 12 * 3600 * 1000; // disk conversions can take a while
+const OLD_WINDOWS = ['7', 'xp', '9x']; // x86 only, on an older emulated PC; 9x = 95, 98 and Me
 
 fs.mkdirSync(path.join(DATA_DIR, 'vms'), { recursive: true });
 
@@ -650,7 +651,7 @@ function validateVm(input, existing = {}) {
   str('iso', ISO_RE);
   str('extraIso', ISO_RE);
   oneOf('firmware', ['uefi', 'bios']);
-  oneOf('nic', ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'usb-net']);
+  oneOf('nic', ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'pcnet', 'usb-net']);
   oneOf('display', ['virtio', 'ramfb', 'std']);
   if (input.screen !== undefined) {
     // the screen size at start: "1920x1080", or "1440x900@2x" (Retina, macOS VMs only)
@@ -715,22 +716,29 @@ function validateVm(input, existing = {}) {
     vm.nics = (input.nics || []).map((n) => {
       const c = cleanNetwork(n, { extra: true });
       if (n?.model) {
-        if (!['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'usb-net'].includes(n.model)) throw bad('invalid network card model');
+        if (!['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'pcnet', 'usb-net'].includes(n.model)) throw bad('invalid network card model');
         c.model = n.model;
       }
       return c;
     });
   }
   if (input.bootMenu !== undefined) vm.bootMenu = !!input.bootMenu;
-  // Windows 7 and XP run on an older emulated PC (BIOS, IDE; see runner/src/qemu.js)
-  oneOf('winVersion', ['11', '10', '7', 'xp']);
-  if (['7', 'xp'].includes(vm.winVersion) && vm.os === 'windows') {
+  // Windows 7 and older run on an older emulated PC (BIOS, IDE; see runner/src/qemu.js)
+  oneOf('winVersion', ['11', '10', ...OLD_WINDOWS]);
+  if (OLD_WINDOWS.includes(vm.winVersion) && vm.os === 'windows') {
     if (!vm.arch && input.arch === undefined) vm.arch = 'x86_64';
-    if (vm.arch !== 'x86_64') throw bad('Windows 7 and XP need the x86-64 CPU type');
-    if ((vm.disks || []).length > 1) throw bad('Windows 7 and XP VMs use IDE, which has room for one extra disk');
+    if (vm.arch !== 'x86_64') throw bad('Windows 7 and older need the x86-64 CPU type');
+    if ((vm.disks || []).length > 1) throw bad('Windows 7 and older VMs use IDE, which has room for one extra disk');
     vm.firmware = 'bios';
     vm.tpm = false;
     delete vm.secureBoot;
+  }
+  if (vm.winVersion === '9x' && vm.os === 'windows') {
+    // 95, 98 and Me: one CPU and at most 512 MB, the same limits the runner starts them with
+    vm.cpus = 1;
+    vm.memoryMB = Math.min(vm.memoryMB || 256, 512);
+    if ((vm.usb || []).length) throw bad("Windows 95, 98 and Me VMs can't have USB devices");
+    if (vm.sourceImage && !vm.display) vm.display = 'std';
   }
   int('monitors', 1, 4);
   int('cpuCap', 10, 100);
@@ -965,8 +973,8 @@ app.post('/api/vms', wrap(async (req, res) => {
   vm.id = crypto.randomBytes(4).toString('hex');
   vm.createdAt = new Date().toISOString();
   // only the name is saved; the password goes to the runner once, for the setup answer file
-  // 7 and XP don't read this answer file (their Setup asks for the account itself)
-  const account = os === 'windows' && !vm.sourceImage && !['7', 'xp'].includes(vm.winVersion) ? cleanLocalAccount(req.body?.localAccount) : null;
+  // 7 and older don't read this answer file (their Setup asks for the account itself)
+  const account = os === 'windows' && !vm.sourceImage && !OLD_WINDOWS.includes(vm.winVersion) ? cleanLocalAccount(req.body?.localAccount) : null;
   if (account) vm.localAccount = { name: account.name };
   if (vm.sourceImage) {
     // converting an imported disk can take minutes: do it in the background

@@ -28,6 +28,7 @@ const VMS = [
   ['aaaa0004', { name: 'Suspended', os: 'linux' }, { running: false, suspended: true }, null],
   ['aaaa0005', { name: 'Stopped', os: 'other' }, { running: false }, null],
   ['aaaa0006', { name: 'macOS', os: 'macos', engine: 'tart' }, { running: true, pid: 44 }, { cpuPct: 50, rssMB: 4000, diskBytes: 40 * GB }],
+  ['aaaa0007', { name: 'Imported Windows', os: 'windows', arch: 'x86_64', firmware: 'bios', memoryMB: 1024, sourceImage: 'old.vdi' }, { running: false }, null],
 ];
 
 let runner, web, dataDir, browser, page;
@@ -218,4 +219,37 @@ check('the connection is lost and comes back: the page keeps the VMs and says th
     await page.until(`the warning to go away on ${hash}`, () => document.querySelector('#conn').classList.contains('hidden')
       && document.querySelector('#runner-pill').textContent.includes('test-mac'));
   }
+});
+
+check('Windows 95, 98 and Me: a choice in New machine, and in the settings of a VM made as another version', async () => {
+  await page.size(390, 844, true);
+  await open('#/', 'Machines');
+  await page.run(() => document.querySelector('#new-vm').click());
+  await page.until('the New machine dialog', () => !!document.querySelector('[data-os=windows]'));
+  await page.run(() => document.querySelector('[data-os=windows]').click());
+  const picked = await page.run(() => {
+    const pick = document.querySelector('#wizard [name=winVersion]');
+    pick.value = '9x';
+    pick.dispatchEvent(new Event('change'));
+    const val = (n) => document.querySelector(`#wizard [name=${n}]`).value;
+    const box = document.querySelector('#wizard');
+    return { version: val('winVersion'), arch: val('arch'), firmware: val('firmware'), cpus: val('cpus'), memoryGB: val('memoryGB'), wide: box.scrollWidth - box.clientWidth };
+  });
+  assert.deepEqual(picked, { version: '9x', arch: 'x86_64', firmware: 'bios', cpus: '1', memoryGB: '0.5', wide: 0 });
+  await page.run(() => { document.querySelector('#modal-root').innerHTML = ''; });
+
+  await open('#/vm/aaaa0007', 'Imported');
+  const saved = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms.find((v) => v.id === 'aaaa0007');
+  const save = async (change) => {
+    await page.run((c) => {
+      for (const [k, v] of Object.entries(c)) document.querySelector(`#settings [name=${k}]`).value = v;
+      document.querySelector('#settings button[type=submit]').click();
+    }, change);
+    for (let i = 0; i < 50 && !Object.entries(change).every(([k, v]) => saved()[k] === v); i++) await new Promise((r) => setTimeout(r, 100));
+    return saved();
+  };
+  assert.equal((await save({ notes: 'just a note' })).winVersion, undefined, 'saving something else leaves the version alone');
+  const vm = await save({ winVersion: '9x' });
+  assert.deepEqual([vm.winVersion, vm.cpus, vm.memoryMB, vm.display], ['9x', 1, 512, 'std']);
+  assert.deepEqual(page.problems, []);
 });

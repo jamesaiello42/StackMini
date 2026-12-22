@@ -13,7 +13,7 @@ import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
 import { gpu3dInfo, gpu3dOf, gpuDevice, gpuDisplay, gpuEnv } from './gpu3d.js';
 import { macFor, qemuNetwork, netdevFor, bridgedIp, forgetIp, internalHub, restoreInternalHubs } from './network.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
-import { windowsDriversDisc, saveUnattend, legacyWindows } from './windrivers.js';
+import { windowsDriversDisc, saveUnattend, legacyWindows, LEGACY_NAME } from './windrivers.js';
 import { rdpForward, rdpPort, lanAddress, lanForwardCommand } from './rdp.js';
 import { moveToTrash } from './trash.js';
 import * as isolation from './isolation.js';
@@ -343,7 +343,7 @@ export function screenProps(spec) {
   return m ? `,xres=${m[1]},yres=${m[2]}` : '';
 }
 
-const NIC_MODELS = ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'usb-net'];
+const NIC_MODELS = ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'pcnet', 'usb-net'];
 /** Netdevs for the extra network cards (net1…net3). */
 export function extraNetworks(spec) {
   return (spec.nics || []).slice(0, 3).map((n, i) => netdevFor(n, `net${i + 1}`, '', spec.id));
@@ -399,8 +399,12 @@ export function buildArgs(spec, ctx) {
   // Windows 7 and XP have no drivers for q35's AHCI (XP), NVMe, xHCI or VirtIO, and won't
   // start from UEFI: they get an older PC (i440FX, BIOS, IDE, USB 1.1 tablet) instead
   const legacy = legacyWindows(spec);
-  const cpus = Math.max(1, Math.min(64, parseInt(spec.cpus, 10) || 2));
-  const mem = Math.max(256, Math.min(262144, parseInt(spec.memoryMB, 10) || 2048));
+  // Windows 95, 98 and Me are older still: one CPU, at most 512 MB (their disk cache fails with
+  // much more), and only devices they know. Each unknown one opens their Add New Hardware wizard,
+  // which wants the Windows CD, so they get no USB, VirtIO or guest agent devices at all
+  const win9x = legacy === '9x';
+  const cpus = win9x ? 1 : Math.max(1, Math.min(64, parseInt(spec.cpus, 10) || 2));
+  const mem = Math.max(256, Math.min(win9x ? 512 : 262144, parseInt(spec.memoryMB, 10) || 2048));
   const a = [];
   // A literal comma in a QEMU option value is ",,". process= (the process name shown by ps)
   // is Linux-only: QEMU on macOS refuses to start with it.
@@ -417,8 +421,12 @@ export function buildArgs(spec, ctx) {
   // (32-bit Core Duo), whose kernels don't know today's CPU features. Same speed (TESTING.md)
   // Windows 7 and later also get Hyper-V hints (relaxed timing, virtual APIC, spinlock
   // yield), which save the emulated guest some work; XP doesn't know them
-  const hv = isWin && legacy !== 'xp' ? ',hv-relaxed,hv-vapic,hv-spinlocks=0x1fff' : '';
-  a.push('-cpu', accel !== 'tcg' ? 'host' : (legacy === 'xp' ? 'coreduo' : legacy ? 'Nehalem' : 'max') + hv);
+  const hv = isWin && legacy !== 'xp' && !win9x ? ',hv-relaxed,hv-vapic,hv-spinlocks=0x1fff' : '';
+  // 9x: a Pentium III even with a hypervisor (it can't start on today's CPUs), without an APIC:
+  // it doesn't use one, and after a restart a leftover APIC setting blocks the timer interrupt,
+  // which hangs Windows at its logo (TESTING.md)
+  if (win9x) a.push('-cpu', 'pentium3,-apic');
+  else a.push('-cpu', accel !== 'tcg' ? 'host' : (legacy === 'xp' ? 'coreduo' : legacy ? 'Nehalem' : 'max') + hv);
   a.push('-smp', String(cpus), '-m', String(mem));
   a.push('-pidfile', p.pid, '-qmp', `unix:${p.qmp},server=on,wait=off`);
   // Sound goes to the "none" backend (no speakers on the host) and is captured by the VNC
@@ -444,17 +452,24 @@ export function buildArgs(spec, ctx) {
 
   // input: USB tablet gives an absolute pointer, which is what a web console needs
   // 15 USB2 + 15 USB3 ports (default is 4 each), so passed-through devices have room
-  a.push('-device', 'qemu-xhci,id=xhci,p2=15,p3=15');
+  if (!win9x) a.push('-device', 'qemu-xhci,id=xhci,p2=15,p3=15');
   // 7 and XP have no USB 3 driver: the tablet goes on a USB 1.1 controller, the keyboard is PS/2
-  if (legacy) a.push('-device', 'piix3-usb-uhci,id=uhci', '-device', 'usb-tablet,bus=uhci.0');
+  // 9x gets the board's PS/2 mouse and keyboard only
+  if (win9x) { /* nothing to add */ }
+  else if (legacy) a.push('-device', 'piix3-usb-uhci,id=uhci', '-device', 'usb-tablet,bus=uhci.0');
   else a.push('-device', 'usb-kbd,bus=xhci.0', '-device', 'usb-tablet,bus=xhci.0');
   // USB devices that attach whenever the VM starts (QEMU waits for them if unplugged)
-  a.push(...persistentUsbArgs(spec.usb));
+  if (!win9x) a.push(...persistentUsbArgs(spec.usb));
 
   // display
-  const display = g3d ? 'gl' : spec.display || (isWin ? (isArm ? 'ramfb' : 'std') : 'virtio');
+  // 9x has a Cirrus driver of its own. An imported disk gets Standard VGA instead (web/src/server.js
+  // sets it), which works with the generic VESA driver such disks often have. No EDID: the
+  // monitor it describes would be one more "new hardware"
+  const display = g3d ? 'gl' : win9x ? (spec.display === 'std' ? 'vga9x' : 'cirrus') : spec.display || (isWin ? (isArm ? 'ramfb' : 'std') : 'virtio');
   const heads = monitorsOf(spec);
   if (display === 'gl') a.push('-device', gpuDevice(g3d, arch));
+  else if (display === 'vga9x') a.push('-device', 'VGA,edid=off');
+  else if (display === 'cirrus') a.push('-device', 'cirrus-vga');
   else if (display === 'ramfb') a.push('-device', 'ramfb');
   else if (display === 'std') a.push('-device', isArm ? 'bochs-display' : legacy === 'xp' ? 'cirrus-vga' : 'VGA'); // XP has a Cirrus driver, no Bochs one
   else if (heads > 1) {
@@ -467,6 +482,7 @@ export function buildArgs(spec, ctx) {
   if (audio === 'hda') a.push('-device', 'intel-hda,id=snd', '-device', 'hda-output,bus=snd.0,audiodev=snd0');
   else if (audio === 'usb') a.push('-device', 'usb-audio,bus=xhci.0,audiodev=snd0');
   else if (audio === 'ac97') a.push('-device', 'AC97,audiodev=snd0');
+  else if (audio === 'sb16') a.push('-device', 'sb16,audiodev=snd0');
 
   // disk
   const cdFirst = !!spec.bootFromCd && !!spec.iso && !spec.sourceImage;
@@ -474,9 +490,9 @@ export function buildArgs(spec, ctx) {
   const enc = ctx.keyFile ? `,encrypt.key-secret=${crypt.KEY_ID}` : '';
   if (ctx.keyFile) a.push('-object', `secret,id=${crypt.KEY_ID},file=${ctx.keyFile}`);
   a.push('-drive', `if=none,id=hd0,file=${p.disk},format=qcow2,discard=unmap,cache=writeback${enc}`);
-  // IDE on 7/XP: the disk is the primary master, an extra disk the primary slave, the CDs
+  // IDE on 7 and older: the disk is the primary master, an extra disk the primary slave, the CDs
   // the secondary channel
-  if (legacy && (spec.disks || []).length > 1) throw Object.assign(new Error(`Windows ${legacy === 'xp' ? 'XP' : '7'} VMs use IDE, which has room for one extra disk`), { status: 400 });
+  if (legacy && (spec.disks || []).length > 1) throw Object.assign(new Error(`${LEGACY_NAME[legacy]} VMs use IDE, which has room for one extra disk`), { status: 400 });
   if (legacy) {
     a.push('-device', `ide-hd,bus=ide.0,unit=0,drive=hd0,bootindex=${diskIdx}`);
   } else if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') {
@@ -511,13 +527,14 @@ export function buildArgs(spec, ctx) {
     if (cdBus === 'usb') a.push('-device', `usb-storage,bus=xhci.0,drive=cd${i},removable=on${bi}`);
     else if (cdBus === 'scsi') a.push('-device', `scsi-cd,bus=scsi0.0,drive=cd${i}${bi}`);
     else if (legacy) {
-      if (i > 1) throw new Error('Windows 7/XP VMs have room for two CDs');
+      if (i > 1) throw new Error(`${LEGACY_NAME[legacy]} VMs have room for two CDs`);
       a.push('-device', `ide-cd,bus=ide.1,unit=${i},drive=cd${i}${bi}`);
     } else a.push('-device', `ide-cd,bus=ide.${i + 1},drive=cd${i}${bi}`);
   });
 
-  // network cards with drivers in the box: e1000e for 10/11, e1000 for 7, RTL8139 for XP
-  const defaultNic = legacy === 'xp' ? 'rtl8139' : legacy ? 'e1000' : isWin && !isArm ? 'e1000e' : 'virtio-net-pci';
+  // network cards with drivers in the box: e1000e for 10/11, e1000 for 7, RTL8139 for XP,
+  // AMD PCnet for 9x
+  const defaultNic = win9x ? 'pcnet' : legacy === 'xp' ? 'rtl8139' : legacy ? 'e1000' : isWin && !isArm ? 'e1000e' : 'virtio-net-pci';
   // network: NAT with port forwards, or bridged onto the LAN
   const netw = ctx.net || qemuNetwork(spec, forwardsString(spec));
   if (netw.netdev) {
@@ -536,6 +553,7 @@ export function buildArgs(spec, ctx) {
     a.push('-device', `${model},netdev=net${i + 1},mac=${macFor(`${spec.id}:${i + 1}`)}`);
   });
 
+  if (win9x) return a; // no guest agent, clipboard, shared folders, TPM or VirtIO for 9x
   // QEMU guest agent channel (used to read the VM's IP address when the agent is installed)
   a.push('-device', 'virtio-serial-pci,id=vser0', '-chardev', `socket,id=qga0,path=${p.qga},server=on,wait=off`,
     '-device', 'virtserialport,bus=vser0.0,chardev=qga0,name=org.qemu.guest_agent.0');
@@ -1519,10 +1537,11 @@ export async function setTemplate(id, on) {
   return { ok: true };
 }
 
-/** Which sound card a VM gets: null (off), 'hda' (Intel HD Audio) or 'usb' (USB audio). */
+/** Which sound card a VM gets: null (off), 'hda' (Intel HD Audio), 'usb' (USB audio), 'ac97' (XP) or 'sb16' (9x). */
 export function audioDevice(spec) {
   const mode = spec.audio || 'off';
   if (mode === 'off') return null;
+  if (legacyWindows(spec) === '9x') return 'sb16'; // the only one 95, 98 and Me have a driver for
   if (mode === 'hda' || mode === 'usb') return mode;
   // auto: HD Audio has inbox drivers on x86 Windows and Linux; Windows on ARM ships the
   // USB Audio class driver, so ARM Windows gets USB audio
