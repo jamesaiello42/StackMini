@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { makeIso, buildUserData, buildSeed, ROSETTA_BINFMT } from '../src/cloudinit.js';
-import { buildArgs } from '../src/qemu.js';
+import { buildArgs, monitorsOf } from '../src/qemu.js';
 import { lanAddresses, guestHostname, hostnameShared, ipByHostname, linuxSeed } from '../src/tart.js';
 import { parseCpuTime, parseVmStat, parseMeminfo } from '../src/stats.js';
 import { hardwareSetupPatch } from '../src/win9x.js';
@@ -537,6 +537,14 @@ test('several monitors: one VirtIO GPU with N outputs and a VNC server for each 
   assert.ok(!a.includes('head=3'));
   // ramfb / VGA can't have more than one
   assert.ok(!args({ os: 'windows', arch: 'aarch64', monitors: 2 }).includes('max_outputs'));
+});
+
+test('monitorsOf: one by default, capped at four, VirtIO only and not while 3D is on', () => {
+  assert.equal(monitorsOf({ os: 'linux', arch: 'aarch64' }), 1, 'a missing value gives one');
+  assert.equal(monitorsOf({ os: 'linux', arch: 'aarch64', monitors: 'junk' }), 1, 'a junk value gives one');
+  assert.equal(monitorsOf({ os: 'linux', arch: 'aarch64', monitors: 10 }), 4, 'more than four is capped at four');
+  assert.equal(monitorsOf({ os: 'linux', arch: 'aarch64', monitors: 3, display: 'std' }), 1, 'a non-VirtIO display gives one');
+  assert.equal(monitorsOf({ os: 'linux', arch: 'aarch64', monitors: 3, gpu3d: 'opengl' }), 1, '3D on gives one');
 });
 
 test('encrypted VM: secret object and key-secret on every disk', () => {
