@@ -235,3 +235,11 @@ test('auto sign-in: turning it on also turns off "only allow Windows Hello sign-
   assert.match(script, /DevicePasswordLessBuildVersion -Value 0 -Type DWord/);
   assert.ok(script.indexOf('[VmmLsa]::Logon') < script.indexOf('DevicePasswordLessBuildVersion'), 'only after the password is checked');
 });
+
+test('file check: Windows with auto sign-in waits for the user before opening the file', async () => {
+  const fc = await import('../src/filecheck.js');
+  assert.match(fc.WINDOWS_AUTOLOGON_SCRIPT, /Winlogon'/);
+  assert.match(fc.WINDOWS_AUTOLOGON_SCRIPT, /\.AutoAdminLogon$/);
+  const src = fs.readFileSync(new URL('../src/filecheck.js', import.meta.url), 'utf8');
+  assert.ok(src.indexOf('waitForSignIn(r, p.qga, info)') < src.indexOf('windowsOpenScript(put.path'), 'it waits before the file opens');
+});
