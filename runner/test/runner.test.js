@@ -1484,9 +1484,21 @@ test('RAM on a card: asked from the guest in the background, null without an age
       assert.ok(g.seen.length <= asked + 1, 'not asked again on every poll');
       assert.equal(guestMemory(g.sock, 2), null, 'a restarted VM does not show the old figure');
       assert.equal(await settle(g.sock, 2), want);
+      // a live backup asks a Linux guest to write its files to disk first
+      const { flushDisks } = await import('../src/guestagent.js');
+      const before = g.seen.filter((x) => x === 'guest-exec').length;
+      assert.equal(await flushDisks(g.sock), os === 'linux');
+      assert.equal(g.seen.filter((x) => x === 'guest-exec').length - before, os === 'linux' ? 1 : 0);
     } finally {
       await g.close();
     }
   }
   assert.equal(guestMemory('/nonexistent/qga.sock', 1), null);
+  const { flushDisks, withAgent } = await import('../src/guestagent.js');
+  assert.equal(await flushDisks('/nonexistent/qga.sock'), false, 'a backup goes on without an agent');
+  // the reason is shown to share-link guests too, so it must not name folders on the Mac
+  const stale = path_.join(os_.tmpdir(), `vmm-${process.pid}-stale.sock`);
+  fs.writeFileSync(stale, '');
+  await assert.rejects(withAgent(stale, () => {}), (e) => e.status === 503 && !e.message.includes(stale));
+  fs.rmSync(stale);
 });

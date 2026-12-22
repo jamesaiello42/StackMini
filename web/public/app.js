@@ -370,11 +370,11 @@ $('#code-cancel').addEventListener('click', () => showCodeForm(false));
 
 // ---------------- sign in another device (the signed-in side, in Settings) ----------------
 function deviceLoginCard() {
-  return `<div class="card stack" id="device-login-card">
+  return `<div class="card stack u-mb16" id="device-login-card">
     <h2 class="u-h2">Sign in another device</h2>
     <label class="check"><input type="checkbox" name="device-login"> Allow sign-in with a code</label>
     <div class="hint">When this is on, the sign-in page offers <b>Sign in with a code</b>. Enter the code it shows here, check which device asks, and approve it. Codes last 5 minutes and work once. Only approve a device you're holding yourself.</div>
-    <form class="share-add" id="device-code-form">
+    <form class="btn-row u-nowrap-flex" id="device-code-form">
       <input name="code" placeholder="ABCD-EFGH" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code from the other device">
       <button class="btn small primary">Look up</button>
     </form>
@@ -1719,6 +1719,7 @@ async function viewVm(id) {
         <div class="u-minw0"><h1 class="u-break-word">${esc(vm.name)}</h1>
         <div class="sub">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch]} · <span class="status ${st.cls} u-m0"><span class="dot"></span>${st.label}</span>
         ${vm.status?.running && vm.status?.pid ? `<span class="tag">pid ${vm.status.pid}</span>` : ''}
+        ${vm.isolated ? '<span class="tag warn-tag" title="Cut off from this Mac, your network and the internet, for files you don\'t trust. It can\'t be turned off.">isolated</span>' : ''}
         ${vm.network?.mode === 'bridged' && vm.status?.running ? `<span class="tag accent">${vm.status.ip ? `IP ${esc(vm.status.ip)}` : vm.status.ipUnconfirmed ? `IP ${esc(vm.status.ipUnconfirmed)} (not answering)` : vm.status.addressUnseen ? 'IP not found' : 'looking for IP…'}</span>` : ''}
         ${vm.status?.backup ? `<span class="tag warn-tag">${esc(vm.status.backup.phase)} ${Math.round(vm.status.backup.progress)}%</span>` : ''}</div></div>
       </div>

@@ -44,7 +44,7 @@ class Agent {
   static connect(sock, syncTimeout) {
     return new Promise((resolve, reject) => {
       const s = net.connect(sock);
-      s.once('error', (e) => reject(err(503, `guest agent: ${e.message}`)));
+      s.once('error', (e) => reject(err(503, `${NO_AGENT} (${e.code || 'no connection'})`)));
       s.once('connect', async () => {
         const a = new Agent(s);
         try {
@@ -164,6 +164,21 @@ const psString = (value) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBas
 
 /** Linux: sh -c script, with values as positional arguments ($1, $2, …) */
 const sh = (a, script, values = [], opts) => exec(a, '/bin/sh', ['-c', script, 'sh', ...values.map(String)], opts);
+
+/**
+ * Ask a Linux guest to write its unsaved file data to disk, so a live backup has the files saved
+ * just before it. Best effort: false when there's no agent, it's Windows, or it takes too long.
+ */
+export async function flushDisks(sock, { timeoutMs = 30000 } = {}) {
+  try {
+    return await withAgent(sock, async (a) => {
+      if (isWindows(await a.cmd('guest-get-osinfo'))) return false;
+      return (await exec(a, '/bin/sync', [], { timeoutMs })).code === 0;
+    });
+  } catch {
+    return false;
+  }
+}
 
 export function isWindows(osinfo) {
   return osinfo?.id === 'mswindows' || /windows/i.test(osinfo?.['kernel-name'] || '');
