@@ -42,17 +42,18 @@ async function drawCheckTemplates() {
   box.innerHTML = `<h2 class="u-h2">Test templates</h2>
     <div class="hint">File checks run a file you don't trust in a throwaway copy of a test template. Set one up like a normal VM while it has internet: install Windows (or Linux), the QEMU guest agent (Windows: <b>virtio-win-guest-tools</b> from the VirtIO drivers disc) and what your files need. Keep Microsoft Defender on: what it finds counts as a red flag. Then, while the VM runs, click <b>Check</b>; shut it down and click <b>Make test template</b>. That isolates it for good, and every copy of it too.</div>
     ${tpls.length ? `<div class="stack">${tpls.map((t) => `<div><b>✅ ${esc(t.name)}</b> <span class="hint">${esc(t.os)} · ${esc(t.arch || '')}</span></div>`).join('')}</div>` : ''}
+    ${tpls.length ? '<div class="hint">To change a test template (for example to turn on auto sign-in), turn it back into a VM first (its menu on the Machines page), start it, and choose it below. Make it a test template again when you are done.</div>' : ''}
     ${cands.length ? `<div class="grid2 u-items-center">
       <label>VM<select id="ct-vm"><option value="">Choose a VM…</option>${cands.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} (${esc(v.os)}${v.status?.running ? ', running' : ''})</option>`).join('')}</select></label>
       <div class="btn-row"><button class="btn" id="ct-check">Check</button><button class="btn primary" id="ct-make">Make test template</button></div>
     </div><ul class="u-ol" id="ct-result"></ul>
-    <details id="ct-autosignin" hidden><summary class="hint">Windows: turn on auto sign-in</summary>
+    <details id="ct-autosignin" hidden><summary class="hint">Windows: auto sign-in</summary>
       <div class="hint">Files then open on the signed-in desktop, so their windows show in the screenshots. The account's password is stored inside this VM, and in every copy of it: use an account made only for this VM. The VM must be running.</div>
       <div class="grid2 u-items-center">
         <label>Windows account<input id="ct-as-user" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
         <label>Its password<input id="ct-as-pass" type="password" maxlength="127" autocomplete="off"></label>
       </div>
-      <div class="btn-row"><button class="btn" id="ct-as-go">Turn on auto sign-in</button></div>
+      <div class="btn-row"><button class="btn" id="ct-as-go">Turn on auto sign-in</button><button class="btn ghost" id="ct-as-off">Turn off</button></div>
     </details>` : '<div class="hint">No Windows or Linux VMs to make a test template from yet.</div>'}`;
   const vmId = () => $('#ct-vm')?.value;
   const show = (r) => { $('#ct-result').innerHTML = items(r) || ''; };
@@ -73,8 +74,14 @@ async function drawCheckTemplates() {
   };
   if ($('#ct-as-go')) $('#ct-as-go').onclick = async (e) => {
     const body = { user: $('#ct-as-user').value.trim(), password: $('#ct-as-pass').value };
+    const name = cands.find((v) => v.id === vmId())?.name || 'this VM';
+    if (!confirm(`Turn on auto sign-in in "${name}"? Its Windows will sign in as ${body.user || '?'} by itself, with the password stored in the VM.`)) return;
     const r = await act(e.target, () => api('POST', `/api/vms/${encodeURIComponent(vmId())}/auto-signin`, body), 'Auto sign-in is on from the next start');
     if (r) { $('#ct-as-pass').value = ''; show(null); }
+  };
+  if ($('#ct-as-off')) $('#ct-as-off').onclick = async (e) => {
+    const r = await act(e.target, () => api('POST', `/api/vms/${encodeURIComponent(vmId())}/auto-signin`, { off: true }), 'Auto sign-in is off, and the stored password is removed');
+    if (r) show(null);
   };
   if ($('#ct-make')) $('#ct-make').onclick = async (e) => {
     if (!confirm('Make this VM a test template? It is isolated for good: no network and nothing shared with the Mac, for it and every copy of it.')) return;
