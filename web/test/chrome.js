@@ -1,4 +1,4 @@
-// Drives a headless Chrome for browser.test.js and gui-smoke.mjs over its DevTools protocol, with the `ws` package
+// Drives a headless Chrome for browser.test.js, gui-smoke.mjs and scripts/shots.mjs over its DevTools protocol, with the `ws` package
 // the web app already uses. The browser gets a throwaway profile, so it never sees your own tabs,
 // sign-ins or settings.
 import fs from 'node:fs';
@@ -167,7 +167,19 @@ async function openPage(send, onEvent) {
         await sleep(100);
       }
     },
-    size: (width, height, phone = false) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: phone }),
+    /** scale: how many pixels a picture has for each one of the page; 2 is as sharp as a Mac's screen. */
+    size: (width, height, phone = false, scale = 1) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: phone }),
+    /** For pictures: no scroll bars, and the page sees a Mac (⌘K, not Ctrl K) on any computer. */
+    async forPictures() {
+      await send('Emulation.setScrollbarsHidden', { hidden: true });
+      const userAgent = (await run(() => navigator.userAgent)).replace(/\((X11|Windows|Macintosh)[^)]*\)/, '(Macintosh; Intel Mac OS X 10_15_7)').replace('Headless', '');
+      await send('Emulation.setUserAgentOverride', { userAgent, platform: 'MacIntel' });
+    },
+    /** Type into whatever has the cursor. */
+    type: (text) => send('Input.insertText', { text }),
+    moveMouse: (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }),
+    /** A PNG of what is on the screen, or of one part of it: { x, y, width, height }. */
+    picture: async (part = null) => Buffer.from((await send('Page.captureScreenshot', part ? { clip: { ...part, scale: 1 } } : {})).data, 'base64'),
     offline: (on) => send('Network.emulateNetworkConditions', { offline: on, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }),
     screenshot: async (file) => fs.writeFileSync(file, Buffer.from((await send('Page.captureScreenshot')).data, 'base64')),
   };

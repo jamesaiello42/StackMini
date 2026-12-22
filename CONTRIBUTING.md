@@ -35,6 +35,22 @@ The tests are split by topic. `runner/test/runner.test.js` has QEMU's command li
 
 CI also boots a real (emulated) VM through the API, restores its backup and compares the disks, builds both Docker images and runs shellcheck. Changes to documentation alone don't start it.
 
+## Screenshots and demo GIFs
+
+```bash
+node scripts/shots.mjs                      # what there is to take
+node scripts/shots.mjs dashboard phone      # these pictures
+node scripts/shots.mjs demo                 # a recording, as a GIF
+node scripts/shots.mjs picture new-snapshot --open vm:web-server --click "text=Take snapshot"
+node scripts/shots.mjs gif find-a-machine --open "#/" --click "#switcher" --fill "#qs-input" media --hold 1500
+```
+
+They go to `shots/`, which git ignores, or to `--out FOLDER`. The names match `docs/screenshots`. `share-link` and `file-check` aren't covered yet.
+
+The page and the web app are the real ones. The machines are made up (`scripts/shots/demo-machines.mjs`), and so is what their screens show (`demo-screens.mjs`), so a picture can't prove that a system runs in StackMini. No VM is started, your own StackMini isn't touched, and the scratch folder is deleted at the end. Before a picture is taken, the tool looks for this computer's name, your user name, home folder, e-mail and network addresses on the page, and refuses if one is there. It can't read text inside images, so look at a picture before you publish it. A page that asks the runner something new may need an answer in `demo-runner.mjs`.
+
+It needs Chrome (or Chromium, Edge, Brave) and the web app's packages, nothing else.
+
 ## Where things live
 
 | Path | What |
@@ -57,6 +73,7 @@ CI also boots a real (emulated) VM through the API, restores its backup and comp
 | `web/src/vms.js`, `vm-disks.js`, `vm-fields.js`, `provision.js` | The VM API, disks and snapshots, checking a request's fields, making a new VM |
 | `web/src/vm-copy.js` | What a clone, a machine from a template or a restored backup takes over. A new field that belongs to one VM only goes on its list |
 | `web/src/library.js`, `backups.js`, `trash.js`, `sandbox.js`, `appliances.js`, `migrate.js`, `encryption.js`, `guest.js`, `console.js`, `share-links.js` | One part of the API each |
+| `scripts/shots.mjs`, `scripts/shots/` | Screenshots and demo GIFs with made-up machines |
 | `web/src/catalog.js` | Installer ISOs, cloud images and per-OS defaults |
 | `web/src/schedule.js` | When a scheduled backup, start or stop is due |
 | `web/src/power.js` | Starts and stops VMs on their schedule |

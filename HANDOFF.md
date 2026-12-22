@@ -43,6 +43,9 @@ For the next item, change "item 1" to "item 2", and so on.
   picture after every step.
 - **Look at the page.** After changing how something looks, take a screenshot with
   `screencapture -x /tmp/x.png` and read the image. Check it at 390 px wide too.
+  For a page with made-up machines, `node scripts/shots.mjs phone dashboard` writes pictures to
+  `shots/` (CONTRIBUTING.md has the rest). Use those, never a picture of James's own machines, in
+  anything public.
 - **Scratch copy for real tests.** Run a second StackMini with its own data folder, so James's VMs
   are never touched:
 
