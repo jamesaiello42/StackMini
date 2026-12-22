@@ -1,6 +1,8 @@
 // StackMini frontend: plain ES modules, no build step.
 import { initMobile } from '/mobile.js';
 import { $, $$, state, api, showLogin, refreshHost } from '/common.js';
+import { initSwitcher } from '/switcher.js';
+import { noteRecent } from '/vm-info.js';
 import { viewMachines } from '/page-machines.js';
 import { viewVm } from '/page-vm.js';
 import { viewIsos } from '/page-isos.js';
@@ -93,11 +95,12 @@ function route() {
   $$('nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === (page === 'vm' ? 'machines' : page || 'machines')));
   if (!page) return viewMachines();
   if (page === 'settings') return viewSettings();
-  if (page === 'vm' && arg) return viewVm(arg);
+  if (page === 'vm' && arg) { noteRecent(arg); return viewVm(arg); }
   if (page === 'isos') return viewIsos();
   if (page === 'host') return viewHost();
   if (page === 'sandbox') return viewSandbox();
   viewMachines();
 }
 
+initSwitcher();
 boot();

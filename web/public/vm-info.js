@@ -64,27 +64,31 @@ export function vmActions(vm, { full = false } = {}) {
   return `<button class="btn small primary" data-act="start" ${busy ? 'disabled' : ''}>Start</button>`;
 }
 
+/** Do one of vmActions' actions. b: its button, if it has one. after: called when it's done, unless the user said no. */
+export async function runVmAction(vm, a, b = null, after = () => {}) {
+  if (a === 'console') return openConsole(vm.id);
+  if (a === 'kill' && !confirm(`Force off "${vm.name}"? Unsaved data in the VM will be lost.`)) return;
+  if (a === 'reset' && !confirm(`Hard-reset "${vm.name}"?`)) return;
+  if (a === 'discard') {
+    if (!confirm(`Discard the saved state of "${vm.name}"?\n\nWhatever was open in the VM is lost, like pulling the plug. The next start boots it fresh.`)) return;
+    await act(b, () => api('DELETE', `/api/vms/${vm.id}/suspend`), 'Saved state discarded');
+    return after();
+  }
+  const msg = { start: vm.status?.suspended ? 'Resuming…' : 'Starting…', stop: 'Shutdown signal sent', kill: 'Powered off', reset: 'Reset',
+    pause: 'Paused', resume: 'Resumed', suspend: 'Suspended: Start carries on where it was' }[a];
+  if (a === 'suspend' && b) b.textContent = 'Saving…';
+  const r = await act(b, () => api('POST', `/api/vms/${vm.id}/${a}`), msg);
+  if (r?.start?.warning) toast(r.start.warning, 'err');
+  if (r?.stop?.note) toast(r.stop.note);
+  if (r && a === 'start') setTimeout(() => openConsole(vm.id), 600);
+  after();
+}
+
 export function bindVmActions(root, vm, after) {
-  $$('[data-act]', root).forEach((b) => b.addEventListener('click', async (e) => {
+  $$('[data-act]', root).forEach((b) => b.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    const a = b.dataset.act;
-    if (a === 'console') return openConsole(vm.id);
-    if (a === 'kill' && !confirm(`Force off "${vm.name}"? Unsaved data in the VM will be lost.`)) return;
-    if (a === 'reset' && !confirm(`Hard-reset "${vm.name}"?`)) return;
-    if (a === 'discard') {
-      if (!confirm(`Discard the saved state of "${vm.name}"?\n\nWhatever was open in the VM is lost, like pulling the plug. The next start boots it fresh.`)) return;
-      await act(b, () => api('DELETE', `/api/vms/${vm.id}/suspend`), 'Saved state discarded');
-      return after();
-    }
-    const msg = { start: vm.status?.suspended ? 'Resuming…' : 'Starting…', stop: 'Shutdown signal sent', kill: 'Powered off', reset: 'Reset',
-      pause: 'Paused', resume: 'Resumed', suspend: 'Suspended: Start carries on where it was' }[a];
-    if (a === 'suspend') b.textContent = 'Saving…';
-    const r = await act(b, () => api('POST', `/api/vms/${vm.id}/${a}`), msg);
-    if (r?.start?.warning) toast(r.start.warning, 'err');
-    if (r?.stop?.note) toast(r.stop.note);
-    if (r && a === 'start') setTimeout(() => openConsole(vm.id), 600);
-    after();
+    runVmAction(vm, b.dataset.act, b, after);
   }));
 }
 
@@ -93,7 +97,27 @@ export function userTags(vm) {
   return `<div class="user-tags">${vm.tags.map((t) => `<a href="#" class="tag user-tag" data-tagfilter="${esc(t)}" title="Show only “${esc(t)}”">${esc(t)}</a>`).join('')}</div>`;
 }
 
+const RECENT = 'vmm.recentVms';
+/** Ids of the VMs used last in this browser, newest first. */
+export function recentVms() {
+  try { return JSON.parse(localStorage.getItem(RECENT)) || []; } catch { return []; }
+}
+export function noteRecent(id) {
+  try { localStorage.setItem(RECENT, JSON.stringify([id, ...recentVms().filter((x) => x !== id)].slice(0, 20))); } catch { /* storage is off or full: no order then */ }
+}
+
+/** Remote Desktop in the browser can be opened now. */
+export const rdpReady = (vm) => vm.engine === 'qemu' && vm.os === 'windows' && !!vm.rdp?.enabled && (vm.network?.mode || 'nat') === 'nat' && !!vm.status?.running;
+export function openRdp(id) {
+  noteRecent(id);
+  const url = `/rdp.html?vm=${encodeURIComponent(id)}`;
+  // on a phone it stays in the same tab, like the button on the VM's page
+  if (matchMedia('(pointer: coarse)').matches) location.href = url;
+  else window.open(url, '_blank', 'noopener');
+}
+
 export function openConsole(id) {
+  noteRecent(id);
   const url = `/console.html?id=${encodeURIComponent(id)}`;
   // Added to the iPhone home screen, a new window would open in Safari: stay in the app instead
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;

@@ -467,3 +467,36 @@ nav .short { display: none; }
 .rdp-sheet-list button { display: block; width: 100%; min-height: 46px; border: 0; background: none; color: var(--text); font: inherit; font-size: 16px; touch-action: manipulation; }
 .rdp-sheet-list button + button { border-top: 1px solid var(--border); }
 .rdp-sheet-list button.danger { color: var(--red); }
+
+/* the quick switcher (⌘K) and its button in the side bar, or in the top bar on a phone */
+.switcher { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--muted); font: inherit; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.switcher:hover { border-color: #3a4352; color: var(--text); }
+.switcher .ico { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.switcher kbd { margin-left: auto; font: inherit; font-size: 12px; }
+.qs-backdrop { position: fixed; inset: 0; z-index: 75; background: rgba(0,0,0,.6); display: flex; justify-content: center; align-items: flex-start; padding: 12vh 20px 20px; }
+.qs { width: min(600px, 100%); max-height: 100%; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; box-shadow: 0 16px 50px rgba(0,0,0,.5); }
+.qs-top { display: flex; align-items: center; gap: 8px; padding: 10px; border-bottom: 1px solid var(--border); }
+.qs-top input { flex: 1; min-width: 0; font-size: 16px; }
+#qs-list { overflow-y: auto; max-height: 420px; padding: 6px; overscroll-behavior: contain; }
+.qs-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.qs-row:hover { background: var(--panel-2); }
+.qs-row.on { background: rgba(91,140,255,.18); }
+.qs-icon { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.qs-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.qs-row .status { margin-left: 0; font-weight: 500; }
+.qs-does { margin-left: auto; padding-left: 8px; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+.qs-none { padding: 22px; text-align: center; color: var(--muted); }
+.qs-foot { padding: 9px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12.5px; }
+@media (max-width: 760px) {
+  .switcher { order: 1; margin: 0; padding: 0; width: 36px; height: 36px; justify-content: center; flex: 0 0 auto; }
+  .switcher span, .switcher kbd { display: none; }
+  .sidebar-foot { min-width: 0; } /* on narrow phones the runner's name gives way to the button */
+  #runner-pill { min-width: 0; flex: 0 1 auto; }
+  #logout { flex: 0 0 auto; }
+  .switcher .ico { width: 18px; height: 18px; }
+  .qs-backdrop { padding: max(10px, env(safe-area-inset-top)) 10px 10px; }
+  #qs-list { max-height: 50dvh; }
+  .qs-row { padding: 12px 10px; }
+  .qs-state { display: none; }
+}
