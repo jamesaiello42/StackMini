@@ -14,7 +14,7 @@ const psValue = (v) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64St
 
 // One line of JSON: running programs, autostart entries, connections and the DNS cache.
 export const WINDOWS_SNAPSHOT = `
-$r = [ordered]@{ now = (Get-Date).ToString('o'); processes = @(); autoruns = @(); connections = @(); dns = @() }
+$r = [ordered]@{ now = (Get-Date).ToString('o'); self = $PID; processes = @(); autoruns = @(); connections = @(); dns = @() }
 try {
   $ps = @(Get-CimInstance Win32_Process)
   # the guest agent's service, which runs this script (through a helper process per command):
@@ -74,7 +74,7 @@ export function windowsStartedScript(since) {
   return `$since = [datetime]::Parse(${psValue(since)})
 $r = [ordered]@{ ok = $true; started = @() }
 try {
-  $r.started = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = $since } -MaxEvents 5000 -ErrorAction Stop | ForEach-Object {
+  $r.started = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = $since } -MaxEvents 5000 -ErrorAction Stop | Sort-Object RecordId | ForEach-Object {
     $d = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $d[$_.Name] = [string]$_.'#text' }
     $c = [string]$d.CommandLine
     [ordered]@{ pid = [Convert]::ToInt32([string]$d.NewProcessId, 16); parent = [Convert]::ToInt32([string]$d.ProcessId, 16); path = [string]$d.NewProcessName; cmd = $c.Substring(0, [Math]::Min(400, $c.Length)) }
@@ -94,11 +94,30 @@ export function parseStarted(out) {
   });
 }
 
+// The start log, in order: a process is the check's own if whatever held its parent's pid at
+// that moment was (Windows reuses pids within minutes, so "a pid that was once ours" isn't
+// enough). What names the file is never the check's own, nor is anything it starts.
+function splitStarted(started, agent, sample) {
+  const s = String(sample || '').toLowerCase();
+  const names = (p) => !!s && (p.path.toLowerCase() === s || String(p.cmd || '').toLowerCase().includes(s));
+  const holder = new Map(agent ? [[agent, true]] : []);
+  const mine = [];
+  const own = [];
+  for (const p of started) {
+    const isOwn = !!holder.get(p.parent) && !names(p);
+    holder.set(p.pid, isOwn);
+    (isOwn ? own : mine).push(p);
+  }
+  return { mine, own };
+}
+
 /** Adds the programs Windows logged as started (some may have come and gone between samples). */
 export function addStarted(w, started, sample) {
   if (!started) return;
   const agent = w.before?.agent || 0;
-  const mine = ownOut(started, agent, sample);
+  const { mine, own } = splitStarted(started, agent, sample);
+  // a sample can catch one of the check's own commands whose helper had already ended
+  for (const [k, p] of w.processes) if (own.some((o) => o.pid === p.pid && o.name.toLowerCase() === p.name.toLowerCase() && o.cmd === p.cmd)) w.processes.delete(k);
   for (const p of mine) {
     const k = `${p.pid}:${p.name}`;
     // already running before the file, or seen by a sample (with its full details)
@@ -114,7 +133,7 @@ export function addStarted(w, started, sample) {
 // Prints the same JSON, built by hand with the tools every distro has. $1: the sample's path.
 export const LINUX_SNAPSHOT = `
 q() { printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | tr -d '\\000-\\037'; }
-printf '{"agent":%s,"processes":[' "$PPID"
+printf '{"agent":%s,"self":%s,"processes":[' "$PPID" "$$"
 s=''; for d in /proc/[0-9]*; do n=$(cat "$d/comm" 2>/dev/null) || continue; e=$(readlink "$d/exe" 2>/dev/null); pp=$(awk '/^PPid:/{print $2}' "$d/status" 2>/dev/null); c=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null | cut -c1-400)
   printf '%s{"pid":%s,"name":"%s","path":"%s","parent":%s,"cmd":"%s"}' "$s" "\${d#/proc/}" "$(q "$n")" "$(q "$e")" "\${pp:-0}" "$(q "$c")"; s=','; done
 printf '],"autoruns":['
@@ -148,9 +167,11 @@ const arr = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : []
 // command that has ended, so it isn't one of them.
 // sample: the file's path; what names it is the file running, and is never left out (in the
 // start log, the file's process does come from the guest agent's command that opened it).
-function ownOut(processes, agent, sample = '') {
-  if (!agent) return processes;
-  const own = new Set([agent]);
+// roots: the agent's pid and this snapshot's own (its helper process may have ended already,
+// which breaks the chain up to the agent).
+function ownOut(processes, roots, sample = '') {
+  const own = new Set([roots].flat().filter((x) => x > 0));
+  if (!own.size) return processes;
   const s = String(sample).toLowerCase();
   const names = (p) => !!s && (p.path.toLowerCase() === s || String(p.cmd || '').toLowerCase().includes(s));
   for (let grew = true; grew;) {
@@ -167,7 +188,7 @@ export function parseSnapshot(out) {
   return {
     agent: Number(r.agent) || 0,
     now: /^\d{4}-\d\d-\d\dT[\d:.]+([+-]\d\d:\d\d|Z)?$/.test(r.now || '') ? r.now : null,
-    processes: ownOut(arr(r.processes).slice(0, 2000).map((x) => ({ pid: Number(x?.pid) || 0, name: str(x?.name, 120), path: str(x?.path), parent: Number(x?.parent) || 0, cmd: str(x?.cmd) })), Number(r.agent) || 0),
+    processes: ownOut(arr(r.processes).slice(0, 2000).map((x) => ({ pid: Number(x?.pid) || 0, name: str(x?.name, 120), path: str(x?.path), parent: Number(x?.parent) || 0, cmd: str(x?.cmd) })), [Number(r.agent) || 0, Number(r.self) || 0]),
     autoruns: arr(r.autoruns).slice(0, 5000).map((x) => str(x, 600)),
     connections: arr(r.connections).slice(0, 500).map((x) => ({ remote: str(x?.remote, 64), port: Number(x?.port) || 0, state: str(x?.state, 20), pid: Number(x?.pid) || 0 })),
     dns: arr(r.dns).slice(0, 500).map((x) => str(x, 255)),

@@ -2154,3 +2154,35 @@ test('isoEfiArch: spots the CPU a UEFI installer disc boots (ARM64, x64, both, n
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("behaviour report: the snapshot's own PowerShell after its helper ended, and reused pids", async () => {
+  const b = await import('../src/behaviour.js');
+  const ps = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  // the helper (1192) that started this snapshot's PowerShell has ended: only "self" ties it to the check
+  const snap = b.parseSnapshot(JSON.stringify({ agent: 3092, self: 1200, processes: [
+    { pid: 1200, name: 'powershell.exe', path: ps, parent: 1192, cmd: 'powershell.exe -EncodedCommand AAAA' },
+    { pid: 1210, name: 'conhost.exe', path: 'C:\\Windows\\System32\\conhost.exe', parent: 1200, cmd: 'conhost.exe 0xffffffff' },
+    { pid: 1300, name: 'notepad.exe', path: 'C:\\Windows\\System32\\notepad.exe', parent: 900, cmd: 'notepad.exe' },
+  ], autoruns: [], connections: [], dns: [] }));
+  assert.deepEqual(snap.processes.map((p) => p.pid), [1300]);
+  assert.match(b.WINDOWS_SNAPSHOT, /self = \$PID/);
+  assert.match(b.windowsStartedScript('2026-12-22T13:00:00Z'), /Sort-Object RecordId/, 'the start log is read in order');
+
+  // pid 2336 is first one of the check's helpers, then (reused) the file's own program
+  const sample = 'C:\\Users\\Public\\Downloads\\sample-1234abcd.exe';
+  const w = b.newWatch(b.parseSnapshot(JSON.stringify({ now: '2026-12-22T13:00:00Z', agent: 3092, processes: [], autoruns: [], connections: [], dns: [] })));
+  // a sample caught one of the check's PowerShells, whose helper had ended
+  b.addSample(w, b.parseSnapshot(JSON.stringify({ agent: 3092, self: 9999, processes: [
+    { pid: 2400, name: 'powershell.exe', path: ps, parent: 2336, cmd: 'powershell.exe -EncodedCommand BBBB' },
+  ], autoruns: [], connections: [], dns: [] })));
+  b.addStarted(w, b.parseStarted(JSON.stringify({ ok: true, started: [
+    { pid: 2336, parent: 3092, path: 'C:\\qga\\gspawn-win64-helper.exe', cmd: 'gspawn-win64-helper.exe' },
+    { pid: 2400, parent: 2336, path: ps, cmd: 'powershell.exe -EncodedCommand BBBB' },
+    { pid: 4000, parent: 700, path: 'C:\\Windows\\System32\\cmd.exe', cmd: `cmd.exe /c start "" "${sample}"` },
+    { pid: 2336, parent: 4000, path: sample, cmd: sample },
+    { pid: 2500, parent: 2336, path: 'C:\\Users\\Public\\dropped.exe', cmd: 'dropped.exe' },
+  ] })), sample);
+  const rep = b.buildReport(w, { sample });
+  assert.deepEqual(rep.processes.map((p) => p.pid).sort(), [2336, 2500, 4000], "a reused pid doesn't hide the file's program or what it starts; the check's own PowerShell is gone");
+  assert.match(rep.flags.map((f) => f.text).join('\n'), /dropped\.exe/);
+});
