@@ -247,6 +247,22 @@ export function saveUnattend(spec, vmDirPath) {
   return file;
 }
 
+const xmlUnesc = (s) => String(s).replace(/&(amp|lt|gt|quot|apos);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[e]);
+
+/**
+ * The local account that saveUnattend() set up: { name, password }, or null when the VM has no
+ * answer file of ours. The password is '' when the account was made without one.
+ */
+export function setupAccount(vmDirPath) {
+  let xml;
+  try { xml = fs.readFileSync(path.join(vmDirPath, UNATTEND), 'utf8'); } catch { return null; }
+  const acct = /<LocalAccount\b[^>]*>([\s\S]*?)<\/LocalAccount>/.exec(xml)?.[1];
+  const name = acct && /<Name>([^<]*)<\/Name>/.exec(acct)?.[1];
+  if (!name) return null;
+  const pw = /<Password>\s*<Value>([^<]*)<\/Value>/.exec(acct)?.[1];
+  return { name: xmlUnesc(name), password: xmlUnesc(pw ?? '') };
+}
+
 /** What the cached drivers disc was built from; any change rebuilds it. */
 export function discStamp(src, st, arch, unattend) {
   return { src: path.basename(src), size: st.size, mtimeMs: Math.round(st.mtimeMs), arch,

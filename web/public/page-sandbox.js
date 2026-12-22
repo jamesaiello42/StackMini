@@ -51,9 +51,10 @@ async function drawCheckTemplates() {
       <div class="hint">Files then open on the signed-in desktop, so their windows show in the screenshots. The account's password is stored inside this VM, and in every copy of it: use an account made only for this VM. The VM must be running.</div>
       <div class="grid2 u-items-center">
         <label>Windows account<input id="ct-as-user" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <label>Its password<input id="ct-as-pass" type="password" maxlength="127" autocomplete="off"></label>
+        <label>Its password (empty if it has none)<input id="ct-as-pass" type="password" maxlength="127" autocomplete="off"></label>
       </div>
       <div class="btn-row"><button class="btn" id="ct-as-go">Turn on auto sign-in</button><button class="btn ghost" id="ct-as-off">Turn off</button></div>
+      <div class="hint">Did StackMini install this Windows with a local account? Then it knows that account's password: <button class="btn small" id="ct-as-setup">Use the account from setup</button></div>
     </details>` : '<div class="hint">No Windows or Linux VMs to make a test template from yet.</div>'}`;
   const vmId = () => $('#ct-vm')?.value;
   const show = (r) => { $('#ct-result').innerHTML = items(r) || ''; };
@@ -78,6 +79,12 @@ async function drawCheckTemplates() {
     if (!confirm(`Turn on auto sign-in in "${name}"? Its Windows will sign in as ${body.user || '?'} by itself, with the password stored in the VM.`)) return;
     const r = await act(e.target, () => api('POST', `/api/vms/${encodeURIComponent(vmId())}/auto-signin`, body), 'Auto sign-in is on from the next start');
     if (r) { $('#ct-as-pass').value = ''; show(null); }
+  };
+  if ($('#ct-as-setup')) $('#ct-as-setup').onclick = async (e) => {
+    const name = cands.find((v) => v.id === vmId())?.name || 'this VM';
+    if (!confirm(`Turn on auto sign-in in "${name}" with the account StackMini made when it installed Windows? Its password stays stored in the VM.`)) return;
+    const r = await act(e.target, () => api('POST', `/api/vms/${encodeURIComponent(vmId())}/auto-signin`, { fromSetup: true }), 'Auto sign-in is on from the next start');
+    if (r) show(null);
   };
   if ($('#ct-as-off')) $('#ct-as-off').onclick = async (e) => {
     const r = await act(e.target, () => api('POST', `/api/vms/${encodeURIComponent(vmId())}/auto-signin`, { off: true }), 'Auto sign-in is off, and the stored password is removed');

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 
 test('test template readiness: Windows and Linux answers become a checklist', async () => {
   const { windowsItems, linuxItems, WINDOWS_SCRIPT } = await import('../src/checkready.js');
@@ -134,10 +135,10 @@ test('auto sign-in: what is typed goes into the script only as base64', async ()
   const script = c.autoSignInScript('tester', evil);
   assert.ok(!script.includes(evil) && !script.includes('$(calc)'), 'the password is not in the script as text');
   assert.ok(script.includes(Buffer.from(evil, 'utf8').toString('base64')));
-  assert.match(script, /ValidateCredentials/, 'the password is checked before it is stored');
-  assert.ok(script.indexOf('ValidateCredentials') < script.indexOf('AutoAdminLogon'));
+  assert.match(script, /\[VmmLsa\]::Logon\(\$u, \$p\)/, 'the password is checked by signing in with it, before it is stored');
+  assert.ok(script.indexOf('[VmmLsa]::Logon') < script.indexOf('AutoAdminLogon'));
   assert.deepEqual(c.autoSignInRequest({ user: ' tester ', password: 'p w' }), { user: 'tester', password: 'p w' });
-  for (const bad of [{}, { user: 'tester' }, { user: 'a\\b', password: 'x' }, { user: '..', password: 'x' }, { user: 'x'.repeat(21), password: 'x' },
+  for (const bad of [{}, { user: 'a\\b', password: 'x' }, { user: '..', password: 'x' }, { user: 'x'.repeat(21), password: 'x' },
     { user: 'tester', password: 'a\nb' }, { user: 'tester', password: 'x'.repeat(128) }, { user: 'tester', password: 5 }]) {
     assert.throws(() => c.autoSignInRequest(bad), (e) => e.status === 400, JSON.stringify(bad));
   }
@@ -173,11 +174,57 @@ test('auto sign-in: the password goes into the LSA secret, never the plain regis
   const c = await import('../src/checkready.js');
   const script = c.autoSignInScript('tester', 'pw');
   assert.match(script, /\[VmmLsa\]::Store\('DefaultPassword', \$p\)/, 'Winlogon reads the secret first, so a stale one is replaced');
-  assert.doesNotMatch(script, /Set-ItemProperty[^\n]*-Name DefaultPassword/, 'no plain-text copy in the registry');
+  assert.doesNotMatch(script, /-Name DefaultPassword -Value \$p/, 'no plain-text copy in the registry');
+  assert.match(script, /if \(\$p -eq ''\)/, 'only a blank password goes in the registry, as an empty value');
   assert.match(script, /Remove-ItemProperty -Path \$w -Name DefaultPassword/, 'an old plain-text copy is removed');
-  assert.ok(script.indexOf('ValidateCredentials') < script.indexOf("Store('DefaultPassword'"), 'checked before it is stored');
+  assert.ok(script.indexOf('[VmmLsa]::Logon') < script.indexOf("Store('DefaultPassword'"), 'checked before it is stored');
   assert.ok(script.indexOf("Store('DefaultPassword'") < script.indexOf("AutoAdminLogon -Value '1'"), 'stored before it is turned on');
   assert.match(c.AUTO_SIGNIN_OFF_SCRIPT, /\[VmmLsa\]::Store\('DefaultPassword', \$null\)/, 'off deletes the secret too');
   const agent = (word) => ({ async cmd(name) { return name === 'guest-exec' ? { pid: 1 } : { exited: true, exitcode: 0, 'out-data': Buffer.from(`${word}\n`).toString('base64') }; } });
   await assert.rejects(c.autoSignIn(agent('nosecret'), { os: 'windows' }, { user: 'tester', password: 'pw' }), (e) => e.status === 502 && /store the password/.test(e.message));
+});
+
+test('auto sign-in: the readiness check says why it would fail, never the password', async () => {
+  const c = await import('../src/checkready.js');
+  const s = c.AUTO_SIGNIN_STATE_SCRIPT;
+  assert.match(s, /\[VmmLsa\]::Read\('DefaultPassword'\)/, 'tests the password Winlogon will use: the secret first');
+  assert.match(s, /\[VmmLsa\]::Logon\(\$r\.user, \$p\)/);
+  assert.doesNotMatch(s, /\$r\.\w+ = \$p\b/, 'the password itself is never in the answer');
+  const one = (x) => c.autoSignInItem(JSON.stringify({ on: true, user: 'tester', domain: 'PC', computer: 'PC', regPassword: false, passwordless: 0, userEnabled: true, secret: true, works: true, ...x }));
+  assert.equal(one({}).ok, true);
+  assert.equal(one({}).label, 'Windows signs in by itself (as tester)');
+  assert.match(one({ works: false }).hint, /doesn't work for tester/);
+  assert.match(one({ works: false }).hint, /saved sign-in password overrides it/);
+  assert.match(one({ works: null, secret: false }).hint, /no password saved/);
+  assert.match(one({ passwordless: 2 }).hint, /Windows Hello/);
+  assert.match(one({ userEnabled: false }).hint, /no enabled local account/);
+  assert.match(one({ domain: 'OTHER' }).hint, /signs in to "OTHER"/);
+  assert.equal(one({ domain: '.' }).ok, true, '"." is this computer');
+  assert.match(one({ logonCount: 0 }).hint, /run out/);
+  assert.equal(one({ logonCount: 3 }).ok, true);
+  assert.equal(c.autoSignInItem(JSON.stringify({ on: false })).ok, false);
+  assert.equal(c.autoSignInItem('not json', true).ok, true, 'falls back to the first check');
+  assert.equal(c.autoSignInItem('', false).ok, false);
+});
+
+test('auto sign-in: an account with no password works too', async () => {
+  const c = await import('../src/checkready.js');
+  assert.deepEqual(c.autoSignInRequest({ user: 'tester', password: '' }), { user: 'tester', password: '' });
+  const script = c.autoSignInScript('tester', '');
+  assert.match(script, /Logon\(\$u, \$p\) -notin @\(0, 1327\)/, 'a right blank password is "restricted" (1327), not wrong (1326)');
+  assert.match(script, /Store\('DefaultPassword', \$null\)/, 'an old saved secret would win over the empty password');
+});
+
+test('auto sign-in: the account from setup is read back from the answer file', async () => {
+  const w = await import('../src/windrivers.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-unattend-'));
+  try {
+    assert.equal(w.setupAccount(dir), null, 'no answer file: nothing known');
+    fs.writeFileSync(path.join(dir, w.UNATTEND), w.unattendXml('aarch64', { name: 'tester', password: `a&b<c>"d'e` }, 'vm'));
+    assert.deepEqual(w.setupAccount(dir), { name: 'tester', password: `a&b<c>"d'e` });
+    fs.writeFileSync(path.join(dir, w.UNATTEND), w.unattendXml('aarch64', { name: 'tester' }, 'vm'));
+    assert.deepEqual(w.setupAccount(dir), { name: 'tester', password: '' }, 'made without a password');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

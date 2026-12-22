@@ -67,7 +67,13 @@ export async function readiness(a, info) {
   const items = [item('agent', true, `The guest agent answers${info.osName ? ` (${String(info.osName).slice(0, 60)})` : ''}`)];
   if (info.os === 'windows') {
     const r = await powershell(a, WINDOWS_SCRIPT, { timeoutMs: 60000 }).catch((e) => ({ code: -1, out: '', err: e.message }));
-    items.push(...windowsItems(r.out));
+    const found = windowsItems(r.out);
+    const at = found.findIndex((x) => x.id === 'autosignin');
+    if (at >= 0) {
+      const s = await powershell(a, AUTO_SIGNIN_STATE_SCRIPT, { timeoutMs: 60000 }).catch(() => ({ out: '' }));
+      found[at] = autoSignInItem(s.out, found[at].ok);
+    }
+    items.push(...found);
   } else {
     const r = await exec(a, '/bin/sh', ['-c', LINUX_SCRIPT], { timeoutMs: 30000 }).catch(() => null);
     items.push(...(r ? linuxItems(r.out) : [item('exec', false, 'Programs run in the VM', 'The guest agent answered but could not run a program.', { blocking: true })]));
@@ -85,10 +91,11 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 /** { user, password } from a request body, or an error with status 400. */
 export function autoSignInRequest(body) {
   const user = typeof body?.user === 'string' ? body.user.trim() : '';
-  const password = typeof body?.password === 'string' ? body.password : '';
+  const password = body?.password;
+  if (typeof password !== 'string') throw fail(400, "Give that account's password (leave it empty if it has none)");
   // a local account name: no \ / [ ] : ; | = , + * ? < > " and at most 20 characters
   if (!/^[A-Za-z0-9._ -]{1,20}$/.test(user) || /^[. ]+$/.test(user)) throw fail(400, 'Give the name of a local Windows account (letters, digits, . _ - and spaces)');
-  if (!password || password.length > 127 || /[\u0000-\u001f\u007f]/.test(password)) throw fail(400, "Give that account's password (the account needs one)");
+  if (password.length > 127 || /[\u0000-\u001f\u007f]/.test(password)) throw fail(400, "Give that account's password (leave it empty if it has none)");
   return { user, password };
 }
 
@@ -107,6 +114,33 @@ public static class VmmLsa {
   [DllImport("advapi32.dll")] static extern uint LsaStorePrivateData(IntPtr handle, ref U key, IntPtr data);
   [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr handle);
   [DllImport("advapi32.dll")] static extern int LsaNtStatusToWinError(uint status);
+  [DllImport("advapi32.dll")] static extern uint LsaRetrievePrivateData(IntPtr handle, ref U key, out IntPtr data);
+  [DllImport("advapi32.dll")] static extern uint LsaFreeMemory(IntPtr buffer);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  // signs in as a local account, the way Winlogon will: 0 when the password is right, 1327
+  // when it is right but Windows limits where it may be used (a blank password), else the error
+  public static int Logon(string user, string password) {
+    IntPtr t;
+    if (LogonUser(user, ".", password, 2, 0, out t)) { CloseHandle(t); return 0; }
+    return Marshal.GetLastWin32Error();
+  }
+  // the secret's value, or null when there is none
+  public static string Read(string name) {
+    A a = new A(); a.Length = Marshal.SizeOf(typeof(A));
+    IntPtr h;
+    if (LsaOpenPolicy(IntPtr.Zero, ref a, 0x00000004, out h) != 0) return null;
+    U k = Str(name); IntPtr p = IntPtr.Zero;
+    try {
+      if (LsaRetrievePrivateData(h, ref k, out p) != 0 || p == IntPtr.Zero) return null;
+      U v = (U)Marshal.PtrToStructure(p, typeof(U));
+      return v.Buffer == IntPtr.Zero ? null : Marshal.PtrToStringUni(v.Buffer, v.Length / 2);
+    } finally {
+      if (p != IntPtr.Zero) LsaFreeMemory(p);
+      LsaClose(h);
+      Marshal.FreeHGlobal(k.Buffer);
+    }
+  }
   static U Str(string s) { U u = new U(); u.Buffer = Marshal.StringToHGlobalUni(s); u.Length = (ushort)(s.Length * 2); u.MaximumLength = (ushort)(s.Length * 2 + 2); return u; }
   public static int Store(string name, string value) {
     A a = new A(); a.Length = Marshal.SizeOf(typeof(A));
@@ -128,21 +162,27 @@ public static class VmmLsa {
 '@ }`;
 
 // The values go in as base64 (psString): nothing typed can become PowerShell code. Prints one
-// word: on, nouser or badpassword. The password is checked before anything is stored, so a typo
+// word: on, nouser, badpassword or nosecret. The password is checked by signing in with it, the
+// way Winlogon will (an empty one too), before anything is stored, so a typo
 // can't leave the VM trying a wrong password at every start.
 export function autoSignInScript(user, password) {
   return `$u = ${psString(user)}
 $p = ${psString(password)}
 if (-not (Get-LocalUser -Name $u -ErrorAction SilentlyContinue | Where-Object { $_.Enabled })) { Write-Output 'nouser'; exit 0 }
-Add-Type -AssemblyName System.DirectoryServices.AccountManagement
-$ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
-if (-not $ctx.ValidateCredentials($u, $p)) { Write-Output 'badpassword'; exit 0 }
+${LSA_TYPE}
+if ([VmmLsa]::Logon($u, $p) -notin @(0, 1327)) { Write-Output 'badpassword'; exit 0 }
 $w = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'
 Set-ItemProperty -Path $w -Name DefaultUserName -Value $u
 Set-ItemProperty -Path $w -Name DefaultDomainName -Value $env:COMPUTERNAME
-${LSA_TYPE}
-if ([VmmLsa]::Store('DefaultPassword', $p) -ne 0) { Write-Output 'nosecret'; exit 0 }
-Remove-ItemProperty -Path $w -Name DefaultPassword -ErrorAction SilentlyContinue
+if ($p -eq '') {
+  # no password: Winlogon signs in with an empty one; a saved secret would win over it
+  $e = [VmmLsa]::Store('DefaultPassword', $null)
+  if ($e -ne 0 -and $e -ne 2) { Write-Output 'nosecret'; exit 0 }
+  Set-ItemProperty -Path $w -Name DefaultPassword -Value ''
+} else {
+  if ([VmmLsa]::Store('DefaultPassword', $p) -ne 0) { Write-Output 'nosecret'; exit 0 }
+  Remove-ItemProperty -Path $w -Name DefaultPassword -ErrorAction SilentlyContinue
+}
 Set-ItemProperty -Path $w -Name AutoAdminLogon -Value '1'
 Remove-ItemProperty -Path $w -Name AutoLogonCount -ErrorAction SilentlyContinue
 Write-Output 'on'`;
@@ -173,4 +213,44 @@ export async function autoSignIn(a, info, body) {
   if (word === 'nosecret') throw fail(502, 'The VM could not store the password for auto sign-in');
   if (word !== 'on') throw fail(502, 'The VM could not turn auto sign-in on');
   return { on: true, user };
+}
+
+// What auto sign-in will actually do at the next start, without showing any password: whether
+// the password Winlogon will use (the LSA secret first, then the registry value) works for the
+// account, and the settings known to stop it. Prints one line of JSON.
+export const AUTO_SIGNIN_STATE_SCRIPT = `$w = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' -ErrorAction SilentlyContinue
+$r = [ordered]@{ on = ($w.AutoAdminLogon -eq '1'); user = [string]$w.DefaultUserName; domain = [string]$w.DefaultDomainName; computer = $env:COMPUTERNAME }
+$r.logonCount = $w.AutoLogonCount
+$r.regPassword = $w.PSObject.Properties.Name -contains 'DefaultPassword'
+$r.passwordless = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\PasswordLess\\Device' -ErrorAction SilentlyContinue).DevicePasswordLessBuildVersion
+$r.userEnabled = [bool](Get-LocalUser -Name $r.user -ErrorAction SilentlyContinue | Where-Object { $_.Enabled })
+$r.secret = $false; $r.works = $null
+try {
+${LSA_TYPE}
+  $p = [VmmLsa]::Read('DefaultPassword')
+  $r.secret = $null -ne $p
+  if ($null -eq $p -and $r.regPassword) { $p = [string]$w.DefaultPassword }
+  if ($null -ne $p -and $r.user) {
+    $r.works = ([VmmLsa]::Logon($r.user, $p)) -in @(0, 1327)
+  }
+  $p = $null
+} catch { $r.error = $_.Exception.Message }
+$r | ConvertTo-Json -Compress`;
+
+/** The auto sign-in readiness item from AUTO_SIGNIN_STATE_SCRIPT's output (or from the older check, on). */
+export function autoSignInItem(out, on) {
+  let s = null;
+  try { s = JSON.parse(String(out || '').trim().split('\n').pop()); } catch {}
+  const label = 'Windows signs in by itself';
+  const base = "Without it, files open as SYSTEM behind the lock screen, and the screenshots show little. Use \"Windows: auto sign-in\" below with a local account and its password. That keeps the account's password in the VM: use one made only for this VM.";
+  if (!s || typeof s !== 'object') return item('autosignin', on === true, label, base);
+  const user = String(s.user || '').slice(0, 20);
+  if (!s.on) return item('autosignin', false, label, base);
+  if (Number(s.passwordless) === 2) return item('autosignin', false, `${label} (as ${user})`, 'It is on, but Windows only allows Windows Hello sign-in, which stops it. In Settings → Accounts → Sign-in options, turn off "For improved security, only allow Windows Hello sign-in", then turn auto sign-in on again.');
+  if (s.logonCount !== null && s.logonCount !== undefined && Number(s.logonCount) <= 0) return item('autosignin', false, `${label} (as ${user})`, 'It is on, but its count of automatic sign-ins (AutoLogonCount) has run out. Turn it on again: that removes the count.');
+  if (!s.userEnabled) return item('autosignin', false, `${label} (as ${user})`, `It is on, but there's no enabled local account named ${user}. Turn it on again with the right account.`);
+  if (s.domain && s.computer && String(s.domain).toLowerCase() !== String(s.computer).toLowerCase() && s.domain !== '.') return item('autosignin', false, `${label} (as ${user})`, `It is on, but it signs in to "${String(s.domain).slice(0, 40)}", not this computer ("${String(s.computer).slice(0, 40)}"). Turn it on again.`);
+  if (s.works === false) return item('autosignin', false, `${label} (as ${user})`, `It is on, but the password Windows will use at the next start doesn't work for ${user}${s.secret ? ' (a saved sign-in password overrides it)' : ''}. Turn it off and on again with the account's current password.`);
+  if (s.works !== true) return item('autosignin', false, `${label} (as ${user})`, `It is on, but Windows has no password saved for ${user}. Turn it on again.`);
+  return item('autosignin', true, `${label} (as ${user})`);
 }
