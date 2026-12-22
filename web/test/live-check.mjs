@@ -225,6 +225,7 @@ async function checkEveryday(restartWeb) {
   await inTurn('they start in order with StackMini', restartWeb);
   await until('the first one answers', 25, bootId, 5000);
   await until('the last one answers', 25, () => bootId(last), 5000);
+  for (const x of [first, last]) await inVm('systemctl is-system-running --wait || true', x); // Linux ignores a shutdown while it is still starting
   await group('stop');
   await until('both are off again', 3, async () => !(await on(first)) && !(await on(last)));
   await inTurn('they start in order as a group', () => api('POST', '/api/groups', { action: 'start', ids: [last, first] }));
