@@ -90,6 +90,7 @@ export async function viewVm(id) {
           <span class="hint">Windows 7 and older get older PC hardware that they have drivers for (an IDE disk, for example).</span></label>` : ''}
         ${hardwareFields(vm, { isNew: false })}
         <label class="check"><input type="checkbox" name="autostart" ${vm.autostart ? 'checked' : ''}> Start automatically when the Mac boots</label>
+        ${vm.engine === 'qemu' && !vm.template ? `<label class="check"><input type="checkbox" name="restartOnCrash" ${vm.restartOnCrash ? 'checked' : ''}> Start again by itself if it crashes</label>` : ''}
         <label>Notes<textarea name="notes" rows="3" maxlength="10000" placeholder="Password hints, IPs, what this VM is for…">${esc(vm.notes || '')}</textarea></label>
         <label>Tags<input name="tags" value="${esc((vm.tags || []).join(', '))}" placeholder="e.g. dev, games, test" autocomplete="off">
           <span class="hint">Separate with commas. Click a tag on the Machines page to show only those VMs.</span></label>
@@ -429,6 +430,7 @@ export async function viewVm(id) {
   $('#settings').onsubmit = async (e) => {
     e.preventDefault();
     const body = { name: $('[name=name]', e.target).value.trim(), notes: $('[name=notes]', e.target).value, autostart: $('[name=autostart]', e.target).checked,
+      ...($('[name=restartOnCrash]', e.target) ? { restartOnCrash: $('[name=restartOnCrash]', e.target).checked } : {}),
       tags: $('[name=tags]', e.target).value.split(',').map((t) => t.trim()).filter(Boolean), ...readHardware(e.target) };
     // only when it was changed: older VMs have none saved, and it counts as new hardware
     const ver = $('[name=winVersion]', e.target)?.value;

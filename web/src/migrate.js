@@ -80,6 +80,7 @@ migrateRoutes.post('/api/vms/:id/migrate', wrap(async (req, res) => {
       // the VM is on the other Mac from here on. This copy is now stale: never start it by itself
       moved = true;
       vm.autostart = false;
+      vm.restartOnCrash = false;
       vm.power = null;
       saveDb();
       for (let i = 1; ; i++) {

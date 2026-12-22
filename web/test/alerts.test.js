@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { AlertWatch } from '../src/alert-watch.js';
+import { AlertWatch, RestartLimit, wantsRestart } from '../src/alert-watch.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 21000 + Math.floor(Math.random() * 1000);
@@ -80,10 +80,24 @@ test('a VM that crashed is told once; one that was turned off is not', () => {
   assert.deepEqual(run({}, on, dead, on, dead, dead), ['dev crashed'], 'started again at once, then really gone');
   assert.deepEqual(run({}, on, null, dead, dead), ['dev crashed'], 'one answer missing');
   assert.deepEqual(run({}, on, { running: false, crashed: false }, dead), [], 'shut down from inside');
+  assert.deepEqual(run({}, on, { ...dead, suspended: true }, { ...dead, suspended: true }), [], 'suspended');
   assert.deepEqual(run({}, dead, dead), [], 'was already off when StackMini started');
   assert.deepEqual(run({ lastAction: { action: 'kill', at: new Date(now - 5000).toISOString() } }, on, dead, dead), [], 'Force off');
   assert.deepEqual(run({ lastAction: { action: 'start', at: new Date(now - 5000).toISOString() } }, on, dead, dead), ['dev crashed']);
   assert.deepEqual(run({ lastAction: { action: 'stop', at: new Date(now - 24 * 3600e3).toISOString() } }, on, dead, dead), ['dev crashed'], 'a stop it ignored yesterday');
+});
+
+test('starting again after a crash: only VMs that want it, and 3 times in an hour', () => {
+  const l = new RestartLimit();
+  const min = 60e3;
+  assert.deepEqual([0, 5, 10, 15, 59].map((m) => l.allow('a', m * min)), [true, true, true, false, false]);
+  assert.equal(l.allow('b', 15 * min), true, 'each VM has its own count');
+  assert.equal(l.allow('a', 61 * min), true, 'the first one is over an hour ago');
+  l.undo('a');
+  assert.equal(l.allow('a', 62 * min), true, 'a start that did not happen is not counted');
+  const vm = { engine: 'qemu', restartOnCrash: true };
+  assert.equal(wantsRestart(vm), true);
+  for (const no of [{ restartOnCrash: false }, { restartOnCrash: undefined }, { restartOnCrash: 'yes' }, { engine: 'tart' }, { template: true }, { pending: {} }, { migration: { state: 'running' } }]) assert.equal(wantsRestart({ ...vm, ...no }), false, JSON.stringify(no));
 });
 
 test('a VM frozen by a full drive is told once, and again only after it went on', () => {

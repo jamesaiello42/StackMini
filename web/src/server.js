@@ -346,7 +346,10 @@ async function onBoot() {
   for (const vm of db.vms) {
     // a move changes nothing about the VM itself, and the runner finishes it on its own
     if (vm.pending?.stage === 'moving') delete vm.pending;
-    if (vm.migration?.state === 'running') vm.migration = { ...vm.migration, state: 'error', error: 'StackMini restarted during the move. Check on the other Mac whether the VM arrived before you start it here.', at: new Date().toISOString() };
+    if (vm.migration?.state === 'running') {
+      vm.restartOnCrash = false; // it may run on the other Mac now
+      vm.migration = { ...vm.migration, state: 'error', error: 'StackMini restarted during the move. Check on the other Mac whether the VM arrived before you start it here.', at: new Date().toISOString() };
+    }
   }
   for (const vm of db.vms.filter((v) => v.pending && v.pending.stage !== 'error')) {
     vm.pending = { stage: 'error', error: 'Interrupted by a restart; delete this VM and try again' };

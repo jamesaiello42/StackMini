@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Start again after a crash:** tick **Start again by itself if it crashes** in a VM's settings. If its QEMU dies, StackMini starts it within about 2 minutes and tells you if alerts are on. It gives up after 3 new starts in an hour. A VM that you shut down, suspend or force off stays off.
 - **Safer backups, moves and encryption.** Restart the runner after updating.
   - **Backing up a running VM with several disks** copied them one after the other, so in the backup they could be minutes apart. Files that span disks (LVM, a database and its log) could be broken after a restore. All disks are now copied as they are at one moment. The copies need more room while the backup is made. Make a new backup of such VMs.
   - **A backup no longer fills the drive your VMs are on,** which would freeze them. It stops when less than 2 GB is left there. A restore first checks that there's room.

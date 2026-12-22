@@ -52,7 +52,7 @@ export class AlertWatch {
       if (status.running) { this.running.add(vm.id); continue; }
       const wasOn = this.running.delete(vm.id);
       // turned off from inside, QEMU ends properly; only one that died leaves its mark (status.crashed)
-      if (!status.crashed || askedToStop(vm, now)) continue;
+      if (!status.crashed || status.suspended || askedToStop(vm, now)) continue;
       // looked at twice: a Force off from StackMini that is still under way looks the same
       if (wasOn) this.suspects.add(vm.id);
       else if (suspect) {
@@ -69,4 +69,28 @@ export class AlertWatch {
     }
     return out;
   }
+}
+
+// ---------- starting a crashed VM again (crash-restart.js) ----------
+const HOUR_MS = 3600_000;
+export const MAX_RESTARTS = 3; // in an hour: a VM that keeps crashing needs a person, not another start
+
+// never while it moves to another Mac: there QEMU ends on purpose, and a start here would run it twice
+export const wantsRestart = (vm) => vm.restartOnCrash === true && vm.engine === 'qemu' && !vm.template && !vm.pending && vm.migration?.state !== 'running';
+
+/** Counts the restarts of each VM. In memory: a restart of StackMini may start the count again. */
+export class RestartLimit {
+  constructor() { this.times = new Map(); }
+
+  /** May this VM be started again now? Counts it when it may. */
+  allow(id, now = Date.now()) {
+    const recent = (this.times.get(id) || []).filter((t) => now - t < HOUR_MS);
+    const ok = recent.length < MAX_RESTARTS;
+    if (ok) recent.push(now);
+    this.times.set(id, recent);
+    return ok;
+  }
+
+  /** The start didn't happen after all. */
+  undo(id) { this.times.get(id)?.pop(); }
 }

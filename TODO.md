@@ -21,7 +21,7 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 
 - [ ] Stacks: a tag's machines can be started, suspended or shut down together; still open: an order with delays, stopping in reverse, and backing up or taking snapshots together. High value, medium effort
 - [ ] On battery or UPS power (`pmset`), shut down or suspend VMs cleanly. High value, small effort
-- [ ] Watchdog: restart a VM by itself when its guest agent or a health check (a port or URL) stops answering. High value, small to medium effort
+- [ ] Watchdog: a VM whose QEMU died can start again by itself; still open: one that hangs, when its guest agent or a health check (a port or URL) stops answering. High value, small to medium effort
 - [ ] Incremental backups: after the first full backup, copy only changed blocks (QEMU dirty bitmaps). High value, large effort
 - [ ] Usage history is there for CPU, RAM and disk; still open: network traffic, and an optional `/metrics` page for Grafana or Home Assistant. Medium value, medium effort
 - [ ] VM names on the network: reach VMs as `name.local` instead of an IP and port, announced with the Mac's built-in `dns-sd`. Medium value, small effort
