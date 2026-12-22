@@ -112,17 +112,23 @@ export function initPhone({ Guacamole, getClient, getName, onHome, onDisconnect 
   };
   bar.addEventListener('pointerup', drop);
   bar.addEventListener('pointercancel', drop);
-  // On an iPhone, the mouse events and click that follow a tap take the focus from the typing field,
-  // which closes the keyboard. So a tap acts here and those never come.
+  // On an iPhone, an ordinary tap takes the focus from the typing field, which closes the keyboard.
+  // So while the keyboard is up the touch is handled here from its start, and no click follows.
+  // While it's down, the click below acts: opening the keyboard from a click always works.
+  let handled = false;
   bar.addEventListener('touchend', (e) => {
-    if (e.cancelable) e.preventDefault();
+    if (!handled) return;
+    e.preventDefault();
     const id = tapped;
     tapped = null;
     press(id);
   });
-  bar.addEventListener('touchstart', (e) => { if (keyboardUp) e.preventDefault(); }, { passive: false });
+  bar.addEventListener('touchstart', (e) => {
+    handled = keyboardUp;
+    if (handled) e.preventDefault();
+  }, { passive: false });
   bar.addEventListener('mousedown', (e) => e.preventDefault());
-  // a mouse, or VoiceOver and hardware keyboards, which click without a pointer (detail 0)
+  // a tap, a mouse, or VoiceOver and hardware keyboards, which click without a pointer (detail 0)
   bar.addEventListener('click', (e) => {
     const id = tapped || (e.detail === 0 ? e.target.closest('button')?.id : null);
     tapped = null;
