@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Suspend and live snapshots no longer fill the drive your VMs are on.** A live snapshot needs room for the VM's memory plus 2 GB, and says so if that's missing. A suspend that would leave less than 1 GB stops, and the VM goes on. A suspend that took longer than 5 minutes could freeze the VM afterwards; it now goes on properly. Restart the runner after updating.
 - **Moving a running VM to another Mac survives a restart of StackMini.** Restart the runner on both Macs after updating.
   - If StackMini restarted halfway (an update, for example), a VM with autostart could be started here while it already ran on the other Mac. It now waits for how the move ended, and the old copy never starts by itself.
   - If the runner restarted during the last step, the VM stayed frozen. It now goes on, and what the move left behind is cleaned up.

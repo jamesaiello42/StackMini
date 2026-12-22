@@ -6,6 +6,7 @@ import { which, run, sleep } from './util.js';
 import { QmpSession } from './qmp.js';
 import { paths, allDisks, status, requireStopped, err409 } from './qemu-paths.js';
 import { diskSnapshots } from './qemu-disks.js';
+import { freeBytes } from './storage.js';
 import { start, stop } from './qemu.js';
 
 // ---------- snapshots (stored inside the qcow2 disks; UEFI vars saved alongside) ----------
@@ -61,6 +62,16 @@ function friendlySaveError(e) {
   return why;
 }
 
+/**
+ * A live snapshot puts the VM's memory into the boot disk's file, which never shrinks again by
+ * itself: a drive that fills up halfway would stay full, and freeze every VM on it.
+ */
+export function roomForMemory(memory, free) {
+  const gb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
+  const need = memory + 2 * 1024 ** 3;
+  if (free != null && free < need) throw new Error(`the VM's memory is saved with it, which needs ${gb(need)} free on its drive, and there is ${gb(free)}`);
+}
+
 export async function createSnapshot(id, name) {
   if (!SNAP_RE.test(name || '')) throw new Error('Snapshot names: letters, numbers, . _ - (max 40)');
   const p = paths(id);
@@ -77,6 +88,8 @@ export async function createSnapshot(id, name) {
     try {
       const nodes = await diskNodes(s, id);
       if (!nodes.length) throw new Error('no disks found');
+      const mem = await s.cmd('query-memory-size-summary');
+      roomForMemory(mem['base-memory'] + (mem['plugged-memory'] || 0), freeBytes(p.dir));
       await runJob(s, 'snapshot-save', { tag: name, vmstate: nodes[0].node, devices: nodes.map((n) => n.node) });
     } catch (e) {
       throw err409(`Couldn't take a live snapshot: ${friendlySaveError(e)}. You can still take one while the VM is shut down.`);
@@ -85,7 +98,15 @@ export async function createSnapshot(id, name) {
     }
   } else {
     await crypt.withKey(id, async (k) => {
-      for (const d of allDisks(id)) await run(which('qemu-img'), ['snapshot', ...(k ? k.objects : []), '-c', name, ...crypt.imgArgs(k, d.file)]);
+      const snap = (what, d) => run(which('qemu-img'), ['snapshot', ...(k ? k.objects : []), what, name, ...crypt.imgArgs(k, d.file)]);
+      const done = [];
+      try {
+        for (const d of allDisks(id)) { await snap('-c', d); done.push(d); }
+      } catch (e) {
+        // on some disks only, going back to it would mix old and new
+        for (const d of done) await snap('-d', d).catch(() => {});
+        throw e;
+      }
     });
   }
   fs.mkdirSync(p.snapDir, { recursive: true });

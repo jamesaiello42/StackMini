@@ -115,6 +115,29 @@ test('after a runner restart: a resumed VM loses its old saved memory', async ()
   assert.equal(fs.existsSync(p.state), false);
 });
 
+test("suspend: a drive that fills up stops it, and the VM goes on", async () => {
+  const { suspend } = await import('../src/qemu.js');
+  let status = 'active';
+  const { p, asked } = await fakeQemu('susproom', { 'query-migrate': () => ({ status }), migrate_cancel: () => { status = 'cancelled'; } });
+  fs.writeFileSync(`${p.stateInfo}.next`, '{}');
+  let free = 3 * 1024 ** 3;
+  const stat = mock.method(fs, 'statfsSync', () => ({ bavail: free -= 1024 ** 3, bsize: 1 }));
+  try {
+    await assert.rejects(suspend('susproom'), /filled the drive.*still running/);
+  } finally { stat.mock.restore(); }
+  const did = asked.map((x) => x[0]).filter((x) => x !== 'query-migrate');
+  assert.deepEqual(did, ['stop', 'migrate', 'migrate_cancel', 'cont']);
+  assert.equal(fs.existsSync(p.state), false);
+});
+
+test("live snapshot: refused when the VM's memory doesn't fit on its drive", async () => {
+  const { roomForMemory } = await import('../src/qemu-snapshots.js');
+  const GB = 1024 ** 3;
+  assert.throws(() => roomForMemory(4 * GB, 5 * GB), /needs 6\.0 GB free on its drive, and there is 5\.0 GB/);
+  roomForMemory(4 * GB, 6 * GB);
+  roomForMemory(4 * GB, null); // unknown
+});
+
 test('after a runner restart: a VM that was moving away goes on, or is off when it had arrived', async () => {
   const { settleOut, progressOf } = await import('../src/migrate.js');
   const moving = async (id, answers) => {
