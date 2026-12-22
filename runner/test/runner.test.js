@@ -9,6 +9,7 @@ import { buildArgs } from '../src/qemu.js';
 import { lanAddresses, guestHostname, hostnameShared, ipByHostname, linuxSeed } from '../src/tart.js';
 import { parseCpuTime, parseVmStat, parseMeminfo } from '../src/stats.js';
 import { hardwareSetupPatch } from '../src/win9x.js';
+import { Win9xMouse, mouseStep } from '../src/win9x-mouse.js';
 import { macFor, parseArpDarwin, qemuNetwork } from '../src/network.js';
 
 const p = {
@@ -1709,6 +1710,98 @@ test('file check: the upload is hashed, size-limited and stored read-only, then 
   assert.ok(!fs.existsSync(path.join(process.env.VMM_DATA_DIR, 'filecheck', run.id, 'sample')), 'the Mac keeps no copy of the file');
   fc.deleteRun(run.id);
   fc.deleteRun(empty.id);
+});
+
+// ---------- the console's mouse on Windows 95, 98 and Me (win9x-mouse.js) ----------
+/** Windows 98 behind QEMU's VNC server: a move of 3 or more counts double, and the pointer stops at the edges. */
+function fakeWindows98({ w = 800, h = 600, x = 333, y = 222 } = {}) {
+  const vm = { x, y, w, h, mask: 0, last: null, log: [], packets: 0 };
+  let clock = 0;
+  const timers = [];
+  const move = (d) => (Math.abs(d) <= 2 ? d : 2 * Math.max(-127, Math.min(127, d)));
+  const mouse = new Win9xMouse((b) => {
+    if (b[0] !== 5 || b.length !== 6) { vm.log.push(['other', b[0]]); return; }
+    vm.packets++;
+    const at = { x: b.readUInt16BE(2), y: b.readUInt16BE(4) };
+    if (b[1] !== vm.mask) { vm.mask = b[1]; vm.log.push([vm.mask, vm.x, vm.y]); }
+    if (vm.last) {
+      vm.x = Math.max(0, Math.min(vm.w - 1, vm.x + move(at.x - vm.last.x)));
+      vm.y = Math.max(0, Math.min(vm.h - 1, vm.y + move(at.y - vm.last.y)));
+    }
+    vm.last = at;
+  }, { now: () => clock, schedule: (fn) => { timers.push(fn); return timers.length; }, cancel: () => { timers.length = 0; } });
+  vm.settle = () => { for (let i = 0; timers.length; i++) { assert.ok(i < 10_000, 'it comes to an end'); clock += 16; timers.shift()(); } };
+  vm.wait = (ms) => { clock += ms; };
+  return { vm, mouse };
+}
+const vncHello = () => Buffer.concat([Buffer.from('RFB 003.008\n'), Buffer.from([1]), Buffer.from([1])]);
+const vncPointer = (x, y, mask = 0) => { const b = Buffer.alloc(6); b[0] = 5; b[1] = mask; b.writeUInt16BE(x, 2); b.writeUInt16BE(y, 4); return b; };
+const vncScreen = (w, h) => { const b = Buffer.alloc(10); b[0] = 3; b.writeUInt16BE(w, 6); b.writeUInt16BE(h, 8); return b; };
+const vncKey = () => Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61]);
+
+test('Windows 98 mouse: the pointer ends on the exact spot, wherever it was', () => {
+  for (let left = -900; left <= 900; left++) {
+    let at = 0;
+    for (let i = 0; at !== left; i++) {
+      assert.ok(i < 8, `${left} px takes few steps`);
+      const s = mouseStep(left - at);
+      assert.equal(s.pointer, Math.abs(s.move) <= 2 ? s.move : 2 * s.move);
+      at += s.pointer;
+    }
+  }
+  const { vm, mouse } = fakeWindows98();
+  mouse.push(Buffer.concat([vncHello(), vncScreen(800, 600)]));
+  for (const [x, y] of [[400, 300], [401, 301], [404, 303], [799, 599], [0, 0], [650, 20], [7, 593]]) {
+    mouse.push(vncPointer(x, y));
+    vm.settle();
+    assert.deepEqual([vm.x, vm.y], [x, y]);
+  }
+  // Windows moved the pointer itself: found again after a pause
+  Object.assign(vm, { x: 50, y: 60 });
+  vm.wait(11_000);
+  mouse.push(vncPointer(500, 400));
+  vm.settle();
+  assert.deepEqual([vm.x, vm.y], [500, 400]);
+  // and when the screen changes size
+  Object.assign(vm, { w: 640, h: 480, x: 3, y: 470 });
+  mouse.push(vncScreen(640, 480));
+  mouse.push(vncPointer(320, 200));
+  vm.settle();
+  assert.deepEqual([vm.x, vm.y], [320, 200]);
+  // the positions sent to QEMU never run out of their 16 bits
+  for (let i = 0; i < 400; i++) {
+    vm.wait(11_000);
+    mouse.push(vncPointer(i % 640, (i * 7) % 480));
+    vm.settle();
+    assert.deepEqual([vm.x, vm.y], [i % 640, (i * 7) % 480]);
+  }
+});
+
+test('Windows 98 mouse: buttons wait for the pointer, keys for the clicks before them', () => {
+  const { vm, mouse } = fakeWindows98();
+  const all = Buffer.concat([vncHello(), vncScreen(800, 600), vncPointer(700, 500), vncPointer(700, 500, 1), vncPointer(100, 90, 1), vncPointer(120, 80, 1), vncPointer(120, 80), vncKey()]);
+  for (const byte of all) mouse.push(Buffer.from([byte])); // pieces of any size
+  vm.log = vm.log.filter(([kind]) => kind !== 'other');
+  vm.settle();
+  assert.deepEqual(vm.log, [[1, 700, 500], [0, 120, 80], ['other', 4]], 'press there, drag, let go here, then the key');
+  // a quick double-click keeps both clicks
+  vm.log = [];
+  for (const m of [1, 0, 1, 0]) mouse.push(vncPointer(120, 80, m));
+  vm.settle();
+  assert.deepEqual(vm.log, [[1, 120, 80], [0, 120, 80], [1, 120, 80], [0, 120, 80]]);
+  // a key alone goes right away; a message it doesn't know passes, and so does all after it
+  vm.log = [];
+  mouse.push(vncKey());
+  mouse.push(Buffer.from([99, 1, 2]));
+  mouse.push(Buffer.from([98]));
+  assert.deepEqual(vm.log, [['other', 4], ['other', 99], ['other', 98]]);
+  // a closed console sends nothing more
+  const b = fakeWindows98();
+  b.mouse.push(Buffer.concat([vncHello(), vncScreen(800, 600), vncPointer(700, 500)]));
+  b.mouse.close();
+  const { packets } = b.vm;
+  b.vm.settle();
+  assert.equal(b.vm.packets, packets);
 });
 
 test('file check: Windows 11 is named as such, and what Defender found becomes red flags', async () => {

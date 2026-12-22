@@ -71,6 +71,9 @@ export function canResize(vm) {
   return (vm.display || (vm.os === 'windows' ? 'ramfb' : 'virtio')) === 'virtio';
 }
 
+/** For the runner's console address: Windows 95, 98 and Me need their mouse moves worked out (runner/src/win9x-mouse.js). */
+export const mouseParam = (vm) => (vm.engine === 'qemu' && vm.os === 'windows' && vm.winVersion === '9x' ? '&mouse=9x' : '');
+
 export function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
     diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta, rdp, winVersion } = vm;

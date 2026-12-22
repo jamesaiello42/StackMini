@@ -15,7 +15,7 @@ import { contentSecurityPolicy } from './csp.js';
 import { CLIENT_RE } from './sizeowner.js';
 import {
   DATA_DIR, RUNNER_URL, RUNNER_TOKEN, ADMIN_USER, db, saveDb, findVm, runner, specFor, parseCookies,
-  sameOrigin, wrap, bad, audit, deviceLoginOn,
+  sameOrigin, wrap, bad, audit, deviceLoginOn, mouseParam,
 } from './core.js';
 import { consoleRoutes, sizeOwners, consoleLabel, wss, RUNNER_WS, rdpUpgrade, shareUpgrade, shareRdpUpgrade } from './console.js';
 import { libraryRoutes } from './library.js';
@@ -319,7 +319,7 @@ server.on('upgrade', (req, socket, head) => {
       sizeOwners.join(vm.id, sizeClient, { kind: 'admin', label: consoleLabel(req) });
       client.on('close', () => sizeOwners.leave(vm.id, sizeClient));
     }
-    const upstreamUrl = RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${m[1] === 'audio' ? 'audio' : 'vnc'}?engine=${vm.engine}&head=${head}`;
+    const upstreamUrl = RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/${m[1] === 'audio' ? 'audio' : 'vnc'}?engine=${vm.engine}&head=${head}${mouseParam(vm)}`;
     const upstream = new WebSocket(upstreamUrl, RUNNER_WS);
     const pending = [];
     upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
