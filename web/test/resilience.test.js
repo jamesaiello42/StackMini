@@ -15,6 +15,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const cleanups = [];
 let runner;
 const asked = [];
+let vmStatus = { running: true };
 
 before(async () => {
   runner = http.createServer((req, res) => {
@@ -23,7 +24,7 @@ before(async () => {
       asked.push(`${req.method} ${req.url.split('?')[0]}`);
       res.setHeader('content-type', 'application/json');
       const out = req.url.endsWith('/migration-info') ? { disks: [] }
-        : /\/status/.test(req.url) ? { running: true }
+        : /\/status/.test(req.url) ? vmStatus
           : req.url === '/api/info' ? { hostArch: 'aarch64', hostname: 'here', engines: {}, dataDir: '/x' } : { ok: true };
       res.end(JSON.stringify(out));
     });
@@ -75,6 +76,37 @@ test('a restart during a move leaves a normal VM, not one to delete', async () =
   assert.equal(moving.pending, undefined);
   assert.equal(preparing.pending.stage, 'error');
   assert.ok(fs.existsSync(path.join(w.dir, 'vms.json.bak')), 'each save keeps the list from before it');
+});
+
+test('StackMini restarted while a VM moves to another Mac: the old copy never starts by itself', async () => {
+  const moving = (id) => vm(id, { autostart: true, restartOnCrash: true, migration: { state: 'running', to: 'http://other' } });
+  const settled = async (w, id) => {
+    for (let i = 0; i < 50; i++) {
+      const v = await w.api('GET', `/api/vms/${id}`);
+      if (v.migration.state !== 'running') return v;
+      await wait(100);
+    }
+    return assert.fail('still running');
+  };
+  try {
+    vmStatus = { running: true, migration: { phase: 'moving memory' } };
+    asked.length = 0;
+    let w = await webWith({ 'vms.json': { vms: [moving('out00001'), vm('in000001', { pending: { stage: 'migrating' } })] } });
+    assert.equal((await w.api('GET', '/api/vms/out00001')).migration.state, 'running', 'the runner goes on with it');
+    assert.equal((await w.api('GET', '/api/vms/in000001')).pending.stage, 'migrating', 'one that is arriving can still be finished');
+    assert.match((await w.api('POST', '/api/vms/out00001/start')).error, /moving to another Mac/);
+    vmStatus = { running: false, migration: { phase: 'done' } };
+    const gone = await settled(w, 'out00001');
+    assert.match(gone.migration.error, /Don't start this old copy/);
+    assert.ok(!asked.some((x) => /out00001\/start$/.test(x)));
+    assert.deepEqual([gone.autostart, gone.restartOnCrash], [false, false]);
+
+    vmStatus = { running: true, migration: { phase: 'failed' } };
+    w = await webWith({ 'vms.json': { vms: [moving('out00002')] } });
+    const here = await settled(w, 'out00002');
+    assert.match(here.migration.error, /goes on here/);
+    assert.equal(here.autostart, true, 'its settings stay');
+  } finally { vmStatus = { running: true }; }
 });
 
 test("a VM that has moved is never deleted on the other Mac, even when that Mac's answer is lost", async () => {

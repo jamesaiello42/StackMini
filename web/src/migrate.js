@@ -28,6 +28,36 @@ function migrationBlocker(vm) {
 
 const FINISH_RETRY_MS = parseInt(process.env.MIGRATE_RETRY_MS, 10) || 2000;
 
+/** The VM is, or may be, on the other Mac now. This copy is stale: never start it by itself. */
+function neverStartByItself(vm) {
+  vm.autostart = false;
+  vm.restartOnCrash = false;
+  vm.power = null;
+}
+
+/**
+ * After a restart of StackMini during a move: the runner went on with it, so wait for how it ended.
+ * The token for the other Mac is gone, so that Mac has to be told by hand (page-vm.js there).
+ */
+export async function followMove(vm) {
+  const to = vm.migration.to;
+  let error = null;
+  while (!error && findVm(vm.id)) {
+    const st = await runner('GET', `/api/vms/${vm.id}/status?engine=qemu`).catch(() => null);
+    const phase = st?.migration?.phase;
+    if (st && !st.running) {
+      neverStartByItself(vm);
+      error = phase === 'done'
+        ? `The VM moved to ${to}, but StackMini restarted here before it could tell that Mac. Open the VM there and click "It has arrived". Don't start this old copy.`
+        : `StackMini restarted during the move to ${to}. Check there whether the VM arrived before you start it here.`;
+    } else if (st && (!phase || ['done', 'failed'].includes(phase))) {
+      error = `The move to ${to} didn't finish, because StackMini restarted. The VM goes on here. On the other Mac, open the VM and click "Stop waiting".`;
+    } else await new Promise((r) => setTimeout(r, FINISH_RETRY_MS));
+  }
+  vm.migration = { state: 'error', to, error, at: new Date().toISOString() };
+  if (findVm(vm.id)) saveDb();
+}
+
 async function remote(base, token, method, p, body, timeoutMs = 300000) {
   let res;
   try {
@@ -77,11 +107,8 @@ migrateRoutes.post('/api/vms/:id/migrate', wrap(async (req, res) => {
       vm.migration.phase = 'copying';
       saveDb();
       await runner('POST', `/api/vms/${vm.id}/migrate-out`, { target: { ...t, host: base.hostname.replace(/^\[|\]$/g, '') } }, LONG);
-      // the VM is on the other Mac from here on. This copy is now stale: never start it by itself
       moved = true;
-      vm.autostart = false;
-      vm.restartOnCrash = false;
-      vm.power = null;
+      neverStartByItself(vm);
       saveDb();
       for (let i = 1; ; i++) {
         try {
@@ -161,7 +188,7 @@ migrateRoutes.post('/api/migrations/:id/finish', wrap(async (req, res) => {
 migrateRoutes.post('/api/migrations/:id/abort', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm || vm.pending?.stage !== 'migrating') throw bad('No migration of this VM is waiting here', 404);
-  await runner('POST', `/api/vms/${vm.id}/incoming/abort`, {});
+  await runner('POST', `/api/vms/${vm.id}/incoming/abort`, { onlyWaiting: req.body?.onlyWaiting === true });
   db.vms = db.vms.filter((v) => v.id !== vm.id);
   saveDb();
   res.json({ ok: true });

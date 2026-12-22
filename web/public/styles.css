@@ -284,6 +284,9 @@ table.runs td.run-main { width: 100%; max-width: 0; }
   .page-head { flex-wrap: wrap; margin-bottom: 16px; }
   .page-head h1 { font-size: 20px; }
   .page-head > .btn-row, .page-head > div:last-child:not(:first-child) { flex-wrap: wrap; }
+  .btn-row[data-compact] { flex-wrap: nowrap; }
+  .btn-row[data-compact] .btn { padding: 9px 12px; }
+  .btn-row[data-compact] .more-btn span { display: none; } /* just ⋯, so the three stay on one row in any font */
   .vm-grid { grid-template-columns: 1fr; gap: 12px; }
   .catalog { grid-template-columns: 1fr; }
   .grid3 { grid-template-columns: 1fr 1fr; }
@@ -299,6 +302,11 @@ table.runs td.run-main { width: 100%; max-width: 0; }
   .url-form { grid-template-columns: 1fr; }
   .gh-import input { width: 100%; flex: 1 1 160px; }
   .vm-filter input[type=search] { flex: 1 1 100%; min-width: 0; }
+  /* tags on one line that slides sideways, with "Run a command" beside them */
+  .vm-filter .tag-chips { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .vm-filter .tag-chips::-webkit-scrollbar { display: none; }
+  .vm-filter .tag-chips > * { flex: 0 0 auto; }
+  .vm-filter .tag-chips:empty { display: none; }
   .drive-row select { max-width: 100%; }
   .pf-row { grid-template-columns: 70px 1fr 1fr 36px; gap: 6px; }
   /* the first machine should be on the first screen: three short figures, no graph or small print (the Host page has them) */
