@@ -31,7 +31,9 @@ import { alertsRoutes, startAlerts } from './alerts.js';
 import { runCommandRoutes } from './run-command.js';
 import { groupRoutes } from './group-actions.js';
 import { historyRoutes, startHistory } from './history.js';
-import { startPowerSchedule } from './power.js';
+import { startPowerSchedule, powerRoutes } from './power.js';
+import { startAutoSnapshots } from './auto-snapshots.js';
+import { activityRoutes } from './activity.js';
 import { migrateRoutes, followMove } from './migrate.js';
 import { encryptionRoutes } from './encryption.js';
 import { appliancesRoutes } from './appliances.js';
@@ -285,6 +287,8 @@ app.use(vmDisksRoutes);
 app.use(consoleRoutes);
 app.use(alertsRoutes);
 app.use(historyRoutes);
+app.use(powerRoutes);
+app.use(activityRoutes);
 app.use(groupRoutes);
 app.use(runCommandRoutes);
 app.use(migrateRoutes);
@@ -385,6 +389,7 @@ async function onBoot() {
 server.listen(PORT, LISTEN_HOST, () => {
   onBoot();
   startPowerSchedule();
+  startAutoSnapshots();
   startAlerts();
   startHistory();
   console.log(`StackMini web UI on ${TLS ? 'https' : 'http'}://${LISTEN_HOST}:${PORT}  (runner: ${RUNNER_URL})`);

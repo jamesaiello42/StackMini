@@ -79,6 +79,9 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **📈 Usage history:** each VM's CPU, RAM and disk, and the Mac's CPU and RAM, over 24 hours and 7 days.
 - **🔔 Alerts:** a message on your phone when a VM crashes, a scheduled backup fails, the disk is nearly full or the runner goes offline.
 - **⏰ Schedule:** start a VM and suspend or shut it down at set times, on the days you pick.
+- **⏳ Timer:** suspend, shut down or start a VM in half an hour to 12 hours.
+- **📸 Automatic snapshots:** daily or weekly, keeping only the last few.
+- **📜 Activity:** what happened to your VMs, when, and who did it.
 - **🔗 Share links:** let someone use one machine's screen from a link for a set time (30 minutes to 30 days), view only or with keyboard and mouse, without your login.
 - **🪶 Tiny footprint:** no frameworks and no build step, three runtime dependencies in total.
 
@@ -269,6 +272,12 @@ Start-Service qemu-ga
 - A locked encrypted VM can't start by itself: unlock it first. The card shows what the last run did, and the Machines page shows a tag when it failed.
 - Times use the time zone in `.env` (`TZ`), like backups. A clone, a restored VM and a template have no schedule.
 - API: `PATCH /api/vms/:id` with `{"power": {"start": "08:00", "stop": "23:00", "how": "suspend", "days": [1,2,3,4,5]}}` (0 is Sunday), or `{"power": null}` to turn it off.
+
+**Timer** (the Schedule card on a VM's page): suspend, shut down or start the VM once, after the time you pick. It works like the schedule: nothing is forced off, and a timer that ended while the Mac was asleep is skipped after 10 minutes. API: `PUT /api/vms/:id/timer` with `action` (`start`, `suspend`, `shutdown`, or `null` to cancel) and `minutes`.
+
+**Automatic snapshots** (the Snapshots card, off by default): one every day or week at the time you pick, keeping the last 1 to 30. Only automatic ones are deleted, and only after a new one was taken. A VM that's on stops while its memory is saved, so pick a quiet time. A time missed by more than an hour is skipped, and so is a VM that is suspended or was off since the last one. They're on the same drive as the VM: keep backups too.
+
+**Activity** (a card on a VM's page and on the **Host** page): starts, stops, backups, snapshots, deletions, share links and sign-ins, newest first. It's read from `audit.log` in the data folder.
 
 **Discs and extra disks** (QEMU VMs): use the VM page's **Drives & disks** card.
 - Every QEMU VM has two CD drives. Discs change immediately on a running VM and are remembered for the next start. VMs started before 3.7.0 need one restart before discs can change while running.
