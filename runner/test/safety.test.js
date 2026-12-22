@@ -377,3 +377,66 @@ test('image library: stops before filling the drive, one upload per name, and ti
   assert.deepEqual(isos.cleanParts().sort(), ['.safelib4.iso.part', '.safelib4.iso.upload']);
   assert.deepEqual(left().sort(), ['.safelib-notes.txt.part', 'safelib3.iso'], "only the library's own unfinished files go");
 });
+
+test("macOS VMs: a restore never leaves you without the VM, and a disk Tart couldn't delete isn't forgotten", async () => {
+  const tart = await import('../src/tart.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tart-'));
+  // a stand-in for Tart: its VMs are folders; a file "fail" names the command that goes wrong
+  fs.writeFileSync(path.join(home, 'tart'), `#!/bin/sh
+[ "$(cat "$TART_HOME/fail" 2>/dev/null)" = "$1 $2" ] && { echo "tart: failed" >&2; exit 1; }
+cd "$TART_HOME/vms" || exit 1
+case "$1" in
+  clone) cp -R "$2" "$3" ;;
+  rename) [ -d "$2" ] && [ ! -e "$3" ] && mv "$2" "$3" ;;
+  delete) [ -d "$2" ] && rm -r "$2" ;;
+esac
+`, { mode: 0o755 });
+  const before = { PATH: process.env.PATH, TART_HOME: process.env.TART_HOME };
+  process.env.PATH = `${home}${path.delimiter}${before.PATH}`;
+  process.env.TART_HOME = home;
+  const failOn = (what) => fs.writeFileSync(path.join(home, 'fail'), what);
+  const at = (name, f = '') => path.join(home, 'vms', name, f);
+  const disk = () => fs.readFileSync(at('vmm-tartsafe1', 'disk.img'), 'utf8');
+  const names = () => fs.readdirSync(path.join(home, 'vms')).sort();
+  try {
+    fs.mkdirSync(at('vmm-tartsafe1'), { recursive: true });
+    fs.writeFileSync(at('vmm-tartsafe1', 'disk.img'), 'first');
+    fs.writeFileSync(at('vmm-tartsafe1', 'config.json'), '{"os":"darwin","macAddress":"aa"}');
+    fs.mkdirSync(vmDir('tartsafe1'), { recursive: true });
+    fs.writeFileSync(path.join(vmDir('tartsafe1'), 'tart-state.json'), '{"state":"ready"}');
+    await tart.createSnapshot('tartsafe1', 'one');
+    fs.writeFileSync(at('vmm-tartsafe1', 'disk.img'), 'second');
+    fs.writeFileSync(at('vmm-tartsafe1', 'config.json'), '{"os":"darwin","macAddress":"bb"}');
+
+    failOn('rename vmm-tartsafe1.restoring');
+    await assert.rejects(tart.restoreSnapshot('tartsafe1', 'one'));
+    assert.equal(disk(), 'second', 'the VM is as it was');
+
+    // cut off between the two renames: the next action puts the VM back first
+    failOn('');
+    fs.renameSync(at('vmm-tartsafe1'), at('vmm-tartsafe1.before-restore'));
+    await tart.createSnapshot('tartsafe1', 'two');
+    assert.equal(disk(), 'second');
+
+    await tart.restoreSnapshot('tartsafe1', 'one');
+    assert.equal(disk(), 'first');
+    assert.equal(JSON.parse(fs.readFileSync(at('vmm-tartsafe1', 'config.json'), 'utf8')).macAddress, 'bb', 'keeps its network address');
+    assert.deepEqual(names(), ['vmm-tartsafe1', 'vmm-tartsafe1.snap.one', 'vmm-tartsafe1.snap.two']);
+
+    failOn('delete vmm-tartsafe1.snap.two');
+    await assert.rejects(tart.deleteSnapshot('tartsafe1', 'two'), /still there/);
+    assert.equal((await tart.listSnapshots('tartsafe1')).length, 2, 'still listed');
+    failOn('delete vmm-tartsafe1');
+    await assert.rejects(tart.remove('tartsafe1'), /still there/);
+    assert.ok(fs.existsSync(vmDir('tartsafe1')), 'still listed, so it can be deleted again');
+    failOn('');
+    await tart.remove('tartsafe1');
+    assert.deepEqual(names(), []);
+    assert.ok(!fs.existsSync(vmDir('tartsafe1')));
+  } finally {
+    process.env.PATH = before.PATH;
+    if (before.TART_HOME === undefined) delete process.env.TART_HOME; else process.env.TART_HOME = before.TART_HOME;
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(vmDir('tartsafe1'), { recursive: true, force: true });
+  }
+});

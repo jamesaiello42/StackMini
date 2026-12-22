@@ -263,6 +263,7 @@ export async function start(spec) {
   const st = readState(p);
   if (!st || st.state !== 'ready') throw new Error(st?.state === 'creating' ? (isLinux(spec) ? 'The VM is still being set up' : 'macOS is still being installed') : 'VM is not ready');
   if (status(spec.id).running) return { ok: true, already: true };
+  await undoCutOffRestore(spec.id);
   await applySettings(spec).catch(() => {});
   // keep the last run's log: it's the only thing that says why a VM stopped by itself
   try { if (fs.statSync(p.runLog).size) fs.renameSync(p.runLog, p.lastRunLog); } catch {}
@@ -374,13 +375,20 @@ export async function reset(id) {
   throw new Error('Reset is not supported for VMs run by Virtualization.framework; stop and start instead');
 }
 
+/** Deletes a VM from Tart's storage. One that isn't there is fine; one that stays there isn't. */
+async function deleteFromTart(name) {
+  const e = await run(which('tart'), ['delete', name]).then(() => null, (x) => x);
+  if (e && fs.existsSync(tartVmDir(name))) throw Object.assign(new Error(`Tart couldn't delete ${name}, so its disk is still there. Try again. (${e.message})`), { status: 409 });
+}
+
 export async function remove(id) {
   await stop(id, { force: true }).catch(() => {});
   await sleep(500);
   const bin = which('tart');
   if (bin) {
-    for (const sn of readSnaps(id)) await run(bin, ['delete', snapName(id, sn.name)]).catch(() => {});
-    await run(bin, ['delete', vmName(id)]).catch(() => {});
+    // the VM's folder here goes last: without it nothing shows that Tart still has these
+    for (const sn of readSnaps(id)) await deleteFromTart(snapName(id, sn.name));
+    for (const name of [restoring(id), beforeRestore(id), vmName(id)]) await deleteFromTart(name);
   }
   removeVmDir(id);
   return { ok: true };
@@ -405,6 +413,7 @@ export const clone = (id, spec) => withVm(id, 'being cloned', () => cloneFrom(id
 
 async function cloneFrom(id, spec) {
   if (status(id).running) throw Object.assign(new Error('Shut the VM down before you clone it'), { status: 409 });
+  await undoCutOffRestore(id);
   const p = paths(spec.id);
   fs.mkdirSync(p.dir, { recursive: true });
   writeState(p, { state: 'creating' });
@@ -426,10 +435,19 @@ async function cloneFrom(id, spec) {
 // first (APFS clones share blocks); restoring swaps the VM for a fresh clone of the snapshot.
 const SNAP_RE = /^[\w.\-]{1,40}$/;
 const snapName = (id, name) => `${vmName(id)}.snap.${name}`;
+// a restore's two steps: the new VM before it takes the VM's name, and the old one until it has
+const restoring = (id) => `${vmName(id)}.restoring`;
+const beforeRestore = (id) => `${vmName(id)}.before-restore`;
 const snapFile = (id) => path.join(paths(id).dir, 'snapshots.json');
 const readSnaps = (id) => { try { return JSON.parse(fs.readFileSync(snapFile(id), 'utf8')); } catch { return []; } };
 const writeSnaps = (id, list) => fs.writeFileSync(snapFile(id), JSON.stringify(list, null, 2));
 const err = (m, status = 400) => Object.assign(new Error(m), { status });
+
+/** A restore that was cut off between its two renames left no VM under the VM's name: put the old one back. */
+async function undoCutOffRestore(id) {
+  if (fs.existsSync(tartVmDir(vmName(id))) || !fs.existsSync(tartVmDir(beforeRestore(id)))) return;
+  await run(which('tart'), ['rename', beforeRestore(id), vmName(id)]);
+}
 
 function requireReady(id, what) {
   if (status(id).running) throw err(`Shut the VM down before you ${what}`, 409);
@@ -450,6 +468,7 @@ export async function listSnapshots(id) {
 export async function createSnapshot(id, name) {
   if (!SNAP_RE.test(name || '')) throw err('Snapshot names: letters, numbers, . _ - (max 40)');
   requireReady(id, 'take a snapshot');
+  await undoCutOffRestore(id);
   const list = readSnaps(id);
   if (list.some((x) => x.name === name)) throw err('A snapshot with that name exists');
   await run(which('tart'), ['clone', vmName(id), snapName(id, name)]);
@@ -462,29 +481,39 @@ export async function restoreSnapshot(id, name) {
   requireReady(id, 'restore a snapshot');
   if (!readSnaps(id).some((x) => x.name === name)) throw err('No such snapshot', 404);
   const bin = which('tart');
-  const tmp = `${vmName(id)}.restoring`;
-  await run(bin, ['delete', tmp]).catch(() => {});
+  const tmp = restoring(id);
+  const old = beforeRestore(id);
+  await undoCutOffRestore(id);
+  await deleteFromTart(tmp);
+  await deleteFromTart(old);
   // clone first, so a failure leaves the VM as it was
   await run(bin, ['clone', snapName(id, name), tmp]);
   let mac = null;
   try { mac = JSON.parse(fs.readFileSync(tartConfig(vmName(id)), 'utf8')).macAddress; } catch {}
-  await run(bin, ['delete', vmName(id)]);
-  await run(bin, ['rename', tmp, vmName(id)]);
   if (mac) {
     // keep the VM's network identity (and with it its DHCP address)
     try {
-      const f = tartConfig(vmName(id));
+      const f = tartConfig(tmp);
       const cfg = JSON.parse(fs.readFileSync(f, 'utf8'));
       cfg.macAddress = mac;
       fs.writeFileSync(f, JSON.stringify(cfg, null, 2));
     } catch {}
   }
+  // the VM as it was is deleted only once the restored one has its name
+  await run(bin, ['rename', vmName(id), old]);
+  try {
+    await run(bin, ['rename', tmp, vmName(id)]);
+  } catch (e) {
+    await undoCutOffRestore(id);
+    throw e;
+  }
+  await deleteFromTart(old).catch((e) => console.error(`VM ${id}:`, e.message)); // the next restore tries again
   return { ok: true, live: false };
 }
 
 export async function deleteSnapshot(id, name) {
   if (!SNAP_RE.test(name || '')) throw err('bad snapshot name');
-  await run(which('tart'), ['delete', snapName(id, name)]).catch(() => {});
+  await deleteFromTart(snapName(id, name));
   writeSnaps(id, readSnaps(id).filter((x) => x.name !== name));
   return { ok: true };
 }

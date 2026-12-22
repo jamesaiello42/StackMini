@@ -2,6 +2,7 @@
 // backups and trash into the runner's data folder, so they must never run against the real
 // one (~/VMManager by default). ./scripts/check.sh and `npm test` set VMM_DATA_DIR to a
 // scratch folder; running `node --test` by hand without it stops here.
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -12,3 +13,7 @@ if (!dir || dir === real || real.startsWith(`${dir}${path.sep}`)) {
     + 'Run ./scripts/check.sh, or `npm test` in runner/.');
   process.exit(1);
 }
+// The test files run at the same time, and one counts every VM that is on: each gets its own
+// folder (a short name, because socket paths can't be long).
+process.env.VMM_DATA_DIR = path.join(dir, path.basename(process.argv[1] || 'x')[0]);
+fs.mkdirSync(process.env.VMM_DATA_DIR, { recursive: true });
