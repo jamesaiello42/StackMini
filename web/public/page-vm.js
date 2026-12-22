@@ -73,7 +73,9 @@ export async function viewVm(id) {
     ${vm.status?.diskError ? `<div class="warn u-mb16">${esc(diskErrorHint(vm.status))}</div>` : ''}
     ${vm.status?.noAddress ? `<div class="warn u-mb16">${esc(noAddressHint(vm))}</div>` : ''}
     ${vm.os === 'macos' && vm.status?.install === 'error' ? `<div class="warn u-mb16">Install failed: ${esc(vm.status.installError)}. Delete this VM and try again.</div>` : ''}
-    ${vm.status?.pending && vm.status.pending.stage !== 'error' ? `<div class="info u-mb16">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
+    ${vm.status?.pending?.stage === 'migrating' ? `<div class="info u-mb16">This VM is arriving from another Mac. That goes by itself. Only if the other Mac says that the move was interrupted:
+      <div class="btn-row u-mt10"><button class="btn small" id="mig-arrived">It has arrived</button><button class="btn small" id="mig-stop">Stop waiting</button></div></div>` : ''}
+    ${vm.status?.pending && !['error', 'migrating'].includes(vm.status.pending.stage) ? `<div class="info u-mb16">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
     ${vm.status?.pending?.stage === 'error' ? `<div class="warn u-mb16">Setup failed: ${esc(vm.status.pending.error)}</div>` : ''}
     ${vm.status?.startError ? `<div class="warn u-mb16">The last start failed: ${esc(vm.status.startError)}</div>` : ''}
     ${vm.rosetta ? `<div class="info u-mb16"><b>x86 apps (Rosetta).</b> This ARM64 Linux VM runs x86_64 programs and <span class="mono">linux/amd64</span> containers (for example <span class="mono">docker run --platform linux/amd64 …</span>) through Apple's Rosetta, at close to native speed.
@@ -159,6 +161,16 @@ export async function viewVm(id) {
   if ($('#copy-ssh')) $('#copy-ssh').onclick = (e) => copyText(sshCommand(vm), e.target);
   if (vm.baseTemplate) api('GET', `/api/vms/${vm.baseTemplate}`).then((t) => { state.tplName = t.name; const a = $(`a[href="#/vm/${vm.baseTemplate}"]`); if (a) a.textContent = t.name; }).catch(() => {});
   if ($('#tpl-deploy')) $('#tpl-deploy').onclick = () => deployModal(vm);
+  if ($('#mig-arrived')) $('#mig-arrived').onclick = async (e) => {
+    if (!confirm(`Use "${vm.name}" here from now on?\n\nDo this only when it's off on the other Mac. Otherwise it would run on both.`)) return;
+    const r = await act(e.target, () => api('POST', `/api/migrations/${id}/finish`, {}), 'The VM runs here now');
+    if (r) viewVm(id);
+  };
+  if ($('#mig-stop')) $('#mig-stop').onclick = async (e) => {
+    if (!confirm(`Stop waiting for "${vm.name}"?\n\nWhat was copied here so far is deleted. The VM stays on the other Mac.`)) return;
+    const r = await act(e.target, () => api('POST', `/api/migrations/${id}/abort`, { onlyWaiting: true }), 'Stopped waiting');
+    if (r) location.hash = '#/';
+  };
   if ($('#tpl-off')) $('#tpl-off').onclick = async (e) => {
     const r = await act(e.target, () => api('POST', `/api/vms/${id}/template`, { on: false }), 'Converted back to a VM');
     if (r) viewVm(id);

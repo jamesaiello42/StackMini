@@ -115,6 +115,54 @@ test('after a runner restart: a resumed VM loses its old saved memory', async ()
   assert.equal(fs.existsSync(p.state), false);
 });
 
+test("suspend: a drive that fills up stops it, and the VM goes on", async () => {
+  const { suspend } = await import('../src/qemu.js');
+  let status = 'active';
+  const { p, asked } = await fakeQemu('susproom', { 'query-migrate': () => ({ status }), migrate_cancel: () => { status = 'cancelled'; } });
+  fs.writeFileSync(`${p.stateInfo}.next`, '{}');
+  let free = 3 * 1024 ** 3;
+  const stat = mock.method(fs, 'statfsSync', () => ({ bavail: free -= 1024 ** 3, bsize: 1 }));
+  try {
+    await assert.rejects(suspend('susproom'), /filled the drive.*still running/);
+  } finally { stat.mock.restore(); }
+  const did = asked.map((x) => x[0]).filter((x) => x !== 'query-migrate');
+  assert.deepEqual(did, ['stop', 'migrate', 'migrate_cancel', 'cont']);
+  assert.equal(fs.existsSync(p.state), false);
+});
+
+test("live snapshot: refused when the VM's memory doesn't fit on its drive", async () => {
+  const { roomForMemory } = await import('../src/qemu-snapshots.js');
+  const GB = 1024 ** 3;
+  assert.throws(() => roomForMemory(4 * GB, 5 * GB), /needs 6\.0 GB free on its drive, and there is 5\.0 GB/);
+  roomForMemory(4 * GB, 6 * GB);
+  roomForMemory(4 * GB, null); // unknown
+});
+
+test('after a runner restart: a VM that was moving away goes on, or is off when it had arrived', async () => {
+  const { settleOut, progressOf } = await import('../src/migrate.js');
+  const moving = async (id, answers) => {
+    const q = await fakeQemu(id, { 'query-named-block-nodes': [{ 'node-name': 'mig-hd0' }, { 'node-name': 'hd0' }], ...answers });
+    fs.mkdirSync(path.join(q.p.dir, 'migration-tls'));
+    return q;
+  };
+  let jobs = [{ device: 'mig-hd0' }];
+  const a = await moving('moveout1', { 'query-status': { status: 'paused' }, 'query-migrate': {}, 'query-block-jobs': () => jobs, 'block-job-cancel': () => { jobs = []; } });
+  assert.equal(await settleOut('moveout1'), 'continued');
+  assert.deepEqual(a.asked.map((x) => x[0]).filter((x) => !x.startsWith('query')), ['block-job-cancel', 'blockdev-del', 'object-del', 'cont']);
+  assert.equal(progressOf('moveout1').phase, 'failed');
+  assert.equal(fs.existsSync(path.join(a.p.dir, 'migration-tls')), false);
+
+  const b = await moving('moveout2', { 'query-status': { status: 'postmigrate' }, 'query-migrate': { status: 'completed' }, quit: () => { fs.rmSync(b.p.pid); return {}; } });
+  assert.equal(await settleOut('moveout2'), 'moved');
+  assert.ok(!b.asked.some((x) => x[0] === 'cont'), 'it must not run on both Macs');
+  assert.ok(fs.existsSync(path.join(b.p.dir, 'migrated-out.json')), 'known after the next restart too');
+
+  const c = await moving('moveout3', { 'query-status': { status: 'inmigrate' } });
+  assert.equal(await settleOut('moveout3'), null, 'one that is arriving is left alone');
+  assert.deepEqual(c.asked.map((x) => x[0]), ['query-status']);
+  assert.equal(await settleOut('frozen01'), null);
+});
+
 test('a VM frozen by a full drive says so, until it goes on', async () => {
   let state = 'io-error';
   const { asked } = await fakeQemu('frozen01', { 'query-status': () => ({ status: state }), 'query-block': [{ 'io-status': 'nospace' }] });

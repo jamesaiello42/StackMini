@@ -20,6 +20,8 @@ import { paths, diskErrors, DISK_ID_RE, extraDiskFile, monitorSock, status, err4
 import { BIN, accelFor, deviceSupported, deviceHasProp, vdagentSupported } from './qemu-features.js';
 import { secureBootOf, secureFirmware, findFirmware, ensureVars, startTpm, isoEfiArch } from './qemu-firmware.js';
 import { prepare } from './qemu-disks.js';
+import { roomCheck } from './imgconvert.js';
+import { onDisk } from './durable.js';
 import { setRdpLan, pressBootKey, applyCpuLimits } from './qemu-live.js';
 
 export * from './qemu-paths.js';
@@ -440,6 +442,7 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   } finally {
     if (encrypted) fs.rmSync(keyFile, { force: true });
   }
+  fs.rmSync(path.join(p.dir, 'migrated-out.json'), { force: true }); // it's used here again (migrate.js)
   if (resuming) await finishResume(p, spec.id);
   if (!resuming && !paused && !incoming) pressBootKey(spec).catch(() => {});
   const cpu = applyCpuLimits(spec);
@@ -526,8 +529,10 @@ export async function suspend(id) {
   const info = JSON.parse(fs.readFileSync(p.stateInfo + '.next', 'utf8'));
   const tmp = p.state + '.partial';
   fs.rmSync(tmp, { force: true });
+  const room = roomCheck(p.dir, { keepFree: 1024 ** 3 });
   const s = await QmpSession.open(p.qmp);
   try {
+    room();
     await s.cmd('stop');
     try {
       await s.cmd('migrate', { uri: `file:${tmp}` });
@@ -536,16 +541,20 @@ export async function suspend(id) {
         if (m.status === 'completed') break;
         if (m.status === 'failed' || m.status === 'cancelled') throw new Error(m['error-desc'] || `saving failed (${m.status})`);
         if (i > 3000) throw new Error('saving the VM took longer than 5 minutes');
+        if (i % 10 === 9) room();
         await sleep(100);
       }
+      await onDisk(tmp); // QEMU ends below, and then this is the only copy of the VM's memory
     } catch (e) {
-      // couldn't save: keep the VM running as it was
+      // couldn't save: keep the VM running as it was. A save that still goes on would stop it again at its end
+      await s.cmd('migrate_cancel').catch(() => {});
+      for (let i = 0; i < 100 && ['setup', 'active', 'device', 'cancelling'].includes((await s.cmd('query-migrate').catch(() => null))?.status); i++) await sleep(100);
       fs.rmSync(tmp, { force: true });
       if (!fs.existsSync(p.paused)) await s.cmd('cont').catch(() => {});
       let why = e.message;
       if (/vdagent/i.test(why)) why = "this QEMU can't save the shared clipboard channel (QEMU 10.1 or newer can). Update QEMU, or turn off Shared clipboard under Advanced hardware";
       else if (/virtfs|9p/i.test(why)) why = 'a shared folder is mounted in the VM. Unmount it in the guest first';
-      throw Object.assign(new Error(`Couldn't suspend the VM: ${why}. It's still running.`), { status: 409 });
+      throw Object.assign(new Error(`Couldn't suspend the VM: ${why.replace(/\.$/, '')}. It's still running.`), { status: 409 });
     }
     fs.renameSync(tmp, p.state);
     fs.writeFileSync(p.stateInfo, JSON.stringify({ ...info, suspendedAt: new Date().toISOString() }));
