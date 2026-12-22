@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 
 test('test template readiness: Windows and Linux answers become a checklist', async () => {
   const { windowsItems, linuxItems, WINDOWS_SCRIPT } = await import('../src/checkready.js');
@@ -212,4 +213,18 @@ test('auto sign-in: an account with no password works too', async () => {
   const script = c.autoSignInScript('tester', '');
   assert.match(script, /Logon\(\$u, \$p\) -notin @\(0, 1327\)/, 'a right blank password is "restricted" (1327), not wrong (1326)');
   assert.match(script, /Store\('DefaultPassword', \$null\)/, 'an old saved secret would win over the empty password');
+});
+
+test('auto sign-in: the account from setup is read back from the answer file', async () => {
+  const w = await import('../src/windrivers.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-unattend-'));
+  try {
+    assert.equal(w.setupAccount(dir), null, 'no answer file: nothing known');
+    fs.writeFileSync(path.join(dir, w.UNATTEND), w.unattendXml('aarch64', { name: 'tester', password: `a&b<c>"d'e` }, 'vm'));
+    assert.deepEqual(w.setupAccount(dir), { name: 'tester', password: `a&b<c>"d'e` });
+    fs.writeFileSync(path.join(dir, w.UNATTEND), w.unattendXml('aarch64', { name: 'tester' }, 'vm'));
+    assert.deepEqual(w.setupAccount(dir), { name: 'tester', password: '' }, 'made without a password');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

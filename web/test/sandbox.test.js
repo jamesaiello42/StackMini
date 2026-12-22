@@ -235,6 +235,9 @@ test('auto sign-in: a running Windows VM, with the account and its password', as
   r = await api('POST', `/api/vms/${vm.id}/auto-signin`, { off: true });
   assert.equal(r.status, 200, 'off needs no account or password');
   assert.deepEqual(autoSignIns.at(-1), { off: true }, 'only off is sent');
+  r = await api('POST', `/api/vms/${vm.id}/auto-signin`, { fromSetup: true, user: 'x', password: 'y' });
+  assert.equal(r.status, 200, 'the account from setup needs nothing typed');
+  assert.deepEqual(autoSignIns.at(-1), { fromSetup: true }, 'nothing typed is passed on');
   running.delete(vm.id);
   const linux = await (await api('POST', '/api/vms', { name: 'as-linux', os: 'linux', arch: 'aarch64' })).json();
   running.add(linux.id);
