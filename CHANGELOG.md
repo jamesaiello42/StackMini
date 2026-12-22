@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Going back to a snapshot with memory can no longer lose your current disks.** If the VM's hardware settings had changed since the snapshot, its memory couldn't be loaded, but the disks had already gone back, while StackMini said they were unchanged. On a VM that was on, it also stayed stopped without saying so. Now the disks are put back as they were just before, and the message says whether the VM was turned off. Restart the runner after updating.
 - **The installer waits for the old runner to end** before it starts the new one. Before, it could stop with "Bootstrap failed: 5" and leave StackMini without a runner until you ran it again.
 - **Scheduled backups that take longer than a minute were made twice,** right after each other. That took twice the time, and the second one pushed an older backup out. Now there is one.
 - **A scheduled backup isn't skipped any more** when the VM was busy at that moment, or when the runner restarted or didn't answer for a while. It is tried again every minute for an hour, and only then counts as failed.
