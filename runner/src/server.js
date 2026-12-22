@@ -17,6 +17,7 @@ import { processStats, hostStats, refreshMemory, memory } from './stats.js';
 import { bridgedInfo } from './network.js';
 import * as backup from './backup.js';
 import * as ga from './guestagent.js';
+import * as checkready from './checkready.js';
 import { guestMemory } from './guestmem.js';
 import * as usb from './usb.js';
 import * as isolation from './isolation.js';
@@ -249,6 +250,8 @@ const routes = [
     return { host: hostStats(), vms };
   }],
   // ---- guest integration (QEMU VMs with the guest agent installed) ----
+  // is this running VM ready to become a file-check template? (checkready.js)
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/check-readiness$/, (m) => agentDo(m[1], (a, info) => checkready.readiness(a, info), { fresh: true })],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/guest$/, async (m) => {
     try {
       return await agentDo(m[1], (a, info) => info, { fresh: true });

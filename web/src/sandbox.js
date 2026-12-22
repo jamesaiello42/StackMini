@@ -5,7 +5,8 @@ import { db, saveDb, findVm, runner, specFor, wrap, bad } from './core.js';
 export const sandboxRoutes = express.Router();
 
 // ---------- sandbox: test code in a throwaway VM ----------
-const sandboxTemplates = () => db.vms.filter((v) => v.template && v.engine === 'qemu' && ['linux', 'other'].includes(v.os) && !v.pending);
+// isolated templates (file-check templates) can't have the internet a test run may need
+const sandboxTemplates = () => db.vms.filter((v) => v.template && v.engine === 'qemu' && ['linux', 'other'].includes(v.os) && !v.pending && !v.isolated);
 const sandboxUser = (tpl) => tpl.cloudInit?.username || (tpl.cloudInit ? 'dev' : 'root');
 
 export async function refuseIfSandboxBusy(tpl) {
