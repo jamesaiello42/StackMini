@@ -253,3 +253,27 @@ check('Windows 95, 98 and Me: a choice in New machine, and in the settings of a 
   assert.deepEqual([vm.winVersion, vm.cpus, vm.memoryMB, vm.display], ['9x', 1, 512, 'std']);
   assert.deepEqual(page.problems, []);
 });
+
+check('creating a VM opens its page; a shared folder and Remote Desktop show up there at once', async () => {
+  await page.size(1280, 900);
+  await open('#/', 'Machines');
+  await page.run(() => document.querySelector('#new-vm').click());
+  await page.until('the New machine dialog', () => !!document.querySelector('#wizard [name=name]'));
+  await page.run(() => {
+    document.querySelector('#wizard [name=name]').value = 'Made in the page';
+    document.querySelector('#start-now').checked = false;
+    document.querySelector('#create').click();
+  });
+  await page.until('the page of the new VM', () => document.querySelector('#view h1')?.textContent.includes('Made in the page') && !!document.querySelector('#share-add'));
+  await page.run(() => {
+    document.querySelector('[name=share-tag]').value = 'projects';
+    document.querySelector('[name=share-path]').value = '/Users/me/Projects';
+    document.querySelector('#share-add').click();
+  });
+  await page.until('the shared folder in the list', () => !!document.querySelector('[data-unshare=projects]'));
+
+  await open('#/vm/aaaa0007', 'Imported');
+  await page.run(() => document.querySelector('#rdp-on').click());
+  await page.until('Remote Desktop to be on', () => !!document.querySelector('#rdp-off'));
+  assert.deepEqual(page.problems, []);
+});
