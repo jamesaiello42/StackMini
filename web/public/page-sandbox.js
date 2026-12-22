@@ -145,6 +145,7 @@ async function drawFileChecks(force = false) {
         ${reportBlock(r.report)}
         ${defenderLine(r.defender)}
         ${vtLine(vtResults.get(r.id))}
+        ${r.openedAs === 'system' ? '<div class="hint">Nobody was signed in to Windows, so the file ran behind the lock screen and the screenshots show only that. Turn on auto sign-in under Test templates to see its windows.</div>' : ''}
         ${r.error ? `<div class="hint">${esc(r.error)}</div>` : ''}</div>
         <div class="btn-row">${r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>'}
           <button class="btn small ghost" data-fc-log>Log</button>${r.sha256 ? '<button class="btn small ghost" data-fc-vt title="Sends only the file\'s SHA-256">Ask VirusTotal</button>' : ''}</div></div>
