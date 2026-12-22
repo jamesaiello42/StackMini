@@ -12,9 +12,11 @@ const two = (n) => String(n).padStart(2, '0');
 const nameFor = (d) => `auto-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}-${two(d.getMinutes())}`;
 const snapsOf = (vm) => `/api/vms/${vm.id}/snapshots`;
 
+const namesOf = async (vm) => (await runner('GET', `${snapsOf(vm)}?engine=${vm.engine}`)).map((s) => s.name);
+
 /** Deletes the oldest automatic snapshots over the number to keep. */
 async function prune(vm) {
-  const there = (await runner('GET', `${snapsOf(vm)}?engine=${vm.engine}`)).map((s) => s.name);
+  const there = await namesOf(vm);
   const ours = (vm.autoSnaps || []).filter((n) => NAME_RE.test(n) && there.includes(n)).sort();
   while (ours.length > vm.autoSnap.keep) {
     await runner('DELETE', `${snapsOf(vm)}/${encodeURIComponent(ours[0])}?engine=${vm.engine}`, undefined, LONG);
@@ -32,9 +34,12 @@ async function runDue(vm, slot) {
   try {
     const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
     if (st.running && vm.engine === 'tart') throw new Error('It was on. This kind of VM can only take a snapshot while it is off');
+    // the runner takes no snapshot of a saved memory; that's no failure, night after night
+    if (st.suspended) return done({ ok: true, suspended: true });
     const last = vm.lastAutoSnap;
     // off since the last one: the same thing again would only push an older, different one out
-    if (!st.running && last?.ok && last.off && !(Date.parse(vm.lastAction?.at) > Date.parse(last.at))) return done({ ok: true, off: true, name: last.name, unchanged: true });
+    const same = !st.running && last?.ok && last.off && !(Date.parse(vm.lastAction?.at) > Date.parse(last.at));
+    if (same && (await namesOf(vm)).includes(last.name)) return done({ ok: true, off: true, name: last.name, unchanged: true });
     await runner('POST', `${snapsOf(vm)}?engine=${vm.engine}`, { name }, LONG);
     vm.autoSnaps = [...(vm.autoSnaps || []), name];
     done({ ok: true, name, off: !st.running });

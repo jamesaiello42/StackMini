@@ -271,13 +271,13 @@ Start-Service qemu-ga
 - If the Mac was asleep or off at the time, or StackMini wasn't running, a start or stop up to 10 minutes late still happens. After that it's skipped until the next time.
 - A locked encrypted VM can't start by itself: unlock it first. The card shows what the last run did, and the Machines page shows a tag when it failed.
 - Times use the time zone in `.env` (`TZ`), like backups. A clone, a restored VM and a template have no schedule.
+- API: `PATCH /api/vms/:id` with `{"power": {"start": "08:00", "stop": "23:00", "how": "suspend", "days": [1,2,3,4,5]}}` (0 is Sunday), or `{"power": null}` to turn it off.
 
 **Timer** (the Schedule card on a VM's page): suspend, shut down or start the VM once, after the time you pick. It works like the schedule: nothing is forced off, and a timer that ended while the Mac was asleep is skipped after 10 minutes. API: `PUT /api/vms/:id/timer` with `action` (`start`, `suspend`, `shutdown`, or `null` to cancel) and `minutes`.
 
-**Automatic snapshots** (the Snapshots card, off by default): one every day or week at the time you pick, keeping the last 1 to 30. Only automatic ones are deleted, and only after a new one was taken. A VM that's on stops while its memory is saved, so pick a quiet time. A time missed by more than an hour is skipped, and so is a VM that was off since the last one. They're on the same drive as the VM: keep backups too.
+**Automatic snapshots** (the Snapshots card, off by default): one every day or week at the time you pick, keeping the last 1 to 30. Only automatic ones are deleted, and only after a new one was taken. A VM that's on stops while its memory is saved, so pick a quiet time. A time missed by more than an hour is skipped, and so is a VM that is suspended or was off since the last one. They're on the same drive as the VM: keep backups too.
 
 **Activity** (a card on a VM's page and on the **Host** page): starts, stops, backups, snapshots, deletions, share links and sign-ins, newest first. It's read from `audit.log` in the data folder.
-- API: `PATCH /api/vms/:id` with `{"power": {"start": "08:00", "stop": "23:00", "how": "suspend", "days": [1,2,3,4,5]}}` (0 is Sunday), or `{"power": null}` to turn it off.
 
 **Discs and extra disks** (QEMU VMs): use the VM page's **Drives & disks** card.
 - Every QEMU VM has two CD drives. Discs change immediately on a running VM and are remembered for the next start. VMs started before 3.7.0 need one restart before discs can change while running.

@@ -42,6 +42,7 @@ async function runDue(vm, { action, at, how = vm.power?.how, timer = null, late 
   } catch (e) {
     return later(e.message);
   }
+  if (timer && vm.timer !== timer) return; // cancelled while the runner was asked
   if (action === 'start') {
     if (st.running) return done({ ok: true, did: 'already running' });
     try {
@@ -53,7 +54,6 @@ async function runDue(vm, { action, at, how = vm.power?.how, timer = null, late 
     }
   }
   if (!st.running) return done({ ok: true, did: 'already off' });
-  if (timer && vm.timer !== timer) return; // cancelled while the runner was asked
   const blocker = stopBlocker(vm, st);
   if (blocker) return later(`Left running, because ${blocker}`);
   try {

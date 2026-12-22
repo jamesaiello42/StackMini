@@ -6,6 +6,7 @@ const lastLine = (vm) => {
   if (!l) return '';
   const when = new Date(l.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   return !l.ok ? `<span class="error">${when}: no snapshot was taken. ${esc(l.error)}</span>`
+    : l.suspended ? `${when}: skipped, because it was suspended.`
     : l.unchanged ? `${when}: it was off since the last one, so there was nothing new to keep.` : `Last one ${when}.`;
 };
 

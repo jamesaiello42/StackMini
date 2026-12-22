@@ -88,7 +88,7 @@ test('a restart during a move leaves a normal VM, not one to delete', async () =
 });
 
 test('StackMini restarted while a VM moves to another Mac: the old copy never starts by itself', async () => {
-  const moving = (id) => vm(id, { autostart: true, restartOnCrash: true, migration: { state: 'running', to: 'http://other' } });
+  const moving = (id) => vm(id, { autostart: true, restartOnCrash: true, timer: { action: 'start', at: '2099-01-01T00:00:00.000Z' }, autoSnap: { schedule: 'daily', time: '03:00', weekday: 0, keep: 3, savedAt: '2026-01-01T00:00:00.000Z' }, migration: { state: 'running', to: 'http://other' } });
   const settled = async (w, id) => {
     for (let i = 0; i < 50; i++) {
       const v = await w.api('GET', `/api/vms/${id}`);
@@ -108,7 +108,7 @@ test('StackMini restarted while a VM moves to another Mac: the old copy never st
     const gone = await settled(w, 'out00001');
     assert.match(gone.migration.error, /Don't start this old copy/);
     assert.ok(!asked.some((x) => /out00001\/start$/.test(x)));
-    assert.deepEqual([gone.autostart, gone.restartOnCrash], [false, false]);
+    assert.deepEqual([gone.autostart, gone.restartOnCrash, gone.timer, gone.autoSnap], [false, false, null, null]);
 
     vmStatus = { running: true, migration: { phase: 'failed' } };
     w = await webWith({ 'vms.json': { vms: [moving('out00002')] } });

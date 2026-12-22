@@ -29,6 +29,8 @@ const VMS = {
   ffff0002: [{ autoSnap: auto(5), autoSnaps: OLD, lastAutoSnap: { slot: LONG_AGO, at: '2026-03-02T03:00:00.000Z', ok: true, off: true, name: OLD[1] }, lastAction: { action: 'start', at: LONG_AGO } }, { running: false }, [...OLD]],
   ffff0003: [{ autoSnap: auto(5), autoSnaps: OLD }, { running: true }, [...OLD]],
   ffff0004: [{ autoSnap: auto(90) }, { running: true }, []],
+  ffff0006: [{ autoSnap: auto(5), autoSnaps: OLD }, { running: false, suspended: true }, [...OLD]],
+  ffff0007: [{ autoSnap: auto(5), autoSnaps: OLD, lastAutoSnap: { slot: LONG_AGO, at: '2026-03-02T03:00:00.000Z', ok: true, off: true, name: OLD[1] }, lastAction: { action: 'stop', at: LONG_AGO } }, { running: false }, [OLD[0]]],
   ffff0005: [{}, { running: true }, ['mine']],
 };
 let runner, web, dataDir, cookie;
@@ -127,7 +129,7 @@ test('a timer is set and cancelled, and bad ones are refused', async () => {
 });
 
 test('automatic snapshots: a new one, only the oldest automatic one goes, and nothing without a reason', async () => {
-  await until('the snapshots', async () => (await Promise.all(['ffff0001', 'ffff0002', 'ffff0003'].map(getVm))).every((v) => v.lastAutoSnap && v.lastAutoSnap.slot !== LONG_AGO));
+  await until('the snapshots', async () => (await Promise.all(['ffff0001', 'ffff0002', 'ffff0003', 'ffff0006', 'ffff0007'].map(getVm))).every((v) => v.lastAutoSnap && v.lastAutoSnap.slot !== LONG_AGO));
   await until('the oldest to go', () => VMS.ffff0001[2].length === 4);
   const [, , left] = VMS.ffff0001;
   assert.deepEqual(left.slice(0, 3), ['mine', 'auto-2020-01-01-00-00', OLD[1]], "the owner's stay, whatever they're called");
@@ -136,6 +138,9 @@ test('automatic snapshots: a new one, only the oldest automatic one goes, and no
   assert.equal((await getVm('ffff0002')).lastAutoSnap.unchanged, true);
   assert.match((await getVm('ffff0003')).lastAutoSnap.error, /drive is full/);
   assert.deepEqual(VMS.ffff0003[2], OLD, 'nothing is deleted when no new one was made');
+  const asleep = (await getVm('ffff0006')).lastAutoSnap;
+  assert.deepEqual([callsOf('ffff0006'), asleep.ok, asleep.suspended], [[], true, true], 'suspended: skipped, not failed');
+  assert.equal(callsOf('ffff0007').filter((c) => c[0] === 'POST').length, 1, 'the last one was deleted by hand, so a new one is made');
   assert.deepEqual(callsOf('ffff0004'), [], 'missed by more than an hour');
 });
 
