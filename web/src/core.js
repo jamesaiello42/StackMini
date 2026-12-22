@@ -1,0 +1,187 @@
+// What the rest of the web app builds on: its settings, the saved VM list, the client for the
+// runner on the Mac, small helpers for the routes, and the audit log.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { sha512crypt } from './sha512crypt.js';
+
+export const DATA_DIR = path.resolve(process.env.DATA_DIR || '/data');
+export const RUNNER_URL = (process.env.RUNNER_URL || 'http://host.docker.internal:7070').replace(/\/$/, '');
+export const RUNNER_TOKEN = process.env.RUNNER_TOKEN || '';
+export const ADMIN_USER = process.env.ADMIN_USER || 'admin';
+const DB_FILE = path.join(DATA_DIR, 'vms.json');
+export const LONG = 12 * 3600 * 1000; // disk conversions can take a while
+export const OLD_WINDOWS = ['7', 'xp', '9x']; // x86 only, on an older emulated PC; 9x = 95, 98 and Me
+
+fs.mkdirSync(path.join(DATA_DIR, 'vms'), { recursive: true });
+
+// ---------- tiny JSON "database" ----------
+function loadDb() {
+  try {
+    return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  } catch {
+    return { vms: [] };
+  }
+}
+export let db = loadDb();
+db.settings ||= {};
+/** Older versions kept the guest password in plain text: keep only its hash. */
+export function hashStoredPassword(ci) {
+  if (!ci || typeof ci !== 'object' || !ci.password) return false;
+  ci.passwordHash = sha512crypt(String(ci.password));
+  delete ci.password;
+  return true;
+}
+export function saveDb() {
+  fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db, null, 2));
+  fs.renameSync(DB_FILE + '.tmp', DB_FILE);
+}
+export const findVm = (id) => db.vms.find((v) => v.id === id);
+if (db.vms.map((v) => hashStoredPassword(v.cloudInit)).some(Boolean)) saveDb();
+
+// ---------- runner client ----------
+export async function runner(method, p, body, timeoutMs) {
+  let res;
+  try {
+    res = await fetch(RUNNER_URL + p, {
+      method,
+      headers: { authorization: `Bearer ${RUNNER_TOKEN}`, 'content-type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs || (method === 'GET' ? 8000 : 120000)),
+    });
+  } catch (e) {
+    const err = new Error(`Cannot reach the VM runner at ${RUNNER_URL}. Is it running on the host?`);
+    err.status = 502;
+    throw err;
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `runner error ${res.status}`);
+    err.status = res.status === 401 ? 502 : res.status;
+    if (res.status === 401) err.message = 'Runner rejected our token: RUNNER_TOKEN must match on both sides';
+    throw err;
+  }
+  return data;
+}
+
+/** Can the console change this VM's screen size? Only the VirtIO GPU follows VNC SetDesktopSize
+ * (QEMU's VNC server offers it for every display, but ramfb and VGA ignore it). */
+export function canResize(vm) {
+  if (vm.engine !== 'qemu' || (vm.gpu3d || 'off') !== 'off') return false;
+  return (vm.display || (vm.os === 'windows' ? 'ramfb' : 'virtio')) === 'virtio';
+}
+
+export function specFor(vm) {
+  const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta, rdp, winVersion } = vm;
+  return { id, name, engine, os, arch, ...(vm.isolated ? { isolated: true } : {}), ...(winVersion ? { winVersion } : {}), cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
+    screen: screen || null,
+    rdp: rdp?.enabled ? { enabled: true, port: rdp.port, ...(rdp.lan ? { lan: true } : {}) } : { enabled: false },
+    portForwards, bootFromCd, tart, cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
+    gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
+    disks: (disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })),
+    ...(localAccount?.name ? { localAccount: { name: localAccount.name } } : {}),
+    sourceImage: sourceImage ? `isos/${sourceImage}` : null,
+    iso: iso ? `isos/${iso}` : null, extraIso: extraIso ? `isos/${extraIso}` : null };
+}
+// A malformed value (a stray "%") must not throw: in the WebSocket upgrade handler that would
+// stop the whole server.
+const decodeCookie = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
+export function parseCookies(header = '') {
+  return Object.fromEntries(String(header).split(';').map((c) => c.trim().split('=')).filter((x) => x[0]).map(([k, ...v]) => [k, decodeCookie(v.join('='))]));
+}
+/** A browser's WebSocket must come from this site; a missing Origin (scripts) is fine, junk is not. */
+export function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
+}
+// Express 5 routes can't list allowed values in the path (":action(a|b)"); check them here instead.
+export const actionOf = (...names) => (req, _res, next) => (names.includes(req.params.action) ? next() : next('route'));
+
+export const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
+  console.error(req.method, req.path.replace(/\/share\/[\w-]+/, '/share/…'), e.message); // never log a share token
+  res.status(e.status || 500).json({ error: e.message });
+});
+export function bad(msg, status = 400) {
+  const e = new Error(msg);
+  e.status = status;
+  return e;
+}
+
+// ---------- audit log ----------
+// Every destructive action goes to the web log and to <data>/audit.log (append-only, one JSON
+// object per line): when, what, which VM, and who (the signed-in user or an API token) from where.
+const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
+export function audit(req, action, vm, extra = {}) {
+  const who = req?.share ? `share link${req.share.label ? ` "${req.share.label}"` : ''}` : req?.viaToken ? `API token "${req.tokenName}"` : req ? `web session (${ADMIN_USER})` : 'web app';
+  const entry = { at: new Date().toISOString(), action, vmId: vm?.id ?? null, vmName: vm?.name ?? null, ...extra, source: who, ip: req ? (req.ip || req.socket?.remoteAddress || null) : null };
+  const line = JSON.stringify(entry);
+  console.log(`audit: ${line}`);
+  try { fs.appendFileSync(AUDIT_FILE, line + '\n', { mode: 0o600 }); } catch (e) { console.error('audit log:', e.message); }
+}
+
+// ---------- sign in with a code (new device side: no session yet) ----------
+// Off unless turned on in Settings; while off, every endpoint answers 404.
+export const deviceLoginOn = () => db.settings.deviceLogin === true;
+export const clientIp = (req) => req.ip || req.socket?.remoteAddress || '?';
+
+// ---------- backups ----------
+let defaultBackupDir = null;
+export function backupDir() {
+  return db.settings.backupDir || defaultBackupDir;
+}
+export async function ensureBackupDir() {
+  if (!backupDir()) {
+    const info = await runner('GET', '/api/info');
+    defaultBackupDir = `${info.dataDir}/backups`;
+  }
+  return backupDir();
+}
+
+// ---------- extra disks ----------
+export function qemuVmFor(req, { template = false } = {}) {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.pending) throw bad('This VM is still being set up', 409);
+  if (vm.engine !== 'qemu') throw bad('This works for QEMU VMs (Linux, Windows, other), not macOS VMs', 400);
+  if (vm.template && !template) throw bad('Convert the template back to a VM first', 409);
+  return vm;
+}
+
+// raw streaming upload: PUT /api/isos/upload?name=foo.iso  (body = file bytes)
+// ---------- guest integration: files in and out of a running VM, shared folders ----------
+export function qemuVm(req) {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  if (vm.engine !== 'qemu') throw bad('File transfer works with QEMU VMs (Linux, Windows). For macOS VMs use a shared folder.');
+  return vm;
+}
+
+/** Stream a request body to the runner and/or a runner response back (uploads, downloads). */
+export function runnerStream(method, p, req, res) {
+  return new Promise((resolve) => {
+    const up = http.request(new URL(RUNNER_URL + p), {
+      method,
+      headers: {
+        authorization: `Bearer ${RUNNER_TOKEN}`,
+        ...(req ? { 'content-type': 'application/octet-stream' } : {}),
+        ...(req?.headers['content-length'] ? { 'content-length': req.headers['content-length'] } : {}),
+      },
+    }, (r) => {
+      res.status(r.statusCode === 401 ? 502 : r.statusCode);
+      for (const h of ['content-type', 'content-disposition', 'cache-control']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
+      r.pipe(res);
+      r.on('end', resolve);
+      r.on('error', resolve);
+    });
+    up.on('error', () => {
+      if (!res.headersSent) res.status(502).json({ error: `Cannot reach the VM runner at ${RUNNER_URL}` });
+      else res.destroy();
+      resolve();
+    });
+    res.on('close', () => up.destroy());
+    if (req) req.pipe(up);
+    else up.end();
+  });
+}
