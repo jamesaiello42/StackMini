@@ -1930,3 +1930,29 @@ test('behaviour report: the Linux scripts run and print what the parser reads', 
   assert.ok(files && Number.isInteger(files.total));
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('behaviour report: what the VM tried to reach on the fake internet', async () => {
+  const b = await import('../src/behaviour.js');
+  const fc = await import('../src/filecheck.js');
+  const log = [
+    'K fakenet IN=ens3 OUT= MAC=52:54:00 SRC=10.66.0.57 DST=203.0.113.9 LEN=52 TTL=128 PROTO=TCP SPT=49801 DPT=443 WINDOW=64240 SYN',
+    'K fakenet IN=ens3 OUT= MAC=52:54:00 SRC=10.66.0.57 DST=203.0.113.9 LEN=52 TTL=128 PROTO=TCP SPT=49802 DPT=443 WINDOW=64240 SYN',
+    'K fakenet IN=ens3 OUT= MAC=52:54:00 SRC=10.66.0.57 DST=10.66.0.1 LEN=60 PROTO=UDP SPT=5353 DPT=53',
+    'D query[A] C2.Example.com from 10.66.0.57',
+    'D query[AAAA] c2.example.com from 10.66.0.57',
+    'K something else',
+  ].join('\n');
+  const f = b.parseFakenet(log);
+  assert.deepEqual(f.connections, [{ remote: '203.0.113.9', port: 443, proto: 'TCP', count: 2 }]);
+  assert.deepEqual(f.dns, ['c2.example.com']);
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  b.addSample(w, { processes: [], autoruns: [], connections: [], dns: [] });
+  const text = b.buildReport(w, { fakenet: f }).flags.map((x) => x.text).join('\n');
+  assert.match(text, /Reached the fake internet: 203\.0\.113\.9 port 443 \(TCP, 2 times\)/);
+  assert.match(text, /on the fake internet: c2\.example\.com/);
+  assert.match(b.FAKENET_LOG_SCRIPT, /\*\[!0-9\.\]\*\) exit 2/, 'only a number and an address reach journalctl');
+  const spec = { id: 'tpl12345', os: 'windows', engine: 'qemu' };
+  assert.equal(fc.validateRequest({ template: { id: 'tpl12345', spec }, network: 'fakenet', fakenetHelper: 'abcd1234' }).fakenetHelper, 'abcd1234');
+  assert.equal(fc.validateRequest({ template: { id: 'tpl12345', spec }, network: 'fakenet', fakenetHelper: '../x' }).fakenetHelper, null);
+  assert.equal(fc.validateRequest({ template: { id: 'tpl12345', spec }, network: 'none', fakenetHelper: 'abcd1234' }).fakenetHelper, null);
+});

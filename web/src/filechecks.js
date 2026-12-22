@@ -30,8 +30,8 @@ fileCheckRoutes.put('/api/filechecks', wrap(async (req, res) => {
   const tpl = tpls.find((t) => t.id === req.query.template) || (tpls.length === 1 && !req.query.template ? tpls[0] : null);
   if (!tpl) throw bad(tpls.length ? 'Pick a test template' : 'Make a test template first (Sandbox page → Test templates)');
   const network = req.query.network === 'fakenet' ? 'fakenet' : 'none';
+  const helper = network === 'fakenet' ? db.vms.find((v) => v.fakenet) : null;
   if (network === 'fakenet') {
-    const helper = db.vms.find((v) => v.fakenet);
     if (helper?.fakenet?.stage !== 'ready') throw bad('Set up the fake internet first (Sandbox page → Fake internet)', 409);
     const st = await runner('GET', `/api/vms/${helper.id}/status?engine=qemu`);
     if (!st.running) await runner('POST', `/api/vms/${helper.id}/start`, specFor(helper), 120000);
@@ -40,6 +40,7 @@ fileCheckRoutes.put('/api/filechecks', wrap(async (req, res) => {
     template: { id: tpl.id, name: tpl.name, spec: specFor(tpl) },
     fileName: String(req.query.name || 'file').slice(0, 200),
     durationSec: req.query.durationSec, network,
+    fakenetHelper: helper?.id || null,
   });
   audit(req, 'filecheck', tpl, { run: run.id, network });
   await runnerStream('PUT', `/api/filechecks/${run.id}/file`, req, res);

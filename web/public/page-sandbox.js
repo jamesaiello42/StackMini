@@ -84,6 +84,8 @@ function reportBlock(rep) {
       ${list('New ways to start automatically', rep.autoruns || [])}
       ${list('Connections', (rep.connections || []).map((c) => `${c.remote}:${c.port} ${c.state}`))}
       ${list('Names looked up', rep.dns || [])}
+      ${list('Reached on the fake internet', (rep.fakenet?.connections || []).map((c) => `${c.remote}:${c.port} ${c.proto}${c.count > 1 ? ` ×${c.count}` : ''}`))}
+      ${list('Looked up on the fake internet', rep.fakenet?.dns || [])}
       ${list('New or changed files', (rep.files?.list || []).map((f) => `${f.path} (${f.size} bytes)`))}
     </details>`;
 }

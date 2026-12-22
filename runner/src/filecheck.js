@@ -82,9 +82,11 @@ export function validateRequest(b) {
   const durationSec = Math.round(Number(b.durationSec ?? 300));
   if (!(durationSec >= 30 && durationSec <= 3600)) throw err(400, 'durationSec must be between 30 and 3600');
   const network = b.network === 'fakenet' ? 'fakenet' : 'none';
+  // the fake internet's helper VM, whose log says what the file tried to reach
+  const fakenetHelper = network === 'fakenet' && /^[a-z0-9]{4,32}$/.test(b.fakenetHelper || '') ? b.fakenetHelper : null;
   return {
     fileName: cleanFileName(b.fileName),
-    durationSec, network,
+    durationSec, network, fakenetHelper,
     template: { id: t.id, name: String(t.name || t.id).slice(0, 64), spec: t.spec },
   };
 }
@@ -352,6 +354,24 @@ async function newFiles(qga, info, sample) {
   }
 }
 
+// What the check's VM tried to reach on the fake internet, from the helper's log.
+async function fakenetLog(r, qga) {
+  if (!r.fakenetHelper) return undefined;
+  try {
+    const ifs = await withAgent(qga, (a) => a.cmd('guest-network-get-interfaces', null, 10000));
+    const ip = (Array.isArray(ifs) ? ifs : []).flatMap((i) => i['ip-addresses'] || [])
+      .map((x) => x['ip-address']).find((x) => /^10\.66\.0\.\d{1,3}$/.test(x || ''));
+    if (!ip) { note(r, "The fake internet's log: the VM had no fake-internet address, so it never reached it."); return { connections: [], dns: [] }; }
+    const since = Math.floor(Date.parse(r.startedAt) / 1000) - 60;
+    const helper = qemu.paths(r.fakenetHelper);
+    const res = await withAgent(helper.qga, (a) => exec(a, '/bin/sh', ['-c', behaviour.FAKENET_LOG_SCRIPT, 'sh', String(since), ip], { timeoutMs: 60000 }));
+    return behaviour.parseFakenet(res.out);
+  } catch (e) {
+    note(r, `Couldn't read the fake internet's log: ${e.message}`);
+    return undefined;
+  }
+}
+
 function report(r, rep, complete) {
   r.report = { ...rep, complete };
   note(r, `Verdict: ${behaviour.VERDICT_TEXT[rep.verdict]}${complete ? '' : ' (the VM stopped or a snapshot failed, so this saw less than usual)'}.`);
@@ -451,7 +471,8 @@ async function execute(r, ctl) {
       if (info.os === 'windows') await askDefender(r, p.qga);
       behaviour.addSample(watch, await snapshot(p.qga, info));
       const files = await newFiles(p.qga, info, put.path);
-      report(r, behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender }), !!watch.before);
+      const fakenet = r.network === 'fakenet' ? await fakenetLog(r, p.qga) : undefined;
+      report(r, behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet }), !!watch.before);
     } else {
       report(r, behaviour.buildReport(watch, { sample: put.path, defender: r.defender }), false);
     }
