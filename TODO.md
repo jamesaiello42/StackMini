@@ -7,7 +7,8 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 
 - [ ] Live migration: tested and fixed between two StackMinis on one Mac (guest crash after arriving, and a VM that had arrived couldn't move on); between two real Macs still needs community testing
 - [ ] IPv4 on Tart's NAT (macOS, and Linux with Rosetta) needs IPv4 forwarding on the Mac. Confirmed on 2026-12-22 on the Mac mini: with `net.inet.ip.forwarding` = 0 a macOS VM had only IPv6 internet; after `sudo sysctl -w net.inet.ip.forwarding=1` a new one had IPv4 too. Still open: what switched it off isn't known, the setting is lost when the Mac restarts, and a Rosetta VM wasn't tested again after the fix
-- [ ] A bridged Rosetta VM stopped seconds after its first start ("The virtual machine stopped unexpectedly"), started together with a second one; the next start worked. Seen once
+- [ ] A bridged Rosetta VM stopped seconds after its first start ("The virtual machine stopped unexpectedly"), started together with a second one; the next start worked. Seen once. The log of the run before is now kept (**Run before** under Logs), so the next time it says why
+- [ ] `install-macos.sh` (locked file): running it again can stop with "Bootstrap failed: 5" when launchd is still ending the old runner, and `setup.sh` stops with it. Wait after `bootout` until `launchctl print` no longer finds the runner, or try `bootstrap` a few times. Found by a dry run with stand-ins for the Mac's tools, not seen on a Mac
 - [ ] Rosetta Quick create: cloud-init ends with `status: error`, because it starts the QEMU guest agent and these VMs have no port for it. The VM works. The fix is to skip that line for Rosetta in `cloudinit.js`, but a test in `runner.test.js` expects the line, so James decides
 - [ ] Alerts on a real phone: the test message, and one for a VM whose QEMU was killed
 - [ ] Keep awake on a real Mac: `pmset -g assertions` lists caffeinate while a VM runs, and not after
