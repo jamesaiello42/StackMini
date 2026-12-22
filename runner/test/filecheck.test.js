@@ -181,3 +181,26 @@ test('auto sign-in: the password goes into the LSA secret, never the plain regis
   const agent = (word) => ({ async cmd(name) { return name === 'guest-exec' ? { pid: 1 } : { exited: true, exitcode: 0, 'out-data': Buffer.from(`${word}\n`).toString('base64') }; } });
   await assert.rejects(c.autoSignIn(agent('nosecret'), { os: 'windows' }, { user: 'tester', password: 'pw' }), (e) => e.status === 502 && /store the password/.test(e.message));
 });
+
+test('auto sign-in: the readiness check says why it would fail, never the password', async () => {
+  const c = await import('../src/checkready.js');
+  const s = c.AUTO_SIGNIN_STATE_SCRIPT;
+  assert.match(s, /\[VmmLsa\]::Read\('DefaultPassword'\)/, 'tests the password Winlogon will use: the secret first');
+  assert.match(s, /ValidateCredentials\(\$r\.user, \$p\)/);
+  assert.doesNotMatch(s, /\$r\.\w+ = \$p\b/, 'the password itself is never in the answer');
+  const one = (x) => c.autoSignInItem(JSON.stringify({ on: true, user: 'tester', domain: 'PC', computer: 'PC', regPassword: false, passwordless: 0, userEnabled: true, secret: true, works: true, ...x }));
+  assert.equal(one({}).ok, true);
+  assert.equal(one({}).label, 'Windows signs in by itself (as tester)');
+  assert.match(one({ works: false }).hint, /doesn't work for tester/);
+  assert.match(one({ works: false }).hint, /saved sign-in password overrides it/);
+  assert.match(one({ works: null, secret: false }).hint, /no password saved/);
+  assert.match(one({ passwordless: 2 }).hint, /Windows Hello/);
+  assert.match(one({ userEnabled: false }).hint, /no enabled local account/);
+  assert.match(one({ domain: 'OTHER' }).hint, /signs in to "OTHER"/);
+  assert.equal(one({ domain: '.' }).ok, true, '"." is this computer');
+  assert.match(one({ logonCount: 0 }).hint, /run out/);
+  assert.equal(one({ logonCount: 3 }).ok, true);
+  assert.equal(c.autoSignInItem(JSON.stringify({ on: false })).ok, false);
+  assert.equal(c.autoSignInItem('not json', true).ok, true, 'falls back to the first check');
+  assert.equal(c.autoSignInItem('', false).ok, false);
+});
