@@ -459,7 +459,7 @@ nav .short { display: none; }
 #rdp-sheet { position: fixed; inset: 0; z-index: 8; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.45); }
 .rdp-sheet-box { width: min(480px, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 12px; background: var(--panel); border-radius: 18px 18px 0 0;
   padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); }
-.rdp-sheet-title { font-size: 17px; font-weight: 650; text-align: center; overflow-wrap: anywhere; }
+.rdp-sheet-title { font-size: 17px; font-weight: 650; text-align: center; overflow-wrap: anywhere; word-break: normal; }
 .rdp-seg { display: flex; padding: 3px; border-radius: 10px; background: var(--bg); }
 .rdp-seg button { flex: 1; min-height: 38px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 15px; }
 .rdp-seg button[aria-pressed="true"] { background: var(--border); color: var(--text); font-weight: 600; }
@@ -525,5 +525,5 @@ nav .short { display: none; }
 .run-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 14px; max-height: 220px; overflow: auto; }
 .run-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 14px; align-items: start; }
 .run-vm { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.run-vm .log, .run-command { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-vm .log, .run-command { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
 .run-vm .log.hidden { display: none; }
