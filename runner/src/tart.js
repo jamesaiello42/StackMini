@@ -133,6 +133,7 @@ function paths(id) {
     dir,
     pid: path.join(dir, 'tart.pid'),
     runLog: path.join(dir, 'tart-run.log'),
+    lastRunLog: path.join(dir, 'tart-run.previous.log'),
     createLog: path.join(dir, 'tart-create.log'),
     state: path.join(dir, 'tart-state.json'),
     seed: path.join(dir, 'seed.iso'),
@@ -263,6 +264,8 @@ export async function start(spec) {
   if (!st || st.state !== 'ready') throw new Error(st?.state === 'creating' ? (isLinux(spec) ? 'The VM is still being set up' : 'macOS is still being installed') : 'VM is not ready');
   if (status(spec.id).running) return { ok: true, already: true };
   await applySettings(spec).catch(() => {});
+  // keep the last run's log: it's the only thing that says why a VM stopped by itself
+  try { if (fs.statSync(p.runLog).size) fs.renameSync(p.runLog, p.lastRunLog); } catch {}
   fs.writeFileSync(p.runLog, '', { mode: 0o600 });
   fs.chmodSync(p.runLog, 0o600); // it holds the console's VNC password; older logs were readable by every account
   const out = fs.openSync(p.runLog, 'a');
@@ -391,7 +394,7 @@ export function consoleTarget(id) {
 
 export function log(id) {
   const p = paths(id);
-  return { install: tailFile(p.createLog, 16 * 1024), run: tailFile(p.runLog, 16 * 1024) };
+  return { install: tailFile(p.createLog, 16 * 1024), run: tailFile(p.runLog, 16 * 1024), previous: tailFile(p.lastRunLog, 16 * 1024) };
 }
 
 export async function setTemplate() {

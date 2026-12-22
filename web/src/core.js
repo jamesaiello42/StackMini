@@ -60,7 +60,7 @@ export function saveDb() {
   } finally {
     fs.closeSync(fd);
   }
-  try { readDb(DB_FILE); fs.renameSync(DB_FILE, BACKUP_FILE); } catch {} // never keep a damaged one as the copy
+  try { readDb(DB_FILE); fs.copyFileSync(DB_FILE, BACKUP_FILE); } catch {} // never keep a damaged one as the copy
   fs.renameSync(DB_FILE + '.tmp', DB_FILE);
 }
 export const findVm = (id) => db.vms.find((v) => v.id === id);
@@ -96,6 +96,9 @@ export function requestJson(url, { method = 'GET', headers = {}, body, timeoutMs
     req.end(text);
   });
 }
+
+/** The runner has another job for this VM (runner/src/vmlock.js): it may work in a moment. */
+export const isBusy = (e) => e.status === 409 && /^This VM is busy/.test(e.message);
 
 export async function runner(method, p, body, timeoutMs) {
   let res;

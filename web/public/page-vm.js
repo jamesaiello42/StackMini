@@ -468,7 +468,7 @@ export async function viewVm(id) {
     if (!$('#log-tabs')) return; // left the page meanwhile
     const keys = Object.keys(log).filter((k) => k !== 'error');
     if (!logKey || !keys.includes(logKey)) logKey = keys.find((k) => log[k]) || keys[0];
-    const names = { serial: 'Serial console', command: 'QEMU command', install: 'Install', run: 'Run' };
+    const names = { serial: 'Serial console', command: 'QEMU command', install: 'Install', run: 'Run', previous: 'Run before' };
     $('#log-tabs').innerHTML = keys.map((k) => `<button class="btn small ${k === logKey ? 'primary' : ''}" data-k="${k}">${names[k] || k}</button>`).join('');
     $$('#log-tabs button').forEach((b) => (b.onclick = () => { logKey = b.dataset.k; loadLog(); }));
     const pre = $('#log');

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { PROFILES } from './catalog.js';
 import {
   RUNNER_URL, RUNNER_TOKEN, LONG, OLD_WINDOWS, db, saveDb, findVm, runner, specFor, actionOf, wrap, bad,
-  audit, qemuVmFor,
+  audit, qemuVmFor, isBusy,
 } from './core.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { library, refreshLibrary, inLibrary, ensureVirtioDrivers, VIRTIO_WAIT } from './library.js';
@@ -261,8 +261,8 @@ export async function startVm(vm) {
   try {
     started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
   } catch (e) {
-    // locked is not a failure: the page asks for the password and starts the VM again
-    if (e.status === 423) delete vm.startError; else vm.startError = e.message;
+    // locked is not a failure: the page asks for the password and starts the VM again. Nor is busy: just too early
+    if (e.status === 423) delete vm.startError; else if (!isBusy(e)) vm.startError = e.message;
     saveDb();
     throw e;
   }
