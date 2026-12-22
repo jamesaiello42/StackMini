@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { Transform } from 'node:stream';
 import { which, DEFAULT_VMS_DIR, vmsDir } from './util.js';
 import { freeBytes } from './storage.js';
 
@@ -26,6 +27,20 @@ export function roomCheck(dir, { keepFree = KEEP_FREE } = {}) {
       throw Object.assign(new Error('Stopped before this filled the drive your VMs are on, which would freeze them. Free some space on it, or use a folder on another drive.'), { status: 409 });
     }
   };
+}
+
+/** For a pipeline that writes a file: passes everything on, and fails when room() says the drive is about to fill up. */
+export function roomStream(room, { everyMs = 1000 } = {}) {
+  let last = 0;
+  return new Transform({
+    transform(chunk, enc, cb) {
+      if (Date.now() - last >= everyMs) {
+        last = Date.now();
+        try { room(); } catch (e) { return cb(e); }
+      }
+      cb(null, chunk);
+    },
+  });
 }
 
 /**

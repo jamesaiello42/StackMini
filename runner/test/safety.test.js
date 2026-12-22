@@ -3,6 +3,7 @@ import './scratch-data.js';
 import { test, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -340,4 +341,39 @@ test("a run whose last state couldn't be saved can still be cancelled", async ()
   fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ id: 'sbx0000bbb1', state: 'running', createdAt: new Date().toISOString(), template: { id: 'tplsafe1', name: 'base', spec: {} } }));
   assert.equal((await sandbox.cancelRun('sbx0000bbb1')).final, true);
   assert.equal(sandbox.getRun('sbx0000bbb1').state, 'cancelled');
+});
+
+test('image library: stops before filling the drive, one upload per name, and tidies up after a restart', async () => {
+  const isos = await import('../src/isos.js');
+  const { Readable, PassThrough } = await import('node:stream');
+  fs.mkdirSync(isoDir(), { recursive: true });
+  const at = (n) => path.join(isoDir(), n);
+  const left = () => fs.readdirSync(isoDir()).filter((n) => n.includes('safelib'));
+  const full = () => { throw new Error('Stopped before this filled the drive'); };
+  await assert.rejects(isos.upload('safelib1.iso', Readable.from([Buffer.from('data')]), { room: full }), /Stopped before/);
+  assert.deepEqual(left(), [], 'nothing is left of it');
+
+  const web = http.createServer((req, res) => res.end('data')).listen(0, '127.0.0.1');
+  cleanups.push(() => web.close());
+  await new Promise((r) => web.once('listening', r));
+  const { id } = isos.startDownload(`http://127.0.0.1:${web.address().port}/x`, 'safelib2.iso', { room: full });
+  const state = () => isos.listLibrary().downloads.find((d) => d.id === id);
+  for (let i = 0; i < 100 && state().state === 'downloading'; i++) await wait(20);
+  assert.equal(state().state, 'error');
+  assert.match(state().error, /Stopped before/);
+  assert.deepEqual(left(), []);
+
+  const slow = new PassThrough();
+  const first = isos.upload('safelib3.iso', slow);
+  slow.write('one ');
+  await assert.rejects(isos.upload('safelib3.iso', Readable.from([Buffer.from('other')])), (e) => e.status === 409);
+  slow.end('two');
+  await first;
+  cleanups.push(() => fs.rmSync(at('safelib3.iso'), { force: true }));
+  assert.equal(fs.readFileSync(at('safelib3.iso'), 'utf8'), 'one two');
+
+  for (const n of ['.safelib4.iso.part', '.safelib4.iso.upload', '.safelib-notes.txt.part']) fs.writeFileSync(at(n), 'x');
+  cleanups.push(() => fs.rmSync(at('.safelib-notes.txt.part'), { force: true }));
+  assert.deepEqual(isos.cleanParts().sort(), ['.safelib4.iso.part', '.safelib4.iso.upload']);
+  assert.deepEqual(left().sort(), ['.safelib-notes.txt.part', 'safelib3.iso'], "only the library's own unfinished files go");
 });

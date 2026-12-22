@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Downloads and uploads to the image library no longer fill the drive your VMs are on.** They stop when less than 2 GB is left there. Unfinished files that a restart of the runner left behind are deleted, and the same image can't be uploaded twice at once. Restart the runner after updating.
 - **Sandbox runs and file checks clean up after themselves.** Restart the runner after updating.
   - A VM kept from a sandbox run came back on the Machines page seconds after you deleted it, without its disk, and then couldn't be restored from Recently deleted.
   - If the runner stopped just as a run or check ended, its throwaway VM stayed behind, still running and not listed anywhere. It's now removed when the runner starts.
