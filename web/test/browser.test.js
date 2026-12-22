@@ -45,9 +45,11 @@ function runnerAnswer(url) {
     return { host: { cpuPct: 12, memoryMB: 65536, usedMemoryMB: 40000, freeMemoryMB: 25536, cachedMemoryMB: 9000, load: [1.2, 1.1, 1] },
       vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], v[3]])) };
   }
-  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }] };
+  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }] };
   if (url.pathname === '/api/usb/devices') return { available: true, devices: [] };
   if (url.pathname === '/api/storage') return { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false } };
+  if (url.pathname === '/api/appliances/inspect') return { name: 'From VirtualBox', os: 'linux', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
+  if (url.pathname === '/api/fs/list') return { path: dataDir, parent: '/tmp', dirs: ['vms', 'isos'], files: [], truncated: false, writable: true, missing: false, sep: '/', roots: [{ label: 'Home', path: '/Users/me' }] };
   if (url.pathname === '/api/trash') return { days: 7, items: [], totalBytes: 0 };
   if (url.pathname === '/api/sandbox/runs' || url.pathname === '/api/backups') return [];
   return { ok: true };
@@ -151,6 +153,24 @@ check('every page opens without script errors and fits the screen, on a phone an
       await settle();
       const wide = await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       assert.ok(wide <= 0, `${hash} is ${wide} px wider than a ${width} px screen`);
+    }
+  }
+  assert.deepEqual(page.problems, []);
+});
+
+check('the dialogs open without script errors and fit the screen, on a phone and a desktop', async () => {
+  for (const [width, phone] of [[390, true], [1280, false]]) {
+    await page.size(width, 844, phone);
+    await open('#/', 'Machines');
+    for (const button of ['#new-vm', '#quick-vm', '#import-ova']) {
+      await page.run((sel) => document.querySelector(sel).click(), button);
+      await page.until(`the dialog of ${button} with its Browse button`, () => document.querySelector('.modal .browse-btn'));
+      const wide = await page.run(() => { const m = document.querySelector('.modal-body'); return m.scrollWidth - m.clientWidth; });
+      assert.ok(wide <= 0, `the dialog of ${button} is ${wide} px too wide at ${width} px`);
+      await page.run(() => document.querySelector('.modal .browse-btn').click());
+      await page.until(`the folder picker of ${button}`, () => document.querySelector('.modal.picker')?.textContent.includes('isos'));
+      await page.run(() => { document.querySelector('[data-pk=cancel]').click(); document.querySelector('.modal [data-close]').click(); });
+      await page.until('the dialogs to close', () => !document.querySelector('.modal'));
     }
   }
   assert.deepEqual(page.problems, []);
