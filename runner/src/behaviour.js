@@ -132,7 +132,7 @@ export function addSample(w, snap) {
  * verdict: 'malicious' (Defender found something), 'suspicious' (a red flag) or 'clean' ("no red
  * flags found"). sample: the file's path in the VM; defender: the run's Defender answer.
  */
-export function buildReport(w, { sample, files, defender } = {}) {
+export function buildReport(w, { sample, files, defender, fakenet } = {}) {
   const flags = [];
   const before = new Set(w.before?.autoruns || []);
   const autoruns = (w.last?.autoruns || []).filter((a) => !before.has(a)).slice(0, 100);
@@ -151,6 +151,8 @@ export function buildReport(w, { sample, files, defender } = {}) {
   for (const a of autoruns) flags.push({ level: 'suspicious', text: `New way to start automatically: ${a}` });
   if (dropped.length) flags.push({ level: 'suspicious', text: `It wrote ${dropped.length} program file${dropped.length === 1 ? '' : 's'}: ${dropped.slice(0, 5).map((f) => f.path).join(', ')}${dropped.length > 5 ? ', …' : ''}` });
   for (const c of connections) flags.push({ level: 'suspicious', text: `Tried to connect to ${c.remote} port ${c.port} (${c.state})` });
+  for (const c of fakenet?.connections || []) flags.push({ level: 'suspicious', text: `Reached the fake internet: ${c.remote} port ${c.port} (${c.proto}${c.count > 1 ? `, ${c.count} times` : ''})` });
+  if (fakenet?.dns?.length) flags.push({ level: 'suspicious', text: `Looked up ${fakenet.dns.length} name${fakenet.dns.length === 1 ? '' : 's'} on the fake internet: ${fakenet.dns.slice(0, 5).join(', ')}${fakenet.dns.length > 5 ? ', …' : ''}` });
   if (dns.length) flags.push({ level: 'suspicious', text: `Looked up ${dns.length} name${dns.length === 1 ? '' : 's'}: ${dns.slice(0, 5).join(', ')}${dns.length > 5 ? ', …' : ''}` });
 
   const verdict = flags.some((f) => f.level === 'malicious') ? 'malicious' : flags.length ? 'suspicious' : 'clean';
@@ -163,7 +165,45 @@ export function buildReport(w, { sample, files, defender } = {}) {
     connections,
     dns,
     files: files ? { total: files.total, list: files.files.slice(0, 200) } : null,
+    fakenet: fakenet || null,
   };
 }
 
 export const VERDICT_TEXT = { malicious: 'Clearly malicious', suspicious: 'Suspicious', clean: 'No red flags found' };
+
+// ---------- the fake internet's log ----------
+// Runs in the fake-internet helper: its kernel log ("fakenet " lines, one per connection the
+// helper answered) and dnsmasq's name lookups, since $1 (seconds since 1970), from the check
+// VM's address $2. Prints raw lines, "K " or "D " first; parseFakenet reads them.
+export const FAKENET_LOG_SCRIPT = `
+since="$1"; ip="$2"
+case "$since" in ''|*[!0-9]*) exit 2;; esac
+case "$ip" in ''|*[!0-9.]*) exit 2;; esac
+journalctl -k -o cat --no-pager --since "@$since" 2>/dev/null | grep -F 'fakenet ' | grep -F "SRC=$ip " | head -n 2000 | sed 's/^/K /'
+journalctl -o cat --no-pager --since "@$since" -t dnsmasq 2>/dev/null | grep -F "query[" | grep -F " from $ip" | head -n 2000 | sed 's/^/D /'
+exit 0
+`;
+
+/** { connections: [{ remote, port, proto, count }], dns: [names] } from FAKENET_LOG_SCRIPT's output. */
+export function parseFakenet(out) {
+  const conns = new Map();
+  const dns = new Set();
+  for (const line of String(out || '').split('\n')) {
+    if (line.startsWith('K ')) {
+      const dst = line.match(/\bDST=([0-9.]{7,15})\b/)?.[1];
+      const proto = line.match(/\bPROTO=([A-Z0-9]{1,10})\b/)?.[1] || '?';
+      const port = Number(line.match(/\bDPT=(\d{1,5})\b/)?.[1] || 0);
+      if (!dst) continue;
+      // DNS itself is listed by name, below
+      if (port === 53) continue;
+      const k = `${dst}:${proto}:${port}`;
+      const c = conns.get(k) || { remote: dst, port, proto, count: 0 };
+      c.count++;
+      conns.set(k, c);
+    } else if (line.startsWith('D ')) {
+      const name = line.match(/query\[[A-Z0-9]+\] (\S{1,253}) from /)?.[1];
+      if (name) dns.add(name.toLowerCase());
+    }
+  }
+  return { connections: [...conns.values()].slice(0, 200), dns: [...dns].slice(0, 200) };
+}
