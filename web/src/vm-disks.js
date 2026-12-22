@@ -59,7 +59,7 @@ vmDisksRoutes.post('/api/vms/:id/disks', wrap(async (req, res) => {
     source = `isos/${b.source}`;
   }
   const r = await runner('POST', `/api/vms/${vm.id}/disks`, { diskId, sizeGB, source }, LONG);
-  vm.disks = [...disks, { id: diskId, sizeGB: r.sizeGB || sizeGB, ...(b.source ? { source: b.source } : {}), addedAt: new Date().toISOString() }];
+  vm.disks = [...(vm.disks || []), { id: diskId, sizeGB: r.sizeGB || sizeGB, ...(b.source ? { source: b.source } : {}), addedAt: new Date().toISOString() }];
   saveDb();
   res.json(await withStatus(vm));
 }));

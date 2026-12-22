@@ -10,6 +10,7 @@ import { hardwareSetupPatch } from './win9x.js';
 import { withVm } from './vmlock.js';
 import { checkImage } from './imagecheck.js';
 import { onDisk } from './durable.js';
+import { convert, roomCheck } from './imgconvert.js';
 import { paths, DISK_ID_RE, extraDiskFile, allDisks, requireStopped, err409 } from './qemu-paths.js';
 
 /** Create the VM's directory and disk image (idempotent). */
@@ -29,11 +30,16 @@ export async function prepare(spec, { regenerateSeed = false } = {}) {
       if (!fs.existsSync(src)) throw new Error(`Image not found: ${path.basename(src)}`);
       await checkImage(src, { folder: path.dirname(src) });
       const tmp = p.disk + '.tmp';
-      await run(img, ['convert', '-p', ...ko, '-O', 'qcow2', ...kc, src, tmp]);
-      const virt = await virtualSize(tmp);
-      if (size * 1024 ** 3 > virt) await run(img, ['resize', ...ko, ...crypt.imgArgs(k, tmp), `${size}G`]);
-      if (legacyWindows(spec) === '9x') await prepareWindows98(src, tmp, k);
-      fs.renameSync(tmp, p.disk);
+      try {
+        await convert([...ko, '-O', 'qcow2', ...kc, src, tmp]);
+        const virt = await virtualSize(tmp);
+        if (size * 1024 ** 3 > virt) await run(img, ['resize', ...ko, ...crypt.imgArgs(k, tmp), `${size}G`]);
+        if (legacyWindows(spec) === '9x') await prepareWindows98(src, tmp, k);
+        fs.renameSync(tmp, p.disk);
+      } catch (e) {
+        fs.rmSync(tmp, { force: true });
+        throw e;
+      }
     } else {
       await run(img, ['create', '-f', 'qcow2', ...ko, ...kc, p.disk, `${size}G`]);
     }
@@ -111,7 +117,7 @@ export async function addDisk(id, { diskId, sizeGB, source } = {}) {
       await checkImage(src, { folder: path.dirname(src) });
       const tmp = file + '.tmp';
       try {
-        await run(img, ['convert', ...ko, '-O', 'qcow2', ...kc, src, tmp]);
+        await convert([...ko, '-O', 'qcow2', ...kc, src, tmp]);
         if (size * 1024 ** 3 > (await virtualSize(tmp))) await run(img, ['resize', ...ko, ...crypt.imgArgs(k, tmp), `${size}G`]);
         fs.renameSync(tmp, file);
       } catch (e) {
@@ -154,7 +160,8 @@ async function compactWith(id, k) {
     const tmp = `${d.file}.compact`;
     const backing = info['backing-filename'];
     try {
-      await run(img, ['convert', ...ko, '-O', 'qcow2', ...(k ? k.create : []), ...(backing ? ['-B', backing, '-F', info['backing-filename-format'] || 'qcow2'] : []), ...crypt.imgArgs(k, d.file), tmp]);
+      // it's often used because the drive is nearly full, so it may go further than other copies
+      await convert([...ko, '-O', 'qcow2', ...(k ? k.create : []), ...(backing ? ['-B', backing, '-F', info['backing-filename-format'] || 'qcow2'] : []), ...crypt.imgArgs(k, d.file), tmp], { room: roomCheck(path.dirname(tmp), { keepFree: 512 * 1024 ** 2 }) });
       await onDisk(tmp);
       fs.chmodSync(tmp, fs.statSync(d.file).mode & 0o777);
       fs.renameSync(tmp, d.file);
@@ -198,7 +205,7 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
       // an encrypted VM's clone is encrypted with the same password
       await crypt.withKey(id, async (k) => {
         for (const d of allDisks(id)) {
-          await run(which('qemu-img'), ['convert', ...(k ? k.objects : []), '-O', 'qcow2', ...(k ? k.create : []), ...crypt.imgArgs(k, d.file), d.diskId ? extraDiskFile(spec.id, d.diskId) : dst.disk]);
+          await convert([...(k ? k.objects : []), '-O', 'qcow2', ...(k ? k.create : []), ...crypt.imgArgs(k, d.file), d.diskId ? extraDiskFile(spec.id, d.diskId) : dst.disk]);
         }
       });
       if (encrypted) {

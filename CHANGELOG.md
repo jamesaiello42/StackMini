@@ -5,10 +5,11 @@
 - **Start again after a crash:** tick **Start again by itself if it crashes** in a VM's settings. If its QEMU dies, StackMini starts it within about 2 minutes and tells you if alerts are on. It gives up after 3 new starts in an hour. A VM that you shut down, suspend or force off stays off.
 - **Safer backups, moves and encryption.** Restart the runner after updating.
   - **Backing up a running VM with several disks** copied them one after the other, so in the backup they could be minutes apart. Files that span disks (LVM, a database and its log) could be broken after a restore. All disks are now copied as they are at one moment. The copies need more room while the backup is made. Make a new backup of such VMs.
-  - **A backup no longer fills the drive your VMs are on,** which would freeze them. It stops when less than 2 GB is left there. A restore first checks that there's room.
+  - **Backups, clones, exports, imports and new disks no longer fill the drive your VMs are on,** which would freeze them. They stop when less than 2 GB is left there (compacting: 512 MB). A restore first checks that there's room.
   - **Moving a VM to another drive, compacting, encrypting:** the new copy is now really on the drive before the original is deleted, so a power cut or an unplugged drive can't lose both.
   - **Encrypting or decrypting** changed the TPM first and the disks later. If the runner stopped in between, Windows couldn't use its TPM any more. Now both change at the end.
   - **A backup cut off by a restart of the runner** left its half-made files behind, and QEMU went on writing them. The VM's next backup cleans up.
+  - **An export to a full drive** could hang, and the VM couldn't be started until the runner was restarted. A drive that's unplugged while you download from the image library no longer stops the runner, and one missing file no longer hides the whole library.
   - **The list of backups failed to load** when the backup folder held something that can't be opened, as the top folder of a drive does.
 - **A VM frozen by a full drive says so.** QEMU freezes a VM when its disk can't be written, and the page kept calling it Running. It now shows **Frozen: drive full** with what to do, and sends an alert if those are on. Free some space and click **Resume**: the VM carries on where it was. Restart the runner after updating.
 - **Safer VMs: fixes from a full review of the code.** Restart the runner after updating.

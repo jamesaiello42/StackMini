@@ -4,11 +4,13 @@
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { which, run, libraryPath, isoDir } from './util.js';
 import { allDisks, paths, extraDiskFile, status } from './qemu.js';
 import { ensureVmDir, removeVmDir } from './storage.js';
 import { withVm } from './vmlock.js';
 import { checkImage } from './imagecheck.js';
+import { convert } from './imgconvert.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const xmlEsc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
@@ -38,24 +40,18 @@ function tarHeader(name, size, mtime = Math.floor(Date.now() / 1000)) {
   return h;
 }
 
-async function writeTar(outFile, entries) {
-  const out = fs.createWriteStream(outFile);
-  const write = (buf) => new Promise((resolve, reject) => {
-    if (out.write(buf)) resolve();
-    else out.once('drain', resolve);
-    out.once('error', reject);
-  });
+async function* tarParts(entries) {
   for (const e of entries) {
     const size = e.data ? e.data.length : fs.statSync(e.file).size;
-    await write(tarHeader(e.name, size));
-    if (e.data) await write(e.data);
-    else for await (const chunk of fs.createReadStream(e.file, { highWaterMark: 1 << 20 })) await write(chunk);
+    yield tarHeader(e.name, size);
+    if (e.data) yield e.data;
+    else yield* fs.createReadStream(e.file, { highWaterMark: 1 << 20 });
     const pad = (512 - (size % 512)) % 512;
-    if (pad) await write(Buffer.alloc(pad));
+    if (pad) yield Buffer.alloc(pad);
   }
-  await write(Buffer.alloc(1024));
-  await new Promise((resolve, reject) => out.end((e) => (e ? reject(e) : resolve())));
+  yield Buffer.alloc(1024);
 }
+const writeTar = (outFile, entries) => pipeline(tarParts(entries), fs.createWriteStream(outFile));
 
 /** List a tar file's entries: [{ name, offset, size }] (data offset in the file). */
 export function readTarIndex(file) {
@@ -294,7 +290,6 @@ export async function importDisks(id, name, { location = null, vmName = null } =
         // rare: compressed disk files must be unpacked first
         unpacked = path.join(p.dir, `import-${i}.${ext}`);
         const zlib = await import('node:zlib');
-        const { pipeline } = await import('node:stream/promises');
         await pipeline(fs.createReadStream(file, { start: d.entry.offset, end: d.entry.offset + d.entry.size - 1 }), zlib.createGunzip(), fs.createWriteStream(unpacked));
         src = [ '-f', fmt, unpacked ];
       } else {
@@ -303,7 +298,7 @@ export async function importDisks(id, name, { location = null, vmName = null } =
       }
       try {
         await checkImage(src.at(-1), { args: src.slice(0, -1), name: d.href });
-        await run(img, ['convert', '-O', 'qcow2', ...src, tmp]);
+        await convert(['-O', 'qcow2', ...src, tmp]);
         fs.renameSync(tmp, dest);
       } finally {
         fs.rmSync(tmp, { force: true });
@@ -348,7 +343,7 @@ async function writeOva(id, spec, fileName) {
       const href = `${base}-disk${i + 1}.vmdk`;
       const f = path.join(work, href);
       // an encrypted VM (unlocked) is exported decrypted: .ova files have no encryption
-      await crypt.withKey(id, (k) => run(img, ['convert', ...(k ? k.objects : []), '-O', 'vmdk', '-o', 'subformat=streamOptimized', ...crypt.imgArgs(k, d.file), f]));
+      await crypt.withKey(id, (k) => convert([...(k ? k.objects : []), '-O', 'vmdk', '-o', 'subformat=streamOptimized', ...crypt.imgArgs(k, d.file), f]));
       const capacity = JSON.parse((await run(img, ['info', '-U', '--output=json', d.file])).stdout)['virtual-size'];
       disks.push({ href, file: f, size: fs.statSync(f).size, capacity });
     }

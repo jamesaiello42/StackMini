@@ -26,8 +26,9 @@ export function listLibrary() {
   } catch {
     return { dir, available: false, isos: [], downloads: publicDownloads() };
   }
-  const isos = names.filter((n) => LIBRARY_RE.test(n) && !n.startsWith('.')).map((n) => {
-    const st = fs.statSync(path.join(dir, n));
+  const isos = names.filter((n) => LIBRARY_RE.test(n) && !n.startsWith('.')).flatMap((n) => {
+    let st;
+    try { st = fs.statSync(path.join(dir, n)); } catch { return []; } // deleted just now, or a link to a missing drive
     return { name: n, size: st.size, modified: st.mtime, kind: kindOf(n) };
   }).sort((a, b) => a.name.localeCompare(b.name));
   return { dir, available: true, isos, downloads: publicDownloads() };
