@@ -12,7 +12,7 @@
   - **A restart during a move** told you to delete the VM. A VM that can't be turned off is no longer deleted, and one that can't be put in Recently deleted stays where it is.
   - **Security:** a broken request or console connection could stop the runner or the web app. Imported disk images can no longer pull in other files from the Mac.
   - Smaller: after the Mac restarts, another program can't be mistaken for a VM; cancelling a download from a VM no longer blocks its guest agent; copies of VMs get their own Remote Desktop port; a full copy of a linked clone no longer counts as linked.
-- **A tag's machines together:** pick a tag on the Machines page to start, suspend or shut down all its machines at once. It asks first, says what didn't work, and never forces a machine off.
+- **A tag's machines together:** pick a tag on the Machines page to start, suspend or shut down all its machines at once. It asks first, goes on when you close the page, says what didn't work, and never forces a machine off.
 - **Run a command on several machines** and see the results side by side: **Run a command…** on the Machines page. It uses the guest agent (sh on Linux, PowerShell on Windows). Not for isolated or macOS machines, and only from a signed-in browser. Restart the runner after updating.
 - **Usage history:** a VM's page shows its CPU, RAM and disk over the last 24 hours or 7 days, and the **Host** page shows the Mac's CPU and RAM. Point at a graph, or drag a finger along it, to read a moment. It starts filling after this update.
 - **The Mac stays awake while a VM runs.** On by default, with a switch on the **Host** page. The screen can still turn off, and on battery the Mac sleeps as usual. Restart the runner after updating.

@@ -127,7 +127,7 @@ export function bindUsage(root, id, measures) {
   let data = null;
   const drawTable = () => {
     if (!data || !$('#usage-table', card).open) return;
-    const cell = (r, m) => (r[m.col] == null ? '–' : `${gb(m.value(r[m.col]))} ${m.unit}`);
+    const cell = (r, m) => (r[m.col] == null ? '–' : `${gb(m.value(r[m.col]))}${m.unit === '%' ? '%' : ` ${m.unit}`}`);
     $('.us-scroll', card).innerHTML = `<table class="no-stack"><thead><tr><th>Time</th>${measures.map((m) => `<th>${esc(m.name)}</th>`).join('')}</tr></thead><tbody>${
       [...data.rows].reverse().map((r) => `<tr><td>${esc(when(r[0], range))}</td>${measures.map((m) => `<td>${esc(cell(r, m))}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   };
