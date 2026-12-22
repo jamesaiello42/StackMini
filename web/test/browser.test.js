@@ -52,9 +52,11 @@ let health = { ok: true };
 let commandPolls = 0;
 const groupCalls = [];
 const snaps = [{ name: `before-${'x'.repeat(33)}`, created: '2026-03-01T10:00:00.000Z', live: true, memoryBytes: GB }];
-function runnerAnswer(url, method) {
+let updateScript = false; // the last command looked for updates
+function runnerAnswer(url, method, body) {
   const [, execId, pid] = url.pathname.match(/^\/api\/vms\/(\w+)\/exec(?:\/(\d+))?$/) || [];
-  if (execId && !pid) return { pid: 9 };
+  if (execId && !pid) { updateScript = /manager=apt/.test(body?.command); return { pid: 9 }; }
+  if (execId && updateScript) return { done: true, code: 0, output: 'manager=apt\ncount=12\nsecurity=3', truncated: false };
   if (execId) return ++commandPolls < 4 ? { done: false } : { done: true, code: execId === 'aaaa0002' ? 1 : 0, output: `<b>hello</b> from ${execId} ${'long-line-'.repeat(60)}`, truncated: false };
   if (method === 'POST' && /\/(start|stop|suspend)$/.test(url.pathname)) groupCalls.push(url.pathname.split('/').slice(3).join(' '));
   if (url.pathname === '/api/awake' && method === 'PUT') return Object.assign(awake, { on: !awake.on, active: !awake.on });
@@ -89,10 +91,11 @@ before(async () => {
   fs.writeFileSync(path.join(dataDir, 'history.json'), JSON.stringify(madeUpHistory()));
   runner = http.createServer((req, res) => {
     if (runnerDown) { res.writeHead(500, { 'content-type': 'application/json' }); return res.end('{"error":"The runner is stopping"}'); }
-    setTimeout(() => {
+    let sent = '';
+    req.on('data', (c) => (sent += c)).on('end', () => setTimeout(() => {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(runnerAnswer(new URL(req.url, 'http://runner'), req.method)));
-    }, runnerDelay);
+      res.end(JSON.stringify(runnerAnswer(new URL(req.url, 'http://runner'), req.method, sent.startsWith('{') ? JSON.parse(sent) : null)));
+    }, runnerDelay));
   }).listen(0, '127.0.0.1');
   await new Promise((r) => runner.once('listening', r));
   web = spawn(process.execPath, ['src/server.js'], {
@@ -184,7 +187,7 @@ check('VM cards: two lines of numbers and one row of buttons, at every width', a
 check('every page opens without script errors and fits the screen, on a phone and a desktop', async () => {
   for (const [width, phone] of [[390, true], [430, true], [800, false], [1280, false]]) {
     await page.size(width, 844, phone);
-    for (const [hash, title] of [['#/', 'Machines'], ['#/isos', 'mage'], ['#/sandbox', 'andbox'], ['#/host', 'Host'], ['#/settings', 'ettings'],
+    for (const [hash, title] of [['#/', 'Machines'], ['#/isos', 'mage'], ['#/sandbox', 'andbox'], ['#/host', 'Host'], ['#/space', 'Storage'], ['#/settings', 'ettings'],
       ['#/vm/aaaa0002', 'Windows with'], ['#/vm/aaaa0005', 'Stopped'], ['#/vm/aaaa0006', 'macOS'], ['#/vm/aaaa0008', 'On a full drive']]) {
       await open(hash, title);
       await settle();
@@ -541,6 +544,47 @@ check('phone: protect a machine, add its web page, write a note on a snapshot, a
   await open('#/activity/aaaa0001', 'Activity');
   await page.until('what changed', () => /Protection from off to on/.test(document.querySelector('#act-all').textContent));
   await api('aaaa0001', { protected: false, links: [] });
+  assert.deepEqual(page.problems, []);
+});
+
+check('phone: updates of a Linux machine, suspending when idle, the start order, saved commands, and the storage page', async () => {
+  await page.size(390, 844, true);
+  const fits = async (what) => assert.ok(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 0, `${what} fits`);
+  const saved = (k) => JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms.find((v) => v.id === 'aaaa0001')[k];
+  await open('#/vm/aaaa0001', 'Small Linux');
+  await page.until('the button', () => document.querySelector('#updates-check'));
+  await page.click('#updates-check');
+  await page.until('the updates', () => /12 updates waiting, 3 for security/.test(document.querySelector('#updates-now').textContent) && document.querySelector('#updates-install'));
+  assert.equal(await page.run(() => document.querySelector('#updates-snap').checked), true, 'a snapshot first, unless you say no');
+  await page.run(() => { const s = document.querySelector('#idle-hours'); s.value = '2'; s.dispatchEvent(new Event('change')); });
+  for (let i = 0; i < 50 && !saved('idle'); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(saved('idle').hours, 2);
+  await page.fill('#settings [name=startOrder]', '1');
+  await page.fill('#settings [name=startWait]', '30');
+  await page.click('#settings button[type=submit]');
+  for (let i = 0; i < 50 && !saved('order'); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(saved('order'), { n: 1, wait: 30 }, await page.run(() => document.querySelector('#toasts').textContent));
+  await fits('the machine');
+  await open('#/', 'Machines');
+  await page.until('the updates on the card', () => /12 updates/.test(document.querySelector('.vm-card[data-id=aaaa0001]')?.textContent));
+  await page.click('#run-command');
+  await page.until('the box', () => document.querySelector('#run-save'));
+  assert.equal(await page.run(() => document.querySelector('.run-saved').getClientRects().length), 0, 'no list before one is saved');
+  await page.fill('[name=command]', 'df -h');
+  page.answer('Name for this command', 'Disk <b>space</b>');
+  await page.click('#run-save');
+  await page.until('it in the list', () => [...document.querySelectorAll('#run-pick-saved option')].some((o) => o.textContent === 'Disk <b>space</b>'));
+  await page.fill('[name=command]', 'something else');
+  await page.run(() => { const s = document.querySelector('#run-pick-saved'); s.selectedIndex = 1; s.dispatchEvent(new Event('change', { bubbles: true })); });
+  assert.equal(await page.run(() => document.querySelector('[name=command]').value), 'df -h');
+  page.answer('Remove "Disk');
+  await page.click('#run-forget');
+  await page.until('it to be gone', () => !document.querySelector('.run-saved').getClientRects().length);
+  await page.run(() => document.querySelector('.modal [data-close]').click());
+  await open('#/space', 'Storage');
+  await page.until('the machines', () => /2\.0 GB/.test(document.querySelector('#space').textContent) && /from-virtualbox\.ova/.test(document.querySelector('#space').textContent));
+  await fits('the storage page');
+  await api('aaaa0001', { idle: null, order: null });
   assert.deepEqual(page.problems, []);
 });
 

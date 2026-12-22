@@ -85,6 +85,9 @@ function accept(req, socket, head, onClient) {
   });
 }
 
+const open = new Map(); // VM id -> how many screens, sounds and Remote Desktops of it are open
+export const consoleOpen = (id) => (open.get(id) || 0) > 0;
+
 /**
  * Passes everything between the browser and one of the VM's streams on the runner. `text`: Remote
  * Desktop's frames are text. `fromBrowser`: what goes on to the VM of a message, as a list.
@@ -98,7 +101,8 @@ function relay(client, vm, stream, { unavailable, text = false, fromBrowser = (d
   upstream.on('close', () => client.close());
   upstream.on('error', () => client.close(1011, unavailable));
   client.on('message', (d) => { for (const m of fromBrowser(d)) (upstream.readyState === 1 ? send(m) : pending.push(m)); });
-  client.on('close', () => upstream.close());
+  open.set(vm.id, (open.get(vm.id) || 0) + 1);
+  client.on('close', () => { open.set(vm.id, open.get(vm.id) - 1); upstream.close(); });
 }
 
 const screenOf = (vm, kind, head) => `${kind}?engine=${vm.engine}&head=${head}${mouseParam(vm)}`;

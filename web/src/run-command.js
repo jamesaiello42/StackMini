@@ -10,7 +10,7 @@ const runs = []; // newest first
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function vmForRun(id) {
+export function vmForRun(id) {
   const vm = findVm(id);
   if (!vm) throw bad('One of these VMs no longer exists', 404);
   const no = (why) => { throw bad(`${vm.name}: ${why}`, 409); };
@@ -21,26 +21,31 @@ function vmForRun(id) {
   return vm;
 }
 
+/** Runs a command in one VM and waits for it: { code, output, truncated }. */
+export async function runInVm(id, command) {
+  const deadline = Date.now() + WAIT_MS;
+  const { pid } = await runner('POST', `/api/vms/${id}/exec`, { command }, 30000);
+  let missed = 0;
+  for (let wait = 300; ; wait = Math.min(3000, wait * 1.5)) {
+    await sleep(wait);
+    let res;
+    try {
+      res = await runner('GET', `/api/vms/${id}/exec/${pid}`, null, 30000);
+      missed = 0;
+    } catch (e) {
+      // a busy agent can miss a turn; a VM that was restarted by the command never answers for it
+      if (++missed >= 5 || e.status === 404) throw bad(`The VM stopped answering while the command ran (${e.message})`);
+      continue;
+    }
+    if (res.done) return { code: res.code, output: res.output, truncated: !!res.truncated };
+    if (Date.now() > deadline) throw bad('Still running after 10 minutes. StackMini stopped waiting, but the command goes on in the VM.');
+  }
+}
+
 async function runOne(r, command) {
   r.state = 'running';
-  const deadline = Date.now() + WAIT_MS;
   try {
-    const { pid } = await runner('POST', `/api/vms/${r.id}/exec`, { command }, 30000);
-    let missed = 0;
-    for (let wait = 300; ; wait = Math.min(3000, wait * 1.5)) {
-      await sleep(wait);
-      let res;
-      try {
-        res = await runner('GET', `/api/vms/${r.id}/exec/${pid}`, null, 30000);
-        missed = 0;
-      } catch (e) {
-        // a busy agent can miss a turn; a VM that was restarted by the command never answers for it
-        if (++missed >= 5 || e.status === 404) throw bad(`The VM stopped answering while the command ran (${e.message})`);
-        continue;
-      }
-      if (res.done) return Object.assign(r, { state: 'done', code: res.code, output: res.output, truncated: !!res.truncated });
-      if (Date.now() > deadline) throw bad('Still running after 10 minutes. StackMini stopped waiting, but the command goes on in the VM.');
-    }
+    Object.assign(r, { state: 'done', ...(await runInVm(r.id, command)) });
   } catch (e) {
     Object.assign(r, { state: 'failed', error: e.message });
   }

@@ -3,6 +3,7 @@
 // scratch folder with ports of its own, so it never sees your own VMs.
 //
 //     node web/test/live-check.mjs
+//     LIVE_ONLY=updates node web/test/live-check.mjs     only the updates of a Linux VM
 //
 // It downloads an Ubuntu image (about 600 MB) and takes about 15 minutes on a Mac, because the
 // features count in minutes. LIVE_IMAGE=file uses an image that is there already. Needs QEMU.
@@ -71,6 +72,37 @@ async function inVm(command) {
 }
 const bootId = () => inVm('cat /proc/sys/kernel/random/boot_id');
 const inMinutes = (n) => { const d = new Date(Date.now() + n * MIN); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+/** The VM gets a small package of its own with an update waiting, whose installation restarts the guest agent halfway. */
+const PACKAGE = `cloud-init status --wait > /dev/null 2>&1 || true # it writes the list of sources at the first start
+set -e
+mkdir -p /srv/repo; cd /srv/repo
+for v in 1 2; do
+  rm -rf p; mkdir -p p/DEBIAN
+  printf 'Package: live-check\\nVersion: %s\\nArchitecture: all\\nMaintainer: Test <test@example.com>\\nDescription: test\\n' $v > p/DEBIAN/control
+  [ $v = 1 ] || printf '#!/bin/sh\\nsystemctl restart qemu-guest-agent\\nsleep 5\\n' > p/DEBIAN/postinst
+  [ $v = 1 ] || chmod 755 p/DEBIAN/postinst
+  dpkg-deb -b p live-check_$v.deb
+done
+dpkg -i live-check_1.deb
+{ cat p/DEBIAN/control; echo "Filename: ./live-check_2.deb"; echo "Size: $(stat -c %s live-check_2.deb)"; echo "SHA256: $(sha256sum live-check_2.deb | cut -d' ' -f1)"; } > Packages
+# only this package: the real archive would take long, and change from day to day
+mkdir -p /srv/old; mv /etc/apt/sources.list.d/* /srv/old/ || true
+echo 'deb [trusted=yes] file:/srv/repo ./' > /etc/apt/sources.list`;
+
+async function checkUpdates({ snapshot }) {
+  await inVm(PACKAGE);
+  const job = async (what, body = {}) => {
+    await api('POST', `/api/vms/${id}/updates/${what}`, body);
+    return until(`updates: ${what}`, 15, async () => { const u = await api('GET', `/api/vms/${id}/updates`); return ['done', 'failed'].includes(u.job.state) && u; });
+  };
+  const found = await job('check');
+  assert.equal(found.updates?.count, 1, `${JSON.stringify(found)} ${await inVm('cat /etc/apt/sources.list; ls /etc/apt/sources.list.d; apt-get update 2>&1; apt-cache policy live-check')}`);
+  const after = await job('install', { snapshot });
+  assert.equal(after.job.state, 'done', JSON.stringify(after.job));
+  assert.equal(after.updates.count, 0);
+  assert.equal(await inVm("dpkg-query -W -f '${Version} ${Status}' live-check"), '2 install ok installed');
+  assert.equal((await snaps()).filter((n) => n.startsWith('before-updates-')).length, snapshot ? 1 : 0);
+}
 const snaps = async () => (await api('GET', `/api/vms/${id}/snapshots`)).map((s) => s.name);
 
 async function main() {
@@ -94,6 +126,11 @@ async function main() {
   await until('the VM is set up and on', 20, async () => { const v = await vm(); if (v.pending?.stage === 'error') throw new Error(v.pending.error); return v.status.running; });
   await until('its guest agent answers', 25, bootId, 5000);
 
+  if (process.env.LIVE_ONLY === 'updates') {
+    await checkUpdates({ snapshot: false });
+    await api('DELETE', `/api/vms/${id}?permanent=1`).catch(() => {}); // it's on: cleanUp ends it
+    return say('ALL OK');
+  }
   const space = await until('the space inside it is known', 6, async () => (await vm()).status.space?.find((d) => d.mount === '/'));
   const real = Number(await inVm("df -B1 --output=avail / | tail -1"));
   say(`  free: StackMini ${(space.freeBytes / 1024 ** 3).toFixed(2)} GB, df ${(real / 1024 ** 3).toFixed(2)} GB of ${(space.totalBytes / 1024 ** 3).toFixed(2)} GB`);
@@ -116,6 +153,7 @@ async function main() {
   await inVm('systemd-run --on-active=2 --timer-property=AccuracySec=1s systemctl reboot');
   const rebooted = await until('it restarts from inside', 6, async () => { const b = await bootId(); return b !== boot && b; }, 5000);
   await api('POST', `/api/vms/${id}/snapshots`, { name: 'by-hand-2' });
+  await checkUpdates({ snapshot: true });
 
   const h = await api('PUT', `/api/vms/${id}/health`, { health: { kind: 'agent', action: 'restart', minutes: 3 } });
   assert.equal(h.now.state, 'ok', JSON.stringify(h.now));

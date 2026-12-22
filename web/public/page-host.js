@@ -24,7 +24,8 @@ export async function viewHost() {
   }
   const q = h.engines.qemu, t = h.engines.tart;
   const accelLabel = (a) => ({ hvf: 'Apple Hypervisor (fast)', kvm: 'KVM (fast)', tcg: 'Emulation (slow)' }[a] || a);
-  v.innerHTML = `<div class="page-head"><div><h1>Host</h1><div class="sub">The machine your VMs run on.</div></div></div>
+  v.innerHTML = `<div class="page-head"><div><h1>Host</h1><div class="sub">The machine your VMs run on.</div></div>
+      <div class="btn-row"><a class="btn" href="#/space">What takes up space</a></div></div>
     <div class="card kv">
       <div>Hostname</div><div>${esc(h.hostname)}</div>
       <div>Platform</div><div>${esc(h.platform)} / ${ARCH_LABEL[h.hostArch] || esc(h.hostArch)}</div>

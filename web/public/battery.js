@@ -31,6 +31,6 @@ export async function drawBattery() {
     const f = (n) => $(`[name=bat-${n}]`, form);
     const r = await act($('button', form), () => api('PUT', '/api/host/battery', {
       on: f('on').checked, minutes: Number(f('minutes').value), percent: Number(f('percent').value), resume: f('resume').checked }), 'Saved');
-    if (r) $('#battery-now').textContent = nowLine(r.power);
+    if (r && form.isConnected) $('#battery-now').textContent = nowLine(r.power);
   };
 }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Updates of Linux machines:** see on a machine's page how many are waiting, and install them with one tap, with a snapshot first. For systems with apt or dnf that have the guest agent. Nothing is restarted for you.
+- **Suspend a machine by itself** when it did nothing for 1 to 12 hours, under **Schedule** on its page. Off by default.
+- **Start order:** choose which machines start first, and how long the next ones wait, when several start with the Mac or as a tag. They shut down the other way round.
+- **Storage page:** what your machines, snapshots, backups and images take up, biggest first. Open it from the **Host** page.
+- **Saved commands:** keep a command and run it again on one or several machines.
 - **Protect a machine:** tick **Protect this machine** under **Danger zone** on its page, and it can't be deleted, forced off, reset or put back to a snapshot until you untick it.
 - **Web pages of a machine:** add a port or an address on its page, and it opens with one tap from the Machines page.
 - **Notes on snapshots,** such as "before the big update".

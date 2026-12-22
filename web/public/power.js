@@ -58,6 +58,15 @@ export function timerModal(vm, after) {
   drawTimer(vm, () => { m.close(); after(); });
 }
 
+const IDLE = [[0, 'Keep it on'], ...[1, 2, 3, 4, 6, 8, 12].map((h) => [h, `Suspend after ${h} hour${h === 1 ? '' : 's'}`])];
+const idleLine = (vm) => {
+  const l = vm.lastIdle;
+  if (!l) return '';
+  const when = new Date(l.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  return l.ok ? `Last suspended ${when}.` : `<span class="error">${when}: couldn't be suspended. ${esc(l.error)}</span>`;
+};
+const canIdle = (vm) => vm.engine === 'qemu' && (vm.gpu3d || 'off') === 'off' && !vm.status?.encryption?.encrypted;
+
 export function powerTag(vm) {
   if (!vm.power || vm.template) return timerTag(vm);
   const { start, stop, how } = vm.power;
@@ -88,12 +97,15 @@ export function powerCard(vm) {
       <div class="hint">${vm.os === 'macos' ? 'macOS asks before it shuts down and waits for a click in the console, so stopping it by schedule needs you there.' : 'A shutdown is only a request, never forced: a VM that ignores it keeps running.'} A time that passed more than 10 minutes ago, because the Mac was asleep or off, is skipped.</div>
     </div>
     <div class="btn-row"><button class="btn small" id="power-save">Save schedule</button><span class="hint" id="power-last">${lastLine(vm)}</span></div>
+    ${canIdle(vm) || vm.idle ? `<label>When it does nothing<select id="idle-hours">${opt(...IDLE, vm.idle?.hours || 0)}</select></label>
+    <div class="hint">Idle means under 5% CPU, next to no network traffic and no console open, for all of that time. Leave a server that others count on switched on. <span id="idle-last">${idleLine(vm)}</span></div>` : ''}
   </div>`;
 }
 
 /** The result of the last run, when the page refreshes. */
 export function drawPowerLast(vm) {
   if ($('#power-last')) $('#power-last').innerHTML = lastLine(vm);
+  if ($('#idle-last')) $('#idle-last').innerHTML = idleLine(vm);
 }
 
 export function bindPower(root, vm, saved) {
@@ -110,6 +122,12 @@ export function bindPower(root, vm, saved) {
   box('pstart-on').onchange = sync;
   box('pstop-on').onchange = sync;
   sync();
+  const idle = $('#idle-hours', card);
+  if (idle) idle.onchange = async () => {
+    const hours = Number(idle.value);
+    const r = await act(null, () => api('PATCH', `/api/vms/${id}`, { idle: hours ? { hours } : null }), hours ? `It is suspended after ${hours} idle hour${hours === 1 ? '' : 's'}` : 'It stays on when idle');
+    if (r) saved(r);
+  };
   $('#power-save', card).onclick = async (e) => {
     const time = (k) => (box(`${k}-on`).checked ? box(k).value : null);
     const start = time('pstart'), stop = time('pstop');

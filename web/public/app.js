@@ -8,6 +8,7 @@ import { viewVm } from '/page-vm.js';
 import { viewIsos } from '/page-isos.js';
 import { viewSandbox } from '/page-sandbox.js';
 import { viewActivity } from '/activity.js';
+import { viewSpace } from '/page-space.js';
 import { viewHost } from '/page-host.js';
 import { viewSettings } from '/page-settings.js';
 
@@ -93,12 +94,13 @@ function route() {
   $('#modal-root').innerHTML = '';
   const h = location.hash.replace(/^#/, '') || '/';
   const [, page, arg] = h.split('/');
-  $$('nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === (page === 'vm' ? 'machines' : page === 'activity' ? 'host' : page || 'machines')));
+  $$('nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === (page === 'vm' ? 'machines' : ['activity', 'space'].includes(page) ? 'host' : page || 'machines')));
   if (!page) return viewMachines();
   if (page === 'settings') return viewSettings();
   if (page === 'vm' && arg) { noteRecent(arg); return viewVm(arg); }
   if (page === 'isos') return viewIsos();
   if (page === 'host') return viewHost();
+  if (page === 'space') return viewSpace();
   if (page === 'activity') return viewActivity(arg);
   if (page === 'sandbox') return viewSandbox();
   viewMachines();

@@ -4,6 +4,7 @@ import express from 'express';
 import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit } from './core.js';
 import { alertOwner } from './alerts.js';
 import { runOne } from './group-actions.js';
+import { inOrder } from './start-order.js';
 import { BatteryWatch, nextStep, mayTryAgain } from './battery-watch.js';
 
 const TICK_MS = parseInt(process.env.BATTERY_TICK_MS, 10) || 30_000;
@@ -44,7 +45,7 @@ async function putAllAway() {
 /** Starts what was put away. A VM that is still shutting down, or that the runner is busy with, stays on the list for the next tick. */
 async function bringBack() {
   const waited = Date.now() - bringing.since;
-  for (const x of away()) {
+  for (const x of inOrder(away().map((y) => ({ x: y, order: findVm(y.id)?.order }))).map((y) => y.x)) {
     const vm = findVm(x.id);
     let step = 'drop';
     try {
@@ -83,7 +84,7 @@ async function tick() {
       const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`).catch(() => null);
       return st?.running && !st.paused ? vm.id : null;
     }));
-    left = on.filter(Boolean);
+    left = inOrder(on.filter(Boolean).map(findVm), 'suspend').map((vm) => vm.id);
     if (left.length) alertOwner('power', 'The Mac runs on battery', `StackMini is suspending ${left.length === 1 ? 'the VM that is on' : `the ${left.length} VMs that are on`}${p.percent != null ? ` (${p.percent}% left)` : ''}.${cfg.resume ? ' They start again when the power is back.' : ''}`);
   }
   if (p.source === 'mains' && news !== 'back') left = []; // the power is back before all were put away

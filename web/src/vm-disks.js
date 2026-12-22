@@ -5,20 +5,11 @@ import { ISO_RE, cleanLocation, DISK_RE } from './names.js';
 import { refreshLibrary, inLibrary } from './library.js';
 import { withStatus } from './provision.js';
 import { refuseIfProtected } from './protect.js';
+import { noteOf, setNote } from './snap-notes.js';
 
 export const vmDisksRoutes = express.Router();
 
 // ---------- snapshots ----------
-const NOTE_MAX = 300;
-const noteOf = (vm, name) => (Object.hasOwn(vm.snapNotes || {}, name) ? vm.snapNotes[name] : '');
-/** Keeps what the owner wrote about a snapshot; an empty note forgets it. */
-function setNote(vm, name, text) {
-  const note = String(text ?? '').trim().slice(0, NOTE_MAX);
-  if (note === noteOf(vm, name)) return;
-  const { [name]: _old, ...rest } = vm.snapNotes || {};
-  vm.snapNotes = note ? { ...rest, [name]: note } : rest;
-  saveDb();
-}
 vmDisksRoutes.get('/api/vms/:id/snapshots', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);

@@ -29,6 +29,11 @@ import { vmDisksRoutes } from './vm-disks.js';
 import { alertsRoutes, startAlerts } from './alerts.js';
 import { runCommandRoutes } from './run-command.js';
 import { groupRoutes } from './group-actions.js';
+import { savedCommandRoutes } from './saved-commands.js';
+import { spaceRoutes } from './space.js';
+import { updatesRoutes } from './os-updates.js';
+import { startIdle } from './idle.js';
+import { inOrder, pauseAfter } from './start-order.js';
 import { historyRoutes, startHistory } from './history.js';
 import { startPowerSchedule, powerRoutes } from './power.js';
 import { startAutoSnapshots } from './auto-snapshots.js';
@@ -298,6 +303,9 @@ app.use(batteryRoutes);
 app.use(metricsRoutes);
 app.use(groupRoutes);
 app.use(runCommandRoutes);
+app.use(savedCommandRoutes);
+app.use(spaceRoutes);
+app.use(updatesRoutes);
 app.use(migrateRoutes);
 app.use(encryptionRoutes);
 app.use(appliancesRoutes);
@@ -348,7 +356,7 @@ async function onBoot() {
     delete vm.pending;
   }
   saveDb();
-  const auto = db.vms.filter((v) => v.autostart && !v.pending && v.migration?.state !== 'running');
+  const auto = inOrder(db.vms.filter((v) => v.autostart && !v.pending && v.migration?.state !== 'running'));
   if (!auto.length) return;
   for (let i = 0; i < 60; i++) {
     try {
@@ -358,12 +366,13 @@ async function onBoot() {
       await new Promise((r) => setTimeout(r, 5000));
     }
   }
-  for (const vm of auto) {
+  for (const [i, vm] of auto.entries()) {
     try {
       const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
       if (!st.running) {
         await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
         console.log(`autostart: started ${vm.name}`);
+        await new Promise((r) => setTimeout(r, pauseAfter(vm, auto[i + 1])));
       }
     } catch (e) {
       console.error(`autostart: ${vm.name}: ${e.message}`);
@@ -380,6 +389,7 @@ server.listen(PORT, LISTEN_HOST, () => {
   startBattery();
   startAlerts();
   startHistory();
+  startIdle();
   console.log(`StackMini web UI on ${TLS ? 'https' : 'http'}://${LISTEN_HOST}:${PORT}  (runner: ${RUNNER_URL})`);
   if (TLS) console.log(`HTTPS: ${TLS.source} certificate, SHA-256 fingerprint ${TLS.fingerprint}`);
   if (!RUNNER_TOKEN) console.warn('WARNING: RUNNER_TOKEN is not set; the runner will reject requests.');
