@@ -1,0 +1,169 @@
+// What a file did in a file check's VM: the behaviour report.
+//
+// A check takes a "before" snapshot after the VM boots, samples it while the file runs (programs
+// can start and end between samples), and takes an "after" one at the end. The report is the
+// difference: new programs, new ways to start with Windows (or Linux), network attempts and
+// new files in the places programs drop things. Nothing from outside the VM goes into these
+// scripts but the file's path, base64-encoded.
+//
+// It's a set of red flags, not proof: a quiet report means "no red flags found", never "safe".
+
+// ---------- Windows ----------
+const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
+const psValue = (v) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(v)}')))`;
+
+// One line of JSON: running programs, autostart entries, connections and the DNS cache.
+export const WINDOWS_SNAPSHOT = `
+$r = [ordered]@{ processes = @(); autoruns = @(); connections = @(); dns = @() }
+try { $r.processes = @(Get-CimInstance Win32_Process | ForEach-Object { [ordered]@{ pid = [int]$_.ProcessId; name = [string]$_.Name; path = [string]$_.ExecutablePath; parent = [int]$_.ParentProcessId } }) } catch {}
+$a = New-Object System.Collections.Generic.List[string]
+$keys = @('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run')
+Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | ForEach-Object { $keys += ('Registry::' + $_.Name + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run'); $keys += ('Registry::' + $_.Name + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce') }
+foreach ($k in $keys) {
+  $p = Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue
+  if ($p) { $p.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { $a.Add('Run key ' + ($k -replace '^Registry::', '') + ' : ' + $_.Name + ' = ' + [string]$_.Value) } }
+}
+foreach ($d in @("$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup") + @(Get-ChildItem 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup' })) {
+  Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object { $a.Add('Startup folder : ' + $_.FullName) }
+}
+Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -ne 'StackMiniFileCheck' } | ForEach-Object { $a.Add('Scheduled task : ' + $_.TaskPath + $_.TaskName) }
+Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | ForEach-Object { $a.Add('Service : ' + $_.Name + ' = ' + $_.PathName) }
+$r.autoruns = @($a)
+try { $r.connections = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object { $_.RemoteAddress -notmatch '^(0\\.0\\.0\\.0|::|127\\.|::1$)' } | ForEach-Object { [ordered]@{ remote = [string]$_.RemoteAddress; port = [int]$_.RemotePort; state = [string]$_.State; pid = [int]$_.OwningProcess } }) } catch {}
+try { $r.dns = @(Get-DnsClientCache -ErrorAction Stop | ForEach-Object { [string]$_.Entry } | Select-Object -Unique) } catch {}
+$r | ConvertTo-Json -Compress -Depth 4
+`;
+
+// One line of JSON: files written since the VM booted in the places programs drop things.
+export function windowsFilesScript(sample) {
+  return `$sample = ${psValue(sample)}
+$since = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+$dirs = @('C:\\ProgramData', 'C:\\Windows\\Temp', 'C:\\Users\\Public')
+Get-ChildItem 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { foreach ($s in @('Desktop', 'Documents', 'Downloads', 'AppData\\Roaming', 'AppData\\Local\\Temp')) { $dirs += (Join-Path $_.FullName $s) } }
+$skip = '\\\\(Microsoft|Packages|ConnectedDevicesPlatform|Windows Defender|USOPrivate|USOShared|SoftwareDistribution)\\\\'
+$f = @(foreach ($d in $dirs) { Get-ChildItem -LiteralPath $d -File -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $since -and $_.FullName -ne $sample -and $_.FullName -ne ($sample + '.out') -and $_.FullName -notmatch $skip } })
+$r = [ordered]@{ total = $f.Count; files = @($f | Sort-Object LastWriteTime | Select-Object -First 200 | ForEach-Object { [ordered]@{ path = $_.FullName; size = [long]$_.Length } }) }
+$r | ConvertTo-Json -Compress -Depth 4`;
+}
+
+// ---------- Linux ----------
+// Prints the same JSON, built by hand with the tools every distro has. $1: the sample's path.
+export const LINUX_SNAPSHOT = `
+q() { printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | tr -d '\\000-\\037'; }
+printf '{"processes":['
+s=''; for d in /proc/[0-9]*; do n=$(cat "$d/comm" 2>/dev/null) || continue; e=$(readlink "$d/exe" 2>/dev/null); pp=$(awk '/^PPid:/{print $2}' "$d/status" 2>/dev/null)
+  printf '%s{"pid":%s,"name":"%s","path":"%s","parent":%s}' "$s" "\${d#/proc/}" "$(q "$n")" "$(q "$e")" "\${pp:-0}"; s=','; done
+printf '],"autoruns":['
+s=''; for f in /etc/crontab /etc/cron.d/* /var/spool/cron/crontabs/* /var/spool/cron/* /etc/systemd/system/*.service /etc/systemd/system/*/*.service /home/*/.config/systemd/user/*.service /home/*/.config/systemd/user/*/*.service /etc/xdg/autostart/* /home/*/.config/autostart/* /etc/rc.local /etc/profile.d/* /home/*/.bashrc /home/*/.profile /root/.bashrc /root/.profile; do
+  [ -f "$f" ] || continue; printf '%s"%s %s"' "$s" "$(q "$f")" "$(sha256sum "$f" 2>/dev/null | cut -c1-12)"; s=','; done
+printf '],"connections":['
+s=''; if command -v ss >/dev/null; then ss -Htanp 2>/dev/null | while read -r st rq sq loc rem rest; do
+  case "$rem" in 127.*|'[::1]'*|'*:*'|0.0.0.0:*|'[::]:'*) continue;; esac
+  p=\${rest#*pid=}; p=\${p%%,*}; case "$p" in ''|*[!0-9]*) p=0;; esac
+  printf '%s{"remote":"%s","port":%s,"state":"%s","pid":%s}' "$s" "$(q "\${rem%:*}")" "\${rem##*:}" "$(q "$st")" "$p"; s=','; done; fi
+printf '],"dns":[]}\\n'
+`;
+
+export const LINUX_FILES_SCRIPT = `
+sample="$1"; b=$(awk '{print int($1)}' /proc/uptime); since=$(( $(date +%s) - b ))
+q() { printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | tr -d '\\000-\\037'; }
+list=$(find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f -newermt "@$since" 2>/dev/null | grep -v -e '/\\.cache/' -e '^/etc/ld.so.cache$' | grep -vxF -e "$sample" -e "$sample.out")
+total=$(printf '%s' "$list" | grep -c . || true)
+printf '{"total":%s,"files":[' "\${total:-0}"
+s=''; printf '%s\\n' "$list" | head -n 200 | while IFS= read -r f; do [ -n "$f" ] || continue; printf '%s{"path":"%s","size":%s}' "$s" "$(q "$f")" "$(stat -c %s -- "$f" 2>/dev/null || echo 0)"; s=','; done
+printf ']}\\n'
+`;
+
+// ---------- parsing ----------
+const lastJson = (out) => { try { return JSON.parse(String(out).trim().split('\n').pop()); } catch { return null; } };
+const str = (v, n = 400) => String(v ?? '').slice(0, n);
+const arr = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : []);
+
+/** A snapshot from either script's output: { processes, autoruns, connections, dns }, or null. */
+export function parseSnapshot(out) {
+  const r = lastJson(out);
+  if (!r || typeof r !== 'object') return null;
+  return {
+    processes: arr(r.processes).slice(0, 2000).map((x) => ({ pid: Number(x?.pid) || 0, name: str(x?.name, 120), path: str(x?.path), parent: Number(x?.parent) || 0 })),
+    autoruns: arr(r.autoruns).slice(0, 5000).map((x) => str(x, 600)),
+    connections: arr(r.connections).slice(0, 500).map((x) => ({ remote: str(x?.remote, 64), port: Number(x?.port) || 0, state: str(x?.state, 20), pid: Number(x?.pid) || 0 })),
+    dns: arr(r.dns).slice(0, 500).map((x) => str(x, 255)),
+  };
+}
+
+/** { total, files: [{ path, size }] } from either files script, or null. */
+export function parseFiles(out) {
+  const r = lastJson(out);
+  if (!r || typeof r !== 'object') return null;
+  return { total: Number(r.total) || 0, files: arr(r.files).slice(0, 200).map((x) => ({ path: str(x?.path, 600), size: Number(x?.size) || 0 })) };
+}
+
+// ---------- the report ----------
+const PROGRAM = /\.(exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|jar|sh|py|elf|so)$/i;
+// where Windows and Linux keep their own programs; a program running from elsewhere was put there
+const SYSTEM_DIR = /^([a-z]:\\windows\\|[a-z]:\\program files( \(x86\))?\\|[a-z]:\\programdata\\microsoft\\windows defender\\|\/(usr|bin|sbin|lib|lib64|snap|opt)\/)/i;
+
+/** Collects what a check saw: start with the "before" snapshot, add samples, finish with the last one. */
+export function newWatch(before) {
+  return {
+    before,
+    pids: new Set((before?.processes || []).map((p) => `${p.pid}:${p.name}`)),
+    processes: new Map(),
+    connections: new Map(),
+    dns: new Set(before?.dns || []),
+    newDns: new Set(),
+    last: null,
+  };
+}
+
+export function addSample(w, snap) {
+  if (!snap) return;
+  for (const p of snap.processes) {
+    const k = `${p.pid}:${p.name}`;
+    if (!w.pids.has(k) && !w.processes.has(k)) w.processes.set(k, p);
+  }
+  for (const c of snap.connections) w.connections.set(`${c.remote}:${c.port}`, c);
+  for (const d of snap.dns) if (!w.dns.has(d)) w.newDns.add(d);
+  w.last = snap;
+}
+
+/**
+ * The report: { verdict, flags: [{ level, text }], processes, autoruns, connections, dns, files }.
+ * verdict: 'malicious' (Defender found something), 'suspicious' (a red flag) or 'clean' ("no red
+ * flags found"). sample: the file's path in the VM; defender: the run's Defender answer.
+ */
+export function buildReport(w, { sample, files, defender } = {}) {
+  const flags = [];
+  const before = new Set(w.before?.autoruns || []);
+  const autoruns = (w.last?.autoruns || []).filter((a) => !before.has(a)).slice(0, 100);
+  const sampleLc = String(sample || '').toLowerCase();
+  const processes = [...w.processes.values()].slice(0, 200).map((p) => ({
+    ...p,
+    sample: !!p.path && p.path.toLowerCase() === sampleLc,
+    outside: !!p.path && !SYSTEM_DIR.test(p.path) && p.path.toLowerCase() !== sampleLc,
+  }));
+  const connections = [...w.connections.values()].slice(0, 100);
+  const dns = [...w.newDns].slice(0, 100);
+  const dropped = (files?.files || []).filter((f) => PROGRAM.test(f.path));
+
+  for (const d of defender?.detections || []) flags.push({ level: 'malicious', text: `Microsoft Defender found ${d.name}` });
+  for (const p of processes.filter((x) => x.outside)) flags.push({ level: 'suspicious', text: `A program ran from outside the system folders: ${p.path}` });
+  for (const a of autoruns) flags.push({ level: 'suspicious', text: `New way to start automatically: ${a}` });
+  if (dropped.length) flags.push({ level: 'suspicious', text: `It wrote ${dropped.length} program file${dropped.length === 1 ? '' : 's'}: ${dropped.slice(0, 5).map((f) => f.path).join(', ')}${dropped.length > 5 ? ', …' : ''}` });
+  for (const c of connections) flags.push({ level: 'suspicious', text: `Tried to connect to ${c.remote} port ${c.port} (${c.state})` });
+  if (dns.length) flags.push({ level: 'suspicious', text: `Looked up ${dns.length} name${dns.length === 1 ? '' : 's'}: ${dns.slice(0, 5).join(', ')}${dns.length > 5 ? ', …' : ''}` });
+
+  const verdict = flags.some((f) => f.level === 'malicious') ? 'malicious' : flags.length ? 'suspicious' : 'clean';
+  return {
+    verdict,
+    flags: flags.slice(0, 100),
+    sampleRan: processes.some((p) => p.sample),
+    processes,
+    autoruns,
+    connections,
+    dns,
+    files: files ? { total: files.total, list: files.files.slice(0, 200) } : null,
+  };
+}
+
+export const VERDICT_TEXT = { malicious: 'Clearly malicious', suspicious: 'Suspicious', clean: 'No red flags found' };
