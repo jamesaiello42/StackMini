@@ -1,5 +1,5 @@
 // Run one command in several machines through their guest agent, with the results side by side.
-import { $, $$, esc, api, modal } from '/common.js';
+import { $, $$, esc, api, modal, toast } from '/common.js';
 
 /** Running, with an agent to ask, and not cut off on purpose. */
 export const canRunCommand = (vm) => vm.engine === 'qemu' && !vm.template && !vm.isolated && !vm.pending && !!vm.status?.running && !vm.status.paused;
@@ -50,11 +50,14 @@ async function showRun(run) {
 }
 
 export async function runCommandModal(chosen = [], command = '') {
-  const [vms, last] = await Promise.all([api('GET', '/api/vms').catch(() => []), api('GET', '/api/runs/latest').catch(() => null)]);
+  const [vms, last, kept] = await Promise.all([api('GET', '/api/vms').catch(() => []), api('GET', '/api/runs/latest').catch(() => null), api('GET', '/api/commands').catch(() => [])]);
+  let saved = kept;
   const able = vms.filter(canRunCommand).sort((a, b) => a.name.localeCompare(b.name));
   const m = modal('Run a command', `<form class="stack" id="run-form">
+    <div class="run-saved hidden"><select id="run-pick-saved" aria-label="Saved commands"></select><button type="button" class="btn small" id="run-forget">Remove</button></div>
     <label>Command<textarea name="command" class="mono" rows="3" maxlength="4000" required autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="apt-get update &amp;&amp; apt-get -y upgrade"></textarea></label>
     <div class="hint">It runs with full rights: as root in <b>sh</b> on Linux, as SYSTEM in <b>PowerShell</b> on Windows. It can't answer questions, so use options such as <code>-y</code>. StackMini waits up to 10 minutes.</div>
+    <div><button type="button" class="btn small ghost" id="run-save">Save this command…</button></div>
     <div class="run-pick" role="group" aria-label="Machines">${able.map((vm) => `<label class="check"><input type="checkbox" name="vm" value="${vm.id}" ${chosen.includes(vm.id) ? 'checked' : ''}> <span class="u-break-word">${esc(vm.name)}</span></label>`).join('')
       || '<div class="hint">No machine can run a command now. It takes a Linux or Windows machine that is on and has the guest agent.</div>'}</div>
     <div class="hint">Machines that are off, paused or isolated aren't listed, and neither are macOS ones.</div>
@@ -68,7 +71,41 @@ export async function runCommandModal(chosen = [], command = '') {
     $('#run-go', m.root).textContent = n ? `Run on ${n === 1 ? '1 machine' : `${n} machines`}` : 'Run';
     $('#run-go', m.root).disabled = !n || !field.value.trim();
   };
-  $('#run-form', m.root).oninput = count;
+  const savedList = $('#run-pick-saved', m.root);
+  const drawSaved = () => {
+    savedList.closest('.run-saved').classList.toggle('hidden', !saved.length);
+    const now = saved.find((c) => c.command === field.value)?.id || '';
+    savedList.innerHTML = `<option value="">Saved commands…</option>${saved.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}`;
+    savedList.value = now;
+    $('#run-forget', m.root).disabled = !now;
+  };
+  savedList.onchange = () => {
+    field.value = saved.find((c) => c.id === savedList.value)?.command || '';
+    drawSaved();
+    count();
+  };
+  $('#run-save', m.root).onclick = async () => {
+    if (!field.value.trim()) return toast('Type the command first', 'err');
+    const name = prompt('Name for this command. It is kept as plain text, so leave passwords out of it.', saved.find((c) => c.command === field.value)?.name || '');
+    if (!name?.trim()) return;
+    try {
+      const c = await api('POST', '/api/commands', { name, command: field.value });
+      saved = [...saved.filter((x) => x.id !== c.id), c].sort((a, b) => a.name.localeCompare(b.name));
+      drawSaved();
+      toast('Saved', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  $('#run-forget', m.root).onclick = async () => {
+    const c = saved.find((x) => x.id === savedList.value);
+    if (!c || !confirm(`Remove "${c.name}" from the saved commands?`)) return;
+    try {
+      await api('DELETE', `/api/commands/${c.id}`);
+      saved = saved.filter((x) => x !== c);
+      drawSaved();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  drawSaved();
+  $('#run-form', m.root).oninput = (e) => { if (e.target === field) drawSaved(); count(); };
   count();
   if ($('#run-last', m.root)) $('#run-last', m.root).onclick = () => showRun(last);
   const start = async (e) => {

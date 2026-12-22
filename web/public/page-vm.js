@@ -20,6 +20,7 @@ import {
   WIN_VERSIONS,
 } from '/vm-hardware.js';
 import { drawWebLinks } from '/links.js';
+import { updatesCard, drawUpdates } from '/updates.js';
 import { deployModal } from '/new-vm.js';
 import { sharesCard, bindShares, usbCard, bindUsb, rdpCard, bindRdp, gpuDriverCard, bindGpuDriver } from '/vm-cards.js';
 
@@ -72,7 +73,7 @@ export async function viewVm(id) {
     drawSpace(vm);
     if (wasBackingUp && !vm.status?.backup) { loadBackups(); lastLine(); }
     if ($('#vm-head')) drawHead();
-    if (wasRunning !== !!vm.status?.running) { loadSnaps(); drawDrives(); }
+    if (wasRunning !== !!vm.status?.running) { drawUpdates(vm); loadSnaps(); drawDrives(); }
   };
 
   v.innerHTML = `
@@ -103,6 +104,9 @@ export async function viewVm(id) {
         ${hardwareFields(vm, { isNew: false })}
         <label class="check"><input type="checkbox" name="autostart" ${vm.autostart ? 'checked' : ''}> Start automatically when the Mac boots</label>
         ${vm.engine === 'qemu' && !vm.template ? `<label class="check"><input type="checkbox" name="restartOnCrash" ${vm.restartOnCrash ? 'checked' : ''}> Start again by itself if it crashes</label>` : ''}
+        ${vm.template ? '' : `<div class="grid2"><label>Start order<input type="number" name="startOrder" min="1" max="99" value="${vm.order?.n || ''}" placeholder="None"></label>
+          <label>Then wait (seconds)<input type="number" name="startWait" min="0" max="600" value="${vm.order?.wait || 0}"></label></div>
+        <div class="hint">When several machines start together, with the Mac or as a tag, 1 goes first and those without a number go last. They shut down the other way round, each after the one before is off.</div>`}
         <label>Notes<textarea name="notes" rows="3" maxlength="10000" placeholder="Password hints, IPs, what this VM is for…">${esc(vm.notes || '')}</textarea></label>
         <label>Tags<input name="tags" value="${esc((vm.tags || []).join(', '))}" placeholder="e.g. dev, games, test" autocomplete="off">
           <span class="hint">Separate with commas. Click a tag on the Machines page to show only those VMs.</span></label>
@@ -127,6 +131,7 @@ export async function viewVm(id) {
         ${vm.template ? '' : usageCard(vm.engine === 'tart' ? 'Only the disk is measured for this kind of VM.' : '')}
         ${powerCard(vm)}
         ${healthCard(vm)}
+        ${updatesCard(vm)}
         <div class="card stack" id="backup-card">
           <div class="u-between u-gap8">
             <h2 class="u-h2">Backups</h2>
@@ -170,6 +175,7 @@ export async function viewVm(id) {
   const saved = trackChanges($('#settings'));
   jumpBar($('.jump', v), v);
   bindHealth(v, id);
+  drawUpdates(vm);
   drawSpace(vm);
   bindUsage(v, id, vm.engine === 'tart' ? [DISK] : [CPU, ram(vm.memoryMB), DISK, NET]);
 
@@ -485,6 +491,7 @@ export async function viewVm(id) {
     e.preventDefault();
     const body = { name: $('[name=name]', e.target).value.trim(), notes: $('[name=notes]', e.target).value, autostart: $('[name=autostart]', e.target).checked,
       ...($('[name=restartOnCrash]', e.target) ? { restartOnCrash: $('[name=restartOnCrash]', e.target).checked } : {}),
+      ...($('[name=startOrder]', e.target) ? { order: $('[name=startOrder]', e.target).value ? { n: Number($('[name=startOrder]', e.target).value), wait: Number($('[name=startWait]', e.target).value) } : null } : {}),
       tags: $('[name=tags]', e.target).value.split(',').map((t) => t.trim()).filter(Boolean), ...readHardware(e.target) };
     // only when it was changed: older VMs have none saved, and it counts as new hardware
     const ver = $('[name=winVersion]', e.target)?.value;

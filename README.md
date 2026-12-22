@@ -59,6 +59,10 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **🔎 Quick switcher:** press ⌘K, type part of a VM's name and Enter opens its console. Start, suspend, shut down or open Remote Desktop the same way.
 - **🛡️ Protect a machine:** one tick and it can't be deleted, forced off, reset or put back to a snapshot until you untick it.
 - **🌐 Its web pages, one tap away:** give a VM's page a port or an address (Home Assistant, a NAS, your app), and it opens from the VM's card. With NAT the port must be forwarded.
+- **⬆️ Linux updates:** a VM's page shows how many updates are waiting and installs them with one tap, after a snapshot (apt and dnf, needs the guest agent).
+- **💤 Suspend when idle:** a VM that did nothing for the hours you choose is suspended, so it stops using the Mac's memory. Off by default.
+- **🔢 Start order:** decide which VMs start first, and how long the next ones wait. They shut down the other way round.
+- **📊 Storage page:** what VMs, snapshots, backups and images take up, biggest first.
 - **📸 Snapshots and 🧬 clones:** roll back with one click. Take a **live snapshot** while the VM runs, memory included, and restoring it puts the VM back exactly where it was. Each clone gets its own SSH port, hostname and SSH host keys.
 - **📂 Choose where things are stored:** pick the default folder for VMs and the folder ISOs are downloaded to (an external drive works), give any VM its own folder when you create it, and **move** a VM to another folder or drive later.
 - **📦 Import and export appliances (.ova):** bring in VMs exported from VirtualBox or VMware, and export any VM as an `.ova` they can open.
@@ -330,12 +334,19 @@ sensor:
 
 **Groups:** give machines a tag on their page, then click the tag on the Machines page. The bar that appears starts, suspends or shuts down every machine shown, one after another. Nothing is forced off, and encrypted machines are left out of Suspend. It goes on when you close the page or your phone locks. API: `POST /api/groups` with `action` (`start`, `suspend` or `stop`) and `ids`, then `GET /api/groups/latest`.
 
+**Start order:** a number and a wait in a machine's settings. When several start together (with the Mac, as a tag, or after a power cut), 1 goes first, those without a number go last, and the wait counts before the next number starts. A tag's machines shut down the other way round, each after the one before is off or 2 minutes have passed.
+
+**Suspend when idle:** under **Schedule** on a machine's page. Idle means that for all of the hours you choose it used under 5% of its CPUs, had next to no network traffic (known only with the guest agent) and had no console open. Hours that StackMini didn't see, because the Mac slept, don't count. Not for macOS and encrypted machines or ones with 3D, which can't be suspended.
+
+**Linux updates:** **Look for updates** on a machine's page asks apt or dnf what is waiting, and **Install** takes a snapshot and installs it. It uses the guest agent, and runs apart from it, so an update of the agent itself is fine. Changed settings files are kept. Nothing is restarted: the page says when a restart is needed. Not with an API token. Fedora and RHEL switch commands off in their guest agent, so it doesn't work there until you allow `guest-exec`.
+
 **Run a command on several machines:** click **Run a command…** on the Machines page.
 
 - It runs through the guest agent with full rights: as root in `sh` on Linux, as SYSTEM in PowerShell on Windows. It can't answer questions, so use options such as `apt-get -y`.
 - StackMini waits up to 10 minutes and runs it on 4 machines at a time. It keeps the last 5 results in memory, with the last 64 KB of output each.
 - The audit log says when a command ran on which machine, not the command itself, because it can hold a password.
 - Isolated machines, templates and macOS machines are refused, and so are API tokens. Fedora and RHEL switch commands off in their guest agent.
+- **Save this command…** keeps one to use again. It's stored as plain text, so leave passwords out of it.
 
 **Usage history:** on a VM's page and on the **Host** page. StackMini measures once a minute and keeps averages for 7 days: of 5 minutes for the last day, of 30 minutes before that. CPU is a share of the VM's own CPUs. RAM is what the VM's system reports through the guest agent; without the agent it's the Mac's figure, which can read high. For macOS VMs only the disk is measured. API: `GET /api/history/VM_ID?range=day` (or `week`), and `/api/history/host`. Network traffic and the space on the drives inside a VM come from its guest agent; without one they aren't shown.
 

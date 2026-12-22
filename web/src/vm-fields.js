@@ -4,6 +4,7 @@ import { OLD_WINDOWS, db, bad } from './core.js';
 import { NAME_RE, NAME_MSG, ISO_RE, DISK_RE } from './names.js';
 import { library, inLibrary } from './library.js';
 import { cleanLinks } from './web-links.js';
+import { IDLE_HOURS } from './idle-watch.js';
 
 const TAG_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._+#-]{0,23}$/u;
 /** Up to 12 short tags, trimmed, duplicates (any case) removed. */
@@ -129,6 +130,12 @@ export function validateVm(input, existing = {}) {
     vm.protected = input.protected;
   }
   if (input.links !== undefined) vm.links = cleanLinks(input.links);
+  if (input.order !== undefined) vm.order = cleanOrder(input.order);
+  if (input.idle !== undefined) {
+    if (input.idle !== null && !IDLE_HOURS.includes(input.idle?.hours)) throw bad(`idle.hours must be one of ${IDLE_HOURS.join(', ')}`);
+    if (input.idle && existing.engine === 'tart') throw bad("macOS and Rosetta VMs (Tart) can't be suspended");
+    vm.idle = input.idle && { hours: input.idle.hours, savedAt: new Date().toISOString() };
+  }
   if (input.network !== undefined) vm.network = cleanNetwork(input.network);
   if (input.nics !== undefined) {
     // network cards 2-4
@@ -292,6 +299,15 @@ function cleanAutoSnap(input) {
   if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw bad('autoSnap.weekday must be 0 (Sunday) to 6 (Saturday)');
   if (!Number.isInteger(keep) || keep < 1 || keep > 30) throw bad('Keep 1 to 30 automatic snapshots');
   return { schedule, time, weekday, keep, savedAt: new Date().toISOString() };
+}
+
+/** Where it comes when several VMs start together: { n, wait }, or null for after the others. */
+function cleanOrder(input) {
+  if (input === null) return null;
+  const { n, wait = 0 } = input;
+  if (!Number.isInteger(n) || n < 1 || n > 99) throw bad('The start order goes from 1 to 99');
+  if (!Number.isInteger(wait) || wait < 0 || wait > 600) throw bad('The wait after a start goes from 0 to 600 seconds');
+  return { n, wait };
 }
 
 /** One network card's settings: { mode, iface?, name? }. */

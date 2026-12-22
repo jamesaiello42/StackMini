@@ -39,6 +39,8 @@ const FIELDS = {
   rdp: ['Remote Desktop', (x) => onOff(x?.enabled)],
   autostart: ['Start with the Mac', onOff],
   restartOnCrash: ['Start again after a crash', onOff],
+  order: ['Start order', (x) => (x ? `${x.n}${x.wait ? `, then ${x.wait} seconds` : ''}` : 'none')],
+  idle: ['Suspend when idle', (x) => (x ? `after ${x.hours} hour${x.hours === 1 ? '' : 's'}` : 'off')],
   power: ['Schedule', power],
   autoSnap: ['Automatic snapshots', timed],
   backup: ['Backup schedule', timed],

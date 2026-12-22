@@ -35,6 +35,9 @@ export function startHistory() {
   setInterval(run, SAMPLE_MS).unref();
 }
 
+/** The last day of one VM, in steps of 5 minutes. */
+export const historyOf = (id) => history.read(id, 'day');
+
 export const historyRoutes = express.Router();
 historyRoutes.get('/api/history/:id', wrap(async (req, res) => {
   const { id } = req.params;

@@ -164,6 +164,15 @@ vmsRoutes.get('/api/stats', wrap(async (req, res) => {
   res.json(await runner('GET', `/api/stats?ids=${ids}`));
 }));
 
+// What a VM has when nothing is saved for it: made by an older version, or through the API. The page
+// sends these written out, and that isn't new hardware, which would need the VM to be off.
+const HARDWARE_DEFAULTS = {
+  tpm: false, clipboard: true, bootMenu: false, audio: 'off', monitors: 1, nics: [], network: { mode: 'nat' }, portForwards: [], shares: [],
+  gpu3d: 'off', gpu3dDisplay: 'browser', gpu3dHostmemMB: 1024, isolated: false,
+};
+const asText = (value) => JSON.stringify(value, (k, v) => (v === null ? undefined : v)); // { iface: null } is the same as no iface
+const orDefault = (vm, k, value) => value ?? (k === 'secureBoot' ? vm.os === 'windows' : HARDWARE_DEFAULTS[k] ?? null);
+
 vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
@@ -173,7 +182,7 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
   const before = structuredClone(vm);
   const next = validateVm(changes, vm);
-  const changed = (k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]);
+  const changed = (k) => changes[k] !== undefined && asText(orDefault(vm, k, next[k])) !== asText(orDefault(vm, k, vm[k]));
   const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated']
     .some(changed);
   // shared folders can change while a Linux VM runs (the runner says when they can't)
