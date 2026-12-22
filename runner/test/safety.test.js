@@ -418,6 +418,23 @@ test('sandbox runs and file checks: a VM left by a restart is cleaned up, a kept
   assert.equal(sandbox.listRuns().find((r) => r.id === 'sbx0000aaa3').keptVm, undefined);
 });
 
+test('sandbox runs that were waiting keep their order when the runner restarts', async () => {
+  const sandbox = await import('../src/sandbox.js');
+  const ids = ['sbx0000ccc3', 'sbx0000ccc1', 'sbx0000ccc2']; // two run at a time
+  const run = (id, i) => ({ id, state: 'queued', createdAt: `2026-03-0${i + 1}T03:00:00.000Z`, timeoutSec: 60, keep: 'never', network: 'none', source: { type: 'none' }, template: { id: 'tplgone1', name: 'gone', spec: { os: 'linux', arch: 'aarch64' } } });
+  ids.forEach((id, i) => {
+    const dir = path.join(process.env.VMM_DATA_DIR, 'sandbox', id);
+    fs.mkdirSync(dir, { recursive: true });
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify(run(id, i)));
+  });
+  await sandbox.recover();
+  assert.deepEqual(ids.map((id) => sandbox.getRun(id).state === 'queued'), [false, false, true], 'the newest waits');
+  await sandbox.cancelRun(ids[2]);
+  for (let i = 0; i < 100 && !ids.every((id) => sandbox.getRun(id).final); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(ids.map((id) => sandbox.getRun(id).state), ['error', 'error', 'cancelled'], 'their template is gone');
+});
+
 test("a run whose last state couldn't be saved can still be cancelled", async () => {
   const sandbox = await import('../src/sandbox.js');
   const dir = path.join(process.env.VMM_DATA_DIR, 'sandbox', 'sbx0000bbb1');
@@ -553,6 +570,8 @@ test('after a live snapshot QEMU ends at a restart, and that is told from turnin
   fs.rmSync(path.join(dir, 'qemu.pid'));
   fs.writeFileSync(log, 'qemu_system_shutdown_request reason=6\n');
   assert.equal(wantsStart('fresh001'), false, 'turned off');
+  fs.writeFileSync(log, 'qemu-system-aarch64: terminating on signal 15 from pid 1 (launchd)\n');
+  assert.equal(wantsStart('fresh001'), false, 'the Mac shut down');
   forget('fresh001');
   assert.equal(wantsStart('fresh001'), false);
   said.length = 0;

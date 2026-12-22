@@ -7,6 +7,9 @@
 - **Health check:** get an alert, or a restart, when a machine stops answering. It's on a machine's page and off by default, and the Machines page marks one that doesn't answer.
 - **The health check notices a machine that hangs.** StackMini's own readings of memory and free space could hold the silent guest agent each time the check looked, so it could think the machine was only busy, for ever. Restart the runner after updating.
 - **A VM no longer hangs at its next restart after a live snapshot.** On Apple chips QEMU has a bug: once a running VM's memory was saved (a snapshot by hand or an automatic one), the VM came back from a restart with a black screen, also when Windows or Linux restarted by itself for an update. StackMini now turns such a VM off and on again when it restarts, which takes a few seconds longer. A VM that already had a live snapshot before this update needs to be shut down and started once. Restart the runner after updating.
+- **A VM that was on when the Mac shut down stays off afterwards**, unless it's set to start by itself. After a live snapshot, StackMini took the Mac's shutdown for a restart of the VM and would have started it again. Restart the runner after updating.
+- **Sandbox runs that were waiting keep their order** when the runner restarts. The newest went first. Restart the runner after updating.
+- **The activity list no longer misses an entry** after one was cut off by a crash or a full drive.
 - **Network traffic** in the usage graphs, for machines with the guest agent.
 - **Power cut:** StackMini can suspend your machines when the Mac runs on a battery or UPS, and start them again when the power is back. It's on the **Host** page and off by default.
 - **Metrics** for Prometheus, Grafana and Home Assistant at `/api/metrics`.

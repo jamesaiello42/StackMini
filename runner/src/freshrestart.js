@@ -6,9 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { paths, status } from './qemu-paths.js';
 
-/** There while a VM needs this. QEMU writes a line in it when it's asked to turn off, and none for a restart. */
+/**
+ * There while a VM needs this. QEMU writes a line in it when it's asked to turn off or gets a signal (the
+ * Mac shuts down, or someone quits it in Activity Monitor), and none for a restart.
+ */
 const logOf = (id) => path.join(paths(id).dir, 'restart.log');
 const TURNED_OFF = 'qemu_system_shutdown_request';
+const SIGNALLED = 'terminating on signal';
 
 const onHvf = (dir) => { try { return /-accel hvf\b/.test(fs.readFileSync(path.join(dir, 'last-command.txt'), 'utf8')); } catch { return false; } };
 
@@ -34,7 +38,7 @@ export async function endAtRestart(s, id, needed = onHvf(paths(id).dir)) {
 export function wantsStart(id) {
   let said;
   try { said = fs.readFileSync(logOf(id), 'utf8'); } catch { return false; }
-  if (said.includes(TURNED_OFF)) return false;
+  if (said.includes(TURNED_OFF) || said.includes(SIGNALLED)) return false;
   const st = status(id);
   return !st.running && !st.crashed && !st.suspended;
 }
