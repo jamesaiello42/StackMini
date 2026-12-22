@@ -2087,3 +2087,28 @@ test('behaviour report: programs from Windows\' start log, and program files hid
   assert.equal(b.parseSnapshot(JSON.stringify({ now: '$(evil)', processes: [] })).now, null);
   assert.match(b.windowsFilesScript(sample), /-like 'C:\\Users\\\*' -and \$_\.Name -match \$prog/, 'a program file in a user\'s Microsoft folder still counts');
 });
+
+test("behaviour report: every command's helper under the guest agent is the check's own", async () => {
+  const b = await import('../src/behaviour.js');
+  assert.match(b.WINDOWS_SNAPSHOT, /Win32_Service[\s\S]*'QEMU-GA'[\s\S]*\.ProcessId/, "the agent is the service's process, not the snapshot's parent");
+  const sample = 'C:\\Users\\Public\\Downloads\\sample-1234abcd.bat';
+  const helper = 'C:\\qga\\Qemu-ga\\gspawn-win64-helper.exe';
+  const ps = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const before = b.parseSnapshot(JSON.stringify({ now: '2026-12-22T09:36:00Z', agent: 3092, processes: [], autoruns: [], connections: [], dns: [] }));
+  const w = b.newWatch(before);
+  const started = [];
+  // ten commands from the check: a helper per command, its PowerShell and conhost
+  for (let i = 0; i < 10; i++) {
+    started.push({ pid: 5000 + i * 10, parent: 3092, path: helper, cmd: helper });
+    started.push({ pid: 5001 + i * 10, parent: 5000 + i * 10, path: ps, cmd: 'powershell.exe -EncodedCommand AAAA' });
+    started.push({ pid: 5002 + i * 10, parent: 5001 + i * 10, path: 'C:\\Windows\\System32\\conhost.exe', cmd: 'conhost.exe 0xffffffff' });
+  }
+  // the opener's PowerShell (5011) started the file: everything from there on is the file's
+  started.push({ pid: 4700, parent: 5011, path: 'C:\\Windows\\System32\\cmd.exe', cmd: `cmd.exe /c start "" "${sample}"` });
+  started.push({ pid: 4764, parent: 4700, path: 'C:\\Windows\\System32\\cmd.exe', cmd: `C:\\Windows\\system32\\cmd.exe /c ""${sample}""` });
+  started.push({ pid: 4800, parent: 4764, path: 'C:\\Windows\\System32\\nslookup.exe', cmd: 'nslookup stackmini-test.example' });
+  b.addStarted(w, b.parseStarted(JSON.stringify({ ok: true, started })), sample);
+  const rep = b.buildReport(w, { sample });
+  assert.deepEqual(rep.processes.map((p) => p.pid).sort(), [4700, 4764, 4800]);
+  assert.ok(!rep.flags.some((f) => /gspawn/.test(f.text)), "the agent's helpers aren't flagged");
+});
