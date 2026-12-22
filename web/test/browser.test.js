@@ -189,6 +189,57 @@ check('every page opens without script errors and fits the screen, on a phone an
   assert.deepEqual(page.problems, []);
 });
 
+check('phone: a strip under the top bar jumps to each card of a long page', async () => {
+  await page.size(390, 844, true);
+  for (const [hash, title, name] of [['#/vm/aaaa0001', 'Small Linux', 'Backups'], ['#/settings', 'ettings', 'Storage locations']]) {
+    await open(hash, title);
+    await page.until(`the button for ${name}`, (n) => [...document.querySelectorAll('.jump button')].some((b) => b.textContent === n), name);
+    const names = await page.run(() => [[...document.querySelectorAll('.jump button')].map((b) => b.textContent), [...document.querySelectorAll('#view h2')].map((h) => h.textContent.trim())]);
+    assert.deepEqual(names[0], names[1], 'one button per card');
+    await page.run((n) => [...document.querySelectorAll('.jump button')].find((b) => b.textContent === n).click(), name);
+    await page.until(`${name} right under the strip, and marked`, (n) => {
+      const strip = document.querySelector('.jump').getBoundingClientRect();
+      const head = [...document.querySelectorAll('#view h2')].find((h) => h.textContent.trim() === n).getBoundingClientRect();
+      const bar = document.querySelector('.sidebar').getBoundingClientRect();
+      return Math.abs(strip.top - bar.bottom) <= 2 && head.top >= strip.bottom && head.top < strip.bottom + 60 && document.querySelector('.jump .on')?.textContent === n;
+    }, name);
+  }
+  await page.size(1280, 900);
+  assert.equal(await page.run(() => document.querySelector('.jump').getClientRects().length), 0, 'a wide screen has no strip');
+  assert.deepEqual(page.problems, []);
+});
+
+check('Save stays in sight while settings have changes that are not saved, and Discard drops them', async () => {
+  await page.size(390, 844, true);
+  await open('#/settings', 'ettings');
+  await open('#/vm/aaaa0005', 'Stopped');
+  const type = (value) => page.run((x) => {
+    const f = document.querySelector('#settings [name=notes]');
+    f.value = x;
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
+  const row = () => page.run(() => {
+    window.scrollTo(0, 0);
+    const save = document.querySelector('#settings [type=submit]').getBoundingClientRect();
+    const tabs = document.querySelector('nav').getBoundingClientRect();
+    return { changed: document.querySelector('#settings').classList.contains('changed'), seen: save.top > 0 && save.bottom <= tabs.top };
+  });
+  assert.deepEqual(await row(), { changed: false, seen: false }, 'nothing changed yet');
+  await type('something new');
+  assert.deepEqual(await row(), { changed: true, seen: true });
+  await type('');
+  assert.deepEqual(await row(), { changed: false, seen: false }, 'changed back by hand');
+  await type('something new');
+  await page.run(() => document.querySelector('#discard').click());
+  await page.until('the saved notes again', () => document.querySelector('#settings [name=notes]')?.value === '' && !document.querySelector('#settings.changed'));
+  await type('kept');
+  await page.run(() => document.querySelector('#settings [type=submit]').click());
+  await page.until('it to be saved', () => !document.querySelector('#settings.changed'));
+  await page.run(() => { document.querySelector('#settings [name=autostart]').click(); });
+  await page.until('a tick to count as a change', () => !!document.querySelector('#settings.changed'));
+  assert.deepEqual(page.problems, []);
+});
+
 check('the dialogs open without script errors and fit the screen, on a phone and a desktop', async () => {
   for (const [width, phone] of [[390, true], [1280, false]]) {
     await page.size(width, 844, phone);

@@ -8,6 +8,7 @@ import { backupRows, bindBackupRows } from '/backups.js';
 import { usageCard, bindUsage, CPU, DISK, ram } from '/usage.js';
 import { powerCard, bindPower, drawPowerLast } from '/power.js';
 import { drawShareLinks } from '/shares.js';
+import { jumpBar, trackChanges } from '/jump.js';
 import {
   addressUnseenHint, noAddressHint, diskErrorHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, openConsole,
 } from '/vm-info.js';
@@ -84,6 +85,7 @@ export async function viewVm(id) {
     ${vm.baseTemplate ? `<div class="hint u-linked">Linked to template <a href="#/vm/${vm.baseTemplate}">${esc(state.tplName || 'template')}</a>: its disk only stores changes on top of it.</div>` : ''}
     ${sshCommand(vm) ? `<div class="card ssh-card"><div><b>Connect over SSH</b><div class="hint">${vm.network?.mode === 'bridged' || (vm.engine === 'tart' && vm.os === 'linux') ? 'At the VM\u2019s own address' : 'Forwarded from the host'}${vm.cloudInit ? `; logs in as <code>${esc(vm.cloudInit.username)}</code>` : ''}. Give cloud-init ~30s after first boot.</div></div>
       <div class="ssh-line"><code>${esc(sshCommand(vm))}</code><button class="btn small" id="copy-ssh">Copy</button></div></div>` : ''}
+    <div class="jump" role="navigation" aria-label="On this page"></div>
     <div class="grid2 u-items-start">
       <form class="card stack" id="settings">
         <h2 class="u-h2">Settings</h2>
@@ -97,7 +99,7 @@ export async function viewVm(id) {
         <label>Tags<input name="tags" value="${esc((vm.tags || []).join(', '))}" placeholder="e.g. dev, games, test" autocomplete="off">
           <span class="hint">Separate with commas. Click a tag on the Machines page to show only those VMs.</span></label>
         <div class="hint">Hardware changes apply the next time the VM starts and require it to be stopped. Disks can grow but not shrink (grow the partition inside the guest afterwards).</div>
-        <div class="btn-row"><button class="btn primary" type="submit">Save changes</button></div>
+        <div class="btn-row save-row"><button class="btn primary" type="submit">Save changes</button><button class="btn" type="button" id="discard">Discard</button><span class="hint">Not saved yet</span></div>
       </form>
       <div class="stack">
         <div class="card stack">
@@ -152,6 +154,8 @@ export async function viewVm(id) {
   hwRoot.dataset.os = vm.os;
   hwRoot.dataset.arch = vm.arch;
   bindGpu3d(hwRoot);
+  const saved = trackChanges($('#settings'));
+  jumpBar($('.jump', v), v);
   bindUsage(v, id, vm.engine === 'tart' ? [DISK] : [CPU, ram(vm.memoryMB), DISK]);
 
   if ($('#copy-ssh')) $('#copy-ssh').onclick = (e) => copyText(sshCommand(vm), e.target);
@@ -210,7 +214,7 @@ export async function viewVm(id) {
       // keep the Settings form in step, so saving it doesn't put the old disc back
       for (const k of ['iso', 'extraIso']) {
         const sel = $(`#settings [name=${k}]`);
-        if (sel) sel.value = vm[k] || '';
+        if (sel) { sel.value = vm[k] || ''; saved(sel); }
       }
       drawDrives();
     };
@@ -449,8 +453,9 @@ export async function viewVm(id) {
     if (ver && ver !== (vm.winVersion || '11')) body.winVersion = ver;
     delete body.arch;
     const r = await act($('button[type=submit]', e.target), () => api('PATCH', `/api/vms/${id}`, body), 'Saved');
-    if (r) { vm = r; drawHead(); }
+    if (r) { vm = r; saved(); drawHead(); }
   };
+  $('#discard').onclick = () => viewVm(id);
   $('#delete').onclick = () => {
     const tart = vm.engine === 'tart';
     const m = modal(`Delete ${vm.name}`, `<div class="stack">
