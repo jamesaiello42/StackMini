@@ -18,6 +18,7 @@ let runner, web, dataDir, cookie;
 const calls = [];
 const running = new Set();
 let checkReadiness = { os: 'windows', ready: true, items: [{ id: 'agent', ok: true, blocking: false, label: 'The guest agent answers' }] };
+const autoSignIns = [];
 const suspended = new Set();
 const paused = new Set();
 const sandboxRuns = [];
@@ -132,6 +133,7 @@ before(async () => {
       else if (m && m[2] === 'disks' && req.method === 'POST') out = { ok: true, sizeGB: JSON.parse(body).sizeGB };
       else if (req.method === 'POST' && req.url === '/api/filechecks') out = { id: 'fck00000001', state: 'uploading' };
       else if (req.url.endsWith('/check-readiness')) out = checkReadiness;
+      else if (req.url.endsWith('/auto-signin')) { autoSignIns.push(JSON.parse(body)); out = { on: true, user: JSON.parse(body).user }; }
       else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null, paused: paused.has(m[1]), suspended: suspended.has(m[1]) };
       else if (m && m[2] === 'gpu') out = req.method === 'GET' ? { active: false, installed: false, testSigning: false } : { ok: true, rebooting: true };
       else if (m && m[2] === 'usb') out = req.method === 'GET' ? [] : { ok: true, id: 'usbh-2341-0043-b2-a3' };
@@ -1863,4 +1865,31 @@ test('Remote Desktop on a phone: desktop shape, predictive typing, and its files
   assert.equal(keysymOf('é'), 0xe9);
   assert.equal(keysymOf('€'), 0x010020ac);
   for (const f of ['rdp-phone.js', 'rdp-phone-util.js', 'console-touch.js']) assert.equal((await fetch(`${BASE}/${f}`)).status, 200, f);
+});
+
+test('auto sign-in: a running Windows VM, with the account and its password', async () => {
+  let r = await api('POST', '/api/vms', { name: 'as-win', os: 'windows', arch: 'aarch64', network: { mode: 'nat' } });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  const body = { user: 'tester', password: 'p@ss word' };
+  assert.equal((await api('POST', `/api/vms/${vm.id}/auto-signin`, body)).status, 409, 'the VM must run');
+  running.add(vm.id);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/auto-signin`, { user: 'tester' })).status, 400, 'a password is needed');
+  assert.equal((await api('POST', `/api/vms/${vm.id}/auto-signin`, { user: '', password: 'x' })).status, 400, 'an account is needed');
+  checkReadiness = { os: 'windows', ready: true, items: [{ id: 'autosignin', ok: false, blocking: false, label: 'Windows signs in by itself', hint: 'h' }] };
+  await api('GET', `/api/vms/${vm.id}/check-readiness`);
+  const before = autoSignIns.length;
+  r = await api('POST', `/api/vms/${vm.id}/auto-signin`, body);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { on: true, user: 'tester' }, 'the password is not sent back');
+  assert.deepEqual(autoSignIns.slice(before), [body]);
+  const saved = (await (await api('GET', `/api/vms/${vm.id}`)).json()).checkReadiness;
+  assert.equal(saved?.items?.find((x) => x.id === 'autosignin')?.ok, true, 'the saved readiness shows it on');
+  running.delete(vm.id);
+  const linux = await (await api('POST', '/api/vms', { name: 'as-linux', os: 'linux', arch: 'aarch64' })).json();
+  running.add(linux.id);
+  assert.equal((await api('POST', `/api/vms/${linux.id}/auto-signin`, body)).status, 400, 'Windows only');
+  running.delete(linux.id);
+  await api('DELETE', `/api/vms/${vm.id}`);
+  await api('DELETE', `/api/vms/${linux.id}`);
 });

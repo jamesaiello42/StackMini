@@ -4,7 +4,7 @@
 // the template, runs it and watches what it does. That needs the guest agent, a way to run
 // programs, and on Windows a working Microsoft Defender: Defender stays on, and what it
 // detects counts as a red flag in the report.
-import { powershell, exec } from './guestagent.js';
+import { powershell, exec, psString } from './guestagent.js';
 
 // Prints one line of JSON. Nothing from outside the VM goes into the script.
 export const WINDOWS_SCRIPT = `
@@ -49,7 +49,7 @@ export function windowsItems(out) {
       "File checks get stuck with it on. In an administrator PowerShell in the VM: Set-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power' HiberbootEnabled 0. Then shut the VM down.", { blocking: r.fastStartup === 1 }),
     // without it, a check's copy sits at the lock screen: files open as SYSTEM, with no visible window
     item('autosignin', r.autoSignIn === true, 'Windows signs in by itself',
-      "Without it, files open as SYSTEM behind the lock screen, and the screenshots show little. In an administrator PowerShell in the VM: $w = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'; Set-ItemProperty $w AutoAdminLogon '1'; Set-ItemProperty $w DefaultUserName 'ACCOUNT'; Set-ItemProperty $w DefaultPassword 'PASSWORD'. That keeps the test account's password in the VM: use one made only for this VM."),
+      "Without it, files open as SYSTEM behind the lock screen, and the screenshots show little. Use \"Windows: turn on auto sign-in\" below, or in an administrator PowerShell in the VM: $w = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'; Set-ItemProperty $w AutoAdminLogon '1'; Set-ItemProperty $w DefaultUserName 'ACCOUNT'; Set-ItemProperty $w DefaultPassword 'PASSWORD'. That keeps the test account's password in the VM: use one made only for this VM."),
   ];
 }
 
@@ -73,4 +73,52 @@ export async function readiness(a, info) {
     items.push(...(r ? linuxItems(r.out) : [item('exec', false, 'Programs run in the VM', 'The guest agent answered but could not run a program.', { blocking: true })]));
   }
   return { os: info.os, osName: info.osName || null, ready: !items.some((x) => x.blocking && !x.ok), items };
+}
+
+// ---------- auto sign-in (Windows) ----------
+// A file opens in the signed-in user's session, so its windows show in the screenshots. Without
+// a signed-in user it runs as SYSTEM behind the lock screen. Turning it on keeps the account's
+// password in the VM's registry (Winlogon's DefaultPassword): use an account made for this VM.
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+/** { user, password } from a request body, or an error with status 400. */
+export function autoSignInRequest(body) {
+  const user = typeof body?.user === 'string' ? body.user.trim() : '';
+  const password = typeof body?.password === 'string' ? body.password : '';
+  // a local account name: no \ / [ ] : ; | = , + * ? < > " and at most 20 characters
+  if (!/^[A-Za-z0-9._ -]{1,20}$/.test(user) || /^[. ]+$/.test(user)) throw fail(400, 'Give the name of a local Windows account (letters, digits, . _ - and spaces)');
+  if (!password || password.length > 127 || /[\u0000-\u001f\u007f]/.test(password)) throw fail(400, "Give that account's password (the account needs one)");
+  return { user, password };
+}
+
+// The values go in as base64 (psString): nothing typed can become PowerShell code. Prints one
+// word: on, nouser or badpassword. The password is checked before anything is stored, so a typo
+// can't leave the VM trying a wrong password at every start.
+export function autoSignInScript(user, password) {
+  return `$u = ${psString(user)}
+$p = ${psString(password)}
+if (-not (Get-LocalUser -Name $u -ErrorAction SilentlyContinue | Where-Object { $_.Enabled })) { Write-Output 'nouser'; exit 0 }
+Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+$ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
+if (-not $ctx.ValidateCredentials($u, $p)) { Write-Output 'badpassword'; exit 0 }
+$w = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'
+Set-ItemProperty -Path $w -Name DefaultUserName -Value $u
+Set-ItemProperty -Path $w -Name DefaultDomainName -Value $env:COMPUTERNAME
+Set-ItemProperty -Path $w -Name DefaultPassword -Value $p
+Set-ItemProperty -Path $w -Name AutoAdminLogon -Value '1'
+Remove-ItemProperty -Path $w -Name AutoLogonCount -ErrorAction SilentlyContinue
+Write-Output 'on'`;
+}
+
+/** Turn auto sign-in on in a running Windows VM. { on: true, user } or an error. */
+export async function autoSignIn(a, info, body) {
+  if (info.os !== 'windows') throw fail(400, 'Auto sign-in is for Windows VMs');
+  const { user, password } = autoSignInRequest(body);
+  const r = await powershell(a, autoSignInScript(user, password), { timeoutMs: 60000 });
+  const word = String(r.out || '').trim().split(/\s+/).pop();
+  if (word === 'nouser') throw fail(400, `There's no enabled local account named ${user} in the VM`);
+  if (word === 'badpassword') throw fail(400, `That isn't ${user}'s password`);
+  if (word !== 'on') throw fail(502, 'The VM could not turn auto sign-in on');
+  return { on: true, user };
 }

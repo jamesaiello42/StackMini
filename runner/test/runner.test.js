@@ -2206,3 +2206,35 @@ test("behaviour report: a reused pid of the snapshot's helper doesn't hide anoth
   ], autoruns: [], connections: [], dns: [] }));
   assert.deepEqual(snap.processes.map((p) => p.pid), [1192, 1199]);
 });
+
+test('auto sign-in: what is typed goes into the script only as base64', async () => {
+  const c = await import('../src/checkready.js');
+  const evil = "x'; Remove-Item C:\\ -Recurse; '$(calc)";
+  const script = c.autoSignInScript('tester', evil);
+  assert.ok(!script.includes(evil) && !script.includes('$(calc)'), 'the password is not in the script as text');
+  assert.ok(script.includes(Buffer.from(evil, 'utf8').toString('base64')));
+  assert.match(script, /ValidateCredentials/, 'the password is checked before it is stored');
+  assert.ok(script.indexOf('ValidateCredentials') < script.indexOf('AutoAdminLogon'));
+  assert.deepEqual(c.autoSignInRequest({ user: ' tester ', password: 'p w' }), { user: 'tester', password: 'p w' });
+  for (const bad of [{}, { user: 'tester' }, { user: 'a\\b', password: 'x' }, { user: '..', password: 'x' }, { user: 'x'.repeat(21), password: 'x' },
+    { user: 'tester', password: 'a\nb' }, { user: 'tester', password: 'x'.repeat(128) }, { user: 'tester', password: 5 }]) {
+    assert.throws(() => c.autoSignInRequest(bad), (e) => e.status === 400, JSON.stringify(bad));
+  }
+});
+
+test('auto sign-in: the answer from the VM becomes a result or a clear error', async () => {
+  const c = await import('../src/checkready.js');
+  const agent = (word) => ({
+    async cmd(name) {
+      if (name === 'guest-exec') return { pid: 1 };
+      return { exited: true, exitcode: 0, 'out-data': Buffer.from(`${word}\n`).toString('base64') };
+    },
+  });
+  const win = { os: 'windows' };
+  const body = { user: 'tester', password: 'secret-pass' };
+  assert.deepEqual(await c.autoSignIn(agent('on'), win, body), { on: true, user: 'tester' });
+  await assert.rejects(c.autoSignIn(agent('badpassword'), win, body), (e) => e.status === 400 && !e.message.includes('secret-pass'));
+  await assert.rejects(c.autoSignIn(agent('nouser'), win, body), (e) => e.status === 400 && /tester/.test(e.message));
+  await assert.rejects(c.autoSignIn(agent('???'), win, body), (e) => e.status === 502);
+  await assert.rejects(c.autoSignIn(agent('on'), { os: 'linux' }, body), (e) => e.status === 400);
+});
