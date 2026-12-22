@@ -59,7 +59,7 @@ consoleRoutes.get('/api/vms/:id/console', wrap(async (req, res) => {
   // an emulated VM (x86-64 on Apple Silicon) is slow to take typed keys: the console types slower
   const hostArch = vm.engine === 'qemu' ? (await runner('GET', '/api/info').catch(() => ({}))).hostArch : null;
   res.json({
-    ready: !!st.consoleReady, password, name: vm.name, engine: vm.engine, os: vm.os, arch: vm.arch || null,
+    ready: !!st.consoleReady, password, name: vm.name, engine: vm.engine, os: vm.os, arch: vm.arch || null, winVersion: vm.winVersion,
     emulated: !!(hostArch && vm.arch && vm.arch !== hostArch),
     window: inWindow, running: !!st.running,
     monitors: vm.engine === 'qemu' && (vm.display || (vm.os === 'windows' ? 'x' : 'virtio')) === 'virtio' && (vm.gpu3d || 'off') === 'off' ? vm.monitors || 1 : 1,
