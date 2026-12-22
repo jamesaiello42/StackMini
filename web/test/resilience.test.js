@@ -27,6 +27,7 @@ before(async () => {
     req.on('end', () => {
       asked.push(`${req.method} ${req.url.split('?')[0]}`);
       res.setHeader('content-type', 'application/json');
+      if (req.url === '/api/storage') return req.socket.destroy(); // a lost connection
       if (/\/backup$|^\/api\/jobs\//.test(req.url)) {
         const [code, body] = backupAnswers.shift() || [500, { error: 'nothing left' }];
         if (!code) return req.socket.destroy();
@@ -222,4 +223,11 @@ test('a scheduled backup is tried again after something passing, and only a real
   backupAnswers = [running, [200, { id: 'j1', state: 'error', error: 'The drive is full' }]];
   const failed = await lastOf(await webWith({ 'vms.json': { vms: [vm('back0002', daily)] } }), 'back0002');
   assert.deepEqual([failed.ok, failed.error], [false, 'The drive is full'], 'not tried again: copying it all once more would fail too');
+});
+
+test('when the runner gives no answer, the log says why; the page gets no more than the message', async () => {
+  const w = await webWith({ 'vms.json': { vms: [] } });
+  const said = await w.api('GET', '/api/space');
+  assert.match(said.error, /^Cannot reach the VM runner at \S+ Is it running on the host\?$/);
+  assert.match(w.err, /GET \/api\/space Cannot reach the VM runner.*\(ECONNRESET after \d+ ms\)/);
 });

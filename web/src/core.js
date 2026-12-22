@@ -103,6 +103,7 @@ export const isBusy = (e) => e.status === 409 && /^This VM is busy/.test(e.messa
 
 export async function runner(method, p, body, timeoutMs) {
   let res;
+  const began = Date.now();
   try {
     res = await requestJson(RUNNER_URL + p, {
       method, body, headers: { authorization: `Bearer ${RUNNER_TOKEN}` },
@@ -111,6 +112,7 @@ export async function runner(method, p, body, timeoutMs) {
   } catch (e) {
     const err = new Error(`Cannot reach the VM runner at ${RUNNER_URL}. Is it running on the host?`);
     err.status = 502;
+    err.why = `${e.code || e.name} after ${Date.now() - began} ms`; // for the log: nobody answered in time, or the connection was refused
     throw err;
   }
   const data = res.data;
@@ -172,7 +174,7 @@ export function sameOrigin(req) {
 export const actionOf = (...names) => (req, _res, next) => (names.includes(req.params.action) ? next() : next('route'));
 
 export const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
-  console.error(req.method, req.path.replace(/\/share\/[\w-]+/, '/share/…'), e.message); // never log a share token
+  console.error(req.method, req.path.replace(/\/share\/[\w-]+/, '/share/…'), e.message, ...(e.why ? [`(${e.why})`] : [])); // never log a share token
   res.status(e.status || 500).json({ error: e.message });
 });
 export function bad(msg, status = 400) {
