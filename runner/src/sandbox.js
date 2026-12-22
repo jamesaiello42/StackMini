@@ -367,7 +367,7 @@ async function readGuest(a, file, from) {
 
 /** After a runner restart: runs that were in flight can't continue. Clean them up. */
 export async function recover() {
-  for (const full of runs.all()) {
+  for (const full of runs.all().reverse()) { // oldest first, so the queue keeps its order
     if (runs.isFinal(full)) {
       // the runner stopped between the run's end and deleting (or keeping) its VM
       fs.rmSync(path.join(runDir(full.id), 'project.tgz'), { force: true });

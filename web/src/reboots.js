@@ -7,6 +7,7 @@ import { alertOwner } from './alerts.js';
 const TICK_MS = 5000;
 const failed = new Set(); // ids that couldn't be started: the owner knows, so it isn't tried again and again
 let looking = false;
+let lastError = null; // so that the same one isn't logged every few seconds
 
 async function startAgain(vm) {
   try {
@@ -31,7 +32,12 @@ async function look() {
     const { ids } = await runner('GET', `/api/restarts?ids=${vms.map((v) => v.id).join(',')}`);
     for (const id of failed) if (!ids.includes(id)) failed.delete(id);
     await Promise.all(ids.filter((id) => !failed.has(id)).map(findVm).filter(Boolean).map(startAgain));
-  } catch { /* the runner is off or busy, or older than this */ } finally { looking = false; }
+    lastError = null;
+  } catch (e) {
+    // 502: the runner is off; 404: it's older than this
+    if (![502, 404].includes(e.status) && e.message !== lastError) console.error(`restart: couldn't look for VMs to start again: ${e.message}`);
+    lastError = e.message;
+  } finally { looking = false; }
 }
 
 /** Called once the web app is up. */

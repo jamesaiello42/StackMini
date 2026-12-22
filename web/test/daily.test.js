@@ -40,6 +40,7 @@ const calls = [];
 
 const restarted = new Set();
 let looks = 0;
+let webLog = '';
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-daily-'));
@@ -62,7 +63,7 @@ before(async () => {
         else vm[2].splice(vm[2].indexOf(name), 1);
       }
       if (what === 'backup') out = { id: 'j1', state: 'done', result: { path: 'a/b', sizeBytes: 5, live: true } };
-      if (req.url.startsWith('/api/restarts?')) { looks++; out = { ids: ['dddd0001', 'dddd0002'].filter((x) => req.url.includes(x) && !restarted.has(x)) }; }
+      if (req.url.startsWith('/api/restarts?')) { looks++; out = { ids: ['dddd0001', 'dddd0002'].filter((x) => req.url.includes(x) && !restarted.has(x)) }; if (looks < 3) { status = 500; out = { error: 'disk trouble' }; } }
       if (what === 'start' && id === 'dddd0001') restarted.add(id);
       if (what === 'start' && id === 'dddd0002') { status = 500; out = { error: 'no memory left' }; }
       if (req.url === '/api/isos') out = { isos: [], downloads: [] };
@@ -73,9 +74,10 @@ before(async () => {
   }).listen(0, '127.0.0.1');
   await new Promise((r) => runner.once('listening', r));
   web = spawn(process.execPath, ['src/server.js'], {
-    cwd: ROOT, stdio: 'ignore',
+    cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'],
     env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: crypto.randomUUID(), ADMIN_PASSWORD: 'secret' },
   });
+  web.stderr.on('data', (d) => { webLog += d; });
   for (let i = 0; i < 50; i++) {
     try { await fetch(BASE); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
   }
@@ -186,9 +188,10 @@ test('activity: newest first, of one machine or of all, and only when signed in'
 });
 
 test('a VM that ended to restart is started again, once', async () => {
-  for (let i = 0; i < 150 && looks < 3; i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 250 && looks < 5; i++) await new Promise((r) => setTimeout(r, 100));
   const starts = (id) => calls.filter((c) => c[1] === id && c[2] === 'start').length;
   assert.deepEqual([starts('dddd0001'), starts('dddd0002')], [1, 1]);
+  assert.equal(webLog.split('disk trouble').length - 1, 1, 'a look that failed twice is in the log once');
   const log = await (await fetch(`${BASE}/api/activity`, { headers: { cookie } })).json();
   assert.deepEqual(log.filter((e) => e.action === 'restarted').map((e) => [e.vmId, e.did]).sort(),
     [['dddd0001', undefined], ['dddd0002', "vm dddd0002 didn't start again after its restart"]]);

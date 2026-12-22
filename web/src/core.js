@@ -184,12 +184,22 @@ export function bad(msg, status = 400) {
 // Every destructive action, and what starts and stops VMs, goes to the web log and to <data>/audit.log (append-only, one JSON
 // object per line): when, what, which VM, and who (the signed-in user or an API token) from where.
 export const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
+/** Does the file end in half a line (a crash, a full drive)? The next line would be lost in it. */
+function cutOff(file) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch { return false; } // the first entry
+  try {
+    const { size } = fs.fstatSync(fd);
+    const last = Buffer.alloc(1);
+    return size > 0 && fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10;
+  } finally { fs.closeSync(fd); }
+}
 export function audit(req, action, vm, extra = {}) {
   const who = req?.share ? `share link${req.share.label ? ` "${req.share.label}"` : ''}` : req?.viaToken ? `API token "${req.tokenName}"` : req ? `web session (${ADMIN_USER})` : 'web app';
   const entry = { at: new Date().toISOString(), action, vmId: vm?.id ?? null, vmName: vm?.name ?? null, ...extra, source: who, ip: req ? (req.ip || req.socket?.remoteAddress || null) : null };
   const line = JSON.stringify(entry);
   console.log(`audit: ${line}`);
-  try { fs.appendFileSync(AUDIT_FILE, line + '\n', { mode: 0o600 }); } catch (e) { console.error('audit log:', e.message); }
+  try { fs.appendFileSync(AUDIT_FILE, `${cutOff(AUDIT_FILE) ? '\n' : ''}${line}\n`, { mode: 0o600 }); } catch (e) { console.error('audit log:', e.message); }
 }
 
 // ---------- sign in with a code (new device side: no session yet) ----------
