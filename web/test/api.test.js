@@ -21,6 +21,7 @@ let checkReadiness = { os: 'windows', ready: true, items: [{ id: 'agent', ok: tr
 const suspended = new Set();
 const paused = new Set();
 const sandboxRuns = [];
+const fileChecks = [];
 const uploads = [];
 const bodies = {};
 const trashed = [];
@@ -43,6 +44,7 @@ before(async () => {
       if (req.method === 'PUT' && /^\/api\/filechecks\/fck\w+\/file$/.test(req.url)) uploads.push(body);
       const m = req.url.match(/\/api\/vms\/(\w+)\/(\w+)/);
       let out = { ok: true };
+      if (req.method === 'GET' && req.url === '/api/filechecks') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(fileChecks)); }
       if (req.url.startsWith('/api/sandbox/runs')) {
         const id = req.url.match(/runs\/(sbx\w+)/)?.[1];
         if (req.method === 'POST' && !id) {
@@ -696,6 +698,13 @@ test('sandbox: needs a Linux template, resolves it by name, sends a locked-down 
   assert.equal((await api('POST', `/api/sandbox/runs/${run.id}/rerun`)).status, 200);
   assert.equal(JSON.parse(bodies['POST /api/sandbox/runs']).command, 'npm test');
   for (const x of sandboxRuns) await api('POST', `/api/sandbox/runs/${x.id}/cancel`);
+  // a file check makes its copy from a template too
+  fileChecks.push({ id: 'fck00000001', state: 'running', final: false, template: { id: vm.id, name: 'sbx-base' } });
+  assert.equal((await api('POST', `/api/vms/${vm.id}/template`, { on: false })).status, 409);
+  r = await api('DELETE', `/api/vms/${vm.id}`);
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /file check is using this template/);
+  fileChecks[0].final = true;
   assert.equal((await api('POST', `/api/vms/${vm.id}/template`, { on: false })).status, 200, 'free again once runs are done');
   // default template setting
   await api('POST', `/api/vms/${vm.id}/template`, { on: true });

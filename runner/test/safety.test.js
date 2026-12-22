@@ -3,6 +3,7 @@ import './scratch-data.js';
 import { test, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -291,4 +292,88 @@ test('a broken request or WebSocket frame never stops the runner', async () => {
   assert.match(answer, /101 Switching Protocols/);
   await wait(200);
   assert.ok(await alive(), 'still running');
+});
+
+test('sandbox runs and file checks: a VM left by a restart is cleaned up, a kept one is listed until it is deleted', async () => {
+  const sandbox = await import('../src/sandbox.js');
+  const filecheck = await import('../src/filecheck.js');
+  const spec = { id: 'tplsafe1', os: 'linux', arch: 'aarch64', engine: 'qemu' };
+  const template = { id: 'tplsafe1', name: 'base', spec };
+  const makeVm = (id) => { fs.mkdirSync(vmDir(id), { recursive: true }); fs.writeFileSync(path.join(vmDir(id), 'disk.qcow2'), 'x'); };
+  const runFile = (kind, id, name) => path.join(process.env.VMM_DATA_DIR, kind, id, name);
+  const makeRun = (kind, id, more) => {
+    fs.mkdirSync(path.dirname(runFile(kind, id, 'x')), { recursive: true });
+    fs.writeFileSync(runFile(kind, id, 'run.json'), JSON.stringify({ id, template, network: 'none', createdAt: new Date().toISOString(), finishedAt: new Date().toISOString(), ...more }));
+    cleanups.push(() => fs.rmSync(path.dirname(runFile(kind, id, 'x')), { recursive: true, force: true }));
+  };
+  // over, but the runner stopped before their VMs were deleted or kept
+  makeRun('sandbox', 'sbx0000aaa1', { state: 'passed', keep: 'on-failure' });
+  makeRun('sandbox', 'sbx0000aaa2', { state: 'failed', keep: 'on-failure' });
+  makeRun('sandbox', 'sbx0000aaa3', { state: 'failed', keep: 'always', keptVm: { id: 'sbx0000aaa3', name: 'kept', spec } });
+  makeRun('filecheck', 'fck0000aaa1', { state: 'done' });
+  fs.writeFileSync(runFile('sandbox', 'sbx0000aaa1', 'project.tgz'), 'x');
+  fs.writeFileSync(runFile('filecheck', 'fck0000aaa1', 'sample'), 'x');
+  for (const id of ['sbx0000aaa1', 'sbx0000aaa2', 'sbx0000aaa3', 'fck0000aaa1', 'othervm1']) {
+    makeVm(id);
+    cleanups.push(() => fs.rmSync(vmDir(id), { recursive: true, force: true }));
+  }
+  await sandbox.recover();
+  await filecheck.recover();
+  assert.ok(!fs.existsSync(vmDir('sbx0000aaa1')), 'thrown away');
+  assert.ok(!fs.existsSync(runFile('sandbox', 'sbx0000aaa1', 'project.tgz')), 'with the packed project');
+  assert.ok(!fs.existsSync(vmDir('fck0000aaa1')), "the file check's VM too");
+  assert.ok(!fs.existsSync(runFile('filecheck', 'fck0000aaa1', 'sample')), 'and the file');
+  for (const id of ['sbx0000aaa2', 'sbx0000aaa3', 'othervm1']) assert.ok(fs.existsSync(path.join(vmDir(id), 'disk.qcow2')), `${id} stays`);
+  assert.equal(sandbox.getRun('sbx0000aaa2').keptVm.id, 'sbx0000aaa2', 'the run asked to keep it');
+
+  // deleted by the user: the web app must not be told to list it again
+  assert.equal(sandbox.getRun('sbx0000aaa3').keptVm.id, 'sbx0000aaa3');
+  fs.rmSync(vmDir('sbx0000aaa3'), { recursive: true });
+  assert.equal(sandbox.getRun('sbx0000aaa3').keptVm, undefined);
+  assert.equal(sandbox.listRuns().find((r) => r.id === 'sbx0000aaa3').keptVm, undefined);
+});
+
+test("a run whose last state couldn't be saved can still be cancelled", async () => {
+  const sandbox = await import('../src/sandbox.js');
+  const dir = path.join(process.env.VMM_DATA_DIR, 'sandbox', 'sbx0000bbb1');
+  fs.mkdirSync(dir, { recursive: true });
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ id: 'sbx0000bbb1', state: 'running', createdAt: new Date().toISOString(), template: { id: 'tplsafe1', name: 'base', spec: {} } }));
+  assert.equal((await sandbox.cancelRun('sbx0000bbb1')).final, true);
+  assert.equal(sandbox.getRun('sbx0000bbb1').state, 'cancelled');
+});
+
+test('image library: stops before filling the drive, one upload per name, and tidies up after a restart', async () => {
+  const isos = await import('../src/isos.js');
+  const { Readable, PassThrough } = await import('node:stream');
+  fs.mkdirSync(isoDir(), { recursive: true });
+  const at = (n) => path.join(isoDir(), n);
+  const left = () => fs.readdirSync(isoDir()).filter((n) => n.includes('safelib'));
+  const full = () => { throw new Error('Stopped before this filled the drive'); };
+  await assert.rejects(isos.upload('safelib1.iso', Readable.from([Buffer.from('data')]), { room: full }), /Stopped before/);
+  assert.deepEqual(left(), [], 'nothing is left of it');
+
+  const web = http.createServer((req, res) => res.end('data')).listen(0, '127.0.0.1');
+  cleanups.push(() => web.close());
+  await new Promise((r) => web.once('listening', r));
+  const { id } = isos.startDownload(`http://127.0.0.1:${web.address().port}/x`, 'safelib2.iso', { room: full });
+  const state = () => isos.listLibrary().downloads.find((d) => d.id === id);
+  for (let i = 0; i < 100 && state().state === 'downloading'; i++) await wait(20);
+  assert.equal(state().state, 'error');
+  assert.match(state().error, /Stopped before/);
+  assert.deepEqual(left(), []);
+
+  const slow = new PassThrough();
+  const first = isos.upload('safelib3.iso', slow);
+  slow.write('one ');
+  await assert.rejects(isos.upload('safelib3.iso', Readable.from([Buffer.from('other')])), (e) => e.status === 409);
+  slow.end('two');
+  await first;
+  cleanups.push(() => fs.rmSync(at('safelib3.iso'), { force: true }));
+  assert.equal(fs.readFileSync(at('safelib3.iso'), 'utf8'), 'one two');
+
+  for (const n of ['.safelib4.iso.part', '.safelib4.iso.upload', '.safelib-notes.txt.part']) fs.writeFileSync(at(n), 'x');
+  cleanups.push(() => fs.rmSync(at('.safelib-notes.txt.part'), { force: true }));
+  assert.deepEqual(isos.cleanParts().sort(), ['.safelib4.iso.part', '.safelib4.iso.upload']);
+  assert.deepEqual(left().sort(), ['.safelib-notes.txt.part', 'safelib3.iso'], "only the library's own unfinished files go");
 });

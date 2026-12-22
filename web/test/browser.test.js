@@ -239,6 +239,26 @@ check('phone: a strip under the top bar jumps to each card of a long page', asyn
   assert.deepEqual(page.problems, []);
 });
 
+check('phone: a jump still ends at its card when a card above it loads late', async () => {
+  await page.size(390, 844, true);
+  await open('#/', 'Machines');
+  await open('#/settings', 'ettings');
+  await page.until('the button', () => [...document.querySelectorAll('.jump button')].some((b) => b.textContent === 'Storage locations'));
+  await page.run(() => {
+    [...document.querySelectorAll('.jump button')].find((b) => b.textContent === 'Storage locations').click();
+    const first = document.querySelector('.jump ~ .section, .jump ~ .card, .jump ~ .grid2 .card');
+    for (const ms of [30, 120, 400]) setTimeout(() => { const d = document.createElement('div'); d.style.height = '300px'; first.append(d); }, ms);
+  });
+  await new Promise((r) => setTimeout(r, 600));
+  await page.until('Storage locations right under the strip', () => {
+    const strip = document.querySelector('.jump').getBoundingClientRect();
+    const head = [...document.querySelectorAll('#view h2')].find((h) => h.textContent.trim() === 'Storage locations').getBoundingClientRect();
+    return head.top >= strip.bottom && head.top < strip.bottom + 60 && document.querySelector('.jump .on')?.textContent === 'Storage locations';
+  });
+  await open('#/', 'Machines');
+  await page.size(1280, 900);
+});
+
 check('Save stays in sight while settings have changes that are not saved, and Discard drops them', async () => {
   await page.size(390, 844, true);
   await open('#/settings', 'ettings');

@@ -3,17 +3,26 @@
 
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
+const TOUCHED = ['pointerdown', 'touchstart', 'wheel', 'keydown'];
+
 /** Fills `bar` with a button for each heading (h2) in `root`, and keeps it right when cards come and go. */
 export function jumpBar(bar, root) {
   let targets = [];
   let queued = false;
   let stale = false; // the headings may have changed
+  // The card just asked for. Cards above it can still be loading and push it away, so for a few
+  // seconds the page goes to it again when that happens, until you touch or scroll it yourself.
+  let goal = null;
+  let goalUntil = 0;
+  const forget = () => { goal = null; };
+  const go = (box) => box.scrollIntoView({ behavior: still.matches ? 'auto' : 'smooth', block: 'start' });
   const mark = () => {
     if (!bar.getClientRects().length) return; // wide screens don't show it
     const line = bar.getBoundingClientRect().bottom + 24;
     const atEnd = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
     const past = targets.filter((t) => t.box.getBoundingClientRect().top <= line);
-    const now = atEnd ? targets[targets.length - 1] : past[past.length - 1] || targets[0];
+    const asked = goal && targets.find((t) => t.box === goal); // also marked when the page is too short to bring it to the top
+    const now = asked || (atEnd ? targets[targets.length - 1] : past[past.length - 1] || targets[0]);
     for (const t of targets) {
       if ((t === now) === t.button.classList.contains('on')) continue;
       t.button.classList.toggle('on', t === now);
@@ -29,7 +38,7 @@ export function jumpBar(bar, root) {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = f.name;
-        button.onclick = () => f.box.scrollIntoView({ behavior: still.matches ? 'auto' : 'smooth', block: 'start' });
+        button.onclick = () => { goal = f.box; goalUntil = Date.now() + 4000; go(goal); };
         return { ...f, button };
       });
       bar.replaceChildren(...targets.map((t) => t.button));
@@ -41,6 +50,8 @@ export function jumpBar(bar, root) {
       seen.disconnect();
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
+      for (const e of TOUCHED) window.removeEventListener(e, forget, true);
+      resized.disconnect();
       return;
     }
     if (what === draw) stale = true;
@@ -50,6 +61,14 @@ export function jumpBar(bar, root) {
   };
   const onScroll = later(mark);
   const seen = new MutationObserver(later(draw));
+  // the page got taller or shorter
+  const resized = new ResizeObserver(() => {
+    if (goal && (Date.now() > goalUntil || !goal.isConnected)) forget();
+    if (goal && bar.isConnected) go(goal);
+    onScroll();
+  });
+  resized.observe(root);
+  for (const e of TOUCHED) window.addEventListener(e, forget, { passive: true, capture: true });
   seen.observe(root, { childList: true, subtree: true, attributeFilter: ['class'] });
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onScroll);

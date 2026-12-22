@@ -651,6 +651,7 @@ server.listen(PORT, BIND, () => {
       .then((r) => r && console.log(`VM ${id}: ${r} after a runner restart`))
       .catch((e) => console.error(`VM ${id} after a runner restart:`, e.message));
   }
+  try { for (const n of isos.cleanParts()) console.log(`image library: deleted the unfinished ${n}`); } catch (e) { console.error('image library:', e.message); }
   sandbox.recover().catch((e) => console.error('sandbox recovery:', e.message));
   filecheck.recover().catch((e) => console.error('file check recovery:', e.message));
   awake.start();
