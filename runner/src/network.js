@@ -139,8 +139,15 @@ export function internalHub({ port, peer }) {
       hub.peers.add(from.port);
       for (const p of hub.peers) if (p !== from.port) sock.send(msg, p, '127.0.0.1', () => {});
     });
-    sock.on('error', (e) => { console.error(`internal network hub on port ${port}:`, e.message); hubs.delete(port); try { sock.close(); } catch {} });
-    hub.ready = new Promise((resolve) => sock.bind(port, '127.0.0.1', resolve));
+    hub.ready = new Promise((resolve, reject) => {
+      sock.on('error', (e) => {
+        console.error(`internal network hub on port ${port}:`, e.message);
+        hubs.delete(port);
+        try { sock.close(); } catch {}
+        reject(new Error(`The internal network couldn't start (port ${port}: ${e.message})`)); // no effect once it is ready
+      });
+      sock.bind(port, '127.0.0.1', resolve);
+    });
     sock.unref(); // the runner's HTTP server keeps it running
   }
   if (peer) hub.peers.add(peer);
@@ -153,7 +160,7 @@ export function internalHubs() {
 export function restoreInternalHubs(commandLines) {
   for (const cmd of commandLines) {
     for (const m of String(cmd).matchAll(/local\.port=(\d+),remote\.type=inet,remote\.host=127\.0\.0\.1,remote\.port=(\d+)/g)) {
-      internalHub({ port: Number(m[2]), peer: Number(m[1]) });
+      internalHub({ port: Number(m[2]), peer: Number(m[1]) }).catch(() => {}); // already in the log
     }
   }
 }

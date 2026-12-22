@@ -1,7 +1,7 @@
 // Live migration to another Mac running StackMini.
 import express from 'express';
 import { PROFILES } from './catalog.js';
-import { LONG, db, hashStoredPassword, saveDb, findVm, runner, specFor, wrap, bad, audit } from './core.js';
+import { LONG, requestJson, db, hashStoredPassword, saveDb, findVm, runner, specFor, wrap, bad, audit } from './core.js';
 import { validateVm } from './vm-fields.js';
 import { withStatus } from './provision.js';
 
@@ -26,19 +26,16 @@ function migrationBlocker(vm) {
   return null;
 }
 
+const FINISH_RETRY_MS = parseInt(process.env.MIGRATE_RETRY_MS, 10) || 2000;
+
 async function remote(base, token, method, p, body, timeoutMs = 300000) {
   let res;
   try {
-    res = await fetch(new URL(p, base), {
-      method,
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    res = await requestJson(new URL(p, base), { method, body, timeoutMs, headers: { authorization: `Bearer ${token}` } });
   } catch (e) {
-    throw bad(`Can't reach ${base}: ${e.cause?.code || e.message}`, 502);
+    throw bad(`Can't reach ${base}: ${e.code === 'ABORT_ERR' ? 'no answer in time' : e.code || e.message}`, 502);
   }
-  const data = await res.json().catch(() => ({}));
+  const data = res.data;
   if (res.status === 401) throw bad('The other Mac refused the API token', 502);
   if (!res.ok) throw bad(`The other Mac: ${data.error || res.status}`, 502);
   return data;
@@ -69,6 +66,7 @@ migrateRoutes.post('/api/vms/:id/migrate', wrap(async (req, res) => {
   res.json(await withStatus(vm));
   (async () => {
     let prepared = false;
+    let moved = false;
     try {
       const info = await runner('GET', `/api/vms/${vm.id}/migration-info`);
       const record = Object.fromEntries(MIGRATE_FIELDS.filter((k) => vm[k] !== undefined).map((k) => [k, vm[k]]));
@@ -79,19 +77,33 @@ migrateRoutes.post('/api/vms/:id/migrate', wrap(async (req, res) => {
       vm.migration.phase = 'copying';
       saveDb();
       await runner('POST', `/api/vms/${vm.id}/migrate-out`, { target: { ...t, host: base.hostname.replace(/^\[|\]$/g, '') } }, LONG);
-      await remote(target, token, 'POST', `/api/migrations/${vm.id}/finish`, {});
-      vm.migration = { state: 'done', to: target, at: new Date().toISOString() };
-      // this copy is now stale: never start it by itself
+      // the VM is on the other Mac from here on. This copy is now stale: never start it by itself
+      moved = true;
       vm.autostart = false;
       vm.power = null;
+      saveDb();
+      for (let i = 1; ; i++) {
+        try {
+          await remote(target, token, 'POST', `/api/migrations/${vm.id}/finish`, {});
+          break;
+        } catch (e) {
+          if (i === 6) throw e;
+          await new Promise((r) => setTimeout(r, FINISH_RETRY_MS * i));
+        }
+      }
+      vm.migration = { state: 'done', to: target, at: new Date().toISOString() };
       if (b.deleteSource) {
-        await runner('DELETE', `/api/vms/${vm.id}?engine=qemu`).catch(() => {});
+        await runner('DELETE', `/api/vms/${vm.id}?engine=qemu`);
         db.vms = db.vms.filter((v) => v.id !== vm.id);
         audit(req, 'delete-permanent', vm, { reason: `moved to ${target} by live migration` });
       }
     } catch (e) {
-      if (prepared) await remote(target, token, 'POST', `/api/migrations/${vm.id}/abort`, {}).catch(() => {});
-      vm.migration = { state: 'error', to: target, error: e.message, at: new Date().toISOString() };
+      // never "abort" a VM that has moved: that deletes it on the other Mac, where it now is
+      if (prepared && !moved) await remote(target, token, 'POST', `/api/migrations/${vm.id}/abort`, {}).catch(() => {});
+      const error = !moved ? e.message
+        : vm.migration.state === 'done' ? `The VM moved to ${target}, but this Mac's old copy couldn't be deleted: ${e.message}`
+          : `The VM moved to ${target}, but that Mac didn't confirm it (${e.message}). Check it there, and don't start this old copy.`;
+      vm.migration = { state: 'error', to: target, error, at: new Date().toISOString() };
     }
     saveDb();
   })();
@@ -135,6 +147,8 @@ migrateRoutes.post('/api/migrations/incoming', wrap(async (req, res) => {
 
 migrateRoutes.post('/api/migrations/:id/finish', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
+  // asked again, because the first answer got lost on the way
+  if (vm && !vm.pending && vm.migratedIn?.finishedAt) return res.json(await withStatus(vm));
   if (!vm || vm.pending?.stage !== 'migrating') throw bad('No migration of this VM is waiting here', 404);
   await runner('POST', `/api/vms/${vm.id}/incoming/finish`, {});
   delete vm.pending;

@@ -3,7 +3,7 @@ import * as cpulimit from './cpulimit.js';
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, vmDir, pidAlive, readPid } from './util.js';
+import { DATA_DIR, vmDir, vmProcessAlive, readPid } from './util.js';
 import { macFor, bridgedIp } from './network.js';
 import { vmLocation } from './storage.js';
 
@@ -68,7 +68,7 @@ export const monitorSock = (p, head) => path.join(p.sockDir || p.dir, `vnc-${hea
 export function status(id) {
   const p = paths(id);
   const pid = readPid(p.pid);
-  const running = pidAlive(pid);
+  const running = vmProcessAlive(p.pid, id);
   let ip = null;
   let network = 'nat';
   if (running) {

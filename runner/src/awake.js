@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DATA_DIR, dataPath, pidAlive, readPid, which } from './util.js';
+import { DATA_DIR, dataPath, vmProcessAlive, which } from './util.js';
 
 const FILE = path.join(DATA_DIR, 'awake.json');
 const TICK_MS = 15_000;
@@ -12,7 +12,7 @@ const TICK_MS = 15_000;
 export function anyVmRunning() {
   let ids = [];
   try { ids = fs.readdirSync(dataPath('vms')); } catch { /* no VMs yet */ }
-  return ids.some((id) => ['qemu.pid', 'tart.pid'].some((f) => pidAlive(readPid(path.join(dataPath('vms'), id, f)))));
+  return ids.some((id) => ['qemu.pid', 'tart.pid'].some((f) => vmProcessAlive(path.join(dataPath('vms'), id, f), id)));
 }
 
 export class Awake {

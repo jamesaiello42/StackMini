@@ -108,12 +108,15 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
   if (st.running && !snap.live) throw err409('This snapshot was taken while the VM was shut down. Shut the VM down to restore it.');
   if (!st.running) {
     if (snap.live && spec) {
+      const before = fs.existsSync(p.vars) ? fs.readFileSync(p.vars) : null;
+      const putBack = () => { if (before) fs.writeFileSync(p.vars, before); };
       if (fs.existsSync(vars)) fs.copyFileSync(vars, p.vars);
-      const started = await start(spec, { paused: true });
+      const started = await start(spec, { paused: true }).catch((e) => { putBack(); throw e; });
       try {
         await loadLive(id, name);
       } catch (e) {
         await stop(id, { force: true }).catch(() => {});
+        putBack();
         throw err409(`Couldn't load the snapshot's memory (${friendlySaveError(e)}). Its hardware may have changed since. The disks are unchanged.`);
       }
       return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };

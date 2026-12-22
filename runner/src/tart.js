@@ -11,8 +11,10 @@ import dgram from 'node:dgram';
 import dns from 'node:dns/promises';
 import os from 'node:os';
 import { removeVmDir } from './storage.js';
+import { withVm } from './vmlock.js';
+import { checkImage } from './imagecheck.js';
 import { vncScreenshot } from './vncshot.js';
-import { which, run, vmDir, pidAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR } from './util.js';
+import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR } from './util.js';
 
 const jobs = new Map(); // id -> { state, error }
 const INTERRUPTED = 'the download or install stopped when the StackMini runner restarted';
@@ -158,6 +160,7 @@ async function createLinux(bin, spec, name, diskGB, logFile) {
   const src = dataPath(spec.sourceImage);
   if (!fs.existsSync(src)) throw new Error(`Image not found: ${path.basename(src)}`);
   await spawnLogged(bin, ['create', name, '--linux', '--disk-size', diskGB], logFile);
+  await checkImage(src, { folder: path.dirname(src) });
   const disk = path.join(tartVmDir(name), 'disk.img');
   // Virtualization.framework only reads raw disks
   await run(img, ['convert', '-O', 'raw', src, disk + '.tmp']);
@@ -315,7 +318,7 @@ const NO_ADDRESS_AFTER_MS = 3 * 60_000;
 export function status(id) {
   const p = paths(id);
   const pid = readPid(p.pid);
-  const running = pidAlive(pid);
+  const running = vmProcessAlive(p.pid, id);
   const st = readState(p) || { state: 'missing' };
   let network = 'nat', iface = null;
   try { ({ mode: network, iface = null } = JSON.parse(fs.readFileSync(path.join(p.dir, 'net.json'), 'utf8'))); } catch {}
@@ -395,7 +398,9 @@ export async function setTemplate() {
   return { ok: true }; // Tart clones are copy-on-write (APFS), so templates need no special handling
 }
 
-export async function clone(id, spec) {
+export const clone = (id, spec) => withVm(id, 'being cloned', () => cloneFrom(id, spec), { shared: true });
+
+async function cloneFrom(id, spec) {
   if (status(id).running) throw Object.assign(new Error('Shut the VM down before you clone it'), { status: 409 });
   const p = paths(spec.id);
   fs.mkdirSync(p.dir, { recursive: true });

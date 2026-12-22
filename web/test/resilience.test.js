@@ -1,0 +1,121 @@
+// The saved VM list and VMs on the move must survive damage, restarts and lost connections.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TOKEN = 'resilience-token-123456';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const cleanups = [];
+let runner;
+const asked = [];
+
+before(async () => {
+  runner = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      asked.push(`${req.method} ${req.url.split('?')[0]}`);
+      res.setHeader('content-type', 'application/json');
+      const out = req.url.endsWith('/migration-info') ? { disks: [] }
+        : /\/status/.test(req.url) ? { running: true }
+          : req.url === '/api/info' ? { hostArch: 'aarch64', hostname: 'here', engines: {}, dataDir: '/x' } : { ok: true };
+      res.end(JSON.stringify(out));
+    });
+  });
+  await new Promise((r) => runner.listen(0, '127.0.0.1', r));
+});
+after(() => { cleanups.forEach((f) => f()); runner.close(); });
+
+const vm = (id, more = {}) => ({ id, name: id, engine: 'qemu', os: 'linux', arch: 'aarch64', cpus: 1, memoryMB: 1024, diskGB: 8, ...more });
+
+async function webWith(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-res-'));
+  for (const [n, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), typeof text === 'string' ? text : JSON.stringify(text));
+  const port = 31000 + Math.floor(Math.random() * 9000);
+  const child = spawn(process.execPath, ['src/server.js'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...process.env, PORT: String(port), DATA_DIR: dir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: TOKEN, ADMIN_PASSWORD: 'secret', MIGRATE_RETRY_MS: '10' } });
+  const w = { dir, port, child, err: '', exited: null };
+  child.stderr.on('data', (d) => { w.err += d; });
+  child.on('exit', (code) => { w.exited = code; });
+  cleanups.push(() => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 100 && w.exited === null; i++) {
+    if (await fetch(base).then(() => true, () => false)) break;
+    await wait(100);
+  }
+  if (w.exited !== null) return w;
+  const r = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-vmm': '1' }, body: JSON.stringify({ username: 'admin', password: 'secret' }) });
+  w.cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  w.api = (method, p, body) => fetch(base + p, { method, headers: { 'content-type': 'application/json', 'x-vmm': '1', cookie: w.cookie }, body: body ? JSON.stringify(body) : undefined }).then((x) => x.json());
+  return w;
+}
+
+test('a damaged VM list comes back from the copy; the damaged one is kept', async () => {
+  const w = await webWith({ 'vms.json': '{"vms": [{"id"', 'vms.json.bak': { vms: [vm('keep0001')] } });
+  assert.deepEqual((await w.api('GET', '/api/vms')).map((v) => v.id), ['keep0001']);
+  assert.ok(fs.readdirSync(w.dir).some((n) => n.startsWith('vms.json.damaged-')));
+});
+
+test("a damaged VM list with no copy is never overwritten: StackMini doesn't start", async () => {
+  const w = await webWith({ 'vms.json': '' });
+  assert.notEqual(w.exited, null);
+  assert.match(w.err, /saved list of VMs .* can't be read/);
+  assert.equal(fs.readFileSync(path.join(w.dir, 'vms.json'), 'utf8'), '');
+});
+
+test('a restart during a move leaves a normal VM, not one to delete', async () => {
+  const w = await webWith({ 'vms.json': { vms: [vm('move0001', { pending: { stage: 'moving' } }), vm('prep0001', { pending: { stage: 'preparing' } })] } });
+  const [moving, preparing] = await w.api('GET', '/api/vms');
+  assert.equal(moving.pending, undefined);
+  assert.equal(preparing.pending.stage, 'error');
+  assert.ok(fs.existsSync(path.join(w.dir, 'vms.json.bak')), 'each save keeps the list from before it');
+});
+
+test("a VM that has moved is never deleted on the other Mac, even when that Mac's answer is lost", async () => {
+  const seen = [];
+  const other = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      seen.push(req.url);
+      if (req.url.endsWith('/finish')) return req.socket.destroy();
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(req.url === '/api/host' ? { connected: true, hostname: 'other' } : { nbdPort: 1, migPort: 2, key: 'k', exports: [] }));
+    });
+  });
+  await new Promise((r) => other.listen(0, '127.0.0.1', r));
+  cleanups.push(() => other.close());
+  const w = await webWith({ 'vms.json': { vms: [vm('gone0001', { autostart: true })] } });
+  await w.api('POST', '/api/vms/gone0001/migrate', { url: `http://127.0.0.1:${other.address().port}`, token: 'vmm_abc', deleteSource: true });
+  let v;
+  for (let i = 0; i < 50; i++) {
+    v = await w.api('GET', '/api/vms/gone0001');
+    if (v.migration.state !== 'running') break;
+    await wait(100);
+  }
+  assert.equal(v.migration.state, 'error');
+  assert.match(v.migration.error, /moved to .* didn't confirm/);
+  assert.equal(v.autostart, false);
+  assert.ok(seen.filter((u) => u.endsWith('/finish')).length > 1, 'it asks again');
+  assert.ok(!seen.some((u) => u.endsWith('/abort')), 'never told to delete it');
+  assert.ok(!asked.includes('DELETE /api/vms/gone0001'), 'and this copy stays too');
+});
+
+test('a broken WebSocket frame never stops the web app', async () => {
+  const w = await webWith({ 'vms.json': { vms: [vm('sock0001')] } });
+  await new Promise((resolve) => {
+    const c = net.connect(w.port, '127.0.0.1', () => c.write(`GET /ws/console/sock0001 HTTP/1.1\r\nHost: 127.0.0.1:${w.port}\r\nCookie: ${w.cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`));
+    c.once('data', (d) => { assert.match(String(d), /101 Switching/); c.write(Buffer.from([0xff, 0x01, 0x00])); });
+    c.on('error', () => {});
+    c.on('close', resolve);
+    setTimeout(() => c.destroy(), 1500);
+  });
+  await wait(200);
+  assert.equal(w.exited, null);
+  assert.equal((await w.api('GET', '/api/vms')).length, 1);
+});

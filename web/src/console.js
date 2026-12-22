@@ -86,6 +86,7 @@ export function rdpUpgrade(req, socket, head, vm) {
     return socket.destroy();
   }
   wss.handleUpgrade(req, socket, head, (client) => {
+    client.on('error', () => {}); // a broken frame only closes this connection; unheard, it would end the web app
     const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/rdp?ticket=${ticket}`, RUNNER_WS);
     const pending = [];
     upstream.on('open', () => { pending.forEach((d) => upstream.send(d)); pending.length = 0; });
@@ -107,6 +108,7 @@ export function shareUpgrade(req, socket, head, token, kind = 'vnc') {
   }
   const { share, vm } = r;
   wss.handleUpgrade(req, socket, head, (client) => {
+    client.on('error', () => {}); // a broken frame only closes this connection; unheard, it would end the web app
     if (!shareSockets.has(share.id)) shareSockets.set(share.id, new Set());
     shareSockets.get(share.id).add(client);
     client.vmmAudio = kind === 'audio';
@@ -145,6 +147,7 @@ export function shareRdpUpgrade(req, socket, head, token) {
   }
   const { share, vm } = r;
   wss.handleUpgrade(req, socket, head, (client) => {
+    client.on('error', () => {}); // a broken frame only closes this connection; unheard, it would end the web app
     if (!shareSockets.has(share.id)) shareSockets.set(share.id, new Set());
     shareSockets.get(share.id).add(client);
     const upstream = new WebSocket(RUNNER_URL.replace(/^http/, 'ws') + `/api/vms/${vm.id}/rdp?ticket=${ticket}`, RUNNER_WS);

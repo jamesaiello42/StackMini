@@ -17,6 +17,7 @@ import { Win9xMouse } from './win9x-mouse.js';
 import { processStats, hostStats, refreshMemory, memory } from './stats.js';
 import { bridgedInfo } from './network.js';
 import { Awake } from './awake.js';
+import { withVm } from './vmlock.js';
 import * as backup from './backup.js';
 import * as ga from './guestagent.js';
 import * as checkready from './checkready.js';
@@ -70,12 +71,14 @@ function authorized(req, url) {
 }
 
 async function readJson(req) {
-  let body = '';
+  const chunks = [];
+  let size = 0;
   for await (const chunk of req) {
-    body += chunk;
-    if (body.length > 1e6) throw httpError(413, 'body too large');
+    chunks.push(chunk);
+    size += chunk.length;
+    if (size > 1e6) throw httpError(413, 'body too large');
   }
-  return body ? JSON.parse(body) : {};
+  return size ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; // all at once: a letter can be split over two chunks
 }
 
 const awake = new Awake();
@@ -96,40 +99,43 @@ function info() {
   };
 }
 
+/** A route that changes VM m[1]: refused while another job has it (vmlock.js). */
+const locked = (what, handler, opts) => (m, req, url) => withVm(m[1], what, () => handler(m, req, url), opts);
+
 const routes = [
   ['GET', /^\/api\/info$/, () => info()],
   ['PUT', /^\/api\/awake$/, async (m, req) => awake.set((await readJson(req)).on === true)],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/prepare$/, async (m, req) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/prepare$/, locked('being set up', async (m, req) => {
     const spec = await readJson(req);
     spec.id = m[1];
     return engineOf(spec.engine).prepare(spec);
-  }],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/start$/, async (m, req) => {
+  })],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/start$/, locked('starting', async (m, req) => {
     const spec = await readJson(req);
     spec.id = m[1];
     return engineOf(spec.engine).start(spec);
-  }],
+  }, { join: true })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/stop$/, async (m, req, url) => {
     const body = await readJson(req);
     return engineOf(url.searchParams.get('engine')).stop(m[1], { force: !!body.force });
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/reset$/, (m, req, url) => engineOf(url.searchParams.get('engine')).reset(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/resize$/, async (m, req) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/resize$/, locked('getting a bigger disk', async (m, req) => {
     const body = await readJson(req);
     await qemu.resizeDisk(m[1], body.diskGB, body.diskId || null);
     return { ok: true };
-  }],
+  })],
   // ---- extra disks, discs, pause/suspend (QEMU VMs) ----
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/disks$/, async (m, req) => qemu.addDisk(m[1], await readJson(req))],
-  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/disks\/(d[1-8])$/, (m) => qemu.removeDisk(m[1], m[2])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/disks$/, locked('getting another disk', async (m, req) => qemu.addDisk(m[1], await readJson(req)))],
+  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/disks\/(d[1-8])$/, locked('having a disk removed', (m) => qemu.removeDisk(m[1], m[2]))],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/media$/, async (m, req) => {
     const body = await readJson(req);
     return qemu.changeMedia(m[1], body.slot === 1 ? 1 : 0, body.iso || null);
   }],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/pause$/, (m) => qemu.pause(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/resume$/, (m) => qemu.resume(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, (m) => qemu.suspend(m[1])],
-  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, (m) => qemu.discardSuspend(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/pause$/, locked('being paused', (m) => qemu.pause(m[1]))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/resume$/, locked('being resumed', (m) => qemu.resume(m[1]))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, locked('being suspended', (m) => qemu.suspend(m[1]))],
+  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, locked('having its saved state discarded', (m) => qemu.discardSuspend(m[1]))],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => {
     const st = engineOf(url.searchParams.get('engine')).status(m[1]);
     // a QEMU VM with no folder at all (deleted, or not made yet) isn't just "off": say so. A VM on
@@ -139,60 +145,60 @@ const routes = [
   }],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/log$/, (m, req, url) => engineOf(url.searchParams.get('engine')).log(m[1])],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, (m, req, url) => engineOf(url.searchParams.get('engine')).listSnapshots(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, async (m, req, url) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, locked('taking a snapshot', async (m, req, url) => {
     const body = await readJson(req);
     return engineOf(url.searchParams.get('engine')).createSnapshot(m[1], body.name);
-  }],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)\/restore$/, async (m, req, url) => {
+  })],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)\/restore$/, locked('going back to a snapshot', async (m, req, url) => {
     const body = await readJson(req);
     if (body.spec && body.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
     return engineOf(url.searchParams.get('engine')).restoreSnapshot(m[1], m[2], { spec: body.spec || null });
-  }],
-  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)$/, (m, req, url) => engineOf(url.searchParams.get('engine')).deleteSnapshot(m[1], m[2])],
+  })],
+  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)$/, locked('deleting a snapshot', (m, req, url) => engineOf(url.searchParams.get('engine')).deleteSnapshot(m[1], m[2]))],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/clone$/, async (m, req, url) => {
     const spec = await readJson(req);
     if (!/^[a-z0-9]{4,32}$/.test(spec.id || '') || spec.id === m[1]) throw httpError(400, 'bad clone id');
-    return engineOf(spec.engine).clone(m[1], spec, { linked: url.searchParams.get('linked') === '1' });
+    return withVm(spec.id, 'being cloned', () => engineOf(spec.engine).clone(m[1], spec, { linked: url.searchParams.get('linked') === '1' }));
   }],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/template$/, async (m, req, url) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/template$/, locked('changing to or from a template', async (m, req, url) => {
     const body = await readJson(req);
     return engineOf(url.searchParams.get('engine')).setTemplate(m[1], !!body.on);
-  }],
+  })],
   // ---- storage locations, moving VMs ----
   ['GET', /^\/api\/storage$/, () => storage.storageInfo()],
   ['PUT', /^\/api\/storage$/, async (m, req) => storage.setStorage(await readJson(req), { busy: isos.busy })],
   ['POST', /^\/api\/storage\/check$/, async (m, req) => storage.checkFolder((await readJson(req)).path)],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/move$/, async (m, req, url) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/move$/, locked('being moved', async (m, req, url) => {
     const body = await readJson(req);
     if ((url.searchParams.get('engine') || 'qemu') !== 'qemu') throw httpError(400, 'macOS VMs are stored by Tart and can\'t be moved');
     const st = qemu.status(m[1]);
     if (st.running) throw httpError(409, 'Shut the VM down before you move it');
     if (backup.activeJob(m[1]) || appliance.exportActive(m[1])) throw httpError(409, 'Wait for the backup or export of this VM to finish');
     return storage.moveVm(m[1], body.location || null, { name: body.name });
-  }],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/compact$/, (m) => qemu.compact(m[1])],
+  })],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/compact$/, locked('being compacted', (m) => qemu.compact(m[1]))],
   // ---- folder browser (📁 Browse buttons) ----
   ['GET', /^\/api\/fs\/list$/, (m, req, url) => fsbrowse.list(url.searchParams.get('path'), { files: url.searchParams.get('files') === '1', hidden: url.searchParams.get('hidden') === '1', ext: url.searchParams.get('ext') })],
   ['POST', /^\/api\/fs\/mkdir$/, async (m, req) => { const b = await readJson(req); return fsbrowse.mkdir(b.parent, b.name); }],
   // ---- live migration ----
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/migration-info$/, (m) => migrate.info(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming$/, async (m, req) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming$/, locked('arriving from another Mac', async (m, req) => {
     const b = await readJson(req);
     if (!b.spec || b.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
     return migrate.incoming(b.spec, { disks: b.disks || [], qemuVersion: b.qemuVersion || null });
-  }],
+  })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming\/finish$/, (m) => migrate.finishIncoming(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming\/abort$/, (m) => migrate.abortIncoming(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/migrate-out$/, async (m, req) => migrate.migrateOut(m[1], (await readJson(req)).target)],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming\/abort$/, locked('being removed', (m) => migrate.abortIncoming(m[1]))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/migrate-out$/, locked('moving to another Mac', async (m, req) => migrate.migrateOut(m[1], (await readJson(req)).target))],
   // ---- encryption ----
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/unlock$/, async (m, req) => qemu.unlock(m[1], (await readJson(req)).password)],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/lock$/, (m) => qemu.lock(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/encrypt$/, async (m, req) => qemu.encrypt(m[1], (await readJson(req)).password)],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/decrypt$/, async (m, req) => qemu.decrypt(m[1], (await readJson(req)).password || null)],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/password$/, async (m, req) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/encrypt$/, locked('being encrypted', async (m, req) => qemu.encrypt(m[1], (await readJson(req)).password))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/decrypt$/, locked('being decrypted', async (m, req) => qemu.decrypt(m[1], (await readJson(req)).password || null))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/password$/, locked('changing its password', async (m, req) => {
     const b = await readJson(req);
     return qemu.changePassword(m[1], b.oldPassword, b.newPassword);
-  }],
+  })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/cpu-limit$/, async (m, req) => qemu.setCpuLimit(m[1], await readJson(req))],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/link$/, async (m, req) => qemu.setLink(m[1], !!(await readJson(req)).up)],
   // ---- image library ----
@@ -206,10 +212,10 @@ const routes = [
   ['DELETE', /^\/api\/isos\/([\w.\-]+)$/, (m) => isos.removeImage(m[1])],
   // ---- appliances (.ova) ----
   ['GET', /^\/api\/appliances\/inspect$/, (m, req, url) => appliance.inspect(url.searchParams.get('name'))],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/import-appliance$/, async (m, req) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/import-appliance$/, locked('being imported', async (m, req) => {
     const body = await readJson(req);
     return appliance.importDisks(m[1], body.name, { location: body.location || null, vmName: body.vmName || null });
-  }],
+  })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/export$/, async (m, req) => {
     const body = await readJson(req);
     if (!body.spec || body.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
@@ -245,7 +251,7 @@ const routes = [
   ['POST', /^\/api\/backups\/restore$/, async (m, req) => {
     const body = await readJson(req);
     if (!/^[a-z0-9]{4,32}$/.test(body.spec?.id || '')) throw httpError(400, 'bad id');
-    return backup.restoreBackup(body.dest, body.path, body.spec);
+    return withVm(body.spec.id, 'being restored', () => backup.restoreBackup(body.dest, body.path, body.spec));
   }],
   ['GET', /^\/api\/stats$/, async (m, req, url) => {
     // ids=qemu:abc,tart:def
@@ -279,12 +285,12 @@ const routes = [
   ['PUT', /^\/api\/vms\/([a-z0-9]+)\/files$/, (m, req, url) =>
     agentDo(m[1], (a, info) => ga.writeFile(a, info, url.searchParams.get('dir') || info.downloads, url.searchParams.get('name'), req))],
   // add or remove shared folders while the VM runs (see liveshares.js)
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/live$/, async (m, req) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/live$/, locked('changing its shared folders', async (m, req) => {
     const body = await readJson(req);
     const spec = { ...(body.spec || {}), id: m[1] };
     isolation.refuseIfIsolated(qemu.paths(m[1]).dir, 'shared folders');
     return liveShares.sharesLive(spec, body.oldShares || [], agentDo);
-  }],
+  })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/mount$/, async (m, req) => {
     const body = await readJson(req);
     return agentDo(m[1], (a, info) => ga.mountShare(a, info, body));
@@ -387,16 +393,16 @@ const routes = [
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/usb\/detach$/, async (m, req) => usb.detachUsb(qemu.paths(m[1]).qmp, (await readJson(req)).id)],
   ['POST', /^\/api\/shares\/check$/, async (m, req) => ({ ok: true, path: qemu.checkSharePath((await readJson(req)).path) })],
-  ['DELETE', /^\/api\/vms\/([a-z0-9]+)$/, async (m, req, url) => {
+  ['DELETE', /^\/api\/vms\/([a-z0-9]+)$/, locked('being deleted', async (m, req, url) => {
     const r = await engineOf(url.searchParams.get('engine')).remove(m[1]);
     await keychain.forget(m[1]).catch(() => {}); // a deleted VM's saved Remote Desktop password goes too
     return r;
-  }],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/trash$/, async (m, req) => {
+  })],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/trash$/, locked('being deleted', async (m, req) => {
     const b = await readJson(req);
     if (b.engine === 'tart') throw Object.assign(new Error('macOS VMs live in Tart\'s own storage and can\'t go to Recently deleted; delete them permanently'), { status: 400 });
     return qemu.remove(m[1], { trash: { entry: b.entry || null } });
-  }],
+  })],
   ['GET', /^\/api\/trash$/, () => trash.listTrash()],
   ['POST', /^\/api\/trash\/([a-z0-9]+-\d{13})\/restore$/, (m) => trash.restoreFromTrash(m[1])],
   ['DELETE', /^\/api\/trash\/([a-z0-9]+-\d{13})$/, (m) => trash.purge(m[1])],
@@ -415,8 +421,13 @@ async function agentDo(id, fn, { fresh = false } = {}) {
   });
 }
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://runner');
+/** The request's address, or null when it isn't one ("//" makes new URL throw, which would end the runner). */
+const urlOf = (req) => { try { return new URL(req.url, 'http://runner'); } catch { return null; } };
+
+// an upload of a big ISO or file takes longer than Node's 5 minutes for a whole request
+const server = http.createServer({ requestTimeout: 0 }, async (req, res) => {
+  const url = urlOf(req);
+  if (!url) { res.writeHead(400); return res.end(); }
   const send = (status, obj) => {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(obj));
@@ -479,7 +490,10 @@ const server = http.createServer(async (req, res) => {
           'cache-control': 'no-store',
         });
         if (!first.done) res.write(first.value);
-        for await (const c of chunks) if (!res.write(c)) await new Promise((r) => res.once('drain', r));
+        for await (const c of chunks) {
+          if (res.destroyed) break; // the download was cancelled: let the guest agent go
+          if (!res.write(c)) await new Promise((r) => { res.once('drain', r); res.once('close', r); });
+        }
         res.end();
       });
     } catch (e) {
@@ -515,6 +529,7 @@ function rdpTunnel(req, socket, head, id, url) {
     return socket.destroy();
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
+    ws.on('error', () => {}); // a broken frame only closes this connection; unheard, it would end the runner
     const tcp = net.connect(GUACD.port, GUACD.host);
     const parser = new guac.Parser();
     const framer = new guac.Framer();
@@ -568,8 +583,8 @@ function rdpTunnel(req, socket, head, id, url) {
 // VNC console: WebSocket <-> the VM's VNC server (unix socket for QEMU, TCP for Tart)
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
-  const url = new URL(req.url, 'http://runner');
-  const m = url.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/(vnc|audio|rdp)$/);
+  const url = urlOf(req);
+  const m = url?.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/(vnc|audio|rdp)$/);
   if (!m || !authorized(req, url)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     return socket.destroy();
@@ -588,6 +603,7 @@ server.on('upgrade', (req, socket, head) => {
       return socket.destroy();
     }
     return wss.handleUpgrade(req, socket, head, (ws) => {
+    ws.on('error', () => {}); // a broken frame only closes this connection; unheard, it would end the runner
       // text frames: {type: format|begin|end|error}; binary frames: s16le PCM
       ws.send(JSON.stringify({ type: 'format', ...AUDIO_FORMAT }));
       const stream = streamVncAudio(target.path, {
@@ -601,6 +617,7 @@ server.on('upgrade', (req, socket, head) => {
     });
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
+    ws.on('error', () => {}); // a broken frame only closes this connection; unheard, it would end the runner
     const tcp = target.path ? net.connect(target.path) : net.connect(target.port, target.host);
     tcp.on('data', (d) => ws.readyState === 1 && ws.send(d));
     tcp.on('close', () => ws.close());
@@ -620,6 +637,13 @@ server.listen(PORT, BIND, () => {
   console.log(`  host: ${i.platform}/${i.hostArch}, accel: aarch64=${i.accel.aarch64} x86_64=${i.accel.x86_64}`);
   console.log(`  qemu: ${i.engines.qemu.available ? Object.keys(i.engines.qemu.binaries).join(', ') : 'NOT FOUND'}; tart: ${i.engines.tart.available ? 'yes' : 'no'}; swtpm: ${i.engines.qemu.swtpm ? 'yes' : 'no'}`);
   try { qemu.restoreCpuLimits(); } catch (e) { console.error('cpu limits:', e.message); }
+  let ids = [];
+  try { ids = fs.readdirSync(`${DATA_DIR}/vms`).filter((x) => /^[a-z0-9]{4,32}$/.test(x)); } catch {}
+  for (const id of ids) {
+    withVm(id, 'being checked after a restart', () => qemu.settle(id))
+      .then((r) => r && console.log(`VM ${id}: ${r} after a runner restart`))
+      .catch((e) => console.error(`VM ${id} after a runner restart:`, e.message));
+  }
   sandbox.recover().catch((e) => console.error('sandbox recovery:', e.message));
   filecheck.recover().catch((e) => console.error('file check recovery:', e.message));
   awake.start();

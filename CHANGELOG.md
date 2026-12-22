@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Safer VMs: fixes from a full review of the code.** Restart the runner after updating.
+  - **One job at a time per VM.** A VM could be started while it was being moved, compacted, encrypted, backed up or cloned, or started twice at the same moment, which could lose what it wrote to its disk. The second job is now refused with a message that says what the VM is busy with.
+  - **Resuming a suspended VM that takes long to load** could leave the saved memory behind. Loading it again later would have damaged the VM's files. It now waits, and the saved memory is gone before the VM runs. A VM caught halfway by a runner restart is put right when the runner starts.
+  - **The list of VMs** started empty when its file couldn't be read, and the next change saved that over it. StackMini now keeps a copy from before each change and uses it, and never overwrites a list it can't read.
+  - **Moving, cloning or compacting a big VM** no longer fails in the page after 5 minutes while it carries on underneath. Uploads that take longer than 5 minutes work too.
+  - **Live migration:** when the other Mac's last answer got lost, the VM that had just arrived there was deleted. It is now asked again and never deleted.
+  - **A restart during a move** told you to delete the VM. A VM that can't be turned off is no longer deleted, and one that can't be put in Recently deleted stays where it is.
+  - **Security:** a broken request or console connection could stop the runner or the web app. Imported disk images can no longer pull in other files from the Mac.
+  - Smaller: after the Mac restarts, another program can't be mistaken for a VM; cancelling a download from a VM no longer blocks its guest agent; copies of VMs get their own Remote Desktop port; a full copy of a linked clone no longer counts as linked.
 - **The Mac stays awake while a VM runs.** On by default, with a switch on the **Host** page. The screen can still turn off, and on battery the Mac sleeps as usual. Restart the runner after updating.
 - **Alerts on your phone:** turn them on in **Settings → Alerts** and get a message when a VM crashes, a scheduled backup, start or stop fails, a drive has less than 20 GB left, or the runner is offline. They go through the free ntfy app, your own ntfy server, or a webhook. Off by default. Restart the runner after updating.
 - **Quick switcher:** press **⌘K** (Ctrl+K on Windows and Linux) on any page, or tap the magnifier at the top on a phone, and type part of a machine's name. Enter opens the console of a running machine, or the page of one that's off. Add an action to do it from there: `dev start`, `win remote`, `lab shut`. The machines you used last come first, and pages are in the list too. Force off isn't offered.
