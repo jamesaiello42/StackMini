@@ -459,7 +459,7 @@ nav .short { display: none; }
 #rdp-sheet { position: fixed; inset: 0; z-index: 8; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.45); }
 .rdp-sheet-box { width: min(480px, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 12px; background: var(--panel); border-radius: 18px 18px 0 0;
   padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); }
-.rdp-sheet-title { font-size: 17px; font-weight: 650; text-align: center; overflow-wrap: anywhere; }
+.rdp-sheet-title { font-size: 17px; font-weight: 650; text-align: center; overflow-wrap: anywhere; word-break: normal; }
 .rdp-seg { display: flex; padding: 3px; border-radius: 10px; background: var(--bg); }
 .rdp-seg button { flex: 1; min-height: 38px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 15px; }
 .rdp-seg button[aria-pressed="true"] { background: var(--border); color: var(--text); font-weight: 600; }
@@ -500,3 +500,30 @@ nav .short { display: none; }
   .qs-row { padding: 12px 10px; }
   .qs-state { display: none; }
 }
+
+/* ---------- usage history (usage.js) ---------- */
+.us-charts { display: flex; flex-direction: column; gap: 14px; transition: opacity .15s; }
+.us-charts.us-old { opacity: .55; }
+.us-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.us-read { color: var(--text); font-weight: 600; }
+/* the graph has a fixed width until it's drawn again, so it must not hold the page wide */
+.us-plot { position: relative; overflow: hidden; height: 96px; border-radius: 6px; touch-action: pan-y; cursor: crosshair; }
+.us-plot svg { position: absolute; left: 0; top: 0; }
+.us-grid { stroke: var(--border); stroke-width: 1; }
+.us-axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.us-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.us-area { fill: var(--accent); opacity: .1; }
+.us-cross { stroke: var(--muted); stroke-width: 1; }
+.us-dot { fill: var(--accent); }
+.us-ring { stroke: var(--panel); stroke-width: 2; }
+.us-scroll { max-height: 260px; overflow: auto; }
+
+/* ---------- a tag's machines together (groups.js) and one command on several (run-command.js) ---------- */
+.group-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 14px; margin-bottom: 16px; }
+.group-bar > .hint, .group-bar > .error { flex-basis: 100%; }
+.modal.run-modal { width: min(1200px, 100%); }
+.run-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 14px; max-height: 220px; overflow: auto; }
+.run-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 14px; align-items: start; }
+.run-vm { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.run-vm .log, .run-command { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.run-vm .log.hidden { display: none; }

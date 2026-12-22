@@ -5,6 +5,7 @@ import {
 } from '/common.js';
 import { pickPath, locationField } from '/folder-picker.js';
 import { backupRows, bindBackupRows } from '/backups.js';
+import { usageCard, bindUsage, CPU, DISK, ram } from '/usage.js';
 import { powerCard, bindPower, drawPowerLast } from '/power.js';
 import { drawShareLinks } from '/shares.js';
 import {
@@ -108,6 +109,7 @@ export async function viewVm(id) {
           <div class="hint" id="snap-hint">${vm.engine === 'qemu' ? 'Snapshots save the disks (and UEFI settings) so you can roll back. Taken while the VM runs, a snapshot also saves its memory: restoring it puts the VM back exactly where it was, running.' : 'Snapshots save the disk so you can roll back. Shut the VM down to take, restore or delete them.'}</div>
           <div id="snap-list"></div>
         </div>
+        ${vm.template ? '' : usageCard(vm.engine === 'tart' ? 'Only the disk is measured for this kind of VM.' : '')}
         ${powerCard(vm)}
         <div class="card stack" id="backup-card">
           <div class="u-between u-gap8">
@@ -146,6 +148,7 @@ export async function viewVm(id) {
   hwRoot.dataset.os = vm.os;
   hwRoot.dataset.arch = vm.arch;
   bindGpu3d(hwRoot);
+  bindUsage(v, id, vm.engine === 'tart' ? [DISK] : [CPU, ram(vm.memoryMB), DISK]);
 
   if ($('#copy-ssh')) $('#copy-ssh').onclick = (e) => copyText(sshCommand(vm), e.target);
   if (vm.baseTemplate) api('GET', `/api/vms/${vm.baseTemplate}`).then((t) => { state.tplName = t.name; const a = $(`a[href="#/vm/${vm.baseTemplate}"]`); if (a) a.textContent = t.name; }).catch(() => {});

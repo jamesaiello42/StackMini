@@ -20,6 +20,7 @@ import { Awake } from './awake.js';
 import { withVm } from './vmlock.js';
 import * as backup from './backup.js';
 import * as ga from './guestagent.js';
+import { startCommand, commandResult } from './guestrun.js';
 import * as checkready from './checkready.js';
 import * as filecheck from './filecheck.js';
 import { guestMemory } from './guestmem.js';
@@ -317,6 +318,12 @@ const routes = [
       return { ok: true, package: pkg.name, sha256: pkg.sha256, rebooting: !!body.reboot, output: r.out.trim().slice(-2000) };
     });
   }],
+  // ---- a command the owner runs in one or more VMs (guestrun.js) ----
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/exec$/, async (m, req) => {
+    const { command } = await readJson(req);
+    return agentDo(m[1], (a, info) => startCommand(a, info, command));
+  }],
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/exec\/(\d{1,10})$/, (m) => agentDo(m[1], (a) => commandResult(a, Number(m[2])))],
   // ---- Remote Desktop for Windows VMs (forward on the Mac's loopback; see RDP-PLAN.md) ----
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/rdp$/, async (m) => {
     const running = qemu.status(m[1]).running;
