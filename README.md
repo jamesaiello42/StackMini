@@ -56,6 +56,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **💿 Change discs while the VM runs:** insert, swap or eject the disc in either CD drive, like opening the tray. Handy for driver discs during a Windows install.
 - **🗄️ Extra disks:** give a VM up to 8 more disks, empty or copied from an image. Snapshots, clones, templates and backups include them.
 - **🏷️ Tags, notes and search:** label VMs (`dev`, `games`, `lab`…), keep notes on each one, and filter the dashboard by tag or by searching names, notes and IPs.
+- **🔎 Quick switcher:** press ⌘K, type part of a VM's name and Enter opens its console. Start, suspend, shut down or open Remote Desktop the same way.
 - **📸 Snapshots and 🧬 clones:** roll back with one click. Take a **live snapshot** while the VM runs, memory included, and restoring it puts the VM back exactly where it was. Each clone gets its own SSH port, hostname and SSH host keys.
 - **📂 Choose where things are stored:** pick the default folder for VMs and the folder ISOs are downloaded to (an external drive works), give any VM its own folder when you create it, and **move** a VM to another folder or drive later.
 - **📦 Import and export appliances (.ova):** bring in VMs exported from VirtualBox or VMware, and export any VM as an `.ova` they can open.
@@ -271,6 +272,11 @@ Start-Service qemu-ga
 
 **Tags and search:** add tags under **Settings** on the VM's page. On the Machines page, click a tag to show only VMs with it (several tags narrow it down), or type in the search box to match names, notes, tags, OS, IP addresses and status.
 
+**Quick switcher:** press **⌘K** (Ctrl+K on Windows and Linux) on any page, or click **Find…** in the side bar.
+- Type part of a name, tag, OS or IP address. Enter opens the console of a running VM, or the page of one that's off. The arrow keys pick another row, and Esc closes it.
+- Add an action after the name: `dev start`, `win remote`, `lab suspend`, `lab shut`. Only what the VM can do now is listed, and **Force off** never is.
+- The VMs you used last in this browser come first. The shortcut doesn't work inside the console, where keys go to the VM.
+
 **Clipboard, files and shared folders**
 
 | | Linux VM | Windows VM | macOS VM (Tart) |
@@ -432,6 +438,7 @@ On the **Sandbox** page, under **Check a file**, pick a file, a test template, t
 <img src="docs/screenshots/phone.png" alt="VM cards on a phone, with live CPU, RAM and disk figures and the tab bar at the bottom" width="300">
 
 - **Add to Home Screen:** in Safari, tap Share → **Add to Home Screen** (on Android, Chrome's menu → **Install app**). StackMini then opens full screen like an app, and you can **pull down** on a page to refresh it.
+- **Find a VM:** the magnifier at the top opens the quick switcher from any page.
 - **Tab bar:** Machines, Images, Sandbox, Host and Settings sit at the bottom. Rows with lots of buttons keep the main two; the rest are under **⋯ More**.
 - **Console:** the top bar keeps Back, the VM's name, ⌨️ (keyboard plus a row of special keys) and the mode button. **⋯** shows the rest (quality, clipboard, files, USB, Ctrl+Alt+Del, screenshot, record).
   - **🖱 Mouse mode** (default), like RealVNC Viewer: drag to move the pointer, tap to click, double-tap and drag to drag, two-finger tap to right-click, two-finger drag to scroll, three-finger tap to middle-click.

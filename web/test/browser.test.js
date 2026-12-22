@@ -311,6 +311,102 @@ check('a power schedule: set on the VM page, shown on its card, and turned off a
   assert.deepEqual(page.problems, []);
 });
 
+check('quick switcher: find a VM and open it, act on it, or change page; by keyboard and on a phone', async () => {
+  const key = (k, extra = {}) => page.run((name, more) => { (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...more })); }, k, extra);
+  const shortcut = async () => key('k', await page.run(() => (/Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true })));
+  const type = (text) => page.run((t) => { const i = document.querySelector('#qs-input'); i.value = t; i.dispatchEvent(new Event('input')); }, text);
+  const rows = () => page.run(() => [...document.querySelectorAll('.qs-row')].map((r) => `${r.querySelector('.qs-name').textContent}: ${r.querySelector('.qs-does').textContent}`));
+  const loaded = () => page.until('the machines in the switcher', (n) => document.querySelectorAll('.qs-row .status').length >= n, VMS.length);
+  const closed = () => page.run(() => !document.querySelector('.qs'));
+
+  await page.size(1280, 900);
+  await open('#/settings', 'ettings');
+  await page.run(() => {
+    localStorage.removeItem('vmm.recentVms');
+    window.realOpen = window.open;
+    window.opened = [];
+    window.open = (url) => { window.opened.push(url); };
+    window.realFetch = window.fetch;
+    window.posted = [];
+    window.fetch = (url, o) => { if (o?.method === 'POST') { window.posted.push(url); return Promise.resolve(new Response('{}', { status: 200 })); } return window.realFetch(url, o); };
+  });
+  try {
+    await shortcut();
+    await loaded();
+    assert.equal((await rows())[0], 'macOS: Console', 'running machines first, by name');
+    await type('small');
+    assert.deepEqual(await rows(), ['Small Linux: Console', 'Small Linux: Open page', 'Small Linux: Suspend', 'Small Linux: Shut down']);
+    await type('SMA shut');
+    assert.deepEqual(await rows(), ['Small Linux: Shut down']);
+    await type('shut');
+    assert.deepEqual(await rows(), [], 'an action needs the name of a machine');
+    await type('paused');
+    assert.deepEqual(await rows(), ['Paused: Console', 'Paused: Open page', 'Paused: Resume']);
+    const rdp = await page.run(async () => {
+      const { rdpReady } = await import('/vm-info.js');
+      const vm = { engine: 'qemu', os: 'windows', rdp: { enabled: true }, status: { running: true } };
+      return [vm, { ...vm, status: {} }, { ...vm, rdp: undefined }, { ...vm, network: { mode: 'bridged' } }, { ...vm, os: 'linux' }].map(rdpReady);
+    });
+    assert.deepEqual(rdp, [true, false, false, false, false], 'Remote Desktop: only a running Windows VM that has it on, on NAT');
+    await type('macos sus');
+    assert.deepEqual(await rows(), [], "macOS VMs can't be suspended");
+    await type('small');
+    await key('Enter');
+    assert.ok(await closed());
+    assert.deepEqual(await page.run(() => window.opened), ['/console.html?id=aaaa0001']);
+
+    await shortcut();
+    await type('stopped st');
+    assert.equal((await rows()).at(-1), 'Stopped: Start');
+    await key('ArrowUp'); // from the first row round to the last
+    await key('Enter');
+    await page.until('the start request', () => window.posted.includes('/api/vms/aaaa0005/start'));
+    await page.until('its console', () => window.opened.includes('/console.html?id=aaaa0005'));
+    assert.deepEqual(await page.run(() => window.posted), ['/api/vms/aaaa0005/start'], 'nothing else was done');
+
+    await shortcut();
+    await loaded();
+    assert.deepEqual((await rows()).slice(0, 2), ['Stopped: Open page', 'Small Linux: Console'], 'the ones used last come first');
+    await key('Escape');
+    assert.ok(await closed());
+    await shortcut();
+    await shortcut();
+    assert.ok(await closed(), 'the shortcut closes it too');
+
+    await shortcut();
+    await type('host');
+    await key('Enter');
+    await page.until('the Host page', () => document.querySelector('#view h1')?.textContent.includes('Host'));
+
+    await page.run(() => { document.querySelector('#modal-root').innerHTML = '<div class="modal-backdrop"></div>'; });
+    await shortcut();
+    assert.ok(await closed(), 'not over a dialog');
+    await page.run(() => { document.querySelector('#modal-root').innerHTML = ''; });
+
+    for (const width of [360, 390]) {
+      await page.size(width, 700, true);
+      const box = await page.run(() => { const r = document.querySelector('#switcher').getBoundingClientRect(); return { right: r.right, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth }; });
+      assert.ok(box.right <= width && box.wide <= 0, `the button fits at ${width} px`);
+      await page.run(() => document.querySelector('#switcher').click());
+      assert.equal(await page.run(() => document.activeElement.id), 'qs-input', 'the keyboard opens with the tap');
+      await loaded();
+      await type('w');
+      const out = await page.run(() => { const l = document.querySelector('#qs-list'); return l.scrollWidth - l.clientWidth; });
+      assert.ok(out <= 0, `the rows fit at ${width} px`);
+      await page.run(() => document.querySelector('#qs-close').click());
+    }
+    await page.run(() => document.querySelector('#switcher').click());
+    await loaded();
+    await type('suspended');
+    await page.run(() => document.querySelector('.qs-row').click());
+    await page.until("the VM's page", () => document.querySelector('#view h1')?.textContent.includes('Suspended'));
+    assert.ok(await closed());
+  } finally {
+    await page.run(() => { window.open = window.realOpen; window.fetch = window.realFetch; });
+  }
+  assert.deepEqual(page.problems, []);
+});
+
 check('console sound: remembered, woken by a tap, and back after another app', async () => {
   await page.size(390, 844);
   await open('#/', 'Machines');
