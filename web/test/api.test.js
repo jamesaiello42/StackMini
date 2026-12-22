@@ -827,7 +827,15 @@ test('test templates: checked while running, made while shut down, isolated for 
   assert.ok(list.some((t) => t.id === vm.id && t.os === 'windows'));
   const sbx = await (await api('GET', '/api/sandbox/templates')).json();
   assert.ok(!sbx.some((t) => t.id === vm.id), 'not offered for code test runs, which may need internet');
-  await api('POST', `/api/vms/${vm.id}/template`, { on: false });
+  r = await api('POST', `/api/vms/${vm.id}/template`, { on: false });
+  assert.equal(r.status, 200, JSON.stringify(await r.json()));
+  r = await api('GET', `/api/vms/${vm.id}`);
+  const back = await r.json();
+  assert.equal(back.checkTemplate, undefined, 'the test-template flag is cleared');
+  assert.ok(!(back.tags || []).includes('test-template'), 'the test-template tag is removed');
+  assert.equal(back.isolated, true, 'isolation stays on: that part is one-way');
+  const cleared = await (await api('GET', '/api/check-templates')).json();
+  assert.ok(!cleared.some((t) => t.id === vm.id), 'no longer listed as a test template');
   await api('DELETE', `/api/vms/${vm.id}`);
 });
 
@@ -1582,6 +1590,10 @@ test('console: the VM follows the window (VirtIO GPU), or says where its size is
   const x64 = cannotResize({ engine: 'qemu', os: 'windows', arch: 'x86_64' }, false);
   assert.match(x64, /Display resolution/);
   assert.doesNotMatch(x64, /ramfb|ARM/);
+  // Windows 95, 98 and Me (winVersion '9x') use the old Control Panel; every other Windows version keeps its text
+  const win9x = cannotResize({ engine: 'qemu', os: 'windows', arch: 'x86_64', winVersion: '9x' }, false);
+  const win10 = cannotResize({ engine: 'qemu', os: 'windows', arch: 'x86_64', winVersion: '10' }, false);
+  assert.deepEqual([win9x.includes('Screen area'), win10.includes('Display resolution'), !win9x.includes('Display resolution'), !win10.includes('Screen area')], [true, true, true, true], 'Windows 9x uses the old Control Panel path; Windows 10 keeps the Settings path');
   assert.match(cannotResize({ engine: 'qemu', os: 'linux' }, false), /VirtIO GPU/);
   // QEMU's VNC offers SetDesktopSize for every display: the server says which ones follow it
   const mk = async (body) => (await (await api('POST', '/api/vms', { arch: 'aarch64', diskGB: 8, ...body })).json()).id;

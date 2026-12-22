@@ -79,7 +79,7 @@ shareGuestRoutes.get('/api/share/:token', shareRoute(async (req, res, vm, share)
   const inWindow = qemu && (vm.gpu3d || 'off') !== 'off' && vm.gpu3dDisplay === 'window';
   const input = share.perm !== 'view';
   res.json({
-    name: vm.name, os: vm.os, engine: vm.engine, perm: share.perm, label: share.label, expiresAt: share.expiresAt, now: new Date().toISOString(),
+    name: vm.name, os: vm.os, winVersion: vm.winVersion, engine: vm.engine, perm: share.perm, label: share.label, expiresAt: share.expiresAt, now: new Date().toISOString(),
     running: !!st.running, ready: !!st.consoleReady, locked: !!st.encryption?.locked, password,
     unavailable: st.error ? 'The Mac running this machine is not answering.' : null,
     // console tools: the same as the owner's console, limited by what the link allows

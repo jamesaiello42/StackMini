@@ -105,6 +105,11 @@ vmsRoutes.post('/api/vms/:id/template', wrap(async (req, res) => {
     vm.power = null;
     vm.bootFromCd = false;
     vm.backup = { ...(vm.backup || {}), schedule: 'off' };
+  } else {
+    // a template that goes back to a normal VM stops being a test template;
+    // it stays isolated, on purpose: isolation is one-way (see check-templates.js)
+    delete vm.checkTemplate;
+    if (vm.tags) vm.tags = vm.tags.filter((t) => t !== 'test-template');
   }
   saveDb();
   res.json(await withStatus(vm));
