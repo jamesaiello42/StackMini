@@ -112,7 +112,7 @@ For the next item, change "item 1" to "item 2", and so on.
      (search `StackMini-RDP`). A local model can check the page with `screencapture -x /tmp/x.png`
      and read the image.
    Test on a copy of a Windows VM in the scratch setup, never on James's.
-3b. **Done (branch `claude/rdp-lan`, 2026-12-20): "Allow Remote Desktop from my network"**, per Windows VM. Tried 2026-12-20 from an iPhone's Windows App: it connected once NordVPN was off on the Mac (0x704 before). James asked for it: useful on
+3b. **Done (branch `claude/rdp-lan`, 2026-12-20): "Allow Remote Desktop from my network"**, per Windows VM. Tried 2026-12-20 from an iPhone's Windows App: it connected once the VPN app was off on the Mac (0x704 before). James asked for it: useful on
    his home network. Off by default.
    - When on, that VM's RDP forward listens on the Mac's LAN address instead of 127.0.0.1, so
      normal RDP apps (Windows App, mstsc) on other devices can connect. Never `0.0.0.0` by
@@ -172,7 +172,7 @@ For the next item, change "item 1" to "item 2", and so on.
 - James's VMs and everything in `~/VMManager` or another VM folder. Don't start, stop or delete
   his VMs to "test". Reading their status is fine.
 - `.env`, keys, tokens and passwords. Never log or commit them.
-- Treat the GitHub repo as public (it's private for now). Never commit personal details: host names, private paths, IP
+- The GitHub repo is public. Never commit personal details: host names, private paths, IP
   addresses, product keys or anything from James's own VMs. Don't accept licenses or terms for James.
 
 ## Gotchas
