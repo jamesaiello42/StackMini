@@ -13,14 +13,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
-import { DATA_DIR, vmDir, sleep } from './util.js';
+import { vmDir, sleep, err } from './util.js';
 import { lexists } from './storage.js';
 import * as qemu from './qemu.js';
-import { withAgent, guestInfo, powershell, exec, writeFile, safeName } from './guestagent.js';
+import { withAgent, guestInfo, powershell, psString, exec, writeFile, safeName } from './guestagent.js';
+import { runStore } from './runstore.js';
 import * as behaviour from './behaviour.js';
 
-const ROOT = () => path.join(DATA_DIR, 'filecheck');
-const KEEP_RUNS = 30;
 const FILE_LIMIT = 512 * 1024 ** 2;
 // a run whose file never arrives stops counting as using its template after this
 const UPLOAD_LIMIT_MS = 60 * 60 * 1000;
@@ -28,42 +27,23 @@ const SHOT_EVERY_MS = 15000;
 const MAX_SHOTS = 60;
 const BOOT_LIMIT_MS = 10 * 60e3;
 const FINAL = ['done', 'error', 'cancelled'];
-export const NETWORKS = ['none', 'fakenet'];
 
-const err = (status, message) => Object.assign(new Error(message), { status });
-export const isRunId = (id) => /^fck[a-f0-9]{8}$/.test(id || '');
-const runDir = (id) => {
-  if (!isRunId(id)) throw err(400, 'bad run id');
-  return path.join(ROOT(), id);
-};
+const runs = runStore({ folder: 'filecheck', idRe: /^fck[a-f0-9]{8}$/, final: FINAL, keep: 30 });
+const { dir: runDir, save, load, setState } = runs;
 const samplePath = (id) => path.join(runDir(id), 'sample');
 const shotsDir = (id) => path.join(runDir(id), 'shots');
 
 const active = new Map(); // run id -> { cancel }
 const queue = [];
 
-function save(r) {
-  fs.mkdirSync(runDir(r.id), { recursive: true, mode: 0o700 });
-  const tmp = path.join(runDir(r.id), 'run.json.tmp');
-  fs.writeFileSync(tmp, JSON.stringify(r, null, 2));
-  fs.renameSync(tmp, path.join(runDir(r.id), 'run.json'));
-}
-function load(id) {
-  try { return JSON.parse(fs.readFileSync(path.join(runDir(id), 'run.json'), 'utf8')); } catch { return null; }
-}
 const note = (r, msg) => {
   try { fs.appendFileSync(path.join(runDir(r.id), 'log.txt'), `${new Date().toISOString().slice(11, 19)} ${msg}\n`); } catch {}
 };
-function setState(r, state, extra = {}) {
-  Object.assign(r, { state, ...extra });
-  if (FINAL.includes(state)) r.finishedAt = new Date().toISOString();
-  save(r);
-}
 function publicRun(r) {
   const { template, ...rest } = r;
   let shots = 0;
   try { shots = fs.readdirSync(shotsDir(r.id)).filter((n) => /^\d{3}\.png$/.test(n)).length; } catch {}
-  return { ...rest, template: { id: template.id, name: template.name }, shots, final: FINAL.includes(r.state) };
+  return { ...rest, template: { id: template.id, name: template.name }, shots, final: runs.isFinal(r) };
 }
 
 // ---------- validation ----------
@@ -105,16 +85,13 @@ export function checkSpec(r) {
 }
 
 // ---------- the scripts that open the file in the VM ----------
-const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
-const psValue = (v) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(v)}')))`;
-
 /**
  * Windows: open the file as the signed-in user (a scheduled task with an interactive logon), so
  * a program shows its windows on the screen the screenshots see. Without a signed-in user it
  * starts as SYSTEM instead. Prints "user" or "system".
  */
 export function windowsOpenScript(file, user) {
-  return `$path = ${psValue(file)}; $user = ${psValue(user || '')}; $how = 'system'
+  return `$path = ${psString(file)}; $user = ${psString(user || '')}; $how = 'system'
 if ($user) {
   try {
     $act = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/c start "" "' + $path + '"')
@@ -144,7 +121,7 @@ export function createRun(body) {
   const req = validateRequest(body);
   const r = { id: `fck${crypto.randomBytes(4).toString('hex')}`, ...req, state: 'uploading', createdAt: new Date().toISOString() };
   save(r);
-  prune();
+  runs.prune();
   setTimeout(() => {
     const cur = load(r.id);
     if (cur?.state !== 'uploading') return;
@@ -198,16 +175,8 @@ export async function receiveFile(id, stream) {
   return publicRun(r);
 }
 
-export function getRun(id) {
-  const r = load(id);
-  if (!r) throw err(404, 'run not found');
-  return publicRun(r);
-}
-export function listRuns() {
-  let ids = [];
-  try { ids = fs.readdirSync(ROOT()).filter(isRunId); } catch {}
-  return ids.map(load).filter(Boolean).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(publicRun);
-}
+export const getRun = (id) => publicRun(runs.get(id));
+export const listRuns = () => runs.all().map(publicRun);
 export function readLog(id) {
   runDir(id);
   try { return { text: fs.readFileSync(path.join(runDir(id), 'log.txt'), 'utf8').slice(-200000) }; } catch { return { text: '' }; }
@@ -219,9 +188,8 @@ export function shot(id, n) {
   return fs.readFileSync(f);
 }
 export async function cancelRun(id) {
-  const r = load(id);
-  if (!r) throw err(404, 'run not found');
-  if (FINAL.includes(r.state)) return publicRun(r);
+  const r = runs.get(id);
+  if (runs.isFinal(r)) return publicRun(r);
   const qi = queue.indexOf(id);
   if (qi >= 0 || r.state === 'uploading') {
     if (qi >= 0) queue.splice(qi, 1);
@@ -241,17 +209,7 @@ export async function cancelRun(id) {
   await qemu.stop(id, { force: true }).catch(() => {});
   return publicRun(load(id) || r);
 }
-export function deleteRun(id) {
-  const r = load(id);
-  if (!r) throw err(404, 'run not found');
-  if (!FINAL.includes(r.state)) throw err(409, 'Cancel the run first');
-  fs.rmSync(runDir(id), { recursive: true, force: true });
-  return { ok: true };
-}
-function prune() {
-  const done = listRuns().filter((r) => r.final);
-  for (const r of done.slice(KEEP_RUNS)) fs.rmSync(runDir(r.id), { recursive: true, force: true });
-}
+export const deleteRun = runs.remove;
 
 // one check at a time: each is a whole VM
 let busy = false;
@@ -279,7 +237,7 @@ export const DEFENDER_READY_SCRIPT = `try { [bool](Get-MpComputerStatus -ErrorAc
 // copy. Only the file's path goes into the script, base64-encoded. Detections count if they
 // came after this copy booted, or name the file; the rest are the template's own old ones.
 export function defenderScript(file) {
-  return `$path = ${psValue(file)}
+  return `$path = ${psString(file)}
 $r = [ordered]@{ ok = $true; detections = @(); dropped = 0 }
 try {
   $s = Get-MpComputerStatus -ErrorAction Stop
@@ -535,12 +493,9 @@ async function takeShot(r) {
 
 /** After a runner restart: checks that were in flight can't continue. Clean them up. */
 export async function recover() {
-  let ids = [];
-  try { ids = fs.readdirSync(ROOT()).filter(isRunId); } catch {}
-  for (const id of ids) {
-    const r = load(id);
-    if (!r) continue;
-    if (FINAL.includes(r.state)) {
+  for (const r of runs.all().reverse()) { // oldest first, so the queue keeps its order
+    const { id } = r;
+    if (runs.isFinal(r)) {
       // the runner stopped between the check's end and deleting its file and VM
       fs.rmSync(samplePath(id), { force: true });
       if (lexists(vmDir(id))) await qemu.remove(id).catch((e) => console.error(`file check ${id}:`, e.message));

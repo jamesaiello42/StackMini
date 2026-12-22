@@ -35,7 +35,8 @@ export function listLibrary() {
   return { dir, available: true, isos, downloads: publicDownloads() };
 }
 
-const publicDownloads = () => [...downloads.values()].map(({ controller, ...d }) => d);
+const publicDownload = ({ controller: _stop, ...d }) => d;
+const publicDownloads = () => [...downloads.values()].map(publicDownload);
 
 function checkNew(name) {
   const file = libraryPath(name);
@@ -71,8 +72,7 @@ export function startDownload(url, name, { room = roomCheck(isoDir()) } = {}) {
     }
     setTimeout(() => downloads.delete(id), 60_000).unref?.();
   })();
-  const { controller: _c, ...pub } = d;
-  return pub;
+  return publicDownload(d);
 }
 
 export function cancelDownload(id) {

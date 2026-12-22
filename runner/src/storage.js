@@ -75,7 +75,6 @@ export function storageInfo() {
 }
 
 let movingIsos = false;
-export const isoMoveActive = () => movingIsos;
 
 /**
  * Change the default VM folder and/or the image library folder. With moveIsos, the library's

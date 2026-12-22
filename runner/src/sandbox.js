@@ -9,39 +9,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { DATA_DIR, vmDir, which, run as runCmd, sleep } from './util.js';
+import { vmDir, which, run as runCmd, sleep, err } from './util.js';
 import { lexists } from './storage.js';
 import * as qemu from './qemu.js';
-import { withAgent } from './guestagent.js';
+import { withAgent, exec } from './guestagent.js';
+import { runStore } from './runstore.js';
 
-const ROOT = () => path.join(DATA_DIR, 'sandbox');
-const KEEP_RUNS = 50;
 const LOG_LIMIT = 5 * 1024 * 1024;
 const PROJECT_LIMIT = 2 * 1024 ** 3;
 const PARALLEL = Math.max(1, parseInt(process.env.VMM_SANDBOX_PARALLEL || '2', 10) || 2);
 const FINAL = ['passed', 'failed', 'error', 'timeout', 'cancelled'];
 export const DEFAULT_EXCLUDES = ['node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', '.mypy_cache', '.tox', 'target', '.gradle', '.DS_Store'];
 
-const err = (status, message) => Object.assign(new Error(message), { status });
-const runDir = (id) => {
-  if (!/^sbx[a-f0-9]{8}$/.test(id || '')) throw err(400, 'bad run id');
-  return path.join(ROOT(), id);
-};
+const runs = runStore({ folder: 'sandbox', idRe: /^sbx[a-f0-9]{8}$/, final: FINAL, keep: 50 });
+const { dir: runDir, save, load, setState } = runs;
 const vmIdOf = (runId) => runId; // the run's VM has the run's id (sbx…, a valid VM id)
 
 const active = new Map(); // run id -> { cancel: bool }
 const queue = [];
-
-function save(r) {
-  fs.mkdirSync(runDir(r.id), { recursive: true });
-  const tmp = path.join(runDir(r.id), 'run.json.tmp');
-  fs.writeFileSync(tmp, JSON.stringify(r, null, 2));
-  fs.renameSync(tmp, path.join(runDir(r.id), 'run.json'));
-}
-
-function load(id) {
-  try { return JSON.parse(fs.readFileSync(path.join(runDir(id), 'run.json'), 'utf8')); } catch { return null; }
-}
 
 function appendLog(r, text) {
   const f = path.join(runDir(r.id), 'log.txt');
@@ -55,12 +40,6 @@ function appendLog(r, text) {
 
 // a note that can't be written (a full drive) must not end the run halfway
 const note = (r, msg) => { try { appendLog(r, `▸ ${msg}\n`); } catch {} };
-
-function setState(r, state, extra = {}) {
-  Object.assign(r, { state, ...extra });
-  if (FINAL.includes(state)) r.finishedAt = new Date().toISOString();
-  save(r);
-}
 
 // ---------- validation ----------
 export function validateRequest(b) {
@@ -108,23 +87,14 @@ export function createRun(body) {
   const r = { id: `sbx${crypto.randomBytes(4).toString('hex')}`, ...req, state: 'queued', createdAt: new Date().toISOString() };
   save(r);
   queue.push(r.id);
-  prune();
+  runs.prune();
   pump();
   return publicRun(r);
 }
 
-export function getRun(id) {
-  const r = load(id);
-  if (!r) throw err(404, 'run not found');
-  return publicRun(r);
-}
+export const getRun = (id) => publicRun(runs.get(id));
 
-export function listRuns({ templateId } = {}) {
-  let ids = [];
-  try { ids = fs.readdirSync(ROOT()).filter((x) => /^sbx[a-f0-9]{8}$/.test(x)); } catch {}
-  return ids.map(load).filter(Boolean).filter((r) => !templateId || r.template.id === templateId)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(publicRun);
-}
+export const listRuns = ({ templateId } = {}) => runs.all().filter((r) => !templateId || r.template.id === templateId).map(publicRun);
 
 /** The log from byte `from` on (for live tailing). */
 export function readLog(id, from = 0) {
@@ -144,9 +114,8 @@ export function readLog(id, from = 0) {
 }
 
 export async function cancelRun(id) {
-  const r = load(id);
-  if (!r) throw err(404, 'run not found');
-  if (FINAL.includes(r.state)) return publicRun(r);
+  const r = runs.get(id);
+  if (runs.isFinal(r)) return publicRun(r);
   const qi = queue.indexOf(id);
   if (qi >= 0) {
     queue.splice(qi, 1);
@@ -166,25 +135,14 @@ export async function cancelRun(id) {
   return publicRun(load(id) || r);
 }
 
-export function deleteRun(id) {
-  const r = load(id);
-  if (!r) throw err(404, 'run not found');
-  if (!FINAL.includes(r.state)) throw err(409, 'Cancel the run first');
-  fs.rmSync(runDir(id), { recursive: true, force: true });
-  return { ok: true };
-}
+export const deleteRun = runs.remove;
 
 function publicRun(r) {
   const { template, keptVm, ...rest } = r;
   // a kept VM that was deleted since isn't kept any more (the web app would list it again)
   const kept = keptVm && lexists(vmDir(keptVm.id)) ? { keptVm } : {};
-  return { ...rest, ...kept, template: { id: template.id, name: template.name }, final: FINAL.includes(r.state),
+  return { ...rest, ...kept, template: { id: template.id, name: template.name }, final: runs.isFinal(r),
     durationSec: r.startedAt ? Math.round(((r.finishedAt ? Date.parse(r.finishedAt) : Date.now()) - Date.parse(r.startedAt)) / 1000) : null };
-}
-
-function prune() {
-  const done = listRuns().filter((r) => r.final);
-  for (const r of done.slice(KEEP_RUNS)) fs.rmSync(runDir(r.id), { recursive: true, force: true });
 }
 
 function pump() {
@@ -216,21 +174,7 @@ function vmSpec(r) {
   };
 }
 
-const sh = (a, script, values = [], timeoutMs = 60000) => guestExec(a, '/bin/sh', ['-c', script, 'sh', ...values.map(String)], timeoutMs);
-
-async function guestExec(a, file, args, timeoutMs) {
-  const { pid } = await a.cmd('guest-exec', { path: file, arg: args, 'capture-output': true });
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const st = await a.cmd('guest-exec-status', { pid });
-    if (st.exited) {
-      const dec = (b) => (b ? Buffer.from(b, 'base64').toString('utf8') : '');
-      return { code: st.exitcode ?? (st.signal ? 128 + st.signal : -1), out: dec(st['out-data']), err: dec(st['err-data']) };
-    }
-    if (Date.now() > deadline) throw err(504, `${path.basename(file)} took too long in the guest`);
-    await sleep(200);
-  }
-}
+const sh = (a, script, values = [], timeoutMs = 60000) => exec(a, '/bin/sh', ['-c', script, 'sh', ...values.map(String)], { timeoutMs });
 
 async function execute(r, ctl) {
   const id = vmIdOf(r.id);
@@ -423,12 +367,11 @@ async function readGuest(a, file, from) {
 
 /** After a runner restart: runs that were in flight can't continue. Clean them up. */
 export async function recover() {
-  for (const r of listRuns()) {
-    const full = load(r.id);
-    if (r.final) {
+  for (const full of runs.all()) {
+    if (runs.isFinal(full)) {
       // the runner stopped between the run's end and deleting (or keeping) its VM
-      fs.rmSync(path.join(runDir(r.id), 'project.tgz'), { force: true });
-      if (!full.keptVm && lexists(vmDir(vmIdOf(r.id)))) await finishVm(full, vmSpec(full), full.state);
+      fs.rmSync(path.join(runDir(full.id), 'project.tgz'), { force: true });
+      if (!full.keptVm && lexists(vmDir(vmIdOf(full.id)))) await finishVm(full, vmSpec(full), full.state);
       continue;
     }
     if (full.state === 'queued') {

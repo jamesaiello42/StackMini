@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { WebSocket, WebSocketServer } from 'ws';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'resilience-token-123456';
@@ -37,6 +38,12 @@ before(async () => {
           : req.url === '/api/info' ? { hostArch: 'aarch64', hostname: 'here', engines: {}, dataDir: '/x' } : { ok: true };
       res.end(JSON.stringify(out));
     });
+  });
+  // every stream says which address was asked for, then sends back what it gets
+  const streams = new WebSocketServer({ server: runner });
+  streams.on('connection', (ws, req) => {
+    ws.send(`${req.url} ${req.headers.authorization === `Bearer ${TOKEN}` ? 'with' : 'without'} the token`);
+    ws.on('message', (d, isBinary) => ws.send(d, { binary: isBinary }));
   });
   await new Promise((r) => runner.listen(0, '127.0.0.1', r));
 });
@@ -159,6 +166,33 @@ test('a broken WebSocket frame never stops the web app', async () => {
   await wait(200);
   assert.equal(w.exited, null);
   assert.equal((await w.api('GET', '/api/vms')).length, 1);
+});
+
+test('the console, its sound and Remote Desktop: each reaches its own stream of the VM, both ways', async () => {
+  const w = await webWith({ 'vms.json': { vms: [vm('strm0001'), vm('strm0098', { os: 'windows', winVersion: '9x' })] } });
+  const ticket = 'a'.repeat(32);
+  const input = Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61]);
+  for (const [page, stream, text] of [
+    ['console/strm0001?client=ownerclient1', 'strm0001/vnc?engine=qemu&head=0', false],
+    ['console/strm0001?head=2', 'strm0001/vnc?engine=qemu&head=2', false],
+    ['console/strm0001?head=9', 'strm0001/vnc?engine=qemu&head=3', false],
+    ['console/strm0098', 'strm0098/vnc?engine=qemu&head=0&mouse=9x', false],
+    ['audio/strm0001', 'strm0001/audio?engine=qemu&head=0', false],
+    [`rdp/strm0001?ticket=${ticket}`, `strm0001/rdp?ticket=${ticket}`, true],
+  ]) {
+    const ws = new WebSocket(`ws://127.0.0.1:${w.port}/ws/${page}`, { headers: { cookie: w.cookie } });
+    const got = [];
+    ws.on('message', (d, isBinary) => got.push([d, isBinary]));
+    await new Promise((resolve, reject) => { ws.on('open', resolve); ws.on('error', reject); });
+    ws.send(text ? '3.key,2.97,1.1;' : input); // at once: it waits until the runner has answered
+    for (let i = 0; i < 100 && got.length < 2; i++) await wait(20);
+    assert.equal(String(got[0][0]), `/api/vms/${stream} with the token`);
+    assert.deepEqual(got[1], text ? [Buffer.from('3.key,2.97,1.1;'), false] : [input, true], page);
+    if (page.includes('client=')) assert.equal((await w.api('GET', '/api/vms/strm0001/console-size?client=ownerclient1')).owner, true, 'the first console sets the size');
+    ws.close();
+  }
+  const bad = new WebSocket(`ws://127.0.0.1:${w.port}/ws/rdp/strm0001?ticket=short`, { headers: { cookie: w.cookie } });
+  await assert.rejects(new Promise((resolve, reject) => { bad.on('open', resolve); bad.on('error', reject); }), /403/);
 });
 
 test('a scheduled backup is tried again after something passing, and only a real failure is reported', async () => {

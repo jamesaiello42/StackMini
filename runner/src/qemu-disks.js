@@ -13,6 +13,25 @@ import { onDisk } from './durable.js';
 import { convert, roomCheck } from './imgconvert.js';
 import { paths, DISK_ID_RE, extraDiskFile, allDisks, requireStopped, err409 } from './qemu-paths.js';
 
+/**
+ * Makes the disk `file` from an image (a cloud image, or a qcow2, vmdk, vdi, vhdx or raw disk) and
+ * grows it to sizeGB. `finish` changes the new disk before it gets its name.
+ */
+async function diskFromImage(k, src, file, sizeGB, finish = async () => {}) {
+  await checkImage(src, { folder: path.dirname(src) });
+  const ko = k ? k.objects : [];
+  const tmp = file + '.tmp';
+  try {
+    await convert([...ko, '-O', 'qcow2', ...(k ? k.create : []), src, tmp]);
+    if (sizeGB * 1024 ** 3 > await virtualSize(tmp)) await run(which('qemu-img'), ['resize', ...ko, ...crypt.imgArgs(k, tmp), `${sizeGB}G`]);
+    await finish(tmp);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
 /** Create the VM's directory and disk image (idempotent). */
 export async function prepare(spec, { regenerateSeed = false } = {}) {
   const p = paths(spec.id);
@@ -28,18 +47,9 @@ export async function prepare(spec, { regenerateSeed = false } = {}) {
       // import a cloud image / existing disk (qcow2, vmdk, vdi, vhdx, raw…) as this VM's own disk
       const src = dataPath(spec.sourceImage);
       if (!fs.existsSync(src)) throw new Error(`Image not found: ${path.basename(src)}`);
-      await checkImage(src, { folder: path.dirname(src) });
-      const tmp = p.disk + '.tmp';
-      try {
-        await convert([...ko, '-O', 'qcow2', ...kc, src, tmp]);
-        const virt = await virtualSize(tmp);
-        if (size * 1024 ** 3 > virt) await run(img, ['resize', ...ko, ...crypt.imgArgs(k, tmp), `${size}G`]);
+      await diskFromImage(k, src, p.disk, size, async (tmp) => {
         if (legacyWindows(spec) === '9x') await prepareWindows98(src, tmp, k);
-        fs.renameSync(tmp, p.disk);
-      } catch (e) {
-        fs.rmSync(tmp, { force: true });
-        throw e;
-      }
+      });
     } else {
       await run(img, ['create', '-f', 'qcow2', ...ko, ...kc, p.disk, `${size}G`]);
     }
@@ -114,16 +124,7 @@ export async function addDisk(id, { diskId, sizeGB, source } = {}) {
     if (source) {
       const src = dataPath(source);
       if (!fs.existsSync(src)) throw Object.assign(new Error(`Image not found: ${path.basename(src)}`), { status: 404 });
-      await checkImage(src, { folder: path.dirname(src) });
-      const tmp = file + '.tmp';
-      try {
-        await convert([...ko, '-O', 'qcow2', ...kc, src, tmp]);
-        if (size * 1024 ** 3 > (await virtualSize(tmp))) await run(img, ['resize', ...ko, ...crypt.imgArgs(k, tmp), `${size}G`]);
-        fs.renameSync(tmp, file);
-      } catch (e) {
-        fs.rmSync(tmp, { force: true });
-        throw e;
-      }
+      await diskFromImage(k, src, file, size);
     } else {
       await run(img, ['create', '-f', 'qcow2', ...ko, ...kc, file, `${size}G`]);
     }

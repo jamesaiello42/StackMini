@@ -14,11 +14,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { run } from './util.js';
+import { run, err } from './util.js';
 import { QmpSession } from './qmp.js';
 
 const hex4 = (n) => Number(n).toString(16).padStart(4, '0');
-const err = (status, message) => Object.assign(new Error(message), { status });
 
 // ---------- listing host devices ----------
 

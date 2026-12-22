@@ -371,7 +371,7 @@ export async function stop(id, { force = false } = {}) {
   return { ok: true };
 }
 
-export async function reset(id) {
+export async function reset() {
   throw new Error('Reset is not supported for VMs run by Virtualization.framework; stop and start instead');
 }
 

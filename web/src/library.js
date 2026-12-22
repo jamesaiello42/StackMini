@@ -50,7 +50,7 @@ async function listIsos() {
 }
 
 libraryRoutes.get('/api/isos', wrap(async (req, res) => {
-  const { known, ...lib } = await listIsos();
+  const { known: _known, ...lib } = await listIsos();
   res.json(lib);
 }));
 
