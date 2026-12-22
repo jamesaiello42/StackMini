@@ -8,6 +8,7 @@ import { makeIso, buildUserData, buildSeed, ROSETTA_BINFMT } from '../src/cloudi
 import { buildArgs } from '../src/qemu.js';
 import { lanAddresses, guestHostname, hostnameShared, ipByHostname, linuxSeed } from '../src/tart.js';
 import { parseCpuTime, parseVmStat, parseMeminfo } from '../src/stats.js';
+import { hardwareSetupPatch } from '../src/win9x.js';
 import { macFor, parseArpDarwin, qemuNetwork } from '../src/network.js';
 
 const p = {
@@ -1522,4 +1523,81 @@ test('RAM on a card: asked from the guest in the background, null without an age
   fs.writeFileSync(stale, '');
   await assert.rejects(withAgent(stale, () => {}), (e) => e.status === 503 && !e.message.includes(stale));
   fs.rmSync(stale);
+});
+
+// ---------- imported Windows 98: hardware set up without wizards (win9x.js) ----------
+/** A small FAT disk with C:\\WINDOWS\\SYSTEM.DAT in two pieces, so the wanted value isn't where a straight read puts it. */
+function win98Disk({ bits, registry, folder = 'WINDOWS    ' }) {
+  const S = 512;
+  const clusters = bits === 32 ? 65600 : 5000;
+  const start = 63;
+  const reserved = bits === 32 ? 32 : 1;
+  const fatSectors = Math.ceil(((clusters + 2) * (bits / 8)) / S);
+  const rootEntries = bits === 32 ? 0 : 512;
+  const data = start + reserved + 2 * fatSectors + (rootEntries * 32) / S;
+  const disk = Buffer.alloc((data + 40) * S); // the rest of the disk is never read
+  disk[446 + 4] = bits === 32 ? 0x0b : 0x06;
+  disk.writeUInt32LE(start, 446 + 8);
+  disk.writeUInt16LE(0xaa55, 510);
+  const b = disk.subarray(start * S, (start + 1) * S);
+  b.writeUInt16LE(S, 11);
+  b[13] = 1; // one sector per cluster
+  b.writeUInt16LE(reserved, 14);
+  b[16] = 2;
+  b.writeUInt16LE(rootEntries, 17);
+  b.writeUInt32LE(data - start + clusters, 32);
+  if (bits === 32) { b.writeUInt32LE(fatSectors, 36); b.writeUInt32LE(2, 44); } else b.writeUInt16LE(fatSectors, 22);
+  b.writeUInt16LE(0xaa55, 510);
+  const link = (c, to) => {
+    const at = (start + reserved) * S + c * (bits / 8);
+    if (bits === 32) disk.writeUInt32LE(to < 0 ? 0x0fffffff : to, at); else disk.writeUInt16LE(to < 0 ? 0xffff : to, at);
+  };
+  const sector = (c) => (data + c - 2) * S;
+  const entry = (at, name, attr, cluster, size) => {
+    disk.write(name, at, 'latin1');
+    disk[at + 11] = attr;
+    disk.writeUInt16LE(cluster, at + 26);
+    disk.writeUInt32LE(size, at + 28);
+  };
+  const root = bits === 32 ? sector(2) : (start + reserved + 2 * fatSectors) * S;
+  if (bits === 32) link(2, -1);
+  entry(root, 'WINDOWS    ', 0x08, 0, 0); // the disk's label, not the folder
+  entry(root + 32, folder, 0x10, 3, 0);
+  link(3, -1);
+  entry(sector(3), 'SYSTEM  DAT', 0x22, 5, registry.length);
+  link(5, 9); link(9, -1); // clusters 5 and 9
+  registry.copy(disk, sector(5), 0, S);
+  registry.copy(disk, sector(9), S);
+  return { disk, second: sector(9) };
+}
+const registryWith = (flags) => {
+  const r = Buffer.alloc(900);
+  r.write('CREG', 0, 'latin1');
+  // the same name inside a longer one, which must stay as it is
+  Buffer.from('\x0d\0\x04\0NetSetupFlags\x08\x05\0\0', 'latin1').copy(r, 100);
+  Buffer.concat([Buffer.from('\x0a\0\x04\0SetupFlags', 'latin1'), Buffer.from(flags)]).copy(r, 600);
+  return r;
+};
+
+test('An imported Windows 98 disk gets the one byte that makes it set up its hardware by itself', async () => {
+  const reader = (disk) => async (at, length) => {
+    assert.equal(at % 512, 0, 'reads start on a sector');
+    return Buffer.from(disk.subarray(at, at + length));
+  };
+  for (const bits of [16, 32]) {
+    const { disk, second } = win98Disk({ bits, registry: registryWith([0x08, 0x05, 0, 0]) });
+    const before = Buffer.from(disk);
+    const patch = await hardwareSetupPatch(reader(disk));
+    assert.deepEqual(patch, [{ at: second + (600 - 512) + 14, byte: 0x09 }], `FAT${bits}`);
+    assert.equal(disk[patch[0].at], 0x08);
+    assert.ok(disk.equals(before), 'it only says what to write');
+  }
+  // anything else stays as it is
+  const none = async (o) => assert.deepEqual(await hardwareSetupPatch(reader(win98Disk({ bits: 32, ...o }).disk)), []);
+  await none({ registry: registryWith([0x09, 0x05, 0, 0]) }); // still in Setup
+  await none({ registry: registryWith([0x01, 0, 0, 0]) });
+  await none({ registry: registryWith([0x08, 0x05, 0, 0]), folder: 'WIN2       ' });
+  await none({ registry: Buffer.alloc(900) });
+  assert.deepEqual(await hardwareSetupPatch(reader(Buffer.alloc(4096))), []);
+  assert.deepEqual(await hardwareSetupPatch(reader(Buffer.alloc(0))), []);
 });
