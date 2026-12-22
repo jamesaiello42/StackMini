@@ -9,6 +9,7 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 - [ ] IPv4 on Tart's NAT (macOS, and Linux with Rosetta) needs IPv4 forwarding on the Mac. Confirmed on 2026-12-22 on the Mac mini: with `net.inet.ip.forwarding` = 0 a macOS VM had only IPv6 internet; after `sudo sysctl -w net.inet.ip.forwarding=1` a new one had IPv4 too. Still open: what switched it off isn't known, the setting is lost when the Mac restarts, and a Rosetta VM wasn't tested again after the fix
 - [ ] A bridged Rosetta VM stopped seconds after its first start ("The virtual machine stopped unexpectedly"), started together with a second one; the next start worked. Seen once
 - [ ] Rosetta Quick create: cloud-init ends with `status: error`, because it starts the QEMU guest agent and these VMs have no port for it. The VM works. The fix is to skip that line for Rosetta in `cloudinit.js`, but a test in `runner.test.js` expects the line, so James decides
+- [ ] Alerts on a real phone: the test message, and one for a VM whose QEMU was killed
 - [ ] Power schedule on a real Mac: a start, a suspend and a shutdown at their set times
 - [ ] Attach a USB drive to a VM: needs a spare drive in the Mac
 
@@ -16,7 +17,6 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 
 Ranked, best first. Nothing here is being built yet; pick one before starting it.
 
-- [ ] Alerts on the phone: a push notification when a VM crashes, a backup fails, the disk is nearly full or the runner goes offline (Web Push in the installed app, encryption with Node's `crypto`). High value, medium effort
 - [ ] Stacks: group VMs (web, database, worker) to start in order with delays, stop in reverse, and back up or snapshot together. High value, medium effort
 - [ ] Keep the Mac awake while VMs run (`caffeinate`), and on battery or UPS power (`pmset`) shut down or suspend VMs cleanly. High value, small effort
 - [ ] Watchdog: restart a VM by itself when its guest agent or a health check (a port or URL) stops answering. High value, small to medium effort

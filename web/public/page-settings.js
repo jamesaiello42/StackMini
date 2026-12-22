@@ -1,6 +1,7 @@
 // The Settings page: storage, backups, API tokens, share links, sign-in, recently deleted.
 import { $, $$, esc, fmtBytes, state, copyText, api, toast, act } from '/common.js';
 import { backupRows, bindBackupRows } from '/backups.js';
+import { alertsCard, bindAlerts } from '/alerts.js';
 import { shareRows } from '/shares.js';
 
 // ---------------- sign in another device (the signed-in side, in Settings) ----------------
@@ -96,6 +97,7 @@ export async function viewSettings() {
       <div id="new-token"></div>
       <table><thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody id="tok-rows"></tbody></table>
     </div>
+    <div class="section"><h2>Alerts</h2>${alertsCard()}</div>
     <div class="section"><h2>Share links</h2>
       <div class="card stack">
         <div class="u-between u-gap10 u-wrap">
@@ -169,6 +171,7 @@ export async function viewSettings() {
     $('[name=compress]').checked = st.compress;
     $('#bk-msg').textContent = `Schedules use the ${st.timezone} time zone (set TZ in .env to change it).`;
   });
+  bindAlerts(v);
   loadAll();
   // storage locations
   let storage = null;

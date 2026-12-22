@@ -3,6 +3,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import { backupDue } from './schedule.js';
 import { db, saveDb, findVm, runner, wrap, bad, audit, deviceLoginOn, ensureBackupDir } from './core.js';
+import { alertOwner } from './alerts.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { usedHostPorts, freePort } from './vm-fields.js';
 import { provision, withStatus } from './provision.js';
@@ -41,6 +42,7 @@ async function pumpBackups() {
   } catch (e) {
     vm.lastBackup = { at: started, ok: false, reason, error: e.message };
     console.error(`backup: ${vm.name}: ${e.message}`);
+    if (reason === 'scheduled') alertOwner('failed', `Backup of ${vm.name} failed`, e.message, { vm });
   } finally {
     if (findVm(vm.id)) saveDb();
     backupRunning = false;

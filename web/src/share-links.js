@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ShareStore, RateLimiter } from './shares.js';
 import {
-  DATA_DIR, findVm, runner, canResize, specFor, parseCookies, actionOf, wrap, bad, audit, clientIp,
+  DATA_DIR, saveDb, findVm, runner, canResize, specFor, parseCookies, actionOf, wrap, bad, audit, clientIp,
   runnerStream,
 } from './core.js';
 
@@ -135,6 +135,8 @@ shareGuestRoutes.post('/api/share/:token/:action', actionOf('start', 'stop', 're
     if (!st.running) await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
   } else if (a === 'stop') {
     if (st.running) await runner('POST', `/api/vms/${vm.id}/stop?engine=${vm.engine}`, { force: false });
+    vm.lastAction = { action: 'stop', at: new Date().toISOString() };
+    saveDb();
   } else {
     if (!st.running) throw bad('The machine is not running.', 409);
     await runner('POST', `/api/vms/${vm.id}/reset?engine=${vm.engine}`, {});

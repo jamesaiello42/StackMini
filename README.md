@@ -74,6 +74,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **🧩 Templates:** turn a configured VM into a locked template, then deploy new VMs from it in seconds. Linked clones only store their changes, so 10 copies of a 20 GB VM start out at a few MB each.
 - **🧪 AI test sandbox:** run your project's tests in a throwaway VM, so code written by an AI coding assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. Copies your folder or clones a repo, runs the command, reports pass or fail, and deletes the VM. Optional no-internet mode, a time limit, and a small CLI that exits with the test's exit code.
 - **🔁 Autostart:** chosen VMs come back up after the host reboots.
+- **🔔 Alerts:** a message on your phone when a VM crashes, a scheduled backup fails, the disk is nearly full or the runner goes offline.
 - **⏰ Schedule:** start a VM and suspend or shut it down at set times, on the days you pick.
 - **🔗 Share links:** let someone use one machine's screen from a link for a set time (30 minutes to 30 days), view only or with keyboard and mouse, without your login.
 - **🪶 Tiny footprint:** no frameworks and no build step, three runtime dependencies in total.
@@ -276,6 +277,14 @@ Start-Service qemu-ga
 - Type part of a name, tag, OS or IP address. Enter opens the console of a running VM, or the page of one that's off. The arrow keys pick another row, and Esc closes it.
 - Add an action after the name: `dev start`, `win remote`, `lab suspend`, `lab shut`. Only what the VM can do now is listed, and **Force off** never is.
 - The VMs you used last in this browser come first. The shortcut doesn't work inside the console, where keys go to the VM.
+
+**Alerts:** turn them on in **Settings → Alerts**.
+- **On your phone:** install the free [ntfy](https://ntfy.sh) app and subscribe to the topic StackMini made up for you (the last part of the address). Save, then **Send a test**. No account is needed.
+- **Privacy:** alerts, with the names of your VMs and the error, pass through ntfy.sh, a public service. Anyone who knows the topic can read them, so keep it to yourself, or enter the address of your own ntfy server.
+- **Webhook:** StackMini posts JSON with `app`, `event` (`crash`, `failed`, `disk`, `runner` or `test`), `title`, `message`, `vm` and `at`.
+- **When:** a VM's QEMU dies (not a normal shutdown, from StackMini or from inside), a scheduled backup, start or stop fails, a drive with machines or images has less than 20 GB left, or the runner doesn't answer for about 2 minutes. Each is told once. If the internet is down, StackMini keeps trying for an hour.
+- **Not covered:** macOS and Rosetta VMs that crash, a guest that hangs while its VM keeps running, and the Mac itself being off or asleep.
+- **API:** `GET` and `PUT /api/alerts` (`on`, `kind`, `url`, `events`), `POST /api/alerts/test`.
 
 **Clipboard, files and shared folders**
 

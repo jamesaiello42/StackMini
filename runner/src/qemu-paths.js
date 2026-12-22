@@ -79,7 +79,10 @@ export function status(id) {
     } catch {}
   }
   const loc = vmLocation(id);
-  return { running, pid: running ? pid : null, consoleReady: running && fs.existsSync(p.vnc), network, ip, mac: macFor(id),
+  return { running, pid: running ? pid : null,
+    // QEMU removes its pid file when it ends properly; one that was killed or crashed leaves it behind
+    crashed: !running && !!pid,
+    consoleReady: running && fs.existsSync(p.vnc), network, ip, mac: macFor(id),
     paused: running && fs.existsSync(p.paused), suspended: !running && fs.existsSync(p.state),
     cableConnected: !(running && fs.existsSync(p.linkDown)),
     cpuCap: running ? cpulimit.capOf(id) : null,

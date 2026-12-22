@@ -407,6 +407,40 @@ check('quick switcher: find a VM and open it, act on it, or change page; by keyb
   assert.deepEqual(page.problems, []);
 });
 
+check('alerts: turned on in Settings with an address nobody can guess, a test sent, and turned off', async () => {
+  const got = [];
+  const receiver = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { got.push(JSON.parse(b)); res.end(); }); }).listen(0, '127.0.0.1');
+  await new Promise((r) => receiver.once('listening', r));
+  try {
+    await page.size(390, 844, true);
+    await open('#/settings', 'ettings');
+    await page.until('the alert settings', () => document.querySelectorAll('[name=al-event]:checked').length === 4);
+    const first = await page.run(() => {
+      const more = document.querySelector('#alerts-more');
+      const hidden = more.classList.contains('hidden');
+      document.querySelector('[name=al-on]').click();
+      const form = document.querySelector('#alerts-form');
+      return { hidden, url: document.querySelector('[name=al-url]').value, wide: form.scrollWidth - form.clientWidth, test: document.querySelector('#al-test').disabled };
+    });
+    assert.ok(first.hidden && first.wide <= 0 && first.test);
+    assert.match(first.url, /^https:\/\/ntfy\.sh\/stackmini-[a-z0-9]{20}$/);
+    await page.run((url) => {
+      const kind = document.querySelector('[name=al-kind]');
+      kind.value = 'webhook';
+      kind.dispatchEvent(new Event('change'));
+      document.querySelector('[name=al-url]').value = url;
+      document.querySelector('#alerts-form .primary').click();
+    }, `http://127.0.0.1:${receiver.address().port}/hook`);
+    await page.until('the test button', () => !document.querySelector('#al-test').disabled);
+    await page.run(() => document.querySelector('#al-test').click());
+    await page.until('the test in the card', () => document.querySelector('#al-last').textContent.includes('StackMini alerts work'));
+    assert.equal(got[0].event, 'test');
+    await page.run(() => { document.querySelector('[name=al-on]').click(); document.querySelector('#alerts-form .primary').click(); });
+    await page.until('alerts to be off', async () => (await (await fetch('/api/alerts')).json()).on === false);
+  } finally { receiver.closeAllConnections(); receiver.close(); }
+  assert.deepEqual(page.problems, []);
+});
+
 check('console sound: remembered, woken by a tap, and back after another app', async () => {
   await page.size(390, 844);
   await open('#/', 'Machines');

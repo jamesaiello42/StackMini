@@ -1,0 +1,66 @@
+// Decides when something is worth an alert (alerts.js sends them). It is given what the runner says
+// every half minute and remembers only what it needs to tell each thing once.
+const GB = 1024 ** 3;
+export const DISK_LOW = 20 * GB;
+const DISK_FINE = 25 * GB; // enough space again: only then can the next warning come
+const RUNNER_MISSES = 4; // in a row, about 2 minutes: an update restarts the runner in less
+const STOPS = ['kill', 'stop', 'suspend'];
+const STOP_WINDOW_MS = 30 * 60_000; // how long shutting down can take after it was asked for
+
+/** Was the VM turned off from StackMini a short while ago? */
+export function askedToStop(vm, now) {
+  return STOPS.includes(vm.lastAction?.action) && now - Date.parse(vm.lastAction.at) < STOP_WINDOW_MS;
+}
+
+export class AlertWatch {
+  constructor() {
+    this.running = new Set(); // ids of the VMs that were on the last time
+    this.suspects = new Set(); // ids of those that looked crashed the last time
+    this.misses = 0;
+    this.runnerDown = false;
+    this.diskLow = false;
+  }
+
+  /**
+   * runnerOk: did it answer; vms: [{ vm, status }], status null when unknown; free: bytes free on each drive.
+   * Returns the new alerts: [{ event, title, message, good, vm }].
+   */
+  check({ runnerOk, vms, free }, now = Date.now()) {
+    const out = [];
+    if (!runnerOk) {
+      this.misses++;
+      if (this.misses >= RUNNER_MISSES && !this.runnerDown) {
+        this.runnerDown = true;
+        out.push({ event: 'runner', title: 'StackMini: the runner is offline', message: "The runner on the Mac hasn't answered for about 2 minutes. VMs that were on may still be running, but StackMini can't control them or back them up." });
+      }
+      return out;
+    }
+    this.misses = 0;
+    if (this.runnerDown) {
+      this.runnerDown = false;
+      out.push({ event: 'runner', title: 'StackMini: the runner is back', message: 'The runner on the Mac answers again.', good: true });
+    }
+    for (const { vm, status } of vms) {
+      if (!status) continue;
+      const suspect = this.suspects.delete(vm.id);
+      if (status.running) { this.running.add(vm.id); continue; }
+      const wasOn = this.running.delete(vm.id);
+      // turned off from inside, QEMU ends properly; only one that died leaves its mark (status.crashed)
+      if (!status.crashed || askedToStop(vm, now)) continue;
+      // looked at twice: a Force off from StackMini that is still under way looks the same
+      if (wasOn) this.suspects.add(vm.id);
+      else if (suspect) {
+        out.push({ event: 'crash', vm, title: `${vm.name} crashed`, message: 'The VM stopped by itself without shutting down. Start it again in StackMini; its Logs may say why.' });
+      }
+    }
+    const known = free.filter((n) => Number.isFinite(n));
+    if (known.length) {
+      const least = Math.min(...known);
+      if (least < DISK_LOW && !this.diskLow) {
+        this.diskLow = true;
+        out.push({ event: 'disk', title: 'StackMini: the disk is nearly full', message: `Only ${(least / GB).toFixed(1)} GB is left on a drive that holds your machines or images. VMs can stop or lose data when it's full.` });
+      } else if (least > DISK_FINE) this.diskLow = false;
+    }
+    return out;
+  }
+}
