@@ -1,5 +1,6 @@
 // The Host page's card for a power cut: what happens to the VMs when the Mac runs on a battery or UPS.
 import { $, api, act } from '/common.js';
+import { alertsOffHint } from '/alerts.js';
 
 const nowLine = (p) => {
   const left = p.percent != null ? `, ${p.percent}% left` : '';
@@ -20,8 +21,10 @@ export async function drawBattery() {
       <label>Or when this much is left (%)<input type="number" name="bat-percent" min="10" max="95" required value="${s.percent}"></label></div>
     <label class="check"><input type="checkbox" name="bat-resume" ${s.resume ? 'checked' : ''}> Start them again when the power is back</label>
     <div class="hint"><span id="battery-now"></span> A VM that can't be suspended is shut down. On a MacBook, this also happens whenever you unplug it.</div>
+    <div class="hint" id="battery-alerts"></div>
     <div><button class="btn small">Save</button></div></form>`;
   $('#battery-now').textContent = nowLine(s.power);
+  alertsOffHint($('#battery-alerts'), 'power');
   const form = $('#battery-form');
   form.onsubmit = async (e) => {
     e.preventDefault();

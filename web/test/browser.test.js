@@ -239,6 +239,7 @@ check('phone: space inside a VM, the health check, a power cut, and a network gr
     assert.deepEqual(await page.run(() => ['#health-more', '#health-web', '#health-restart'].map((s) => document.querySelector(s).classList.contains('hidden'))), [false, true, true]);
     await page.run(() => document.querySelector('#health-card button').click());
     await page.until('the answer', () => /It answers/.test(document.querySelector('#health-now').textContent));
+    await page.until('that no message will come', () => /Alerts are off/.test(document.querySelector('#health-alerts').textContent));
     assert.equal(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
     await open('#/vm/aaaa0003', 'Paused');
     await page.until('what the network graph needs', () => { const c = document.querySelectorAll('.us-chart')[3]; return /needs the guest agent/.test(c?.textContent) && getComputedStyle(c.querySelector('.us-plot')).display === 'none'; });
@@ -290,6 +291,10 @@ check('phone: a favourite on top, a timer, automatic snapshots, and the activity
   const crash = await page.until('the crash', () => [...document.querySelectorAll('.act-row')].find((r) => r.textContent.includes('Crashed'))?.textContent);
   assert.match(crash, /<img src=x/, 'shown as text');
   assert.equal(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+  await open('#/activity/aaaa0002', 'Activity');
+  await page.until('whose it is', () => document.querySelector('.sub a[href="#/vm/aaaa0002"]') && document.querySelector('.act-row') && !document.querySelector('.act-row b'));
+  await open('#/activity', 'Activity');
+  await page.until('all of it', () => document.querySelector('.act-row b'));
   await page.run(() => { const f = document.querySelector('#act-search'); f.value = 'nothing like it'; f.dispatchEvent(new Event('input')); });
   assert.match(await page.run(() => document.querySelector('#act-all').textContent), /Nothing matches/);
   assert.deepEqual(page.problems, []);

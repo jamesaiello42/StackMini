@@ -3,12 +3,11 @@
 import express from 'express';
 import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit } from './core.js';
 import { alertOwner } from './alerts.js';
-import { HealthWatch } from './health-watch.js';
+import { healthWatch as watch } from './health-watch.js';
 import { RestartLimit, MAX_RESTARTS } from './alert-watch.js';
 
 const TICK_MS = 60_000;
 export const WINDOWS_MINUTES = 60; // Windows can be busy with an update for long, and a restart then can break it
-const watch = new HealthWatch();
 const limit = new RestartLimit();
 const busy = new Set();
 
@@ -51,7 +50,7 @@ async function look(vm) {
     else if (!limit.allow(vm.id)) message = `${what}. It was restarted ${MAX_RESTARTS} times within an hour, so it's left as it is.`;
     else {
       try {
-        await runner('POST', `/api/vms/${vm.id}/reset?engine=${vm.engine}`, {});
+        await runner('POST', `/api/vms/${vm.id}/reset-if-free?engine=${vm.engine}`, {});
         vm.lastAction = { action: 'reset', at: new Date().toISOString() };
         watch.restarted(vm.id);
         title = `${vm.name} was restarted`;

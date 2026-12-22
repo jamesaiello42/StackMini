@@ -4,15 +4,16 @@ import express from 'express';
 import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit } from './core.js';
 import { alertOwner } from './alerts.js';
 import { runOne } from './group-actions.js';
-import { BatteryWatch } from './battery-watch.js';
+import { BatteryWatch, nextStep, mayTryAgain } from './battery-watch.js';
 
-const TICK_MS = 30_000;
+const TICK_MS = parseInt(process.env.BATTERY_TICK_MS, 10) || 30_000;
 const DEFAULTS = { on: false, minutes: 5, percent: 30, resume: true };
 const settings = () => ({ ...DEFAULTS, ...(db.settings.battery || {}) });
-// [{ id, at }] of the VMs that were put away: saved, because the Mac itself may go off meanwhile
+// [{ id, at, how }] of the VMs that were put away: saved, because the Mac itself may go off meanwhile
 const away = () => db.settings.batteryAway || [];
 let watch = null;
 let left = []; // ids still to be put away
+let bringing = null; // the power is back: { since, started, failed }
 
 /** Suspends it, or shuts it down when it can't be suspended. False: something is in the way, try again. */
 async function putAway(vm) {
@@ -27,7 +28,7 @@ async function putAway(vm) {
   }
   const at = new Date().toISOString();
   vm.lastAction = { action: how, at };
-  db.settings.batteryAway = [...away().filter((x) => x.id !== vm.id), { id: vm.id, at }];
+  db.settings.batteryAway = [...away().filter((x) => x.id !== vm.id), { id: vm.id, at, how }];
   saveDb();
   audit(null, how, vm, { battery: true });
   return true;
@@ -40,27 +41,39 @@ async function putAllAway() {
   }
 }
 
+/** Starts what was put away. A VM that is still shutting down, or that the runner is busy with, stays on the list for the next tick. */
 async function bringBack() {
-  const list = away();
-  const failed = [];
-  for (const { id, at } of list) {
-    const vm = findVm(id);
-    // someone started, stopped or changed it in the meantime: theirs to decide
-    if (!vm || vm.lastAction?.at !== at) continue;
+  const waited = Date.now() - bringing.since;
+  for (const x of away()) {
+    const vm = findVm(x.id);
+    let step = 'drop';
     try {
-      await runOne('start', vm);
-      vm.lastAction = { action: 'start', at: new Date().toISOString() };
-      audit(null, 'start', vm, { battery: true });
-    } catch (e) { failed.push(`${vm.name}: ${e.message}`); }
+      if (vm) {
+        const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+        step = nextStep({ how: x.how, running: st.running, touched: vm.lastAction?.at !== x.at, waited });
+      }
+      if (step === 'start') {
+        await runOne('start', vm);
+        vm.lastAction = { action: 'start', at: new Date().toISOString() };
+        audit(null, 'start', vm, { battery: true });
+        bringing.started++;
+      }
+    } catch (e) {
+      if ((isBusy(e) || e.status === 502) && mayTryAgain(waited)) step = 'wait';
+      else bringing.failed.push(`${vm.name}: ${e.message}`);
+    }
+    if (step !== 'wait') db.settings.batteryAway = away().filter((y) => y !== x);
+    saveDb();
   }
-  db.settings.batteryAway = [];
-  saveDb();
-  return failed;
+  if (away().length) return;
+  const { started, failed } = bringing;
+  bringing = null;
+  if (started || failed.length) alertOwner('power', 'The power is back', failed.length ? `Some VMs didn't start: ${failed.join('; ')}` : 'The VMs that were put away are on again.', { good: !failed.length });
 }
 
 async function tick() {
   const cfg = settings();
-  if (!cfg.on) { watch = null; left = []; return; }
+  if (!cfg.on) { watch = null; left = []; bringing = null; return; }
   const p = await runner('GET', '/api/power');
   if (!p.supported) return;
   watch ||= new BatteryWatch(away().length > 0);
@@ -75,13 +88,16 @@ async function tick() {
   }
   if (p.source === 'mains' && news !== 'back') left = []; // the power is back before all were put away
   if (left.length) await putAllAway();
-  if (news === 'back') {
+  if (news === 'back' && away().length) {
     left = [];
-    const n = away().length;
-    const failed = cfg.resume ? await bringBack() : [];
-    if (!cfg.resume) { db.settings.batteryAway = []; saveDb(); }
-    if (n) alertOwner('power', 'The power is back', failed.length ? `Some VMs didn't start: ${failed.join('; ')}` : cfg.resume ? 'The VMs that were put away are on again.' : 'The VMs that were put away are still off.', { good: !failed.length });
+    if (cfg.resume) bringing = { since: Date.now(), started: 0, failed: [] };
+    else {
+      db.settings.batteryAway = [];
+      saveDb();
+      alertOwner('power', 'The power is back', 'The VMs that were put away are still off.', { good: true });
+    }
   }
+  if (bringing && p.source === 'mains') await bringBack();
 }
 
 /** Called once the web app is up. */

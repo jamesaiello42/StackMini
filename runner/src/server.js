@@ -25,7 +25,7 @@ import * as checkready from './checkready.js';
 import * as filecheck from './filecheck.js';
 import { guestMemory } from './guestmem.js';
 import { guestWatch } from './guestwatch.js';
-import { checkHealth } from './health.js';
+import { checkVm, resetIfFree } from './health.js';
 import { powerSource } from './powersource.js';
 import * as usb from './usb.js';
 import * as isolation from './isolation.js';
@@ -125,6 +125,7 @@ const routes = [
     return engineOf(url.searchParams.get('engine')).stop(m[1], { force: !!body.force });
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/reset$/, (m, req, url) => engineOf(url.searchParams.get('engine')).reset(m[1])],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/reset-if-free$/, (m, req, url) => resetIfFree(m[1], () => engineOf(url.searchParams.get('engine')).reset(m[1]))],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/resize$/, locked('getting a bigger disk', async (m, req) => {
     const body = await readJson(req);
     await qemu.resizeDisk(m[1], body.diskGB, body.diskId || null);
@@ -155,7 +156,7 @@ const routes = [
     if (b.kind !== 'agent' && !(b.kind === 'web' && port(b.port) && (b.forward == null || port(b.forward)) && /^\/[\x21-\x7e]{0,199}$/.test(b.path))) throw httpError(400, 'bad health check');
     const engine = url.searchParams.get('engine');
     if (engine === 'tart' && b.kind === 'agent') throw httpError(400, 'this VM has no guest agent');
-    return checkHealth(engineOf(engine).status(m[1]), engine === 'tart' ? null : qemu.paths(m[1]).qga, b);
+    return checkVm(m[1], () => engineOf(engine).status(m[1]), engine === 'tart' ? null : qemu.paths(m[1]).qga, b);
   }],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/log$/, (m, req, url) => engineOf(url.searchParams.get('engine')).log(m[1])],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, (m, req, url) => engineOf(url.searchParams.get('engine')).listSnapshots(m[1])],

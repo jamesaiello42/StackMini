@@ -1,5 +1,6 @@
 // The health check's card on a VM's page.
 import { $, esc, api, act, opt } from '/common.js';
+import { alertsOffHint } from '/alerts.js';
 
 const WAIT = [[5, '5 minutes'], [10, '10 minutes'], [20, '20 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours']];
 
@@ -9,7 +10,7 @@ export function healthCard(vm) {
   const tart = vm.engine === 'tart';
   return `<form class="card stack" id="health-card">
     <h2 class="u-h2">Health check</h2>
-    <div class="hint">Asks once a minute whether the system in the VM still answers, and does something when it stops answering. For a message on your phone, turn on alerts in <a href="#/settings">Settings</a>.</div>
+    <div class="hint">Asks once a minute whether the system in the VM still answers, and does something when it stops answering.</div>
     <label>Check<select name="hkind">${opt(['', 'Off'], ...(tart ? [] : [['agent', 'The system (needs the guest agent)']]), ['web', 'A web page in the VM'], h.kind || '')}</select></label>
     <div class="stack hidden" id="health-more">
       <div class="grid2" id="health-web"><label>Port in the VM<input type="number" name="hport" min="1" max="65535" value="${esc(h.port || 80)}"></label>
@@ -18,6 +19,7 @@ export function healthCard(vm) {
         <label>Then<select name="haction">${tart ? opt(['alert', 'Send me an alert'], 'alert') : opt(['alert', 'Send me an alert'], ['restart', 'Restart it and send an alert'], h.action || 'alert')}</select></label></div>
       <div class="hint hidden" id="health-restart">Restarting is like pressing the reset button: what isn't saved in the VM is lost. It's done once, and not again until the VM has answered.${vm.os === 'windows' ? ' Windows can be busy with an update for long, so choose 1 hour or more.' : ''}</div>
     </div>
+    <div class="hint hidden" id="health-alerts"></div>
     <div class="btn-row"><button class="btn small">Save</button><span class="hint" id="health-now"></span></div>
   </form>`;
 }
@@ -43,6 +45,7 @@ export function bindHealth(root, id) {
   if (!form) return;
   const f = (n) => $(`[name=${n}]`, form);
   const sync = () => {
+    $('#health-alerts', form).classList.toggle('hidden', !f('hkind').value);
     $('#health-more', form).classList.toggle('hidden', !f('hkind').value);
     $('#health-web', form).classList.toggle('hidden', f('hkind').value !== 'web');
     $('#health-restart', form).classList.toggle('hidden', f('haction').value !== 'restart');
@@ -59,4 +62,5 @@ export function bindHealth(root, id) {
     else drawHealthNow(id);
   };
   drawHealthNow(id);
+  alertsOffHint($('#health-alerts', form), 'health');
 }

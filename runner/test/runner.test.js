@@ -2304,3 +2304,27 @@ test('the power source, as pmset tells it', async () => {
   assert.deepEqual(parsePmset("Now drawing from 'AC Power'\n"), { source: 'mains', percent: null, present: false });
   assert.equal(parsePmset(''), null);
 });
+
+test('health check: a VM that another job has is left alone', async () => {
+  const { checkVm, resetIfFree } = await import('../src/health.js');
+  const { withVm } = await import('../src/vmlock.js');
+  const down = () => ({ running: true, ip: '127.0.0.1' });
+  const web = { kind: 'web', port: 9, path: '/' };
+  const check = () => checkVm('healthvm01', down, null, web);
+  assert.equal((await check()).ok, false);
+  await withVm('healthvm01', 'taking a snapshot', async () => {
+    const r = await check();
+    assert.deepEqual([r.ok, r.job], [null, true]);
+    assert.match(r.why, /taking a snapshot/);
+    await assert.rejects(resetIfFree('healthvm01', () => assert.fail('must not be reset')), (e) => e.status === 409 && /^This VM is busy/.test(e.message));
+  });
+  // a job that starts while the VM is being asked
+  let end;
+  let job;
+  const r = await checkVm('healthvm01', () => { job = withVm('healthvm01', 'being suspended', () => new Promise((x) => { end = x; })); return down(); }, null, web);
+  assert.deepEqual([r.ok, r.job], [null, true]);
+  end();
+  await job;
+  assert.equal((await check()).ok, false);
+  assert.equal(await resetIfFree('healthvm01', () => 'reset'), 'reset');
+});

@@ -1,5 +1,5 @@
 // Decides when VMs have to be put away because the power is out (battery.js does it).
-const BACK_MS = 2 * 60_000; // the power often comes and goes a few times before it stays
+const BACK_MS = parseInt(process.env.BATTERY_BACK_MS, 10) || 2 * 60_000; // the power often comes and goes a few times before it stays
 
 export class BatteryWatch {
   constructor(acted = false) {
@@ -28,3 +28,14 @@ export class BatteryWatch {
     return 'out';
   }
 }
+
+const STOPPING_MS = 5 * 60_000; // how long shutting down may still take when the power is back
+const TRY_MS = 10 * 60_000; // a busy runner is asked again for this long
+
+/** What to do with a VM that was put away: 'start', 'wait' or 'drop'. how: 'suspend' or 'stop'. */
+export function nextStep({ how, running, touched, waited }) {
+  if (touched) return 'drop'; // someone started, stopped or changed it since: theirs to decide
+  if (!running) return 'start';
+  return how === 'stop' && waited < STOPPING_MS ? 'wait' : 'drop'; // still shutting down, or it never did
+}
+export const mayTryAgain = (waited) => waited < TRY_MS;

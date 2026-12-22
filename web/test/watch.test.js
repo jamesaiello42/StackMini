@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HealthWatch } from '../src/health-watch.js';
-import { BatteryWatch } from '../src/battery-watch.js';
+import { BatteryWatch, nextStep } from '../src/battery-watch.js';
 import { AlertWatch } from '../src/alert-watch.js';
 import { History, samplesFrom } from '../src/history-log.js';
 
@@ -40,7 +40,9 @@ test('health: one restart, and not again until it answered', () => {
   const w = new HealthWatch();
   w.check('a', YES, 3, 0);
   for (let m = 1; m < 4; m++) assert.equal(w.check('a', NO, 3, m * MIN), null);
+  assert.equal(w.isDown('a'), false);
   assert.equal(w.check('a', NO, 3, 4 * MIN), 'down');
+  assert.equal(w.isDown('a'), true);
   assert.equal(w.mayRestart('a'), true);
   w.restarted('a');
   assert.deepEqual([5, 6, 7, 8, 9].map((m) => w.check('a', NO, 3, m * MIN)), [null, null, null, 'down', null]);
@@ -57,6 +59,18 @@ test('a power cut: after the minutes or when little is left, and back only when 
   assert.deepEqual(run(false, [0, 'battery'], [4, 'mains'], [5, 'battery'], [9, 'battery']), [null, null, null, null], 'short cuts do not add up');
   assert.deepEqual(run(true, [0, 'battery', 5], [1, 'mains'], [2, 'battery'], [3, 'mains'], [4, 'mains'], [5, 'mains'], [6, 'mains']), [null, null, null, null, null, 'back', null]);
   assert.deepEqual(run(false, [0, 'mains'], [9, 'mains']), [null, null]);
+});
+
+test('after a power cut: started, waited for, or left to its owner', () => {
+  const step = (x) => nextStep({ how: 'suspend', running: false, touched: false, waited: 0, ...x });
+  assert.deepEqual([step({}), step({ touched: true }), step({ running: true }), step({ how: 'stop', running: true }), step({ how: 'stop', running: true, waited: 6 * MIN })], ['start', 'drop', 'drop', 'wait', 'drop']);
+});
+
+test('health: time spent in another job does not count', () => {
+  const w = new HealthWatch();
+  const job = { ok: null, job: true };
+  const said = [YES, NO, NO, job, job, job, job, NO, NO, NO, NO].map((r, m) => w.check('a', r, 3, m * MIN));
+  assert.equal(said.indexOf('down'), 10, '3 minutes after the job, not after the first silence');
 });
 
 test('a drive inside a VM that is nearly full is told once', () => {
@@ -89,6 +103,8 @@ const power = { supported: true, source: 'ups', percent: 20, present: true };
 const VMS = ['aaaa0001', 'aaaa0002', 'aaaa0003', 'aaaa0004'];
 const on = { aaaa0001: true, aaaa0002: true, aaaa0003: false, aaaa0004: true };
 let healthy = YES;
+let busyStarts = 0;
+let stopping = false; // aaaa0002 takes its time to shut down
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-watch-'));
@@ -107,8 +123,8 @@ before(async () => {
       if (what === 'status') out = { running: on[id] };
       if (what === 'health') out = healthy;
       if (what === 'suspend') { if (id === 'aaaa0002') { status = 400; out = { error: 'has 3D' }; } else on[id] = false; }
-      if (what === 'stop') on[id] = false;
-      if (what === 'start') on[id] = true;
+      if (what === 'stop') stopping = true;
+      if (what === 'start' && id === 'aaaa0001' && busyStarts++ < 2) { status = 409; out = { error: "This VM is busy: it's being cloned. Try again when that has finished." }; } else if (what === 'start') on[id] = true;
       if (req.url === '/api/power') out = power;
       if (req.url === '/api/isos') out = { isos: [], downloads: [] };
       if (req.url === '/api/info') out = { storage: { freeBytes: { vmsDir: 500 * GB } } };
@@ -121,7 +137,7 @@ before(async () => {
   await new Promise((r) => runner.once('listening', r));
   web = spawn(process.execPath, ['src/server.js'], {
     cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: crypto.randomUUID(), ADMIN_PASSWORD: 'secret' },
+    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: crypto.randomUUID(), ADMIN_PASSWORD: 'secret', BATTERY_BACK_MS: '300', BATTERY_TICK_MS: '200' },
   });
   for (let i = 0; i < 50; i++) {
     try { await fetch(BASE); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
@@ -146,10 +162,20 @@ test('a UPS that runs low: the VMs are suspended, or shut down without force', a
   assert.deepEqual(calls.filter((c) => c[1] !== 'health'), [['aaaa0001', 'suspend', {}], ['aaaa0002', 'suspend', {}], ['aaaa0002', 'stop', { force: false }], ['aaaa0004', 'suspend', {}]]);
   const s = await (await api('GET', '/api/host/battery')).json();
   assert.deepEqual([s.on, s.minutes, s.percent, s.resume, s.power.source], [true, 60, 30, true, 'ups']);
+  // the power comes back while one is still shutting down, and the runner is busy with another
+  calls.length = 0;
+  power.source = 'mains';
+  const starts = (id) => calls.filter((c) => c[0] === id && c[1] === 'start').length;
+  for (let i = 0; i < 80 && !(on.aaaa0001 && on.aaaa0004); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([starts('aaaa0001'), starts('aaaa0004'), starts('aaaa0002')], [3, 1, 0]);
+  assert.ok(stopping && on.aaaa0002);
+  assert.deepEqual(saved().map((x) => x.id), ['aaaa0002'], 'kept until it is really off');
+  on.aaaa0002 = false;
+  for (let i = 0; i < 80 && saved().length; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([starts('aaaa0002'), on.aaaa0002, starts('aaaa0003'), saved()], [1, true, 0, []]);
   const put = (b) => api('PUT', '/api/host/battery', { on: false, minutes: 5, percent: 30, resume: true, ...b });
   for (const b of [{ on: 1 }, { minutes: -1 }, { minutes: 241 }, { percent: 5 }, { percent: '30' }, { resume: null }]) assert.equal((await put(b)).status, 400, JSON.stringify(b));
   assert.equal((await put({})).status, 200);
-  assert.deepEqual(saved(), [], 'off: nothing is started later');
 });
 
 test('health: settings are checked, and saving looks at once', async () => {

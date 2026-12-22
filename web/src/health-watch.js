@@ -4,12 +4,13 @@ const GAP_MS = 5 * 60_000; // no checks for this long: the Mac slept, or StackMi
 export class HealthWatch {
   constructor() { this.vms = new Map(); } // id -> { seen, since, told, restarted, last, ok, why }
 
-  /** ok: true, false, or null when it can't be told. Returns 'down', 'back' or null. */
-  check(id, { ok, why = null }, minutes, now = Date.now()) {
+  /** ok: true, false, or null when it can't be told; job: another job has the VM, so the wait starts again after it. Returns 'down', 'back' or null. */
+  check(id, { ok, why = null, job = false }, minutes, now = Date.now()) {
     const s = this.vms.get(id) || { seen: false, since: null, told: false, restarted: false };
     this.vms.set(id, s);
     const slept = s.last && now - s.last > GAP_MS;
     Object.assign(s, { last: now, ok, why });
+    if (job && !s.told) s.since = null;
     if (ok === null) return null;
     if (ok) {
       const back = s.told;
@@ -34,6 +35,9 @@ export class HealthWatch {
   /** Off, paused, being backed up or moved: it has to answer once before it's watched again. */
   forget(id) { this.vms.delete(id); }
 
+  /** Has it been silent for the whole wait? */
+  isDown(id) { return !!this.vms.get(id)?.told; }
+
   stateOf(id) {
     const s = this.vms.get(id);
     if (!s) return { state: 'off' };
@@ -41,3 +45,6 @@ export class HealthWatch {
     return { state, why: s.why, at: new Date(s.last).toISOString(), ...(s.since ? { since: new Date(s.since).toISOString() } : {}) };
   }
 }
+
+/** The one that health.js keeps up to date; provision.js reads it for the pages. */
+export const healthWatch = new HealthWatch();

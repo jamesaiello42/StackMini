@@ -17,6 +17,14 @@ function newTopic() {
   return `https://ntfy.sh/stackmini-${[...crypto.getRandomValues(new Uint8Array(20))].map((n) => letters[n % letters.length]).join('')}`;
 }
 
+/** Under a feature that sends alerts of this kind: says so when they wouldn't arrive. */
+export async function alertsOffHint(box, event) {
+  const s = await api('GET', '/api/alerts').catch(() => null);
+  if (!s || !box?.isConnected) return;
+  const why = !s.on ? 'Alerts are off, so nothing is sent to your phone.' : !s.events.includes(event) ? "This kind of alert isn't ticked, so nothing is sent to your phone." : '';
+  box.innerHTML = why && `⚠️ ${why} Change it in <a href="#/settings">Settings → Alerts</a>.`;
+}
+
 export function alertsCard() {
   return `<form class="card stack" id="alerts-form">
     <div class="hint">A message on your phone when something needs you, even when StackMini isn't open.</div>
