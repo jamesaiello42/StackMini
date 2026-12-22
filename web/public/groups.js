@@ -1,5 +1,5 @@
 // What can be done with all machines of a tag at once, on the Machines page: start, shut down,
-// suspend, or run a command. Never force off.
+// suspend, back up, take a snapshot, or run a command. Never force off.
 import { $, $$, esc, state, api, toast, unlockVm } from '/common.js';
 import { runCommandModal, canRunCommand } from '/run-command.js';
 
@@ -10,6 +10,8 @@ const ACTIONS = {
   start: { label: 'Start', doing: 'Starting', done: 'started', can: (vm, s) => !s.running && ready(s) },
   stop: { label: 'Shut down', doing: 'Shutting down', done: 'asked to shut down', can: (vm, s) => s.running && !s.paused && !s.backup && ready(s) },
   suspend: { label: 'Suspend', doing: 'Suspending', done: 'suspended', can: (vm, s) => vm.engine === 'qemu' && s.running && !s.paused && !s.backup && !s.encryption?.encrypted && ready(s) },
+  backup: { label: 'Back up', doing: 'Queueing', done: 'waiting for their backup, one after another', can: (vm, s) => ready(s) },
+  snapshot: { label: 'Snapshot', doing: 'Taking a snapshot of', done: 'have a new snapshot', can: (vm, s) => !s.suspended && !s.backup && !(s.running && (vm.engine !== 'qemu' || s.encryption?.encrypted || (vm.gpu3d || 'off') !== 'off')) && ready(s) },
 };
 
 let job = null; // what the server runs or just finished: { id, action, finished, vms: [{ id, name, state, note, error }] }
@@ -20,6 +22,8 @@ function confirmed(action, vms) {
   const names = vms.map((vm) => vm.name).join(', ');
   if (action === 'stop') return confirm(`Shut down ${many(vms.length)}?\n\n${names}\n\nEach one is asked to shut down, like pressing its power button. Nothing is forced off.`);
   if (action === 'suspend') return confirm(`Suspend ${many(vms.length)}?\n\n${names}\n\nTheir memory is saved to disk, and Start carries on where they were.`);
+  if (action === 'backup') return confirm(`Back up ${many(vms.length)}?\n\n${names}\n\nThey're backed up one after another, and stay on.`);
+  if (action === 'snapshot') return confirm(`Take a snapshot of ${many(vms.length)}?\n\n${names}\n\nA machine that's on stops for a moment while its memory is saved, which also takes that much room on the drive.`);
   const h = state.lastStats?.host;
   const freeMB = h ? h.memoryMB - (h.usedMemoryMB ?? h.memoryMB - h.freeMemoryMB) : null;
   const needMB = vms.reduce((sum, vm) => sum + vm.memoryMB, 0);

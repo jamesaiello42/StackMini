@@ -1,8 +1,10 @@
-// The power schedule: starts VMs, and suspends or shuts them down, at the times chosen on their page.
-import { db, saveDb, findVm, runner, isBusy } from './core.js';
-import { powerDue, POWER_WINDOW_MS } from './schedule.js';
+// The power schedule and the timer: start VMs, and suspend or shut them down, at the times chosen on their page.
+import express from 'express';
+import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit } from './core.js';
+import { powerDue, timerDue, POWER_WINDOW_MS } from './schedule.js';
 import { alertOwner } from './alerts.js';
 import { startVm } from './vms.js';
+import { withStatus } from './provision.js';
 
 const TICK_MS = 20_000;
 const busy = new Set();
@@ -14,21 +16,26 @@ function stopBlocker(vm, st) {
   return null;
 }
 
-async function runDue(vm, { action, at }) {
+async function runDue(vm, { action, at, how = vm.power?.how, timer = null, late = false }) {
   const done = (result) => {
-    vm.lastPower = { slot: at.toISOString(), at: new Date().toISOString(), action, ...result };
+    // a timer leaves the schedule's own place in time alone
+    const slot = timer ? vm.lastPower?.slot : at.toISOString();
+    vm.lastPower = { ...(slot ? { slot } : {}), at: new Date().toISOString(), action, ...result };
+    if (timer && vm.timer === timer) vm.timer = null; // not one that was set in the meantime
     if (!findVm(vm.id)) return;
     saveDb();
+    audit(null, `${timer ? 'timer' : 'schedule'}-${action}`, vm, result.ok ? { did: result.did } : { error: result.error });
     if (result.ok) console.log(`schedule: ${vm.name}: ${result.did}`);
     else {
       console.error(`schedule: ${vm.name}: ${action}: ${result.error}`);
-      alertOwner('failed', `${vm.name} didn't ${action === 'start' ? 'start' : 'stop'} on schedule`, result.error, { vm });
+      alertOwner('failed', `${vm.name} didn't ${action === 'start' ? 'start' : 'stop'} ${timer ? 'when its timer ended' : 'on schedule'}`, result.error, { vm });
     }
   };
   // something in the way: try again at the next tick, and give up when the time window ends
   const later = (error) => {
     if (Date.now() - at >= POWER_WINDOW_MS - 2 * TICK_MS) done({ ok: false, error });
   };
+  if (late) return done({ ok: false, error: 'The Mac was asleep or off when the timer ended, so it was skipped' });
   let st;
   try {
     st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
@@ -46,10 +53,11 @@ async function runDue(vm, { action, at }) {
     }
   }
   if (!st.running) return done({ ok: true, did: 'already off' });
+  if (timer && vm.timer !== timer) return; // cancelled while the runner was asked
   const blocker = stopBlocker(vm, st);
   if (blocker) return later(`Left running, because ${blocker}`);
   try {
-    if (vm.power.how === 'suspend') {
+    if (how === 'suspend') {
       await runner('POST', `/api/vms/${vm.id}/suspend`, {}, 6 * 60e3);
       vm.lastAction = { action: 'suspend', at: new Date().toISOString() };
       return done({ ok: true, did: 'suspended' });
@@ -67,7 +75,7 @@ async function runDue(vm, { action, at }) {
 
 function tick() {
   for (const vm of db.vms) {
-    const due = busy.has(vm.id) ? null : powerDue(vm);
+    const due = busy.has(vm.id) ? null : timerDue(vm) || powerDue(vm);
     if (!due) continue;
     busy.add(vm.id);
     runDue(vm, due).catch((e) => console.error(`schedule: ${vm.name}: ${e.message}`)).finally(() => busy.delete(vm.id));
@@ -79,3 +87,20 @@ export function startPowerSchedule() {
   tick();
   setInterval(tick, TICK_MS).unref();
 }
+
+export const powerRoutes = express.Router();
+powerRoutes.put('/api/vms/:id/timer', wrap(async (req, res) => {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  const { action, minutes } = req.body || {};
+  if (action === null) vm.timer = null;
+  else {
+    if (vm.template || vm.pending) throw bad("This VM can't have a timer now", 409);
+    if (!['start', 'suspend', 'shutdown'].includes(action)) throw bad('action must be start, suspend or shutdown, or null for no timer');
+    if (action === 'suspend' && vm.engine === 'tart') throw bad("macOS and Rosetta VMs (Tart) can't be suspended: pick Shut down");
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 24 * 60) throw bad('minutes must be from 1 to 1440');
+    vm.timer = { action, at: new Date(Date.now() + minutes * 60e3).toISOString() };
+  }
+  saveDb();
+  res.json(await withStatus(vm));
+}));

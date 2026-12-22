@@ -71,7 +71,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const used = usedHostPorts();
-  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, migration, ...rest } = src;
+  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, timer, autoSnap, autoSnaps, lastAutoSnap, favorite, migration, ...rest } = src;
   const vm = {
     ...rest, name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
     autostart: false, sourceImage: null, pending: { stage: 'cloning' },
@@ -103,6 +103,8 @@ vmsRoutes.post('/api/vms/:id/template', wrap(async (req, res) => {
   if (on) {
     vm.autostart = false;
     vm.power = null;
+    vm.timer = null;
+    vm.autoSnap = null;
     vm.bootFromCd = false;
     vm.backup = { ...(vm.backup || {}), schedule: 'off' };
   } else {
@@ -124,7 +126,7 @@ vmsRoutes.post('/api/vms/:id/deploy', wrap(async (req, res) => {
   await refreshLibrary();
   const linked = b.linked !== false && tpl.engine === 'qemu';
   const used = usedHostPorts();
-  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, autostart, notes, ...rest } = tpl;
+  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, timer, autoSnap, autoSnaps, lastAutoSnap, favorite, autostart, notes, ...rest } = tpl;
   const overrides = {
     name: b.name || `${tpl.name}-${Math.random().toString(36).slice(2, 6)}`,
     cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart, network: b.network,
@@ -222,6 +224,7 @@ vmsRoutes.post('/api/vms/:id/:action', actionOf('pause', 'resume', 'suspend'), w
   const r = await runner('POST', `/api/vms/${vm.id}/${a}`, {}, a === 'suspend' ? 6 * 60e3 : undefined);
   vm.lastAction = { action: a, at: new Date().toISOString() };
   saveDb();
+  audit(req, a, vm);
   res.json({ ...(await withStatus(vm)), ...(a === 'suspend' ? { savedBytes: r.bytes } : {}) });
 }));
 
@@ -246,7 +249,7 @@ vmsRoutes.delete('/api/vms/:id', wrap(async (req, res) => {
     await runner('DELETE', `/api/vms/${vm.id}?engine=${vm.engine}`);
     audit(req, 'delete-permanent', vm);
   } else {
-    const { status, ...entry } = vm;
+    const { status, timer, ...entry } = vm;
     const r = await runner('POST', `/api/vms/${vm.id}/trash`, { engine: vm.engine, entry }, LONG);
     const deletedAt = Date.parse(r?.trash?.deletedAt || '') || Date.now();
     audit(req, 'delete', vm, { trash: r?.trash?.key || null, restorableUntil: new Date(deletedAt + 7 * 86400000).toISOString() });
@@ -294,6 +297,7 @@ vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'
   }
   vm.lastAction = { action: a, at: new Date().toISOString() };
   saveDb();
+  audit(req, a, vm);
   res.json({ ...(await withStatus(vm)), ...(res.locals.startInfo ? { start: res.locals.startInfo } : {}),
     ...(res.locals.stopInfo ? { stop: res.locals.stopInfo } : {}) });
 }));

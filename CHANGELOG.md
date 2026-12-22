@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Timer:** suspend, shut down or start a VM in half an hour to 12 hours, on its page under **Schedule**.
+- **Favourites:** tap the star on a machine to keep it at the top of the Machines page.
+- **Activity:** see what happened to your machines, when, and who did it. There's a card on each machine's page and on the **Host** page, and a page with everything that you can search.
+- **Back up or snapshot a tag's machines together,** next to starting and stopping them.
+- **Automatic snapshots:** daily or weekly, keeping only the last few, on a machine's page under **Snapshots**. Off by default, and yours are never deleted.
 - **Scheduled backups that take longer than a minute were made twice,** right after each other. That took twice the time, and the second one pushed an older backup out. Now there is one.
 - **A scheduled backup isn't skipped any more** when the VM was busy at that moment, or when the runner restarted or didn't answer for a while. It is tried again every minute for an hour, and only then counts as failed.
 - **macOS VMs: safer restore and delete.** Restoring a snapshot deleted the VM before the restored one took its place; if StackMini stopped right then, the VM couldn't start any more. The old one now stays until the restored one is there. If Tart can't delete a VM or snapshot, StackMini says so instead of forgetting it while its disk still takes up space. Restart the runner after updating.

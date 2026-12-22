@@ -21,7 +21,7 @@ const MISSES = 5; // answers in a row the runner may miss while it copies
 const again = new Map();
 const passing = (e) => isBusy(e) || e.status === 502 || e.interrupted;
 const BACKUP_PATH_RE = /^\w[\w.\-]*\/\w[\w.\-]*$/; // <vm folder>/<timestamp>, never . or ..
-function queueBackup(vm, reason) {
+export function queueBackup(vm, reason) {
   if (current === vm.id || backupQueue.some((q) => q.vm.id === vm.id)) return;
   backupQueue.push({ vm, reason });
   pumpBackups();
@@ -60,6 +60,7 @@ async function pumpBackups() {
     again.delete(vm.id);
     vm.lastBackup = { at: started, ok: true, reason, path: j.result.path, sizeBytes: j.result.sizeBytes, live: j.result.live };
     console.log(`backup: ${vm.name} -> ${j.result.path}`);
+    audit(null, 'backup', vm, { reason });
   } catch (e) {
     console.error(`backup: ${vm.name}: ${e.message}`);
     if (reason === 'scheduled' && passing(e)) {
@@ -68,6 +69,7 @@ async function pumpBackups() {
     }
     again.delete(vm.id);
     vm.lastBackup = { at: started, ok: false, reason, error: e.message };
+    audit(null, 'backup', vm, { reason, error: e.message });
     if (reason === 'scheduled') alertOwner('failed', `Backup of ${vm.name} failed`, e.message, { vm });
   } finally {
     if (findVm(vm.id)) saveDb();
@@ -112,7 +114,7 @@ backupsRoutes.post('/api/backups/restore', wrap(async (req, res) => {
   if (!BACKUP_PATH_RE.test(rel)) throw bad('invalid backup path');
   const m = await runner('GET', `/api/backups/manifest?dest=${encodeURIComponent(dest)}&path=${encodeURIComponent(rel)}`);
   const used = usedHostPorts();
-  const { id, status, pending, lastBackup, power, lastPower, template, baseTemplate, ...rest } = m.vm;
+  const { id, status, pending, lastBackup, power, lastPower, timer, autoSnap, autoSnaps, lastAutoSnap, favorite, template, baseTemplate, ...rest } = m.vm;
   const name = String(req.body?.name || `${rest.name} (restored)`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const vm = {

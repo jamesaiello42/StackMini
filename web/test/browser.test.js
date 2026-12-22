@@ -219,6 +219,48 @@ check('image library: images for the other kind of processor are folded away', a
   assert.deepEqual(seen, { main: false, other: true, some: true, open: false });
 });
 
+check('phone: a favourite on top, a timer, automatic snapshots, and the activity page', async () => {
+  await page.size(390, 844, true);
+  await open('#/', 'Machines');
+  const first = () => page.run(() => document.querySelector('.vm-card').dataset.id);
+  await page.until('the cards', () => document.querySelector('[data-fav=aaaa0005]'));
+  assert.equal(await first(), 'aaaa0001');
+  await page.run(() => document.querySelector('[data-fav=aaaa0005]').click());
+  await page.until('it on top', () => document.querySelector('.vm-card').dataset.id === 'aaaa0005' && document.querySelector('.fav.on'));
+  await page.run(() => document.querySelector('[data-fav=aaaa0005]').click());
+  await page.until('it back in its place', () => document.querySelector('.vm-card').dataset.id === 'aaaa0001');
+
+  await open('#/vm/aaaa0001', 'Small Linux');
+  assert.deepEqual(await page.run(() => [...document.querySelector('#timer-does').options].map((o) => o.value)), ['suspend', 'shutdown']);
+  await page.run(() => { document.querySelector('#timer-after').value = '120'; document.querySelector('#timer-set').click(); });
+  await page.until('the timer', () => /Timer: suspends at/.test(document.querySelector('#timer-box').textContent));
+  await open('#/', 'Machines');
+  await page.until('the timer on the card', () => /⏳ off/.test(document.querySelector('.vm-card[data-id=aaaa0001]')?.textContent));
+  await open('#/vm/aaaa0001', 'Small Linux');
+  await page.run(() => document.querySelector('#timer-cancel').click());
+  await page.until('no timer', () => document.querySelector('#timer-set'));
+
+  await page.run(() => {
+    document.querySelector('#auto-snap').open = true;
+    const how = document.querySelector('[name=sschedule]');
+    how.value = 'daily';
+    how.dispatchEvent(new Event('change'));
+    document.querySelector('#auto-snap-save').click();
+  });
+  const saved = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms.find((v) => v.id === 'aaaa0001');
+  for (let i = 0; i < 50 && !saved().autoSnap; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([saved().autoSnap.schedule, saved().autoSnap.keep], ['daily', 3]);
+
+  fs.appendFileSync(path.join(dataDir, 'audit.log'), `${JSON.stringify({ at: new Date().toISOString(), action: 'crash', vmId: 'aaaa0002', vmName: '<img src=x onerror=alert(1)> with-a-very-long-name-that-has-no-place-to-break', source: 'web app', ip: null })}\n`);
+  await open('#/activity', 'Activity');
+  const crash = await page.until('the crash', () => [...document.querySelectorAll('.act-row')].find((r) => r.textContent.includes('Crashed'))?.textContent);
+  assert.match(crash, /<img src=x/, 'shown as text');
+  assert.equal(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+  await page.run(() => { const f = document.querySelector('#act-search'); f.value = 'nothing like it'; f.dispatchEvent(new Event('input')); });
+  assert.match(await page.run(() => document.querySelector('#act-all').textContent), /Nothing matches/);
+  assert.deepEqual(page.problems, []);
+});
+
 check('phone: a strip under the top bar jumps to each card of a long page', async () => {
   await page.size(390, 844, true);
   for (const [hash, title, name] of [['#/vm/aaaa0001', 'Small Linux', 'Backups'], ['#/settings', 'ettings', 'Storage locations'], ['#/sandbox', 'andbox', 'Test templates']]) {

@@ -18,7 +18,9 @@ vmDisksRoutes.post('/api/vms/:id/snapshots', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
   const name = String(req.body?.name || '').trim() || new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
-  res.json(await runner('POST', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`, { name }, LONG));
+  const r = await runner('POST', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`, { name }, LONG);
+  audit(req, 'snapshot', vm, { snapshot: name });
+  res.json(r);
 }));
 vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res) => {
   const vm = findVm(req.params.id);

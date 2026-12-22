@@ -16,6 +16,7 @@ export const fmtBytes = (n) => {
 };
 export const OS_LABEL = { linux: 'Linux', windows: 'Windows', macos: 'macOS', other: 'Other' };
 export const OS_ICON = { linux: 'L', windows: 'W', macos: '⌘', other: '?' };
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const ARCH_LABEL = { aarch64: 'ARM64', x86_64: 'x86-64' };
 
 export const state = { host: null, catalog: null, isos: [], timer: null, history: {} };

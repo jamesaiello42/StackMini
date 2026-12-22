@@ -3,7 +3,7 @@ import { powerTag } from '/power.js';
 import { drawGroupBar } from '/groups.js';
 import { runCommandModal } from '/run-command.js';
 import {
-  $, $$, esc, fmtBytes, OS_LABEL, OS_ICON, ARCH_LABEL, state, copyText, sparkline, REFRESH_TIMEOUT, api, poll,
+  $, $$, esc, fmtBytes, OS_LABEL, OS_ICON, ARCH_LABEL, state, copyText, sparkline, REFRESH_TIMEOUT, api, poll, toast,
 } from '/common.js';
 import { importApplianceModal } from '/import-appliance.js';
 import { diskErrorHint, noAddressHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, userTags } from '/vm-info.js';
@@ -59,6 +59,7 @@ export async function viewMachines() {
     const hiding = filtered.length !== vms.length;
     let templates = filtered.filter((v) => v.template);
     vms = filtered.filter((v) => !v.template);
+    vms.sort((a, b) => !!b.favorite - !!a.favorite); // the rest keep their order
     if (hiding && !vms.length && !templates.length) {
       drawn = '';
       list.innerHTML = `<div class="card empty u-p30"><p class="u-m0">No machines match. <a href="#" id="clear-filter">Clear the search</a></p></div>`;
@@ -86,6 +87,7 @@ export async function viewMachines() {
           <div class="u-minw0"><div class="vm-name"><a href="#/vm/${vm.id}" class="u-inherit">${esc(vm.name)}</a></div>
           <div class="vm-meta">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch] || vm.arch}${vm.iso && vm.bootFromCd ? ' · boots from ISO' : ''}</div></div>
           <span class="status ${st.cls}"><span class="dot"></span>${st.label}</span>
+          <button type="button" class="fav${vm.favorite ? ' on' : ''}" data-fav="${vm.id}" aria-pressed="${!!vm.favorite}" aria-label="Keep ${esc(vm.name)} at the top" title="Keep at the top">${vm.favorite ? '★' : '☆'}</button>
         </div>
         <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span>${vm.autostart ? '<span class="tag">autostart</span>' : ''}${powerTag(vm)}${vm.network?.mode === 'bridged' ? `<span class="tag accent">${vm.status?.ip ? esc(vm.status.ip) : 'bridged'}</span>` : ''}${vm.status?.noAddress ? `<span class="tag warn-tag" title="${esc(noAddressHint(vm))}">no network</span>` : ''}${vm.baseTemplate ? '<span class="tag">linked</span>' : ''}${(vm.disks || []).length ? `<span class="tag">+${vm.disks.length} disk${vm.disks.length > 1 ? 's' : ''}</span>` : ''}${vm.status?.backup ? `<span class="tag warn-tag">backing up ${Math.round(vm.status.backup.progress)}%</span>` : ''}${vm.lastBackup && !vm.lastBackup.ok ? '<span class="tag err-tag" title="Last backup failed">backup failed</span>' : ''}</div>
         ${userTags(vm)}
@@ -119,6 +121,13 @@ export async function viewMachines() {
       if (shot) { img.src = shot; img.classList.add('loaded'); }
     });
     vms.forEach((vm) => bindVmActions($(`[data-id="${vm.id}"]`, list), vm, render));
+    $$('[data-fav]', list).forEach((b) => (b.onclick = async () => {
+      const vm = vms.find((x) => x.id === b.dataset.fav);
+      b.disabled = true;
+      try { await api('PATCH', `/api/vms/${vm.id}`, { favorite: !vm.favorite }); } catch (e) { toast(e.message, 'err'); }
+      b.disabled = false;
+      render();
+    }));
     $$('[data-deploy]', list).forEach((b) => (b.onclick = () => deployModal(templates.find((t) => t.id === b.dataset.deploy))));
     $$('[data-copy]', list).forEach((b) => (b.onclick = () => copyText(b.dataset.copy, b)));
     $$('[data-tagfilter]', list).forEach((b) => (b.onclick = (e) => { e.preventDefault(); toggleTag(b.dataset.tagfilter); }));

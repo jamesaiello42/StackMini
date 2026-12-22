@@ -1,13 +1,15 @@
 // A VM's own page.
 import {
   $, $$, esc, fmtBytes, OS_LABEL, OS_ICON, ARCH_LABEL, state, copyText, REFRESH_TIMEOUT, api, passwordModal,
-  unlockVm, toast, act, poll, modal, opt,
+  unlockVm, toast, act, poll, modal, opt, WEEKDAYS,
 } from '/common.js';
 import { pickPath, locationField } from '/folder-picker.js';
 import { backupRows, bindBackupRows } from '/backups.js';
 import { usageCard, bindUsage, CPU, DISK, ram } from '/usage.js';
-import { powerCard, bindPower, drawPowerLast } from '/power.js';
+import { powerCard, bindPower, drawPowerLast, drawTimer } from '/power.js';
 import { drawShareLinks } from '/shares.js';
+import { autoSnapForm, bindAutoSnap, drawAutoSnapLast } from '/auto-snap.js';
+import { activityCard, drawActivity } from '/activity.js';
 import { jumpBar, trackChanges } from '/jump.js';
 import {
   addressUnseenHint, noAddressHint, diskErrorHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, openConsole,
@@ -18,8 +20,6 @@ import {
 } from '/vm-hardware.js';
 import { deployModal } from '/new-vm.js';
 import { sharesCard, bindShares, usbCard, bindUsb, rdpCard, bindRdp, gpuDriverCard, bindGpuDriver } from '/vm-cards.js';
-
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 // ---------------- VM detail ----------------
 export async function viewVm(id) {
@@ -62,6 +62,8 @@ export async function viewVm(id) {
     if (wasPending && !vm.status?.pending) return viewVm(id);
     if ($('#storage-card')) drawStorage();
     drawPowerLast(vm);
+    drawTimer(vm, powerSaved);
+    drawAutoSnapLast(vm);
     if (wasBackingUp && !vm.status?.backup) { loadBackups(); lastLine(); }
     if ($('#vm-head')) drawHead();
     if (wasRunning !== !!vm.status?.running) { loadSnaps(); drawDrives(); }
@@ -114,6 +116,7 @@ export async function viewVm(id) {
           </div>
           <div class="hint" id="snap-hint">${vm.engine === 'qemu' ? 'Snapshots save the disks (and UEFI settings) so you can roll back. Taken while the VM runs, a snapshot also saves its memory: restoring it puts the VM back exactly where it was, running.' : 'Snapshots save the disk so you can roll back. Shut the VM down to take, restore or delete them.'}</div>
           <div id="snap-list"></div>
+          ${autoSnapForm(vm)}
         </div>
         ${vm.template ? '' : usageCard(vm.engine === 'tart' ? 'Only the disk is measured for this kind of VM.' : '')}
         ${powerCard(vm)}
@@ -139,6 +142,7 @@ export async function viewVm(id) {
         ${rdpCard(vm)}
         ${gpuDriverCard(vm)}
         ${vm.engine === 'qemu' ? '<div class="card stack" id="storage-card"></div>' : ''}
+        ${activityCard()}
         <div class="card stack">
           <h2 class="u-h2">Danger zone</h2>
           <div class="hint">${vm.engine === 'tart' ? 'Deleting removes the VM and its disk permanently.' : 'Deleted machines stay in <a href="#/settings">Settings → Recently deleted</a> for 7 days, where you can restore them, unless you choose to delete permanently.'} ISOs in the library are kept.</div>
@@ -352,6 +356,7 @@ export async function viewVm(id) {
     };
   };
   drawStorage();
+  drawActivity($('#activity-card'), id);
   drawShareLinks($('#links-card'), vm);
 
   bindShares(v, vm, id, () => viewVm(id));
@@ -359,7 +364,9 @@ export async function viewVm(id) {
   bindRdp(v, vm, id, () => viewVm(id));
   bindGpuDriver(v, vm, id);
 
-  bindPower(v, id, (r) => { vm = r; drawPowerLast(vm); });
+  const powerSaved = (r) => { vm = r; drawPowerLast(vm); drawTimer(vm, powerSaved); };
+  bindPower(v, vm, powerSaved);
+  bindAutoSnap(v, id, (r) => { vm = r; });
 
   // backups
   const policyUi = () => {

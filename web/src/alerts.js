@@ -102,7 +102,10 @@ async function tick() {
   if (on && w === watch) {
     for (const a of w.check({ runnerOk: !!free, vms, free: free || [] })) {
       // one that is started again gets its own message below
-      if (a.event !== 'crash' || !crashed.some((c) => c.vm === a.vm)) alertOwner(a.event, a.title, a.message, a);
+      if (a.event !== 'crash' || !crashed.some((c) => c.vm === a.vm)) {
+        if (a.event === 'crash') audit(null, 'crash', a.vm);
+        alertOwner(a.event, a.title, a.message, a);
+      }
     }
   }
   for (const a of crashed) restartLater.add(a.vm.id);
