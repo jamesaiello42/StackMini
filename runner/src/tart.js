@@ -341,6 +341,8 @@ export function status(id) {
   };
 }
 
+const MAC_ASKS = 'macOS is asking whether to shut down. Open its console and click Shut Down.';
+
 export async function stop(id, { force = false } = {}) {
   const st = status(id);
   if (!st.running) return { ok: true, already: true };
@@ -353,7 +355,11 @@ export async function stop(id, { force = false } = {}) {
     for (let i = 0; i < 120 && pidAlive(st.pid); i++) await sleep(500);
     if (pidAlive(st.pid)) await run(which('tart'), ['stop', vmName(id), '--timeout', '5']).catch(() => process.kill(st.pid, 'SIGTERM'));
   } else {
-    await run(which('tart'), ['stop', vmName(id), '--timeout', '60']).catch(() => process.kill(st.pid, 'SIGTERM'));
+    // `tart stop` cuts a macOS VM's power too, and files saved seconds before are lost. The same
+    // request makes macOS ask "Are you sure you want to shut down?" and wait for an answer, for as
+    // long as it takes. So don't wait here, and never follow up by pulling the plug: that's kill.
+    process.kill(st.pid, 'SIGUSR2');
+    return { ok: true, note: MAC_ASKS };
   }
   return { ok: true };
 }

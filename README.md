@@ -174,7 +174,9 @@ Start-Service qemu-ga
 
 **macOS guests:** choose a fresh install from Apple's restore image (about 15 GB, 20 to 40 minutes) or a prebuilt Cirrus Labs image (`admin`/`admin`). Apple's license allows at most two macOS VMs running at once. Tart is free for personal use; check its license for other uses.
 
-**macOS VM without network?** In NAT mode a macOS VM gets its address from the Mac's own DHCP server (`bootpd`). VPN apps that filter local traffic, such as NordVPN (with the VPN on or **Invisibility on LAN** on), can block it: the VM then picks a `169.254.x.x` address and has no internet, and its card shows **no network** after 3 minutes. Allow local network traffic in the VPN app or pause it; the VM asks again within a few minutes. Linux and Windows VMs on QEMU aren't affected, because QEMU hands out their addresses itself; Linux VMs with Rosetta are (see above).
+**Shutting down a macOS VM:** **Shut down** asks macOS, like a Mac's power button. macOS then shows *Are you sure you want to shut down your computer now?* and waits: open the console and click **Shut Down** (or shut it down from the Apple menu). **Force off** pulls the plug, and files saved seconds before can be lost.
+
+**macOS VM without network?** In NAT mode a macOS VM gets its address from the Mac's own DHCP server (`bootpd`). VPN apps that filter local traffic, such as NordVPN (with the VPN on or **Invisibility on LAN** on), can block it: the VM then picks a `169.254.x.x` address and has no internet, and its card shows **no network** after 3 minutes. Allow local network traffic in the VPN app or pause it; the VM asks again within a few minutes. Linux and Windows VMs on QEMU aren't affected, because QEMU hands out their addresses itself; Linux VMs with Rosetta are (see above). An address but no IPv4 internet has another likely cause, IPv4 forwarding switched off on the Mac: see **Linux VM with Rosetta without network?** below.
 
 **x86 apps in Linux VMs (Rosetta).** On an Apple Silicon Mac with [Tart](https://tart.run) and Rosetta (`softwareupdate --install-rosetta`), **Quick create** offers **x86 apps (Rosetta)**. The VM is an ordinary ARM64 Ubuntu, but it runs on Apple's Virtualization.framework instead of QEMU, with Apple's Rosetta shared into it: cloud-init mounts it at `/media/rosetta` and registers it for x86_64 programs, so `./some-x86-binary` and `docker run --platform linux/amd64 …` just work. On this Mac mini, x86_64 programs ran about 1.4 to 1.6 times slower than native ARM ones (sha256, gzip), and much faster than a fully emulated x86_64 VM. What these VMs don't have: port forwards (SSH to the VM's own address from the Mac, shown on its page), shared folders, extra disks or network cards, USB, file copy, sound, 3D and live snapshots. **Stop** asks Linux to shut down, so it saves its files first; **Force stop** pulls the plug. The console shows the VM's text console (`tty1`); its login screen shows the VM's IP address.
 
@@ -400,6 +402,16 @@ File checks run a file you don't trust in a throwaway, isolated copy of a test t
 2. **Check it while it runs:** on the **Sandbox** page, under **Test templates**, pick the VM and click **Check**. It lists what's ready and what's missing (guest agent, PowerShell, Defender and how old its definitions are, a local account; on Linux `strace`, `file`, `python3`). Only a missing guest agent or PowerShell blocks it.
 3. **Shut it down and click Make test template.** It becomes a template that is isolated for good, so every copy made from it is isolated too. Isolated templates aren't offered for code test runs, which may need the internet.
 - **API:** `GET /api/vms/:id/check-readiness` (VM running), `POST /api/vms/:id/check-template` (VM shut down), `GET /api/check-templates`.
+
+**Check a file**
+
+On the **Sandbox** page, under **Check a file**, pick a file, a test template, the network (**None**, or **Fake internet** once it's set up) and how long to watch (5 minutes by default), and click **Check this file**.
+
+- **What happens:** StackMini makes a throwaway, isolated copy of the template, boots it, copies the file into the user's Downloads folder (as `sample-<hash>`, keeping a simple extension like `.exe`), opens it as the signed-in user, and takes a screenshot every 15 seconds. When the time is up it deletes the VM. The run keeps the file's name, SHA-256, the screenshots and a log.
+- **Your Mac:** the file is stored on the Mac only until it's in the VM, read-only and without its extension, so it can't be opened by a double-click by mistake. The VM has no network to the Mac, your home network or the internet.
+- **Windows:** to see a program's windows, set the template to sign in automatically (otherwise the file opens as SYSTEM, without a visible window; the run says which).
+- **What it can't tell you:** a check is not proof that a file is safe. Clever programs notice VMs, or wait longer than the check. Treat a quiet result as "no red flags found". Never test real malware you don't need to: [EICAR's test file](https://www.eicar.org/download-anti-malware-testfile/) is the harmless way to see it work.
+- **API:** `PUT /api/filechecks?template=ID&name=FILE&durationSec=300&network=none|fakenet` with the file as the body; `GET /api/filechecks`, `GET /api/filechecks/:id`, `…/log`, `…/shots/:n`; `POST …/cancel`; `DELETE /api/filechecks/:id`. One check runs at a time; files up to 512 MB.
 
 ### On your phone
 

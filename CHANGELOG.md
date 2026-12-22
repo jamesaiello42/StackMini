@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fix: **pages could be wider than a phone's screen** when a folder path was long, and a VM's page was too wide on larger phones and small tablets. A VM's cards now sit under each other up to 900 px.
+- Fix: **Shut down on a macOS VM pulled the plug**, and files saved seconds before could be lost. It now asks macOS to shut down, like the power button: macOS shows a question in the console, and you click **Shut Down** there. **Force off** still turns it off at once. Restart the runner after updating.
 - Small fixes for Linux VMs with Rosetta: the console no longer calls them macOS VMs, and the log that holds the console's password can only be read by your account. The README says how to spot switched-off IPv4 forwarding, the likely reason for no internet on NAT. Restart the runner after updating.
 - **The page says when it loses its connection.** When StackMini stops answering (no network, the Mac asleep), the page used to keep showing the old status, or replace the machines with "Failed to fetch". It now keeps what it showed, says that it may be out of date, and carries on by itself when StackMini is back. The runner's state at the side or top of the page now updates by itself too.
 - Fix: **opening another page before the first one had loaded** could draw the old page over the new one, or leave the new one half filled in.
