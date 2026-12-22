@@ -14,7 +14,7 @@ const psValue = (v) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64St
 
 // One line of JSON: running programs, autostart entries, connections and the DNS cache.
 export const WINDOWS_SNAPSHOT = `
-$r = [ordered]@{ processes = @(); autoruns = @(); connections = @(); dns = @() }
+$r = [ordered]@{ now = (Get-Date).ToString('o'); processes = @(); autoruns = @(); connections = @(); dns = @() }
 try {
   $ps = @(Get-CimInstance Win32_Process)
   # the guest agent, which runs this script: what it starts is the check's own doing
@@ -45,11 +45,66 @@ export function windowsFilesScript(sample) {
 $since = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
 $dirs = @('C:\\ProgramData', 'C:\\Windows\\Temp', 'C:\\Users\\Public')
 Get-ChildItem 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { foreach ($s in @('Desktop', 'Documents', 'Downloads', 'AppData\\Roaming', 'AppData\\Local\\Temp')) { $dirs += (Join-Path $_.FullName $s) } }
+# Windows' own busy folders are skipped, but a program file in a user's folder counts even there (malware hides in AppData\\Roaming\\Microsoft)
+$prog = '\\.(exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|jar)$'
 $skip = '\\\\(Microsoft|Packages|ConnectedDevicesPlatform|Windows Defender|USOPrivate|USOShared|SoftwareDistribution)\\\\'
-$f = @(foreach ($d in $dirs) { Get-ChildItem -LiteralPath $d -File -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { ($_.LastWriteTime -ge $since -or $_.CreationTime -ge $since) -and $_.FullName -ne $sample -and $_.FullName -ne ($sample + '.out') -and $_.FullName -notmatch $skip } })
+$f = @(foreach ($d in $dirs) { Get-ChildItem -LiteralPath $d -File -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { ($_.LastWriteTime -ge $since -or $_.CreationTime -ge $since) -and $_.FullName -ne $sample -and $_.FullName -ne ($sample + '.out') -and ($_.FullName -notmatch $skip -or ($_.FullName -like 'C:\\Users\\*' -and $_.Name -match $prog)) } })
 $f = @($f | Sort-Object FullName -Unique)
 $r = [ordered]@{ total = $f.Count; files = @($f | Sort-Object LastWriteTime | Select-Object -First 200 | ForEach-Object { [ordered]@{ path = $_.FullName; size = [long]$_.Length } }) }
 $r | ConvertTo-Json -Compress -Depth 4`;
+}
+
+// Programs that start and end between two snapshots are missed by sampling. Windows can log
+// every program start (event 4688) instead: turned on in the check's copy before the file goes
+// in, read at the end. The GUID is "Process Creation", whatever Windows' language.
+export const WINDOWS_AUDIT_ON = `
+auditpol /set /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /success:enable | Out-Null
+$k = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit'
+New-Item -Path $k -Force | Out-Null
+New-ItemProperty -Path $k -Name ProcessCreationIncludeCmdLine_Enabled -Value 1 -PropertyType DWord -Force | Out-Null
+if ($LASTEXITCODE -eq 0) { 'on' } else { 'off' }
+`;
+
+// One line of JSON: every program started since the "before" snapshot (the guest's own clock),
+// from the Security log. Only that time goes into the script, base64-encoded.
+export function windowsStartedScript(since) {
+  return `$since = [datetime]::Parse(${psValue(since)})
+$r = [ordered]@{ ok = $true; started = @() }
+try {
+  $r.started = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = $since } -MaxEvents 5000 -ErrorAction Stop | ForEach-Object {
+    $d = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $d[$_.Name] = [string]$_.'#text' }
+    $c = [string]$d.CommandLine
+    [ordered]@{ pid = [Convert]::ToInt32([string]$d.NewProcessId, 16); parent = [Convert]::ToInt32([string]$d.ProcessId, 16); path = [string]$d.NewProcessName; cmd = $c.Substring(0, [Math]::Min(400, $c.Length)) }
+  })
+} catch { if ($_.FullyQualifiedErrorId -notmatch 'NoMatchingEventsFound') { $r.ok = $false } }
+$r | ConvertTo-Json -Compress -Depth 4
+`;
+}
+
+/** Programs from WINDOWS_STARTED's output, as snapshot processes; null if Windows didn't say. */
+export function parseStarted(out) {
+  const r = lastJson(out);
+  if (!r || r.ok === false) return null;
+  return arr(r.started).slice(0, 5000).map((x) => {
+    const p = str(x?.path);
+    return { pid: Number(x?.pid) || 0, name: str(p.split('\\').pop(), 120), path: p, parent: Number(x?.parent) || 0, cmd: str(x?.cmd) };
+  });
+}
+
+/** Adds the programs Windows logged as started (some may have come and gone between samples). */
+export function addStarted(w, started, sample) {
+  if (!started) return;
+  const agent = w.before?.agent || 0;
+  const mine = ownOut(started, agent, sample);
+  for (const p of mine) {
+    const k = `${p.pid}:${p.name}`;
+    // already running before the file, or seen by a sample (with its full details)
+    if (w.pids.has(k) || w.processes.has(k)) continue;
+    if ([...w.processes.values()].some((x) => x.pid === p.pid && x.name.toLowerCase() === p.name.toLowerCase())) continue;
+    if ((w.before?.processes || []).some((x) => x.pid === p.pid && x.name.toLowerCase() === p.name.toLowerCase())) continue;
+    w.processes.set(k, p);
+  }
+  w.startLog = true;
 }
 
 // ---------- Linux ----------
@@ -88,12 +143,16 @@ const arr = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : []
 // Leaves out what the guest agent is running right now (this snapshot's own PowerShell or sh,
 // and what they started): the check's doing, not the file's. The file was opened earlier by a
 // command that has ended, so it isn't one of them.
-function ownOut(processes, agent) {
+// sample: the file's path; what names it is the file running, and is never left out (in the
+// start log, the file's process does come from the guest agent's command that opened it).
+function ownOut(processes, agent, sample = '') {
   if (!agent) return processes;
   const own = new Set([agent]);
+  const s = String(sample).toLowerCase();
+  const names = (p) => !!s && (p.path.toLowerCase() === s || String(p.cmd || '').toLowerCase().includes(s));
   for (let grew = true; grew;) {
     grew = false;
-    for (const p of processes) if (!own.has(p.pid) && own.has(p.parent)) { own.add(p.pid); grew = true; }
+    for (const p of processes) if (!own.has(p.pid) && own.has(p.parent) && !names(p)) { own.add(p.pid); grew = true; }
   }
   return processes.filter((p) => !own.has(p.pid));
 }
@@ -104,6 +163,7 @@ export function parseSnapshot(out) {
   if (!r || typeof r !== 'object') return null;
   return {
     agent: Number(r.agent) || 0,
+    now: /^\d{4}-\d\d-\d\dT[\d:.]+([+-]\d\d:\d\d|Z)?$/.test(r.now || '') ? r.now : null,
     processes: ownOut(arr(r.processes).slice(0, 2000).map((x) => ({ pid: Number(x?.pid) || 0, name: str(x?.name, 120), path: str(x?.path), parent: Number(x?.parent) || 0, cmd: str(x?.cmd) })), Number(r.agent) || 0),
     autoruns: arr(r.autoruns).slice(0, 5000).map((x) => str(x, 600)),
     connections: arr(r.connections).slice(0, 500).map((x) => ({ remote: str(x?.remote, 64), port: Number(x?.port) || 0, state: str(x?.state, 20), pid: Number(x?.pid) || 0 })),
