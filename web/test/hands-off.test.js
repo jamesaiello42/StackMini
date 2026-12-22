@@ -7,11 +7,11 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isIdle } from '../src/idle-watch.js';
 import { inOrder, pauseAfter } from '../src/start-order.js';
-import { readCheck, readProgress } from '../src/updates-script.js';
+import { CHECK, readCheck, readProgress } from '../src/updates-script.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 24000 + Math.floor(Math.random() * 1000);
@@ -34,6 +34,7 @@ const VMS = {
   bbbb0003: [{ autostart: true }, { running: false }],
   cccc0001: [{ os: 'linux' }, { running: true }],
   cccc0002: [{ os: 'windows' }, { running: true }],
+  cccc0004: [{ os: 'linux' }, { running: true }], // and it can't take a snapshot
   cccc0003: [{ os: 'linux', isolated: true, network: { mode: 'none' } }, { running: true }],
 };
 const calls = [];
@@ -70,6 +71,7 @@ before(async () => {
       if (what === 'stop') setTimeout(() => { VMS[id][1].running = false; }, 1500);
       if (what === 'suspend' && id === 'aaaa0005') { status = 500; out = { error: 'the drive is full' }; }
       if (what === 'snapshots' && req.method === 'GET') out = id === 'cccc0001' ? [{ name: 'a', memoryBytes: 500 }, { name: 'b', memoryBytes: 0 }] : [];
+      if (what === 'snapshots' && req.method === 'POST' && id === 'cccc0004') { status = 409; out = { error: "Couldn't take a live snapshot" }; }
       if (what === 'exec' && !more) { execResult = execAnswer(JSON.parse(body).command); out = { pid: 7 }; }
       if (what === 'exec' && more) out = { done: true, truncated: false, ...execResult };
       if (req.url.startsWith('/api/stats')) out = { host: {}, vms: { cccc0001: { diskBytes: 5000 }, cccc0002: { diskBytes: 9000 } } };
@@ -195,6 +197,10 @@ test('Linux updates: counted, a snapshot first, installed, and counted again', a
   const order = calls.filter((c) => c[0] === 'cccc0001').map((c) => (c[1] === 'exec' ? (c[3].command.includes('run.sh') ? 'install' : 'exec') : c[1]));
   assert.ok(order.indexOf('snapshots') < order.indexOf('install') && order.includes('snapshots'), order.join());
   assert.equal(Object.values(JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms.find((v) => v.id === 'cccc0001').snapNotes)[0], 'Before 3 updates');
+  await api('POST', '/api/vms/cccc0004/updates/install', {});
+  const failed = await until('the failure', async () => { const u = await get('/api/vms/cccc0004/updates'); return u.job?.state === 'failed' && u; });
+  assert.match(failed.job.error, /live snapshot/);
+  assert.ok(!did('cccc0004').includes('exec'), 'without its snapshot nothing is installed');
   checkCode = 3;
   await api('POST', `${url}/check`, {});
   assert.match((await done()).job.error, /Could not get lock/);
@@ -209,4 +215,20 @@ test('what the update scripts print', () => {
   assert.deepEqual(readProgress('running\nline 1\nline 2'), { done: false, log: 'line 1\nline 2' });
   assert.deepEqual(readProgress('100\nE: broken'), { done: true, code: 100, log: 'E: broken' });
   assert.deepEqual(readProgress('gone'), { done: true, code: null, log: '' });
+});
+
+test('updates: a machine that is still being set up is not called up to date', () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-bin-'));
+  const tool = (name, script) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  const check = () => {
+    const r = spawnSync('/bin/sh', ['-c', CHECK], { encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin` } });
+    return readCheck({ code: r.status, output: r.stdout });
+  };
+  try {
+    tool('apt-get', `case "$*" in *upgrade*) echo 'Inst bash [1] (2 Ubuntu:24.04/noble-security [amd64])';; esac`);
+    tool('cloud-init', "echo 'status: running'");
+    assert.throws(check, /still being set up/);
+    tool('cloud-init', "echo 'status: done'");
+    assert.deepEqual([check().count, check().security], [1, 1]);
+  } finally { fs.rmSync(bin, { recursive: true, force: true }); }
 });

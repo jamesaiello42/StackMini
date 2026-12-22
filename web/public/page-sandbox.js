@@ -195,13 +195,14 @@ export const TEST_FILES = {
   ].join('\r\n') + '\r\n' },
   linux: { name: 'stackmini-behaviour-test.sh', text: [
     '#!/bin/sh',
-    '# StackMini behaviour test: harmless. It copies sleep, starts it, adds an autostart entry',
+    '# StackMini behaviour test: harmless. It copies sh, starts it, adds an autostart entry',
     '# and looks up a name, so the check has red flags to report.',
     'echo "StackMini behaviour test" > /tmp/stackmini-test.txt',
-    'cp /bin/sleep /tmp/stackmini-test && chmod +x /tmp/stackmini-test',
+    // not sleep: where that is one program with many names (Ubuntu 26.04), a copy with another name ends at once
+    'cp /bin/sh /tmp/stackmini-test && chmod +x /tmp/stackmini-test',
     'mkdir -p "$HOME/.config/autostart"',
-    'printf \'[Desktop Entry]\\nType=Application\\nName=StackMini test\\nExec=/tmp/stackmini-test 1\\n\' > "$HOME/.config/autostart/stackmini-test.desktop"',
-    '/tmp/stackmini-test 90 &',
+    'printf \'[Desktop Entry]\\nType=Application\\nName=StackMini test\\nExec=/tmp/stackmini-test -c true\\n\' > "$HOME/.config/autostart/stackmini-test.desktop"',
+    '/tmp/stackmini-test -c "sleep 90; true" &',
     'getent hosts stackmini-test.example > /dev/null 2>&1',
     'exit 0',
   ].join('\n') + '\n' },
