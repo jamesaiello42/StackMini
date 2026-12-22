@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+- **Downloads and uploads to the image library no longer fill the drive your VMs are on.** They stop when less than 2 GB is left there. Unfinished files that a restart of the runner left behind are deleted, and the same image can't be uploaded twice at once. Restart the runner after updating.
+- **Sandbox runs and file checks clean up after themselves.** Restart the runner after updating.
+  - A VM kept from a sandbox run came back on the Machines page seconds after you deleted it, without its disk, and then couldn't be restored from Recently deleted.
+  - If the runner stopped just as a run or check ended, its throwaway VM stayed behind, still running and not listed anywhere. It's now removed when the runner starts.
+  - A template could be deleted or turned back into a VM while a file check was using it.
+  - A full drive during a run could stop the runner.
 - **Easier on a phone:** a machine's page, Settings and Sandbox have a strip of buttons under the top bar that jump to each card, so you no longer scroll through everything. After you change a machine's settings, **Save changes** stays in sight until you save or discard them, on a computer too. The Machines page shows your first machine without scrolling, and a tap on a button is no longer lost when the list refreshes at that moment.
+- **On a phone, the buttons that jump to a card** sometimes stopped short of it, when a card above was still loading. They now end at the card.
 - **Suspend and live snapshots no longer fill the drive your VMs are on.** A live snapshot needs room for the VM's memory plus 2 GB, and says so if that's missing. A suspend that would leave less than 1 GB stops, and the VM goes on. A suspend that took longer than 5 minutes could freeze the VM afterwards; it now goes on properly. Restart the runner after updating.
 - **Moving a running VM to another Mac survives a restart of StackMini.** Restart the runner on both Macs after updating.
   - If StackMini restarted halfway (an update, for example), a VM with autostart could be started here while it already ran on the other Mac. It now waits for how the move ended, and the old copy never starts by itself.

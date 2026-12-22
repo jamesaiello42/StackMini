@@ -9,7 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { DATA_DIR, which, run as runCmd, sleep } from './util.js';
+import { DATA_DIR, vmDir, which, run as runCmd, sleep } from './util.js';
+import { lexists } from './storage.js';
 import * as qemu from './qemu.js';
 import { withAgent } from './guestagent.js';
 
@@ -52,7 +53,8 @@ function appendLog(r, text) {
   fs.appendFileSync(f, buf.length > room ? Buffer.concat([buf.subarray(0, room), Buffer.from('\n[log truncated at 5 MB]\n')]) : buf);
 }
 
-const note = (r, msg) => appendLog(r, `▸ ${msg}\n`);
+// a note that can't be written (a full drive) must not end the run halfway
+const note = (r, msg) => { try { appendLog(r, `▸ ${msg}\n`); } catch {} };
 
 function setState(r, state, extra = {}) {
   Object.assign(r, { state, ...extra });
@@ -153,7 +155,12 @@ export async function cancelRun(id) {
     return publicRun(r);
   }
   const a = active.get(id);
-  if (a) a.cancel = true;
+  if (!a) { // it ended, but its last state couldn't be saved (a full drive)
+    await qemu.remove(vmIdOf(id)).catch(() => {});
+    setState(r, 'cancelled');
+    return publicRun(r);
+  }
+  a.cancel = true;
   // stopping the VM ends whatever step is waiting on it
   await qemu.stop(vmIdOf(id), { force: true }).catch(() => {});
   return publicRun(load(id) || r);
@@ -167,14 +174,11 @@ export function deleteRun(id) {
   return { ok: true };
 }
 
-/** Is any unfinished run using this template? (the template must not change under it) */
-export function templateInUse(templateId) {
-  return listRuns({ templateId }).some((r) => !FINAL.includes(r.state));
-}
-
 function publicRun(r) {
-  const { template, ...rest } = r;
-  return { ...rest, template: { id: template.id, name: template.name }, final: FINAL.includes(r.state),
+  const { template, keptVm, ...rest } = r;
+  // a kept VM that was deleted since isn't kept any more (the web app would list it again)
+  const kept = keptVm && lexists(vmDir(keptVm.id)) ? { keptVm } : {};
+  return { ...rest, ...kept, template: { id: template.id, name: template.name }, final: FINAL.includes(r.state),
     durationSec: r.startedAt ? Math.round(((r.finishedAt ? Date.parse(r.finishedAt) : Date.now()) - Date.parse(r.startedAt)) / 1000) : null };
 }
 
@@ -190,7 +194,7 @@ function pump() {
     if (!r || r.state !== 'queued') continue;
     const ctl = { cancel: false };
     active.set(id, ctl);
-    execute(r, ctl).finally(() => {
+    execute(r, ctl).catch((e) => console.error(`sandbox run ${id}:`, e.message)).finally(() => {
       active.delete(id);
       pump();
     });
@@ -340,20 +344,24 @@ async function execute(r, ctl) {
     }
   } finally {
     if (tgz) fs.rmSync(tgz, { force: true });
-    if (created) {
-      const keep = r.keep === 'always' || (r.keep === 'on-failure' && ['failed', 'error', 'timeout'].includes(outcome));
-      if (!keep) {
-        // shutting down cleanly isn't needed: the whole VM is thrown away
-        await qemu.remove(id).catch((e) => note(r, `Couldn't delete the sandbox VM: ${e.message}`));
-      } else {
-        await qemu.stop(id, { force: true }).catch(() => {});
-        const kept = load(r.id) || r;
-        kept.keptVm = { id, name: spec.name, spec: { ...spec, cloudInit: spec.cloudInit } };
-        save(kept);
-        note(kept, `Kept the VM as "${spec.name}" so you can look inside. It appears on the Machines page.`);
-      }
-    }
+    if (created) await finishVm(r, spec, outcome);
   }
+}
+
+/** The run is over: delete its VM, or keep it if the run asked for that. */
+async function finishVm(r, spec, outcome) {
+  const id = vmIdOf(r.id);
+  const keep = r.keep === 'always' || (r.keep === 'on-failure' && ['failed', 'error', 'timeout'].includes(outcome));
+  if (!keep) {
+    // shutting down cleanly isn't needed: the whole VM is thrown away
+    await qemu.remove(id).catch((e) => note(r, `Couldn't delete the sandbox VM: ${e.message}`));
+    return;
+  }
+  await qemu.stop(id, { force: true }).catch(() => {});
+  const kept = load(r.id) || r;
+  kept.keptVm = { id, name: spec.name, spec: { ...spec, cloudInit: spec.cloudInit } };
+  save(kept);
+  note(kept, `Kept the VM as "${spec.name}" so you can look inside. It appears on the Machines page.`);
 }
 
 /** Start the command, stream its output into the log, wait for it to finish or time out. */
@@ -416,13 +424,19 @@ async function readGuest(a, file, from) {
 /** After a runner restart: runs that were in flight can't continue. Clean them up. */
 export async function recover() {
   for (const r of listRuns()) {
-    if (r.final) continue;
     const full = load(r.id);
+    if (r.final) {
+      // the runner stopped between the run's end and deleting (or keeping) its VM
+      fs.rmSync(path.join(runDir(r.id), 'project.tgz'), { force: true });
+      if (!full.keptVm && lexists(vmDir(vmIdOf(r.id)))) await finishVm(full, vmSpec(full), full.state);
+      continue;
+    }
     if (full.state === 'queued') {
       queue.push(full.id);
       continue;
     }
     note(full, 'The runner restarted during this run, so it was stopped.');
+    fs.rmSync(path.join(runDir(full.id), 'project.tgz'), { force: true });
     setState(full, 'error', { error: 'The runner restarted during this run' });
     await qemu.remove(vmIdOf(full.id)).catch(() => {});
   }

@@ -13,7 +13,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
-import { DATA_DIR, sleep } from './util.js';
+import { DATA_DIR, vmDir, sleep } from './util.js';
+import { lexists } from './storage.js';
 import * as qemu from './qemu.js';
 import { withAgent, guestInfo, powershell, exec, writeFile, safeName } from './guestagent.js';
 import * as behaviour from './behaviour.js';
@@ -230,7 +231,13 @@ export async function cancelRun(id) {
     return publicRun(r);
   }
   const a = active.get(id);
-  if (a) a.cancel = true;
+  if (!a) { // it ended, but its last state couldn't be saved (a full drive)
+    fs.rmSync(samplePath(id), { force: true });
+    await qemu.remove(id).catch(() => {});
+    setState(r, 'cancelled');
+    return publicRun(r);
+  }
+  a.cancel = true;
   await qemu.stop(id, { force: true }).catch(() => {});
   return publicRun(load(id) || r);
 }
@@ -241,13 +248,6 @@ export function deleteRun(id) {
   fs.rmSync(runDir(id), { recursive: true, force: true });
   return { ok: true };
 }
-/** Is any unfinished check using this template? */
-export function templateInUse(templateId) {
-  let ids = [];
-  try { ids = fs.readdirSync(ROOT()).filter(isRunId); } catch {}
-  return ids.map(load).some((r) => r && r.template.id === templateId && !FINAL.includes(r.state));
-}
-
 function prune() {
   const done = listRuns().filter((r) => r.final);
   for (const r of done.slice(KEEP_RUNS)) fs.rmSync(runDir(r.id), { recursive: true, force: true });
@@ -263,7 +263,7 @@ function pump() {
   busy = true;
   const ctl = { cancel: false };
   active.set(id, ctl);
-  execute(r, ctl).finally(() => {
+  execute(r, ctl).catch((e) => console.error(`file check ${id}:`, e.message)).finally(() => {
     active.delete(id);
     busy = false;
     pump();
@@ -517,8 +517,7 @@ async function execute(r, ctl) {
   } finally {
     fs.rmSync(samplePath(id), { force: true });
     if (created) {
-      await qemu.remove(id).catch((e) => note(r, `Couldn't delete the check's VM: ${e.message}`));
-      note(r, 'Deleted the VM.');
+      await qemu.remove(id).then(() => note(r, 'Deleted the VM.'), (e) => note(r, `Couldn't delete the check's VM: ${e.message}`));
     }
   }
 }
@@ -540,7 +539,13 @@ export async function recover() {
   try { ids = fs.readdirSync(ROOT()).filter(isRunId); } catch {}
   for (const id of ids) {
     const r = load(id);
-    if (!r || FINAL.includes(r.state)) continue;
+    if (!r) continue;
+    if (FINAL.includes(r.state)) {
+      // the runner stopped between the check's end and deleting its file and VM
+      fs.rmSync(samplePath(id), { force: true });
+      if (lexists(vmDir(id))) await qemu.remove(id).catch((e) => console.error(`file check ${id}:`, e.message));
+      continue;
+    }
     if (r.state === 'queued' && fs.existsSync(samplePath(id))) { queue.push(id); continue; }
     fs.rmSync(samplePath(id), { force: true });
     note(r, 'The runner restarted during this check, so it was stopped.');

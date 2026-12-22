@@ -7,15 +7,16 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { isoDir, libraryPath, LIBRARY_RE } from './util.js';
+import { roomCheck, roomStream } from './imgconvert.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const downloads = new Map(); // id -> { id, name, url, received, total, state, error, controller }
-let uploads = 0;
+const uploads = new Set(); // names being uploaded
 
 const kindOf = (n) => (/\.ova$/i.test(n) ? 'appliance' : /\.iso$/i.test(n) ? 'iso' : 'disk');
 
 export function busy() {
-  return uploads > 0 || [...downloads.values()].some((d) => d.state === 'downloading');
+  return uploads.size > 0 || [...downloads.values()].some((d) => d.state === 'downloading');
 }
 
 export function listLibrary() {
@@ -40,13 +41,14 @@ function checkNew(name) {
   const file = libraryPath(name);
   if (!fs.existsSync(isoDir())) throw bad(`The image library folder ${isoDir()} isn't available. Connect its drive, or change it in Settings.`, 409);
   if (fs.existsSync(file)) throw bad(`${name} already exists`, 409);
+  if (uploads.has(name)) throw bad('Already uploading', 409);
+  if ([...downloads.values()].some((d) => d.name === name && d.state === 'downloading')) throw bad('Already downloading', 409);
   return file;
 }
 
-export function startDownload(url, name) {
+export function startDownload(url, name, { room = roomCheck(isoDir()) } = {}) {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw bad('Only http(s) URLs are supported');
   const file = checkNew(name);
-  if ([...downloads.values()].some((d) => d.name === name && d.state === 'downloading')) throw bad('Already downloading', 409);
   const id = crypto.randomBytes(4).toString('hex');
   const controller = new AbortController();
   const d = { id, name, url, received: 0, total: 0, state: 'downloading', startedAt: Date.now(), dir: path.dirname(file), controller };
@@ -59,7 +61,7 @@ export function startDownload(url, name) {
       d.total = Number(res.headers.get('content-length')) || 0;
       const body = Readable.fromWeb(res.body);
       body.on('data', (c) => { d.received += c.length; });
-      await pipeline(body, fs.createWriteStream(part));
+      await pipeline(body, roomStream(room), fs.createWriteStream(part));
       fs.renameSync(part, file);
       d.state = 'done';
     } catch (e) {
@@ -80,21 +82,31 @@ export function cancelDownload(id) {
 }
 
 /** Stream an upload (raw request body) into the library. */
-export async function upload(name, req) {
+export async function upload(name, req, { room = roomCheck(isoDir()) } = {}) {
   const file = checkNew(name);
   const part = path.join(path.dirname(file), `.${name}.upload`);
-  uploads++;
+  uploads.add(name);
   try {
-    await pipeline(req, fs.createWriteStream(part));
+    await pipeline(req, roomStream(room), fs.createWriteStream(part));
     if (fs.existsSync(file)) throw bad(`${name} already exists`, 409);
     fs.renameSync(part, file);
   } catch (e) {
     fs.rmSync(part, { force: true });
     throw e;
   } finally {
-    uploads--;
+    uploads.delete(name);
   }
   return { ok: true, name, size: fs.statSync(file).size };
+}
+
+/** When the runner starts: delete half-downloaded files that its last stop left behind. */
+export function cleanParts() {
+  const dir = isoDir();
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch {}
+  const gone = names.filter((n) => LIBRARY_RE.test((/^\.(.+)\.(part|upload)$/.exec(n) || [])[1] || ''));
+  for (const n of gone) fs.rmSync(path.join(dir, n), { force: true });
+  return gone;
 }
 
 export function removeImage(name) {
