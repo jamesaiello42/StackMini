@@ -2027,9 +2027,12 @@ test("behaviour report: Defender's own scan driver service isn't a new autostart
   b.addSample(w, { processes: [], autoruns: [
     'Service : MpKsl4a1b2c3d = \\??\\C:\\ProgramData\\Microsoft\\Windows Defender\\Definition Updates\\{0A1B}\\MpKslDrv.sys',
     'Service : evil = C:\\Users\\Public\\evil.exe',
+    'Run key HKEY_USERS\\S-1-5-18\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run : x = C:\\Users\\Public\\x.exe C:\\ProgramData\\Microsoft\\Windows Defender\\Definition Updates\\{0A1B}\\MpKslDrv.sys',
+    'Service : MpKslfake = C:\\Users\\Public\\MpKslDrv.sys',
   ], connections: [], dns: [] });
   const rep = b.buildReport(w, {});
-  assert.deepEqual(rep.autoruns, ['Service : evil = C:\\Users\\Public\\evil.exe']);
+  assert.equal(rep.autoruns.length, 3, 'only the real driver entry is left out, not ones that just name the folder or the driver');
+  assert.ok(rep.autoruns.every((a) => !a.startsWith('Service : MpKsl4a1b2c3d')));
 });
 
 test('behaviour report: fixes from the first Windows test-file run', async () => {
