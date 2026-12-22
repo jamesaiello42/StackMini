@@ -73,6 +73,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **🧩 Templates:** turn a configured VM into a locked template, then deploy new VMs from it in seconds. Linked clones only store their changes, so 10 copies of a 20 GB VM start out at a few MB each.
 - **🧪 AI test sandbox:** run your project's tests in a throwaway VM, so code written by an AI coding assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. Copies your folder or clones a repo, runs the command, reports pass or fail, and deletes the VM. Optional no-internet mode, a time limit, and a small CLI that exits with the test's exit code.
 - **🔁 Autostart:** chosen VMs come back up after the host reboots.
+- **⏰ Schedule:** start a VM and suspend or shut it down at set times, on the days you pick.
 - **🔗 Share links:** let someone use one machine's screen from a link for a set time (30 minutes to 30 days), view only or with keyboard and mouse, without your login.
 - **🪶 Tiny footprint:** no frameworks and no build step, three runtime dependencies in total.
 
@@ -254,6 +255,15 @@ Start-Service qemu-ga
 - **Suspend** (on the VM's page) saves the VM's memory to `suspend-state.bin` in its folder and stops it. **Resume** (the Start button) loads it, and the guest carries on where it was. Autostart resumes suspended VMs too. **Discard saved state** throws it away and the next start boots fresh, like after a power cut.
 - While a VM is suspended, its hardware, discs and disks can't change, because QEMU can only load the state into the same hardware. Notes and tags can.
 - Suspend needs QEMU 10.1 or newer when the shared clipboard is on (Homebrew's QEMU is newer). It isn't available for VMs with 3D acceleration, or while a shared folder is mounted in the guest; the error says which. macOS VMs can't be paused or suspended.
+
+**Schedule** (a VM's page, off by default): start the VM at one time and stop it at another, on the days you pick. Use either time or both.
+- **Suspend** saves the VM's memory and stops it; the next start carries on where it was. It has the limits listed above, and encrypted VMs can't be suspended: pick **Shut down** for those and for macOS VMs.
+- **Shut down** only asks the system in the VM. A VM that ignores it keeps running; nothing is ever forced off. macOS waits for a click in its console.
+- A VM is left running while it's being backed up or moved to another Mac. If that lasts more than about 10 minutes, the stop is skipped that day.
+- If the Mac was asleep or off at the time, or StackMini wasn't running, a start or stop up to 10 minutes late still happens. After that it's skipped until the next time.
+- A locked encrypted VM can't start by itself: unlock it first. The card shows what the last run did, and the Machines page shows a tag when it failed.
+- Times use the time zone in `.env` (`TZ`), like backups. A clone, a restored VM and a template have no schedule.
+- API: `PATCH /api/vms/:id` with `{"power": {"start": "08:00", "stop": "23:00", "how": "suspend", "days": [1,2,3,4,5]}}` (0 is Sunday), or `{"power": null}` to turn it off.
 
 **Discs and extra disks** (QEMU VMs): use the VM page's **Drives & disks** card.
 - Every QEMU VM has two CD drives. Discs change immediately on a running VM and are remembered for the next start. VMs started before 3.7.0 need one restart before discs can change while running.
@@ -528,7 +538,7 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 | `TLS_CERT` / `TLS_KEY` | Your own certificate and key (PEM), as paths inside the container, e.g. `/data/tls/my.crt`. They replace the self-signed one |
 | `TRUST_PROXY` | Only behind a reverse proxy: Express's `trust proxy` setting (e.g. `loopback`), so the login limit sees real client addresses |
 | `RUNNER_BIND` | Runner listen address (default `127.0.0.1`) |
-| `TZ` | Time zone for backup schedules, e.g. `Europe/Berlin` (set by `setup.sh`) |
+| `TZ` | Time zone for backup and power schedules, e.g. `Europe/Berlin` (set by `setup.sh`) |
 
 After you change `.env`, run `docker compose up -d` and `./runner/scripts/install-macos.sh`.
 

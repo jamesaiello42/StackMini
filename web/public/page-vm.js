@@ -5,6 +5,7 @@ import {
 } from '/common.js';
 import { pickPath, locationField } from '/folder-picker.js';
 import { backupRows, bindBackupRows } from '/backups.js';
+import { powerCard, bindPower, drawPowerLast } from '/power.js';
 import { drawShareLinks } from '/shares.js';
 import {
   addressUnseenHint, noAddressHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, openConsole,
@@ -58,6 +59,7 @@ export async function viewVm(id) {
     checkRunner([vm]);
     if (wasPending && !vm.status?.pending) return viewVm(id);
     if ($('#storage-card')) drawStorage();
+    drawPowerLast(vm);
     if (wasBackingUp && !vm.status?.backup) { loadBackups(); lastLine(); }
     if ($('#vm-head')) drawHead();
     if (wasRunning !== !!vm.status?.running) { loadSnaps(); drawDrives(); }
@@ -106,6 +108,7 @@ export async function viewVm(id) {
           <div class="hint" id="snap-hint">${vm.engine === 'qemu' ? 'Snapshots save the disks (and UEFI settings) so you can roll back. Taken while the VM runs, a snapshot also saves its memory: restoring it puts the VM back exactly where it was, running.' : 'Snapshots save the disk so you can roll back. Shut the VM down to take, restore or delete them.'}</div>
           <div id="snap-list"></div>
         </div>
+        ${powerCard(vm)}
         <div class="card stack" id="backup-card">
           <div class="u-between u-gap8">
             <h2 class="u-h2">Backups</h2>
@@ -334,6 +337,8 @@ export async function viewVm(id) {
   bindUsb(v, vm, id);
   bindRdp(v, vm, id, () => viewVm(id));
   bindGpuDriver(v, vm, id);
+
+  bindPower(v, id, (r) => { vm = r; drawPowerLast(vm); });
 
   // backups
   const policyUi = () => {

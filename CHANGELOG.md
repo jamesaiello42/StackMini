@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Schedule:** a VM can start, and suspend or shut down, by itself at times you choose on its page, on the days you pick. Off by default. Nothing is forced off, a VM that's being backed up is left running, and a time missed by more than 10 minutes is skipped. The Machines page shows the times on the VM's card.
 - Fix: **the mouse on Windows 95, 98 and Me** drifted away from the pointer in the console, so taps and clicks landed somewhere else. Windows 9x doubles faster mouse moves and loses some that arrive together. The runner now sends moves it follows exactly, and presses buttons only when the pointer is there. Restart the runner after updating.
 - Fix: **the console's sound stopped after you left it.** It now comes back when you return from another app, and a console you open again has sound from the first tap if you had it on. On an iPhone it also plays in silent mode, like a video does.
 - Fix: **file checks got stuck at "Booting"** with a Windows test template. Windows' Fast Startup only hibernates it at shutdown, so the guest agent never answered in the copy. New Windows on ARM VMs with a local account now turn Fast Startup off, and the test template's check stops you if it's on. Also fixed: **Make test template** did nothing for a VM that had been one before, and **Check a file** didn't offer a new template until you reloaded the page. Restart the runner after updating.

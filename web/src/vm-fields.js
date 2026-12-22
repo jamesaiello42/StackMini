@@ -165,6 +165,7 @@ export function validateVm(input, existing = {}) {
       keep: Math.min(365, Math.max(1, parseInt(b.keep ?? 7, 10) || 7)),
     };
   }
+  if (input.power !== undefined) vm.power = cleanPower(input.power);
   str('sourceImage', ISO_RE);
   if (vm.sourceImage && !DISK_RE.test(vm.sourceImage)) throw bad('Disk images must be .qcow2, .img, .vmdk, .vdi, .vhdx or .raw');
   if (input.cloudInit !== undefined) vm.cloudInit = input.cloudInit ? validateCloudInit(input.cloudInit) : null;
@@ -196,6 +197,7 @@ export function validateVm(input, existing = {}) {
     vm.engine = 'tart';
   }
   if (vm.os === 'macos') vm.engine = 'tart';
+  if (vm.engine === 'tart' && vm.power?.how === 'suspend') throw bad("macOS and Rosetta VMs (Tart) can't be suspended: pick Shut down for the schedule");
   if (vm.engine === 'tart') {
     const what = vm.rosetta ? 'Linux VMs with Rosetta' : 'macOS VMs';
     vm.arch = 'aarch64';
@@ -252,6 +254,24 @@ export function validateVm(input, existing = {}) {
     if (input[k] !== undefined && vm[k] && library.known && !inLibrary(vm[k])) throw bad(`ISO not found: ${vm[k]}`);
   }
   return vm;
+}
+
+/** The power schedule: { start, stop, how, days }, or null for none. Times are HH:MM or null. */
+function cleanPower(input) {
+  if (input === null || (typeof input === 'object' && !input.start && !input.stop)) return null;
+  const p = { savedAt: new Date().toISOString() };
+  for (const k of ['start', 'stop']) {
+    if (input[k] && !/^([01]\d|2[0-3]):[0-5]\d$/.test(input[k])) throw bad(`power.${k} must be HH:MM`);
+    p[k] = input[k] || null;
+  }
+  if (p.start === p.stop) throw bad('Pick different times to start and to stop');
+  p.how = input.how || 'suspend';
+  if (!['suspend', 'shutdown'].includes(p.how)) throw bad('power.how must be suspend or shutdown');
+  const days = input.days === undefined ? [0, 1, 2, 3, 4, 5, 6] : input.days;
+  if (!Array.isArray(days) || !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) throw bad('power.days must be a list of 0 (Sunday) to 6 (Saturday)');
+  if (!days.length) throw bad('Pick at least one day for the schedule');
+  p.days = [...new Set(days)].sort();
+  return p;
 }
 
 /** One network card's settings: { mode, iface?, name? }. */
