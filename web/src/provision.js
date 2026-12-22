@@ -7,7 +7,7 @@ import { cleanLocation, cleanName } from './names.js';
 import { library, refreshLibrary, inLibrary } from './library.js';
 import { appForwards } from './apps.js';
 import { cleanApps } from './app-rules.js';
-import { validateVm, usedHostPorts, freePort } from './vm-fields.js';
+import { validateVm, usedHostPorts, takenPorts, freePort } from './vm-fields.js';
 
 function hostAddress(req) {
   return (req.headers.host || 'localhost').replace(/:\d+$/, '');
@@ -97,10 +97,10 @@ export async function quickCreate(b, req, extra = null) {
   }
   const apps = cleanApps(b.apps, { image: entry.id, rosetta, network: b.network?.mode || 'nat', customUserData: b.cloudInit?.customUserData });
   if (apps.length && !host.apps) throw bad('Restart the runner on the Mac first: the one that runs now is older and can\'t set up apps');
-  const used = usedHostPorts();
   // no port forwards outside NAT, nor for Rosetta VMs (Virtualization.framework's NAT has none)
   const bridged = (b.network?.mode || 'nat') !== 'nat';
   const noForward = bridged || rosetta;
+  const used = noForward || b.sshPort ? usedHostPorts() : await takenPorts([2222]);
   const sshPort = noForward ? null : b.sshPort ? parseInt(b.sshPort, 10) : freePort(2222, used);
   if (!noForward && !(sshPort > 1023 && sshPort < 65536)) throw bad('SSH port must be 1024-65535');
   if (!noForward && b.sshPort && used.has(`tcp:${sshPort}`)) throw bad(`Port ${sshPort} is already forwarded by another VM`);

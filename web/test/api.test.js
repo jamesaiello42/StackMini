@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { WEB_SOURCE, BASE, calls, uploads, bodies, startFails, api, waitFor, dataDir, cookie } from './web-app.js';
+import { WEB_SOURCE, BASE, calls, uploads, bodies, startFails, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
 
 test('rejects anonymous requests and bad passwords', async () => {
   assert.equal((await fetch(`${BASE}/api/vms`)).status, 401);
@@ -83,6 +83,12 @@ test('clone assigns fresh forwarded ports', async () => {
   const c = await r.json();
   assert.equal(r.status, 200, JSON.stringify(c));
   assert.equal(c.portForwards[0].host, 2223);
+  // a VM can't start with a port that another program on the Mac has
+  busyPorts.push(2224, 2225);
+  try {
+    const next = await (await api('POST', `/api/vms/${vmId}/clone`, { name: 'ci-vm copy 2' })).json();
+    assert.equal(next.portForwards[0].host, 2226);
+  } finally { busyPorts.length = 0; }
 });
 
 test('Quick create validates cloud-init input', async () => {

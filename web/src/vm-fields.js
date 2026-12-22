@@ -1,6 +1,6 @@
 // Checks everything a request can set on a VM before it is saved or sent to the runner.
 import { sha512crypt, isSha512Crypt } from './sha512crypt.js';
-import { OLD_WINDOWS, db, bad } from './core.js';
+import { OLD_WINDOWS, db, runner, bad } from './core.js';
 import { NAME_RE, NAME_MSG, ISO_RE, DISK_RE } from './names.js';
 import { library, inLibrary } from './library.js';
 import { cleanLinks } from './web-links.js';
@@ -341,6 +341,25 @@ export function usedHostPorts(exceptId) {
     ...(v.portForwards || []).map((f) => `${f.proto}:${f.host}`),
     ...(v.rdp?.enabled && v.rdp.port ? [`tcp:${v.rdp.port}`] : []),
   ]));
+}
+/**
+ * The ports that new forwards can't have: the other VMs' and, near the ports in `starts` where the search
+ * begins, those of other programs on the Mac. A VM with one of those wouldn't start.
+ */
+export async function takenPorts(starts) {
+  const ask = new Set();
+  for (const start of starts) {
+    const vms = usedHostPorts();
+    for (let i = 0; i < 10; i++) { const p = freePort(start, vms); if (p < 65536) ask.add(p); }
+  }
+  const all = [...ask];
+  const busy = [];
+  for (let i = 0; i < all.length; i += 40) { // the runner takes 40 at a time
+    // an older runner can't tell: then it's as before, and the start says what is wrong
+    const r = await runner('POST', '/api/ports/busy', { ports: all.slice(i, i + 40) }).catch(() => ({}));
+    busy.push(...(r.busy || []));
+  }
+  return new Set([...usedHostPorts(), ...busy.map((p) => `tcp:${p}`)]);
 }
 export function freePort(start, used, proto = 'tcp') {
   let p = start;

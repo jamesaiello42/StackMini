@@ -98,7 +98,7 @@ test('making a server with apps: free ports, the setup in its first start, and i
     if (req.url !== '/api/ports/busy' && !exec) return handlers.forEach((h) => h(req, res));
     let body = '';
     req.on('data', (c) => (body += c)).on('end', () => {
-      if (req.url === '/api/ports/busy') return say({ busy: JSON.parse(body).ports.filter((p) => p === 8096) });
+      if (req.url === '/api/ports/busy') return say({ busy: JSON.parse(body).ports.filter((p) => [2222, 8096].includes(p)) });
       if (exec[1]) return say({ done: true, code: 0, output: /^sed/.test(commands.at(-1)) ? 'made-in-the-server\n' : 'docker done\njellyfin done 1 1\ngrafana done 1 1\n' });
       commands.push(JSON.parse(body).command);
       say({ pid: 5 });
@@ -115,6 +115,7 @@ test('making a server with apps: free ports, the setup in its first start, and i
     const to = (guest) => vm.portForwards.find((f) => f.guest === guest)?.host;
     assert.equal(to(8096), 8097, "8096 is another program's");
     assert.equal(to(3000), 3000);
+    assert.equal(to(22), 2223, 'and so is 2222');
     assert.ok(!JSON.stringify(vm).includes('compose.yaml'), 'the list of VMs stays small');
     assert.ok(await waitFor(() => bodies[`POST /api/vms/${vm.id}/prepare`]));
     const { cloudInit } = JSON.parse(bodies[`POST /api/vms/${vm.id}/prepare`]);
