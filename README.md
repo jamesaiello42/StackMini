@@ -402,7 +402,7 @@ Some programs only show what they do once they can reach the internet. The fake 
 File checks run a file you don't trust in a throwaway, isolated copy of a test template. A test template is a Windows or Linux VM you set up once.
 
 1. **Set it up while it has internet:** install Windows (or Linux), the QEMU guest agent (Windows: `virtio-win-guest-tools` from the VirtIO drivers disc) and whatever the files you'll test need. On Windows keep **Microsoft Defender** on and update it: what it detects counts as a red flag in the report.
-2. **Check it while it runs:** on the **Sandbox** page, under **Test templates**, pick the VM and click **Check**. It lists what's ready and what's missing (guest agent, PowerShell, Defender and how old its definitions are, a local account; on Linux `strace`, `file`, `python3`). Only a missing guest agent or PowerShell blocks it.
+2. **Check it while it runs:** on the **Sandbox** page, under **Test templates**, pick the VM and click **Check**. It lists what's ready and what's missing (guest agent, PowerShell, Defender and how old its definitions are, a local account, Fast Startup off, signing in by itself; on Linux `strace`, `file`, `python3`). A missing guest agent or PowerShell, or Fast Startup on, blocks it. Nothing is chosen at first, so a click can't isolate the wrong VM.
 3. **Shut it down and click Make test template.** It becomes a template that is isolated for good, so every copy made from it is isolated too. Isolated templates aren't offered for code test runs, which may need the internet.
 - **API:** `GET /api/vms/:id/check-readiness` (VM running), `POST /api/vms/:id/check-template` (VM shut down), `GET /api/check-templates`.
 
@@ -412,7 +412,8 @@ On the **Sandbox** page, under **Check a file**, pick a file, a test template, t
 
 - **What happens:** StackMini makes a throwaway, isolated copy of the template, boots it, copies the file into the user's Downloads folder (as `sample-<hash>`, keeping a simple extension like `.exe`), opens it as the signed-in user, and takes a screenshot every 15 seconds. When the time is up it deletes the VM. The run keeps the file's name, SHA-256, the screenshots and a log.
 - **Your Mac:** the file is stored on the Mac only until it's in the VM, read-only and without its extension, so it can't be opened by a double-click by mistake. The VM has no network to the Mac, your home network or the internet.
-- **Windows:** to see a program's windows, set the template to sign in automatically (otherwise the file opens as SYSTEM, without a visible window; the run says which).
+- **Windows:** to see a program's windows, set the template to sign in automatically: the readiness check's **Windows signs in by itself** item says how. Otherwise the file opens as SYSTEM behind the lock screen, without a visible window; the run says which.
+- **Microsoft Defender:** when the time is up, a Windows check asks Defender what it found in that copy. A detection shows as a **Red flag** with its name and severity, and in the log. EICAR shows up as `Virus:DOS/EICAR_Test_File`.
 - **What it can't tell you:** a check is not proof that a file is safe. Clever programs notice VMs, or wait longer than the check. Treat a quiet result as "no red flags found". Never test real malware you don't need to: [EICAR's test file](https://www.eicar.org/download-anti-malware-testfile/) is the harmless way to see it work.
 - **API:** `PUT /api/filechecks?template=ID&name=FILE&durationSec=300&network=none|fakenet` with the file as the body; `GET /api/filechecks`, `GET /api/filechecks/:id`, `…/log`, `…/shots/:n`; `POST …/cancel`; `DELETE /api/filechecks/:id`. One check runs at a time; files up to 512 MB.
 

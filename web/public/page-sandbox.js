@@ -42,14 +42,19 @@ async function drawCheckTemplates() {
     <div class="hint">File checks run a file you don't trust in a throwaway copy of a test template. Set one up like a normal VM while it has internet: install Windows (or Linux), the QEMU guest agent (Windows: <b>virtio-win-guest-tools</b> from the VirtIO drivers disc) and what your files need. Keep Microsoft Defender on: what it finds counts as a red flag. Then, while the VM runs, click <b>Check</b>; shut it down and click <b>Make test template</b>. That isolates it for good, and every copy of it too.</div>
     ${tpls.length ? `<div class="stack">${tpls.map((t) => `<div><b>✅ ${esc(t.name)}</b> <span class="hint">${esc(t.os)} · ${esc(t.arch || '')}</span></div>`).join('')}</div>` : ''}
     ${cands.length ? `<div class="grid2 u-items-center">
-      <label>VM<select id="ct-vm">${cands.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} (${esc(v.os)}${v.status?.running ? ', running' : ''})</option>`).join('')}</select></label>
+      <label>VM<select id="ct-vm"><option value="">Choose a VM…</option>${cands.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} (${esc(v.os)}${v.status?.running ? ', running' : ''})</option>`).join('')}</select></label>
       <div class="btn-row"><button class="btn" id="ct-check">Check</button><button class="btn primary" id="ct-make">Make test template</button></div>
     </div><ul class="u-ol" id="ct-result"></ul>` : '<div class="hint">No Windows or Linux VMs to make a test template from yet.</div>'}`;
   const vmId = () => $('#ct-vm')?.value;
   const show = (r) => { $('#ct-result').innerHTML = items(r) || ''; };
+  // nothing is chosen at first: "Make test template" isolates a VM for good
+  const pick = () => { const on = !!vmId(); $('#ct-check').disabled = !on; $('#ct-make').disabled = !on; };
   const cur = cands.find((v) => v.id === vmId());
   if (cur?.checkReadiness) show(cur.checkReadiness);
-  if ($('#ct-vm')) $('#ct-vm').onchange = () => show(cands.find((v) => v.id === vmId())?.checkReadiness);
+  if ($('#ct-vm')) {
+    pick();
+    $('#ct-vm').onchange = () => { pick(); show(cands.find((v) => v.id === vmId())?.checkReadiness); };
+  }
   if ($('#ct-check')) $('#ct-check').onclick = async (e) => {
     const r = await act(e.target, () => api('GET', `/api/vms/${encodeURIComponent(vmId())}/check-readiness`));
     if (r) show(r);
@@ -67,12 +72,18 @@ const FC_STATE = {
   copying: ['installing', 'Copying the file in'], running: ['installing', 'Running'], done: ['running', 'Finished'], error: ['error', 'Error'], cancelled: ['stopped', 'Cancelled'],
 };
 let fcLast = '';
+function defenderLine(d) {
+  if (!d) return '';
+  if (!d.checked) return `<div class="hint">Microsoft Defender: couldn't ask (${esc(d.error || '?')})</div>`;
+  if (!d.detections?.length) return '<div class="hint">Microsoft Defender found nothing.</div>';
+  return `<div><span class="status error">Red flag</span> Microsoft Defender found ${d.detections.map((x) => `<b>${esc(x.name)}</b> (${esc(x.severity)}${x.removed ? ', removed' : ''})`).join(', ')}</div>`;
+}
 async function drawFileChecks(force = false) {
   const list = $('#fc-runs');
   if (!list) return;
   const runs = await api('GET', '/api/filechecks').catch(() => null);
   if (!Array.isArray(runs)) return;
-  const key = JSON.stringify(runs.map((r) => [r.id, r.state, r.shots]));
+  const key = JSON.stringify(runs.map((r) => [r.id, r.state, r.shots, !!r.defender]));
   if (!force && key === fcLast) return;
   fcLast = key;
   list.innerHTML = runs.length ? runs.map((r) => {
@@ -82,6 +93,7 @@ async function drawFileChecks(force = false) {
     return `<div class="stack u-mb16" data-fc="${esc(r.id)}">
       <div class="u-between u-gap8"><div><b>${esc(r.fileName)}</b> <span class="status ${cls}">${esc(label)}</span>
         <div class="hint">${r.sha256 ? `SHA-256 <code>${esc(r.sha256)}</code> · ` : ''}${esc(r.template?.name || '')} · ${r.network === 'fakenet' ? 'fake internet' : 'no network'} · ${Math.round((r.durationSec || 0) / 60)} min${r.openedAs ? ` · opened as ${esc(r.openedAs)}` : ''}</div>
+        ${defenderLine(r.defender)}
         ${r.error ? `<div class="hint">${esc(r.error)}</div>` : ''}</div>
         <div class="btn-row">${r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>'}
           <button class="btn small ghost" data-fc-log>Log</button></div></div>
