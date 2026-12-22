@@ -21,6 +21,8 @@ import * as behaviour from './behaviour.js';
 const ROOT = () => path.join(DATA_DIR, 'filecheck');
 const KEEP_RUNS = 30;
 const FILE_LIMIT = 512 * 1024 ** 2;
+// a run whose file never arrives stops counting as using its template after this
+const UPLOAD_LIMIT_MS = 60 * 60 * 1000;
 const SHOT_EVERY_MS = 15000;
 const MAX_SHOTS = 60;
 const BOOT_LIMIT_MS = 10 * 60e3;
@@ -142,6 +144,12 @@ export function createRun(body) {
   const r = { id: `fck${crypto.randomBytes(4).toString('hex')}`, ...req, state: 'uploading', createdAt: new Date().toISOString() };
   save(r);
   prune();
+  setTimeout(() => {
+    const cur = load(r.id);
+    if (cur?.state !== 'uploading') return;
+    note(cur, 'The file never arrived.');
+    setState(cur, 'error', { error: 'The file never arrived' });
+  }, UPLOAD_LIMIT_MS).unref();
   return publicRun(r);
 }
 
@@ -161,13 +169,20 @@ export async function receiveFile(id, stream) {
     },
   });
   const file = samplePath(id);
+  // cancelled (or given up on) while the file was on its way: it stays that way
+  const stillWanted = () => {
+    if (load(id)?.state === 'uploading') return true;
+    fs.rmSync(file, { force: true });
+    return false;
+  };
   try {
     await pipeline(stream, count, fs.createWriteStream(file, { mode: 0o400 }));
   } catch (e) {
     fs.rmSync(file, { force: true });
-    setState(r, 'error', { error: e.message });
+    if (stillWanted()) setState(r, 'error', { error: e.message });
     throw e.status ? e : err(400, `Upload failed: ${e.message}`);
   }
+  if (!stillWanted()) throw err(409, 'The check was cancelled while the file was uploading');
   if (!size) {
     fs.rmSync(file, { force: true });
     setState(r, 'error', { error: 'The file is empty' });
