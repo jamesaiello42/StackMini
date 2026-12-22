@@ -18,6 +18,7 @@ let nextPort = 23000 + Math.floor(Math.random() * 7000);
 let runner;
 const asked = [];
 let vmStatus = { running: true };
+let backupAnswers = []; // [status, body] for each backup request and each question about it
 
 before(async () => {
   runner = http.createServer((req, res) => {
@@ -25,6 +26,12 @@ before(async () => {
     req.on('end', () => {
       asked.push(`${req.method} ${req.url.split('?')[0]}`);
       res.setHeader('content-type', 'application/json');
+      if (/\/backup$|^\/api\/jobs\//.test(req.url)) {
+        const [code, body] = backupAnswers.shift() || [500, { error: 'nothing left' }];
+        if (!code) return req.socket.destroy();
+        res.statusCode = code;
+        return res.end(JSON.stringify(body));
+      }
       const out = req.url.endsWith('/migration-info') ? { disks: [] }
         : /\/status/.test(req.url) ? vmStatus
           : req.url === '/api/info' ? { hostArch: 'aarch64', hostname: 'here', engines: {}, dataDir: '/x' } : { ok: true };
@@ -42,7 +49,7 @@ async function webWith(files) {
   for (const [n, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), typeof text === 'string' ? text : JSON.stringify(text));
   const port = nextPort++;
   const child = spawn(process.execPath, ['src/server.js'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...process.env, PORT: String(port), DATA_DIR: dir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: TOKEN, ADMIN_PASSWORD: 'secret', MIGRATE_RETRY_MS: '10' } });
+    env: { ...process.env, PORT: String(port), DATA_DIR: dir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: TOKEN, ADMIN_PASSWORD: 'secret', MIGRATE_RETRY_MS: '10', BACKUP_TICK_MS: '100' } });
   const w = { dir, port, child, err: '', exited: null };
   child.stderr.on('data', (d) => { w.err += d; });
   child.on('exit', (code) => { w.exited = code; });
@@ -152,4 +159,33 @@ test('a broken WebSocket frame never stops the web app', async () => {
   await wait(200);
   assert.equal(w.exited, null);
   assert.equal((await w.api('GET', '/api/vms')).length, 1);
+});
+
+test('a scheduled backup is tried again after something passing, and only a real failure is reported', async () => {
+  const daily = { backup: { schedule: 'daily', time: '00:00', keep: 3 } };
+  const lastOf = async (w, id) => {
+    for (let i = 0; i < 100; i++) {
+      const { lastBackup } = await w.api('GET', `/api/vms/${id}`);
+      if (lastBackup) return lastBackup;
+      await wait(50);
+    }
+    return assert.fail('no backup');
+  };
+  const running = [200, { id: 'j1', state: 'running' }];
+  const done = [200, { id: 'j1', state: 'done', result: { path: 'x/1', sizeBytes: 5, live: false } }];
+  backupAnswers = [
+    [409, { error: 'This VM is busy: it is being cloned.' }],
+    running, [404, { error: 'job not found' }], // the runner restarted halfway
+    running, [0], running, done, // one lost answer is no failure
+  ];
+  const w = await webWith({ 'vms.json': { vms: [vm('back0001', daily)] } });
+  const good = await lastOf(w, 'back0001');
+  assert.deepEqual([good.ok, good.path, backupAnswers.length], [true, 'x/1', 0]);
+  await wait(300);
+  assert.equal((await w.api('GET', '/api/vms/back0001')).lastBackup.at, good.at, 'one backup, not a second one right after it');
+  w.child.kill();
+
+  backupAnswers = [running, [200, { id: 'j1', state: 'error', error: 'The drive is full' }]];
+  const failed = await lastOf(await webWith({ 'vms.json': { vms: [vm('back0002', daily)] } }), 'back0002');
+  assert.deepEqual([failed.ok, failed.error], [false, 'The drive is full'], 'not tried again: copying it all once more would fail too');
 });
