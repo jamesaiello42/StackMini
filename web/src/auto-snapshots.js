@@ -20,6 +20,7 @@ async function prune(vm) {
   const ours = (vm.autoSnaps || []).filter((n) => NAME_RE.test(n) && there.includes(n)).sort();
   while (ours.length > vm.autoSnap.keep) {
     await runner('DELETE', `${snapsOf(vm)}/${encodeURIComponent(ours[0])}?engine=${vm.engine}`, undefined, LONG);
+    if (vm.snapNotes) delete vm.snapNotes[ours[0]];
     audit(null, 'snapshot-delete', vm, { snapshot: ours.shift() });
   }
   vm.autoSnaps = ours;

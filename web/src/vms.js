@@ -13,6 +13,8 @@ import { copyOf } from './vm-copy.js';
 import { provision, withStatus, quickCreate } from './provision.js';
 import { refuseIfSandboxBusy } from './sandbox.js';
 import { refuseIfNeededInTrash } from './trash.js';
+import { refuseIfProtected } from './protect.js';
+import { describeChanges } from './changes.js';
 
 export const vmsRoutes = express.Router();
 
@@ -214,6 +216,8 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   // only what this request changed: a backup or another page may have changed the rest meanwhile
   for (const k of Object.keys(next)) if (JSON.stringify(next[k]) !== JSON.stringify(before[k])) vm[k] = next[k];
   saveDb();
+  const said = describeChanges(before, next);
+  if (said.length) audit(req, 'settings', vm, { changes: said });
   res.json({ ...(await withStatus(vm)), ...(live?.changed ? { sharesLive: live } : {}) });
 }));
 
@@ -230,6 +234,7 @@ vmsRoutes.post('/api/vms/:id/:action', actionOf('pause', 'resume', 'suspend'), w
 
 vmsRoutes.delete('/api/vms/:id/suspend', wrap(async (req, res) => {
   const vm = qemuVmFor(req);
+  refuseIfProtected(vm, 'made to forget its saved state');
   await runner('DELETE', `/api/vms/${vm.id}/suspend`);
   vm.lastAction = { action: 'discard-state', at: new Date().toISOString() };
   saveDb();
@@ -239,6 +244,7 @@ vmsRoutes.delete('/api/vms/:id/suspend', wrap(async (req, res) => {
 vmsRoutes.delete('/api/vms/:id', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
+  refuseIfProtected(vm, 'deleted');
   if (vm.pending && !['error'].includes(vm.pending.stage)) throw bad('Wait for setup to finish before deleting', 409);
   const children = db.vms.filter((v) => v.baseTemplate === vm.id);
   if (children.length) throw bad(`These VMs are linked to this template: ${children.map((v) => v.name).join(', ')}. Delete them first.`, 409);
@@ -286,6 +292,7 @@ vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'
   if (!vm) throw bad('not found', 404);
   const a = req.params.action;
   if (vm.pending) throw bad('This VM is still being set up', 409);
+  if (a === 'kill' || a === 'reset') refuseIfProtected(vm, a === 'kill' ? 'forced off' : 'reset');
   if (vm.template && a === 'start') throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (a === 'start') {
     res.locals.startInfo = await startVm(vm);

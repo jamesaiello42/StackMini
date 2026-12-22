@@ -51,6 +51,7 @@ let health = { ok: true };
 
 let commandPolls = 0;
 const groupCalls = [];
+const snaps = [{ name: `before-${'x'.repeat(33)}`, created: '2026-03-01T10:00:00.000Z', live: true, memoryBytes: GB }];
 function runnerAnswer(url, method) {
   const [, execId, pid] = url.pathname.match(/^\/api\/vms\/(\w+)\/exec(?:\/(\d+))?$/) || [];
   if (execId && !pid) return { pid: 9 };
@@ -60,6 +61,7 @@ function runnerAnswer(url, method) {
   const id = url.pathname.match(/^\/api\/vms\/(\w+)\//)?.[1];
   const vm = VMS.find((v) => v[0] === id);
   if (url.pathname.endsWith('/status') && vm) return vm[2];
+  if (url.pathname === '/api/vms/aaaa0001/snapshots') return snaps;
   if (/\/(snapshots|usb)$/.test(url.pathname)) return [];
   if (url.pathname === '/api/info') return { hostname: 'test-mac', hostArch: 'aarch64', platform: 'darwin', cpus: 10, memoryMB: 65536, freeMemoryMB: 20000, dataDir,
     engines: { qemu: { available: true, binaries: { aarch64: '/opt/homebrew/bin/qemu-system-aarch64', x86_64: '/opt/homebrew/bin/qemu-system-x86_64' }, swtpm: true }, tart: { available: true } }, accel: { aarch64: 'hvf', x86_64: 'tcg' }, network: { interfaces: [] }, awake };
@@ -131,6 +133,7 @@ const open = async (hash, title) => {
   await page.run((h) => { location.hash = h; }, hash);
   await page.until(`the page ${hash} (script errors: ${page.problems.join('; ') || 'none'})`, (want) => document.querySelector('#view h1')?.textContent.includes(want), title);
 };
+const api = (id, body) => page.run((v, b) => fetch(`/api/vms/${v}`, { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-vmm': '1' }, body: JSON.stringify(b) }).then((r) => r.status), id, body);
 const settle = () => page.run(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r(true))); }));
 
 check('a VM frozen by a full drive says so on its card and its page, and offers Resume', async () => {
@@ -498,6 +501,46 @@ check('creating a VM opens its page; a shared folder and Remote Desktop show up 
   await open('#/vm/aaaa0007', 'Imported');
   await page.run(() => document.querySelector('#rdp-on').click());
   await page.until('Remote Desktop to be on', () => !!document.querySelector('#rdp-off'));
+  assert.deepEqual(page.problems, []);
+});
+
+check('phone: protect a machine, add its web page, write a note on a snapshot, and sort the machines', async () => {
+  await page.size(390, 844, true);
+  await open('#/vm/aaaa0001', 'Small Linux');
+  await page.until('the snapshot', () => document.querySelector('#snap-list [data-restore]'));
+  page.answer('Note about', 'Before the big update');
+  await page.click('#snap-list [data-snote]');
+  await page.until('the note', () => /Before the big update/.test(document.querySelector('#snap-list').textContent));
+  await page.click('#protect');
+  await page.until('the protection', () => /protected/.test(document.querySelector('#vm-head').textContent));
+  assert.deepEqual(await page.run(() => ['#delete', '[data-restore]'].map((s) => document.querySelector(s).disabled)), [true, true]);
+  assert.equal(await page.run(() => document.querySelectorAll('#vm-head [data-act=kill], #vm-head [data-act=reset]').length), 0);
+  await page.fill('[name=linkName]', '<b>Router</b>');
+  await page.fill('[name=linkAddress]', 'https://router.example/');
+  await page.click('.link-add button');
+  await page.until('the page in the list', () => document.querySelector('#weblinks-card .drive-row a')?.textContent === '<b>Router</b>');
+  await page.fill('[name=linkAddress]', '8123');
+  await page.click('.link-add button');
+  await page.until('what a port needs', () => /Forward a port to 8123/.test(document.querySelector('#weblinks-card').textContent));
+  assert.ok(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 0, 'fits');
+  await open('#/', 'Machines');
+  const chip = await page.until('the page on the card', () => { const a = document.querySelector('.vm-card[data-id=aaaa0001] .web-link'); return a && [a.textContent, a.getAttribute('href'), a.rel]; });
+  assert.deepEqual(chip, ['↗ <b>Router</b>', 'https://router.example/', 'noopener noreferrer']);
+  const names = () => page.run(() => [...document.querySelectorAll('.vm-grid')[0].querySelectorAll('.vm-name')].map((n) => n.textContent.trim()));
+  const sort = (by) => page.run((v) => { const s = document.querySelector('#vm-sort'); s.value = v; s.dispatchEvent(new Event('change')); }, by);
+  await sort('name');
+  await page.until('the machines by name', () => document.querySelector('.vm-card .vm-name').textContent.trim() === 'Imported Windows');
+  assert.deepEqual((await names()).slice(0, 2), ['Imported Windows', 'macOS']);
+  await open('#/settings', 'ettings');
+  await open('#/', 'Machines');
+  await page.until('the same order later', () => document.querySelector('.vm-card .vm-name')?.textContent.trim() === 'Imported Windows');
+  await sort('memory');
+  await page.until('the biggest first', () => /^Windows with/.test(document.querySelector('.vm-card .vm-name').textContent.trim()));
+  await sort('added');
+  await page.until('the first order', () => document.querySelector('.vm-card .vm-name').textContent.trim() === 'Small Linux');
+  await open('#/activity/aaaa0001', 'Activity');
+  await page.until('what changed', () => /Protection from off to on/.test(document.querySelector('#act-all').textContent));
+  await api('aaaa0001', { protected: false, links: [] });
   assert.deepEqual(page.problems, []);
 });
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Protect a machine:** tick **Protect this machine** under **Danger zone** on its page, and it can't be deleted, forced off, reset or put back to a snapshot until you untick it.
+- **Web pages of a machine:** add a port or an address on its page, and it opens with one tap from the Machines page.
+- **Notes on snapshots,** such as "before the big update".
+- **The activity list says which settings changed,** from what to what. Notes and passwords are never shown there.
+- **Sort the Machines page** by name, by which ones run, by what you used last, or by memory or disk size. Favourites stay at the top.
 - **A copy of a VM no longer takes over its jobs.** A VM cloned, or made from a template, while the original was being exported said "being exported" for good, so it could never start.
 - **Space inside a machine:** its page shows how full its drives are, the Machines page marks one that's nearly full, and an alert can tell you. Needs the guest agent. Restart the runner after updating.
 - **Health check:** get an alert, or a restart, when a machine stops answering. It's on a machine's page and off by default, and the Machines page marks one that doesn't answer.

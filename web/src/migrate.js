@@ -4,6 +4,7 @@ import { PROFILES } from './catalog.js';
 import { LONG, requestJson, db, hashStoredPassword, saveDb, findVm, runner, specFor, wrap, bad, audit } from './core.js';
 import { validateVm } from './vm-fields.js';
 import { withStatus } from './provision.js';
+import { refuseIfProtected } from './protect.js';
 
 export const migrateRoutes = express.Router();
 
@@ -12,7 +13,7 @@ export const migrateRoutes = express.Router();
 // there) to get ready, has its runner copy disks + memory straight to the destination's QEMU
 // (TLS with a one-time key), then tells the destination it's done.
 const MIGRATE_FIELDS = ['name', 'os', 'arch', 'cpus', 'memoryMB', 'diskGB', 'firmware', 'tpm', 'secureBoot', 'nic', 'display', 'diskBus', 'cdBus', 'bootMenu',
-  'nics', 'monitors', 'cpuCap', 'cpuPriority', 'network', 'audio', 'clipboard', 'portForwards', 'notes', 'screen', 'isolated'];
+  'nics', 'monitors', 'cpuCap', 'cpuPriority', 'network', 'audio', 'clipboard', 'portForwards', 'notes', 'screen', 'isolated', 'links', 'protected'];
 
 function migrationBlocker(vm) {
   if (vm.engine !== 'qemu') return 'macOS VMs can\'t be live-migrated (Apple\'s framework doesn\'t allow it). Shut it down and use a backup or Tart to copy it.';
@@ -94,6 +95,7 @@ migrateRoutes.post('/api/vms/:id/migrate', wrap(async (req, res) => {
   if (!here.connected) throw bad('StackMini on the other Mac can\'t reach its runner', 502);
   const mine = await runner('GET', '/api/info');
   if (here.hostname && mine.hostname && here.hostname === mine.hostname && here.dataDir === mine.dataDir) throw bad('That address is this Mac');
+  if (b.deleteSource) refuseIfProtected(vm, 'deleted here after the move');
   vm.migration = { state: 'running', to: target, phase: 'preparing', startedAt: new Date().toISOString() };
   saveDb();
   res.json(await withStatus(vm));

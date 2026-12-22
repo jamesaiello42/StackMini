@@ -61,11 +61,11 @@ export function vmActions(vm, { full = false } = {}) {
       ${qemu && full ? '<button class="btn small" data-act="suspend" title="Save the VM\'s memory to disk and stop it; Start carries on where it was">Suspend</button>' : ''}
       <button class="btn small" data-act="stop" title="Send ACPI shutdown">Shut down</button>
       ${full || s.paused ? '' : `<button class="btn small" data-act="timer" title="Suspend it or shut it down later">⏳ ${vm.timer ? 'Change timer…' : 'Timer…'}</button>`}
-      <button class="btn small danger" data-act="kill" title="Pull the plug">Force off</button>`;
+      ${vm.protected ? '' : '<button class="btn small danger" data-act="kill" title="Pull the plug">Force off</button>'}`;
   }
   if (s.suspended) {
     return `<button class="btn small primary" data-act="start" ${busy ? 'disabled' : ''} title="Load the saved state and carry on">▶ Resume</button>
-      ${full ? '<button class="btn small danger" data-act="discard" title="Throw away the saved memory; the next start boots fresh">Discard saved state</button>' : ''}`;
+      ${full && !vm.protected ? '<button class="btn small danger" data-act="discard" title="Throw away the saved memory; the next start boots fresh">Discard saved state</button>' : ''}`;
   }
   return `<button class="btn small primary" data-act="start" ${busy ? 'disabled' : ''}>Start</button>`;
 }

@@ -182,9 +182,11 @@ const steps = [
   }],
 
   ['a snapshot brings the disk back as it was', async (vm) => {
-    page.answer('Snapshot name', 'smoke-1');
     await page.click('#snap-take');
-    await page.until('the snapshot in the list', () => document.querySelector('#snap-list [data-restore="smoke-1"]'));
+    await page.fill('.modal [name=snapName]', 'smoke-1');
+    await page.fill('.modal [name=snapNote]', 'before the change');
+    await page.click('#snap-go');
+    await page.until('the snapshot in the list', () => document.querySelector('#snap-list [data-restore="smoke-1"]') && document.querySelector('#snap-list').textContent.includes('before the change'));
     writeDisk(vm.id, AFTER);
     page.answer(`Roll "${NAME}" back to snapshot "smoke-1"?`);
     await page.click('#snap-list [data-restore="smoke-1"]');

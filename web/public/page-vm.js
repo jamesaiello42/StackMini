@@ -19,6 +19,7 @@ import {
   setupNetworkToggle, isoOptions, hardwareFields, setupPortForwards, setupNics, bindGpu3d, readHardware,
   WIN_VERSIONS,
 } from '/vm-hardware.js';
+import { drawWebLinks } from '/links.js';
 import { deployModal } from '/new-vm.js';
 import { sharesCard, bindShares, usbCard, bindUsb, rdpCard, bindRdp, gpuDriverCard, bindGpuDriver } from '/vm-cards.js';
 
@@ -38,11 +39,12 @@ export async function viewVm(id) {
         <div class="u-minw0"><h1 class="u-break-word">${esc(vm.name)}</h1>
         <div class="sub">${OS_LABEL[vm.os]} · ${ARCH_LABEL[vm.arch]} · <span class="status ${st.cls} u-m0"><span class="dot"></span>${st.label}</span>
         ${vm.status?.running && vm.status?.pid ? `<span class="tag">pid ${vm.status.pid}</span>` : ''}
+        ${vm.protected ? '<span class="tag">protected</span>' : ''}
         ${vm.isolated ? '<span class="tag warn-tag" title="Cut off from this Mac, your network and the internet, for files you don\'t trust. It can\'t be turned off.">isolated</span>' : ''}
         ${vm.network?.mode === 'bridged' && vm.status?.running ? `<span class="tag accent">${vm.status.ip ? `IP ${esc(vm.status.ip)}` : vm.status.ipUnconfirmed ? `IP ${esc(vm.status.ipUnconfirmed)} (not answering)` : vm.status.addressUnseen ? 'IP not found' : 'looking for IP…'}</span>` : ''}
         ${vm.status?.backup ? `<span class="tag warn-tag">${esc(vm.status.backup.phase)} ${Math.round(vm.status.backup.progress)}%</span>` : ''}</div></div>
       </div>
-      <div class="btn-row">${vm.template ? '<button class="btn small primary" id="head-deploy">Deploy from template</button>' : vmActions(vm, { full: true })}${vm.status?.running && vm.engine === 'qemu' ? '<button class="btn small" data-act="reset">Reset</button>' : ''}
+      <div class="btn-row">${vm.template ? '<button class="btn small primary" id="head-deploy">Deploy from template</button>' : vmActions(vm, { full: true })}${vm.status?.running && vm.engine === 'qemu' && !vm.protected ? '<button class="btn small" data-act="reset">Reset</button>' : ''}
         ${vm.status?.running && vm.engine === 'qemu' && (vm.network?.mode || 'nat') !== 'none' ? `<button class="btn small" id="cable" title="Plug the VM's network cable in or pull it out, without changing its settings">${vm.status.cableConnected === false ? '🔌 Plug in cable' : '✂️ Unplug cable'}</button>` : ''}</div>
       ${vm.status?.addressUnseen ? `<div class="hint u-basis-full">${esc(addressUnseenHint(vm))}</div>` : ''}
       ${vm.status?.suspended ? '<div class="hint u-basis-full">Suspended: its memory is saved on disk. <b>Resume</b> carries on exactly where it was. Hardware, disc and disk changes wait until it has been resumed and shut down.</div>' : ''}`;
@@ -65,6 +67,7 @@ export async function viewVm(id) {
     drawPowerLast(vm);
     drawTimer(vm, powerSaved);
     drawAutoSnapLast(vm);
+    drawWebLinks($('#weblinks-card'), vm, linksSaved);
     if (vm.health) drawHealthNow(id);
     drawSpace(vm);
     if (wasBackingUp && !vm.status?.backup) { loadBackups(); lastLine(); }
@@ -141,7 +144,7 @@ export async function viewVm(id) {
         </div>
         ${vm.engine === 'qemu' && !vm.template ? '<div class="card stack" id="drives-card"></div>' : ''}
         ${vm.template ? '' : sharesCard(vm)}
-        ${vm.template ? '' : '<div class="card stack" id="links-card"></div>'}
+        ${vm.template ? '' : '<div class="card stack" id="weblinks-card"></div><div class="card stack" id="links-card"></div>'}
         ${usbCard(vm)}
         ${rdpCard(vm)}
         ${gpuDriverCard(vm)}
@@ -150,7 +153,9 @@ export async function viewVm(id) {
         <div class="card stack">
           <h2 class="u-h2">Danger zone</h2>
           <div class="hint">${vm.engine === 'tart' ? 'Deleting removes the VM and its disk permanently.' : 'Deleted machines stay in <a href="#/settings">Settings → Recently deleted</a> for 7 days, where you can restore them, unless you choose to delete permanently.'} ISOs in the library are kept.</div>
-          <div><button class="btn danger" id="delete">Delete machine…</button></div>
+          <label class="check"><input type="checkbox" id="protect" ${vm.protected ? 'checked' : ''}> Protect this machine</label>
+          <div class="hint">A protected machine can't be deleted, forced off, reset or put back to a snapshot, and its disks can't be removed. Shutting down and suspending still work.</div>
+          <div><button class="btn danger" id="delete" ${vm.protected ? 'disabled' : ''}>Delete machine…</button></div>
         </div>
       </div>
     </div>`;
@@ -212,7 +217,7 @@ export async function viewVm(id) {
       ${disks.map((d) => `<div class="drive-row" data-disk="${d.id}">
         <div><b>Disk ${esc(d.id.slice(1))}</b><div class="hint">${d.sizeGB} GB${d.source ? ` · copied from ${esc(d.source)}` : ''} · disk-${esc(d.id)}.qcow2</div></div>
         <div class="btn-row"><button class="btn small" data-grow ${locked ? 'disabled' : ''}>Grow…</button>
-          <button class="btn small danger" data-rmdisk ${locked ? 'disabled' : ''}>Remove…</button></div></div>`).join('')}
+          <button class="btn small danger" data-rmdisk ${locked || vm.protected ? 'disabled' : ''}>Remove…</button></div></div>`).join('')}
       ${disks.length < 8 ? `<details class="add-disk"><summary>+ Add a disk</summary><div class="stack u-mt8">
         <div class="grid2"><label>Size (GB)<input type="number" name="newDiskGB" min="1" max="4096" value="16"></label>
           <label>Start from<select name="newDiskSource">${isoOptions('', { none: 'An empty disk', kind: 'disk' })}</select></label></div>
@@ -364,6 +369,8 @@ export async function viewVm(id) {
   drawStorage();
   drawActivity($('#activity-card'), id);
   drawShareLinks($('#links-card'), vm);
+  const linksSaved = (r) => { vm = r; drawWebLinks($('#weblinks-card'), vm, linksSaved); };
+  linksSaved(vm);
 
   bindShares(v, vm, id, () => viewVm(id));
   bindUsb(v, vm, id);
@@ -412,10 +419,15 @@ export async function viewVm(id) {
     if (snaps.error) { box.innerHTML = `<div class="error">${esc(snaps.error)}</div>`; return; }
     const running = !!vm.status?.running;
     const live = vm.engine === 'qemu';
-    box.innerHTML = snaps.length ? `<table><tbody>${snaps.map((sn) => `<tr><td class="mono">${esc(sn.name)} ${sn.live ? `<span class="tag accent" title="Includes the VM's memory (${fmtBytes(sn.memoryBytes)}): restoring it resumes the VM where it was">with memory</span>` : ''}</td><td class="hint">${new Date(sn.created).toLocaleString()}</td>
-      <td class="u-right u-nowrap"><button class="btn small" data-restore="${esc(sn.name)}" data-live="${sn.live ? 1 : 0}" ${running && !(live && sn.live) ? 'disabled title="Shut the VM down to restore a snapshot taken while it was off"' : ''}>Restore</button>
-      <button class="btn small danger" data-dsnap="${esc(sn.name)}" ${running && !live ? 'disabled' : ''}>Delete</button></td></tr>`).join('')}</tbody></table>`
-      : '<div class="hint">No snapshots yet.</div>';
+    const stay = vm.protected ? 'disabled title="This machine is protected (see Danger zone)"'
+      : 'disabled title="Shut the VM down to restore a snapshot taken while it was off"';
+    box.innerHTML = snaps.map((sn) => `<div class="drive-row"><div class="u-minw0"><span class="mono u-break-word">${esc(sn.name)}</span>
+        ${sn.live ? `<span class="tag accent" title="Includes the VM's memory (${fmtBytes(sn.memoryBytes)}): restoring it resumes the VM where it was">with memory</span>` : ''}
+        ${sn.note ? `<div class="u-break-word snap-note">${esc(sn.note)}</div>` : ''}<div class="hint">${new Date(sn.created).toLocaleString()}</div></div>
+      <div class="btn-row"><button class="btn small" data-restore="${esc(sn.name)}" data-live="${sn.live ? 1 : 0}" ${vm.protected || (running && !(live && sn.live)) ? stay : ''}>Restore</button>
+        <button class="btn small" data-snote="${esc(sn.name)}">Note…</button>
+        <button class="btn small danger" data-dsnap="${esc(sn.name)}" ${running && !live ? 'disabled' : ''}>Delete</button></div></div>`).join('')
+      || '<div class="hint">No snapshots yet.</div>';
     $$('[data-restore]', box).forEach((b) => (b.onclick = async () => {
       const isLive = b.dataset.live === '1';
       if (!confirm(`Roll "${vm.name}" back to snapshot "${b.dataset.restore}"? Changes since then will be lost.${isLive && !running ? '\n\nThis snapshot includes memory, so the VM starts and carries on from that moment.' : ''}`)) return;
@@ -423,6 +435,13 @@ export async function viewVm(id) {
       if (r?.warning) toast(r.warning, 'err');
       if (r?.started) setTimeout(() => openConsole(id), 600);
       refresh();
+    }));
+    $$('[data-snote]', box).forEach((b) => (b.onclick = async () => {
+      const name = b.dataset.snote;
+      const note = prompt(`Note about "${name}" (leave it empty for none)`, snaps.find((s) => s.name === name)?.note || '');
+      if (note === null) return;
+      await act(b, () => api('PUT', `/api/vms/${id}/snapshots/${encodeURIComponent(name)}/note`, { note }), 'Note saved');
+      loadSnaps();
     }));
     $$('[data-dsnap]', box).forEach((b) => (b.onclick = async () => {
       if (!confirm(`Delete snapshot "${b.dataset.dsnap}"?`)) return;
@@ -433,13 +452,19 @@ export async function viewVm(id) {
     $('#snap-take').textContent = running && live ? 'Take live snapshot' : 'Take snapshot';
     $('#clone').disabled = running || !!vm.status?.pending;
   };
-  $('#snap-take').onclick = async (e) => {
-    const name = prompt('Snapshot name (letters, numbers, . _ -)', `before-${new Date().toISOString().slice(0, 10)}`);
-    if (!name) return;
+  $('#snap-take').onclick = () => {
     const running = !!vm.status?.running;
-    if (running) e.target.textContent = 'Saving memory…';
-    await act(e.target, () => api('POST', `/api/vms/${id}/snapshots`, { name: name.trim() }), running ? 'Live snapshot saved (with memory)' : 'Snapshot saved');
-    loadSnaps();
+    const sm = modal(`Snapshot of ${vm.name}`, `<form class="stack" id="snap-form">
+        <label>Name<input name="snapName" value="before-${new Date().toISOString().slice(0, 10)}" maxlength="40" pattern="[A-Za-z0-9_.\\-]+" title="Letters, numbers, . _ and -" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+        <label>Note <span class="hint">(optional)</span><input name="snapNote" maxlength="300" placeholder="e.g. before the big update" autocomplete="off"></label>
+        ${running ? '<div class="hint">The VM is on, so its memory is saved too. That can take a moment.</div>' : ''}</form>`,
+      '<button class="btn" data-close>Cancel</button><button class="btn primary" id="snap-go" type="submit" form="snap-form">Take snapshot</button>');
+    $('#snap-form', sm.root).onsubmit = async (e) => {
+      e.preventDefault();
+      const body = { name: $('[name=snapName]', sm.root).value.trim(), note: $('[name=snapNote]', sm.root).value };
+      const r = await act($('#snap-go', sm.root), () => api('POST', `/api/vms/${id}/snapshots`, body), running ? 'Live snapshot saved (with memory)' : 'Snapshot saved');
+      if (r) { sm.close(); loadSnaps(); }
+    };
   };
   $('#clone').onclick = () => {
     const cm = modal(`Clone ${vm.name}`, `<div class="stack">
@@ -467,6 +492,14 @@ export async function viewVm(id) {
     delete body.arch;
     const r = await act($('button[type=submit]', e.target), () => api('PATCH', `/api/vms/${id}`, body), 'Saved');
     if (r) { vm = r; saved(); drawHead(); }
+  };
+  $('#protect').onchange = async (e) => {
+    const on = e.target.checked;
+    const r = await act(null, () => api('PATCH', `/api/vms/${id}`, { protected: on }), on ? 'Protected' : 'Not protected anymore');
+    if (!r) { e.target.checked = !on; return; }
+    vm = r;
+    $('#delete').disabled = on;
+    drawHead(); drawDrives(); loadSnaps();
   };
   $('#discard').onclick = () => viewVm(id);
   $('#delete').onclick = () => {

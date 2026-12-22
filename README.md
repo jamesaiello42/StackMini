@@ -57,6 +57,8 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **🗄️ Extra disks:** give a VM up to 8 more disks, empty or copied from an image. Snapshots, clones, templates and backups include them.
 - **🏷️ Tags, notes and search:** label VMs (`dev`, `games`, `lab`…), keep notes on each one, and filter the dashboard by tag or by searching names, notes and IPs.
 - **🔎 Quick switcher:** press ⌘K, type part of a VM's name and Enter opens its console. Start, suspend, shut down or open Remote Desktop the same way.
+- **🛡️ Protect a machine:** one tick and it can't be deleted, forced off, reset or put back to a snapshot until you untick it.
+- **🌐 Its web pages, one tap away:** give a VM's page a port or an address (Home Assistant, a NAS, your app), and it opens from the VM's card. With NAT the port must be forwarded.
 - **📸 Snapshots and 🧬 clones:** roll back with one click. Take a **live snapshot** while the VM runs, memory included, and restoring it puts the VM back exactly where it was. Each clone gets its own SSH port, hostname and SSH host keys.
 - **📂 Choose where things are stored:** pick the default folder for VMs and the folder ISOs are downloaded to (an external drive works), give any VM its own folder when you create it, and **move** a VM to another folder or drive later.
 - **📦 Import and export appliances (.ova):** bring in VMs exported from VirtualBox or VMware, and export any VM as an `.ova` they can open.
