@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- **Updates of Linux machines:** see on a machine's page how many are waiting, and install them with one tap, with a snapshot first. For systems with apt or dnf that have the guest agent. Nothing is restarted for you.
+- **Updates of Linux machines:** see on a machine's page how many are waiting, and install them with one tap, with a snapshot first. For systems with apt or dnf that have the guest agent. Nothing is restarted for you. A machine that is still going through its first start says so, instead of "Up to date".
 - **Suspend a machine by itself** when it did nothing for 1 to 12 hours, under **Schedule** on its page. Off by default.
 - **Start order:** choose which machines start first, and how long the next ones wait, when several start with the Mac or as a tag. They shut down the other way round.
 - **Storage page:** what your machines, snapshots, backups and images take up, biggest first. Open it from the **Host** page.
 - **Saved commands:** keep a command and run it again on one or several machines.
+- **Small fixes:** the runner's name in the top bar of a phone ends in "…" when it's too long, the buttons of a file check sit at the edge, and the harmless test file works on Ubuntu 26.04 too.
 - **Protect a machine:** tick **Protect this machine** under **Danger zone** on its page, and it can't be deleted, forced off, reset or put back to a snapshot until you untick it.
 - **Web pages of a machine:** add a port or an address on its page, and it opens with one tap from the Machines page.
 - **Notes on snapshots,** such as "before the big update".
