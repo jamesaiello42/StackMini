@@ -1,7 +1,13 @@
 // VirusTotal lookups (src/virustotal.js), with a fake fetch: nothing leaves the machine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lookup, summarize, isSha256, reportLink } from '../src/virustotal.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// the module loads the web app's core, which makes its data folder: use a scratch one
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-vt-'));
+const { lookup, summarize, isSha256, reportLink } = await import('../src/virustotal.js');
 
 const sha = (c) => c.repeat(64);
 const answer = (status, json) => ({ status, ok: status >= 200 && status < 300, json: async () => json });
