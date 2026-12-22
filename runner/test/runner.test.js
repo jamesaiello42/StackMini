@@ -1956,3 +1956,34 @@ test('behaviour report: what the VM tried to reach on the fake internet', async 
   assert.equal(fc.validateRequest({ template: { id: 'tpl12345', spec }, network: 'fakenet', fakenetHelper: '../x' }).fakenetHelper, null);
   assert.equal(fc.validateRequest({ template: { id: 'tpl12345', spec }, network: 'none', fakenetHelper: 'abcd1234' }).fakenetHelper, null);
 });
+
+test("behaviour report: Microsoft's own per-user apps aren't flagged, a copied program is", async () => {
+  const b = await import('../src/behaviour.js');
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  b.addSample(w, { processes: [
+    { pid: 10, name: 'OneDrive.exe', path: 'C:\\Users\\tester\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe', parent: 1 },
+    { pid: 11, name: 'stackmini-test.exe', path: 'C:\\Users\\Public\\Documents\\stackmini-test.exe', parent: 1 },
+    { pid: 12, name: 'stackmini-test', path: '/tmp/stackmini-test', parent: 1 },
+  ], autoruns: [], connections: [], dns: [] });
+  const text = b.buildReport(w, {}).flags.map((f) => f.text).join('\n');
+  assert.doesNotMatch(text, /OneDrive/);
+  assert.match(text, /outside the system folders: C:\\Users\\Public\\Documents\\stackmini-test\.exe/);
+  assert.match(text, /outside the system folders: \/tmp\/stackmini-test/);
+});
+
+test('file check: cancelled while the file is uploading, it stays cancelled', async () => {
+  const fc = await import('../src/filecheck.js');
+  const { PassThrough } = await import('node:stream');
+  const spec = { id: 'tplzzzz2', os: 'linux', arch: 'aarch64', engine: 'qemu' };
+  const run = fc.createRun({ template: { id: 'tplzzzz2', name: 't', spec }, fileName: 'slow.bin', durationSec: 60 });
+  const body = new PassThrough();
+  const got = fc.receiveFile(run.id, body);
+  body.write('first half ');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await fc.cancelRun(run.id)).state, 'cancelled');
+  body.end('second half');
+  await assert.rejects(got, /cancelled while the file was uploading/);
+  assert.equal(fc.getRun(run.id).state, 'cancelled', 'the check never runs');
+  assert.ok(!fs.existsSync(path.join(process.env.VMM_DATA_DIR, 'filecheck', run.id, 'sample')), 'and its file is gone');
+  fc.deleteRun(run.id);
+});

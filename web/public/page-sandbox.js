@@ -1,5 +1,5 @@
 // The Sandbox page: test runs in throwaway VMs, and the fake internet helper.
-import { $, $$, esc, api, act, poll, opt } from '/common.js';
+import { $, $$, esc, api, act, poll, opt, toast } from '/common.js';
 
 // ---------------- sandbox ----------------
 const RUN_STATE = {
@@ -133,6 +133,37 @@ async function drawFileChecks(force = false) {
   });
 }
 
+// Harmless files that do what malware often does, so a check's report has something to show:
+// a program copied out of the system folders and started, a new autostart entry, a name lookup
+// and (on Windows) a connection attempt. Nothing they touch matters to the VM, which is
+// deleted after the check anyway.
+export const TEST_FILES = {
+  windows: { name: 'stackmini-behaviour-test.bat', text: [
+    '@echo off',
+    'rem StackMini behaviour test: harmless. It copies ping.exe, starts it, adds a Run key for it,',
+    'rem looks up a name and tries one connection, so the check has red flags to report.',
+    'echo StackMini behaviour test > "%PUBLIC%\\Documents\\stackmini-test.txt"',
+    'copy /y "%SystemRoot%\\System32\\PING.EXE" "%PUBLIC%\\Documents\\stackmini-test.exe" >nul',
+    'reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v StackMiniTest /t REG_SZ /d "%PUBLIC%\\Documents\\stackmini-test.exe" /f >nul',
+    'start "" /b "%PUBLIC%\\Documents\\stackmini-test.exe" -n 90 127.0.0.1',
+    'nslookup stackmini-test.example >nul 2>&1',
+    'powershell -NoProfile -Command "try { $c = New-Object Net.Sockets.TcpClient; $c.Connect(\'stackmini-test.example\', 443) } catch {}"',
+    'exit /b 0',
+  ].join('\r\n') + '\r\n' },
+  linux: { name: 'stackmini-behaviour-test.sh', text: [
+    '#!/bin/sh',
+    '# StackMini behaviour test: harmless. It copies sleep, starts it, adds an autostart entry',
+    '# and looks up a name, so the check has red flags to report.',
+    'echo "StackMini behaviour test" > /tmp/stackmini-test.txt',
+    'cp /bin/sleep /tmp/stackmini-test && chmod +x /tmp/stackmini-test',
+    'mkdir -p "$HOME/.config/autostart"',
+    'printf \'[Desktop Entry]\\nType=Application\\nName=StackMini test\\nExec=/tmp/stackmini-test 1\\n\' > "$HOME/.config/autostart/stackmini-test.desktop"',
+    '/tmp/stackmini-test 90 &',
+    'getent hosts stackmini-test.example > /dev/null 2>&1',
+    'exit 0',
+  ].join('\n') + '\n' },
+};
+
 async function drawFileCheckForm() {
   const box = $('#sbx-filecheck');
   if (!box) return;
@@ -140,30 +171,39 @@ async function drawFileCheckForm() {
   box.innerHTML = `<h2 class="u-h2">Check a file</h2>
     <div class="hint">Opens a file you don't trust in a throwaway, isolated copy of a test template, takes a screenshot every 15 seconds while it runs, then deletes the VM. The file is kept on the Mac only until it's in the VM. A check can't prove a file is safe: clever programs notice VMs or wait. Treat a quiet result as "no red flags", not "safe".</div>
     ${tpls.length ? `<form class="stack" id="fc-form">
-      <label>File<input type="file" name="file" required></label>
+      <label>File<input type="file" name="file"></label>
       <div class="grid3">
-        <label>Test template<select name="template">${tpls.map((t) => `<option value="${esc(t.id)}">${esc(t.name)} (${esc(t.os)})</option>`).join('')}</select></label>
+        <label>Test template<select name="template">${tpls.map((t) => `<option value="${esc(t.id)}" data-os="${esc(t.os)}">${esc(t.name)} (${esc(t.os)})</option>`).join('')}</select></label>
         <label>Network<select name="network">${opt(['none', 'None'], ['fakenet', `Fake internet${fake.state === 'ready' ? '' : ' (set it up first)'}`], 'none')}</select></label>
         <label>Watch for (min)<input type="number" name="minutes" min="1" max="60" value="5"></label>
       </div>
-      <div class="btn-row"><button class="btn primary" type="submit">🔍 Check this file</button></div>
+      <div class="btn-row"><button class="btn primary" type="submit">🔍 Check this file</button>
+        <button class="btn" type="button" id="fc-try" title="A harmless file that copies and starts a system program, adds an autostart entry and looks up a name, to see what a report looks like">🧪 Try a harmless test file</button></div>
     </form>` : '<div class="hint">Make a test template first (below).</div>'}
     <div id="fc-runs" class="u-mt16"><div class="hint">Loading…</div></div>`;
   fcLast = '';
   const form = $('#fc-form');
-  if (form) form.onsubmit = async (e) => {
-    e.preventDefault();
-    const file = $('[name=file]', form).files[0];
-    if (!file) return;
+  const start = async (btn, file, name) => {
     const q = new URLSearchParams({ template: $('[name=template]', form).value, network: $('[name=network]', form).value,
-      durationSec: String(Math.max(1, Math.min(60, parseInt($('[name=minutes]', form).value, 10) || 5)) * 60), name: file.name });
-    const ok = await act($('button[type=submit]', form), async () => {
+      durationSec: String(Math.max(1, Math.min(60, parseInt($('[name=minutes]', form).value, 10) || 5)) * 60), name });
+    const ok = await act(btn, async () => {
       const res = await fetch(`/api/filechecks?${q}`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'x-vmm': '1' }, body: file });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || `Upload failed (${res.status})`);
       return j;
     }, 'File check started');
     if (ok) { form.reset(); drawFileChecks(true); }
+  };
+  if (form) form.onsubmit = (e) => {
+    e.preventDefault();
+    const file = $('[name=file]', form).files[0];
+    if (!file) return toast('Choose a file first, or try the harmless test file', 'err');
+    start($('button[type=submit]', form), file, file.name);
+  };
+  if ($('#fc-try')) $('#fc-try').onclick = (e) => {
+    const os = $('[name=template]', form).selectedOptions[0]?.dataset.os === 'linux' ? 'linux' : 'windows';
+    const t = TEST_FILES[os];
+    start(e.target, new Blob([t.text], { type: 'application/octet-stream' }), t.name);
   };
   drawFileChecks(true);
 }
