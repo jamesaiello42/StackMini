@@ -166,7 +166,8 @@ test('a UPS that runs low: the VMs are suspended, or shut down without force', a
   calls.length = 0;
   power.source = 'mains';
   const starts = (id) => calls.filter((c) => c[0] === id && c[1] === 'start').length;
-  for (let i = 0; i < 80 && !(on.aaaa0001 && on.aaaa0004); i++) await new Promise((r) => setTimeout(r, 100));
+  // the list is saved a moment after the runner answered
+  for (let i = 0; i < 80 && !(on.aaaa0001 && on.aaaa0004 && saved().length < 2); i++) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual([starts('aaaa0001'), starts('aaaa0004'), starts('aaaa0002')], [3, 1, 0]);
   assert.ok(stopping && on.aaaa0002);
   assert.deepEqual(saved().map((x) => x.id), ['aaaa0002'], 'kept until it is really off');
