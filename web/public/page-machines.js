@@ -1,5 +1,7 @@
 // The Machines page.
 import { powerTag } from '/power.js';
+import { drawGroupBar } from '/groups.js';
+import { runCommandModal } from '/run-command.js';
 import {
   $, $$, esc, fmtBytes, OS_LABEL, OS_ICON, ARCH_LABEL, state, copyText, sparkline, REFRESH_TIMEOUT, api, poll,
 } from '/common.js';
@@ -29,10 +31,13 @@ export async function viewMachines() {
     </div>
     <div id="host-strip" class="host-strip"></div>
     <div class="vm-filter"><input type="search" id="vm-search" placeholder="Search name, notes, tags, IP…" value="${esc(state.vmSearch || '')}" aria-label="Search machines">
-      <div id="tag-chips" class="tag-chips"></div></div>
+      <div id="tag-chips" class="tag-chips"></div>
+      <button type="button" class="btn small ghost" id="run-command">Run a command…</button></div>
+    <div id="group-bar"></div>
     <div id="vm-list"><div class="hint">Loading…</div></div>`;
   $('#vm-search').oninput = (e) => { state.vmSearch = e.target.value; render(); };
   $('#new-vm').onclick = () => newVmModal();
+  $('#run-command').onclick = () => runCommandModal();
   $('#import-ova').onclick = () => importApplianceModal();
   $('#quick-vm').onclick = () => quickCreateModal();
   const render = async () => {
@@ -49,6 +54,7 @@ export async function viewMachines() {
     checkRunner(allVms);
     drawTagChips(allVms);
     const filtered = vms.filter(matchesFilter);
+    drawGroupBar(filtered, render);
     const hiding = filtered.length !== vms.length;
     let templates = filtered.filter((v) => v.template);
     vms = filtered.filter((v) => !v.template);

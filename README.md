@@ -75,6 +75,8 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **🧪 AI test sandbox:** run your project's tests in a throwaway VM, so code written by an AI coding assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. Copies your folder or clones a repo, runs the command, reports pass or fail, and deletes the VM. Optional no-internet mode, a time limit, and a small CLI that exits with the test's exit code.
 - **🔁 Autostart:** chosen VMs come back up after the host reboots.
 - **☕ Keeps the Mac awake** while a VM runs, and lets it sleep when none does.
+- **🏷️ Groups:** start, suspend or shut down all machines of a tag, or run one command on several and compare the results.
+- **📈 Usage history:** each VM's CPU, RAM and disk, and the Mac's CPU and RAM, over 24 hours and 7 days.
 - **🔔 Alerts:** a message on your phone when a VM crashes, a scheduled backup fails, the disk is nearly full or the runner goes offline.
 - **⏰ Schedule:** start a VM and suspend or shut it down at set times, on the days you pick.
 - **🔗 Share links:** let someone use one machine's screen from a link for a set time (30 minutes to 30 days), view only or with keyboard and mouse, without your login.
@@ -280,6 +282,17 @@ Start-Service qemu-ga
 - The VMs you used last in this browser come first. The shortcut doesn't work inside the console, where keys go to the VM.
 
 **Sleep:** StackMini keeps the Mac awake while a VM runs, with macOS's own `caffeinate`. The screen can still turn off. It has no effect on battery, or on a MacBook whose lid you close. Turn it off on the **Host** page. When no VM is on the Mac can sleep, and a scheduled start is skipped if the Mac is asleep at that time.
+
+**Groups:** give machines a tag on their page, then click the tag on the Machines page. The bar that appears starts, suspends or shuts down every machine shown, one after another. Nothing is forced off, and encrypted machines are left out of Suspend. Keep the page open until it's done.
+
+**Run a command on several machines:** click **Run a command…** on the Machines page.
+
+- It runs through the guest agent with full rights: as root in `sh` on Linux, as SYSTEM in PowerShell on Windows. It can't answer questions, so use options such as `apt-get -y`.
+- StackMini waits up to 10 minutes and runs it on 4 machines at a time. It keeps the last 5 results in memory, with the last 64 KB of output each.
+- The audit log says when a command ran on which machine, not the command itself, because it can hold a password.
+- Isolated machines, templates and macOS machines are refused, and so are API tokens. Fedora and RHEL switch commands off in their guest agent.
+
+**Usage history:** on a VM's page and on the **Host** page. StackMini measures once a minute and keeps averages for 7 days: of 5 minutes for the last day, of 30 minutes before that. CPU is a share of the VM's own CPUs. RAM is what the VM's system reports through the guest agent; without the agent it's the Mac's figure, which can read high. For macOS VMs only the disk is measured. API: `GET /api/history/VM_ID?range=day` (or `week`), and `/api/history/host`.
 
 **Alerts:** turn them on in **Settings → Alerts**.
 - **On your phone:** install the free [ntfy](https://ntfy.sh) app and subscribe to the topic StackMini made up for you (the last part of the address). Save, then **Send a test**. No account is needed.
