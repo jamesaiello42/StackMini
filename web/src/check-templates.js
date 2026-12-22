@@ -37,7 +37,7 @@ checkTemplateRoutes.post('/api/vms/:id/auto-signin', wrap(async (req, res) => {
   const off = req.body?.off === true;
   const { user, password } = req.body || {};
   if (!off && (typeof user !== 'string' || !user.trim() || user.length > 20)) throw bad('Give the name of a local Windows account');
-  if (!off && (typeof password !== 'string' || !password || password.length > 127)) throw bad("Give that account's password");
+  if (!off && (typeof password !== 'string' || password.length > 127)) throw bad("Give that account's password (empty if it has none)");
   const st = await runner('GET', `/api/vms/${vm.id}/status?engine=qemu`);
   if (!st.running) throw bad('Start the VM first: the guest agent inside it turns auto sign-in on', 409);
   const r = await runner('POST', `/api/vms/${vm.id}/auto-signin`, off ? { off: true } : { user: user.trim(), password }, 90000);

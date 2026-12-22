@@ -51,7 +51,7 @@ async function drawCheckTemplates() {
       <div class="hint">Files then open on the signed-in desktop, so their windows show in the screenshots. The account's password is stored inside this VM, and in every copy of it: use an account made only for this VM. The VM must be running.</div>
       <div class="grid2 u-items-center">
         <label>Windows account<input id="ct-as-user" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <label>Its password<input id="ct-as-pass" type="password" maxlength="127" autocomplete="off"></label>
+        <label>Its password (empty if it has none)<input id="ct-as-pass" type="password" maxlength="127" autocomplete="off"></label>
       </div>
       <div class="btn-row"><button class="btn" id="ct-as-go">Turn on auto sign-in</button><button class="btn ghost" id="ct-as-off">Turn off</button></div>
     </details>` : '<div class="hint">No Windows or Linux VMs to make a test template from yet.</div>'}`;

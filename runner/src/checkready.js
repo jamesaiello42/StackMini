@@ -91,10 +91,11 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 /** { user, password } from a request body, or an error with status 400. */
 export function autoSignInRequest(body) {
   const user = typeof body?.user === 'string' ? body.user.trim() : '';
-  const password = typeof body?.password === 'string' ? body.password : '';
+  const password = body?.password;
+  if (typeof password !== 'string') throw fail(400, "Give that account's password (leave it empty if it has none)");
   // a local account name: no \ / [ ] : ; | = , + * ? < > " and at most 20 characters
   if (!/^[A-Za-z0-9._ -]{1,20}$/.test(user) || /^[. ]+$/.test(user)) throw fail(400, 'Give the name of a local Windows account (letters, digits, . _ - and spaces)');
-  if (!password || password.length > 127 || /[\u0000-\u001f\u007f]/.test(password)) throw fail(400, "Give that account's password (the account needs one)");
+  if (password.length > 127 || /[\u0000-\u001f\u007f]/.test(password)) throw fail(400, "Give that account's password (leave it empty if it has none)");
   return { user, password };
 }
 
@@ -115,6 +116,15 @@ public static class VmmLsa {
   [DllImport("advapi32.dll")] static extern int LsaNtStatusToWinError(uint status);
   [DllImport("advapi32.dll")] static extern uint LsaRetrievePrivateData(IntPtr handle, ref U key, out IntPtr data);
   [DllImport("advapi32.dll")] static extern uint LsaFreeMemory(IntPtr buffer);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  // signs in as a local account, the way Winlogon will: 0 when the password is right, 1327
+  // when it is right but Windows limits where it may be used (a blank password), else the error
+  public static int Logon(string user, string password) {
+    IntPtr t;
+    if (LogonUser(user, ".", password, 2, 0, out t)) { CloseHandle(t); return 0; }
+    return Marshal.GetLastWin32Error();
+  }
   // the secret's value, or null when there is none
   public static string Read(string name) {
     A a = new A(); a.Length = Marshal.SizeOf(typeof(A));
@@ -152,21 +162,27 @@ public static class VmmLsa {
 '@ }`;
 
 // The values go in as base64 (psString): nothing typed can become PowerShell code. Prints one
-// word: on, nouser or badpassword. The password is checked before anything is stored, so a typo
+// word: on, nouser, badpassword or nosecret. The password is checked by signing in with it, the
+// way Winlogon will (an empty one too), before anything is stored, so a typo
 // can't leave the VM trying a wrong password at every start.
 export function autoSignInScript(user, password) {
   return `$u = ${psString(user)}
 $p = ${psString(password)}
 if (-not (Get-LocalUser -Name $u -ErrorAction SilentlyContinue | Where-Object { $_.Enabled })) { Write-Output 'nouser'; exit 0 }
-Add-Type -AssemblyName System.DirectoryServices.AccountManagement
-$ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
-if (-not $ctx.ValidateCredentials($u, $p)) { Write-Output 'badpassword'; exit 0 }
+${LSA_TYPE}
+if ([VmmLsa]::Logon($u, $p) -notin @(0, 1327)) { Write-Output 'badpassword'; exit 0 }
 $w = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'
 Set-ItemProperty -Path $w -Name DefaultUserName -Value $u
 Set-ItemProperty -Path $w -Name DefaultDomainName -Value $env:COMPUTERNAME
-${LSA_TYPE}
-if ([VmmLsa]::Store('DefaultPassword', $p) -ne 0) { Write-Output 'nosecret'; exit 0 }
-Remove-ItemProperty -Path $w -Name DefaultPassword -ErrorAction SilentlyContinue
+if ($p -eq '') {
+  # no password: Winlogon signs in with an empty one; a saved secret would win over it
+  $e = [VmmLsa]::Store('DefaultPassword', $null)
+  if ($e -ne 0 -and $e -ne 2) { Write-Output 'nosecret'; exit 0 }
+  Set-ItemProperty -Path $w -Name DefaultPassword -Value ''
+} else {
+  if ([VmmLsa]::Store('DefaultPassword', $p) -ne 0) { Write-Output 'nosecret'; exit 0 }
+  Remove-ItemProperty -Path $w -Name DefaultPassword -ErrorAction SilentlyContinue
+}
 Set-ItemProperty -Path $w -Name AutoAdminLogon -Value '1'
 Remove-ItemProperty -Path $w -Name AutoLogonCount -ErrorAction SilentlyContinue
 Write-Output 'on'`;
@@ -215,9 +231,7 @@ ${LSA_TYPE}
   $r.secret = $null -ne $p
   if ($null -eq $p -and $r.regPassword) { $p = [string]$w.DefaultPassword }
   if ($null -ne $p -and $r.user) {
-    Add-Type -AssemblyName System.DirectoryServices.AccountManagement
-    $ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
-    $r.works = [bool]$ctx.ValidateCredentials($r.user, $p)
+    $r.works = ([VmmLsa]::Logon($r.user, $p)) -in @(0, 1327)
   }
   $p = $null
 } catch { $r.error = $_.Exception.Message }
