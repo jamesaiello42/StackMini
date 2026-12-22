@@ -29,7 +29,7 @@ cd web && npm test      # API integration tests against a fake runner
 
 `node --test web/test/gui-smoke.mjs` is the end-to-end test: a real Chrome clicks through the real page, with the real web app, runner and QEMU behind it. It signs in, creates a VM, starts it, types in its console, pauses, backs up, takes and restores a snapshot, restores the backup as a second VM, deletes, brings back and erases, and compares what is on the disks. It takes about 45 seconds, works in a scratch folder with ports of its own, and never sees your VMs. It needs QEMU and a browser, and because it starts VMs `check.sh` doesn't run it: run it yourself after changing one of those features. `SMOKE_SHOTS=folder` saves a picture after every step.
 
-`node web/test/live-check.mjs` tries the features that work by the clock on a real Ubuntu VM: free space and network traffic, automatic snapshots, the health check's restart, and timers. It takes about 15 minutes and downloads about 600 MB. It uses a scratch folder too, and never sees your VMs.
+`node web/test/live-check.mjs` tries the features that work by the clock on a real Ubuntu VM: free space and network traffic, automatic snapshots, a restart after a live snapshot, the health check's restart, and timers. It takes about 15 minutes and downloads about 600 MB. It uses a scratch folder too, and never sees your VMs.
 
 CI also boots a real (emulated) VM through the API, restores its backup and compares the disks, builds both Docker images and runs shellcheck. Changes to documentation alone don't start it.
 
