@@ -34,7 +34,7 @@ checkTemplateRoutes.post('/api/vms/:id/check-template', wrap(async (req, res) =>
   if (!vm) throw bad('not found', 404);
   if (vm.pending) throw bad('This VM is still being set up', 409);
   if (vm.engine !== 'qemu' || !['windows', 'linux'].includes(vm.os)) throw bad('A test template is a Windows or Linux QEMU VM');
-  if (vm.checkTemplate) return res.json(await withStatus(vm));
+  if (vm.checkTemplate && vm.template) return res.json(await withStatus(vm));
   if (vm.template) throw bad('Turn the template back into a VM first, then make it a test template', 409);
   if (!vm.checkReadiness?.ready) throw bad('Run the readiness check while the VM runs first: it must find the guest agent', 409);
   if (db.vms.some((v) => v.baseTemplate === vm.id)) throw bad('Other VMs are linked to this one', 409);

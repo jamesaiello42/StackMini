@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: **file checks got stuck at "Booting"** with a Windows test template. Windows' Fast Startup only hibernates it at shutdown, so the guest agent never answered in the copy. New Windows on ARM VMs with a local account now turn Fast Startup off, and the test template's check stops you if it's on. Also fixed: **Make test template** did nothing for a VM that had been one before, and **Check a file** didn't offer a new template until you reloaded the page. Restart the runner after updating.
 - **An imported Windows 98 disk sets up its new hardware by itself.** It used to ask about every device with a wizard of its own. Choose **Windows 95, 98 or Me** when you make the VM; the first starts then look like the end of Windows Setup. Only the VM's own copy of the disk is changed, never the image in the library. Restart the runner after updating.
 - Fix: **pages could be wider than a phone's screen** when a folder path was long, and a VM's page was too wide on larger phones and small tablets. A VM's cards now sit under each other up to 900 px.
 - Fix: **Shut down on a macOS VM pulled the plug**, and files saved seconds before could be lost. It now asks macOS to shut down, like the power button: macOS shows a question in the console, and you click **Shut Down** there. **Force off** still turns it off at once. Restart the runner after updating.

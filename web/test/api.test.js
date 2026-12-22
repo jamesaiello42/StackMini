@@ -784,6 +784,9 @@ test('file checks: need a test template, refuse fake internet until it is set up
   assert.equal((await api('GET', '/api/filechecks/../x')).status, 404);
   assert.equal((await api('GET', '/api/filechecks/fckzz/log')).status, 400);
   await api('POST', `/api/vms/${vm.id}/template`, { on: false });
+  assert.equal((await api('POST', `/api/vms/${vm.id}/check-template`)).status, 200);
+  assert.ok((await (await api('GET', '/api/check-templates')).json()).some((t) => t.id === vm.id), 'a former test template can be made one again');
+  await api('POST', `/api/vms/${vm.id}/template`, { on: false });
   await api('DELETE', `/api/vms/${vm.id}`);
 });
 

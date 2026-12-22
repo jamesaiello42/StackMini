@@ -56,7 +56,7 @@ async function drawCheckTemplates() {
   };
   if ($('#ct-make')) $('#ct-make').onclick = async (e) => {
     if (!confirm('Make this VM a test template? It is isolated for good: no network and nothing shared with the Mac, for it and every copy of it.')) return;
-    if (await act(e.target, () => api('POST', `/api/vms/${encodeURIComponent(vmId())}/check-template`), 'Test template ready')) drawCheckTemplates();
+    if (await act(e.target, () => api('POST', `/api/vms/${encodeURIComponent(vmId())}/check-template`), 'Test template ready')) { drawCheckTemplates(); drawFileCheckForm(); }
   };
 }
 
