@@ -292,3 +292,52 @@ test('a broken request or WebSocket frame never stops the runner', async () => {
   await wait(200);
   assert.ok(await alive(), 'still running');
 });
+
+test('sandbox runs and file checks: a VM left by a restart is cleaned up, a kept one is listed until it is deleted', async () => {
+  const sandbox = await import('../src/sandbox.js');
+  const filecheck = await import('../src/filecheck.js');
+  const spec = { id: 'tplsafe1', os: 'linux', arch: 'aarch64', engine: 'qemu' };
+  const template = { id: 'tplsafe1', name: 'base', spec };
+  const makeVm = (id) => { fs.mkdirSync(vmDir(id), { recursive: true }); fs.writeFileSync(path.join(vmDir(id), 'disk.qcow2'), 'x'); };
+  const runFile = (kind, id, name) => path.join(process.env.VMM_DATA_DIR, kind, id, name);
+  const makeRun = (kind, id, more) => {
+    fs.mkdirSync(path.dirname(runFile(kind, id, 'x')), { recursive: true });
+    fs.writeFileSync(runFile(kind, id, 'run.json'), JSON.stringify({ id, template, network: 'none', createdAt: new Date().toISOString(), finishedAt: new Date().toISOString(), ...more }));
+    cleanups.push(() => fs.rmSync(path.dirname(runFile(kind, id, 'x')), { recursive: true, force: true }));
+  };
+  // over, but the runner stopped before their VMs were deleted or kept
+  makeRun('sandbox', 'sbx0000aaa1', { state: 'passed', keep: 'on-failure' });
+  makeRun('sandbox', 'sbx0000aaa2', { state: 'failed', keep: 'on-failure' });
+  makeRun('sandbox', 'sbx0000aaa3', { state: 'failed', keep: 'always', keptVm: { id: 'sbx0000aaa3', name: 'kept', spec } });
+  makeRun('filecheck', 'fck0000aaa1', { state: 'done' });
+  fs.writeFileSync(runFile('sandbox', 'sbx0000aaa1', 'project.tgz'), 'x');
+  fs.writeFileSync(runFile('filecheck', 'fck0000aaa1', 'sample'), 'x');
+  for (const id of ['sbx0000aaa1', 'sbx0000aaa2', 'sbx0000aaa3', 'fck0000aaa1', 'othervm1']) {
+    makeVm(id);
+    cleanups.push(() => fs.rmSync(vmDir(id), { recursive: true, force: true }));
+  }
+  await sandbox.recover();
+  await filecheck.recover();
+  assert.ok(!fs.existsSync(vmDir('sbx0000aaa1')), 'thrown away');
+  assert.ok(!fs.existsSync(runFile('sandbox', 'sbx0000aaa1', 'project.tgz')), 'with the packed project');
+  assert.ok(!fs.existsSync(vmDir('fck0000aaa1')), "the file check's VM too");
+  assert.ok(!fs.existsSync(runFile('filecheck', 'fck0000aaa1', 'sample')), 'and the file');
+  for (const id of ['sbx0000aaa2', 'sbx0000aaa3', 'othervm1']) assert.ok(fs.existsSync(path.join(vmDir(id), 'disk.qcow2')), `${id} stays`);
+  assert.equal(sandbox.getRun('sbx0000aaa2').keptVm.id, 'sbx0000aaa2', 'the run asked to keep it');
+
+  // deleted by the user: the web app must not be told to list it again
+  assert.equal(sandbox.getRun('sbx0000aaa3').keptVm.id, 'sbx0000aaa3');
+  fs.rmSync(vmDir('sbx0000aaa3'), { recursive: true });
+  assert.equal(sandbox.getRun('sbx0000aaa3').keptVm, undefined);
+  assert.equal(sandbox.listRuns().find((r) => r.id === 'sbx0000aaa3').keptVm, undefined);
+});
+
+test("a run whose last state couldn't be saved can still be cancelled", async () => {
+  const sandbox = await import('../src/sandbox.js');
+  const dir = path.join(process.env.VMM_DATA_DIR, 'sandbox', 'sbx0000bbb1');
+  fs.mkdirSync(dir, { recursive: true });
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ id: 'sbx0000bbb1', state: 'running', createdAt: new Date().toISOString(), template: { id: 'tplsafe1', name: 'base', spec: {} } }));
+  assert.equal((await sandbox.cancelRun('sbx0000bbb1')).final, true);
+  assert.equal(sandbox.getRun('sbx0000bbb1').state, 'cancelled');
+});

@@ -12,6 +12,10 @@ const sandboxUser = (tpl) => tpl.cloudInit?.username || (tpl.cloudInit ? 'dev' :
 export async function refuseIfSandboxBusy(tpl) {
   const runs = await runner('GET', `/api/sandbox/runs?template=${tpl.id}`).catch(() => []);
   if (runs.some((r) => !r.final)) throw bad('Sandbox runs are using this template right now. Wait for them to finish or cancel them.', 409);
+  const checks = await runner('GET', '/api/filechecks').catch(() => []);
+  if (Array.isArray(checks) && checks.some((r) => !r.final && r.template?.id === tpl.id)) {
+    throw bad('A file check is using this template right now. Wait for it to finish or cancel it.', 409);
+  }
 }
 
 /** A run that kept its VM: add that VM to the Machines page (once). */
