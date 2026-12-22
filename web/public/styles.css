@@ -216,7 +216,8 @@ textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-siz
 .status.template { color: #c7a6ff; } .status.template .dot { background: #c7a6ff; }
 .tpl-card { border-style: dashed; }
 .backup-policy { align-items: end; }
-#power-card [type=time] { width: auto; flex: 1; min-width: 0; }
+#power-card .grid2 { grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+#power-card [type=time] { width: auto; flex: 1; min-width: max-content; } /* else "08:00 AM" is cut off */
 .power-days { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .url-form { display: grid; grid-template-columns: 1fr 240px auto; gap: 10px; align-items: end; }
 
