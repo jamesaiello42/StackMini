@@ -112,6 +112,11 @@ async function main() {
   assert.equal(await bootId(), boot, 'a snapshot restarted the VM');
   await api('PATCH', `/api/vms/${id}`, { autoSnap: null });
 
+  // after a live snapshot a restart is special on a Mac (runner/src/freshrestart.js), from inside too
+  await inVm('systemd-run --on-active=2 --timer-property=AccuracySec=1s systemctl reboot');
+  const rebooted = await until('it restarts from inside', 6, async () => { const b = await bootId(); return b !== boot && b; }, 5000);
+  await api('POST', `/api/vms/${id}/snapshots`, { name: 'by-hand-2' });
+
   const h = await api('PUT', `/api/vms/${id}/health`, { health: { kind: 'agent', action: 'restart', minutes: 3 } });
   assert.equal(h.now.state, 'ok', JSON.stringify(h.now));
   // the timer's accuracy is a minute unless it's told otherwise
@@ -122,7 +127,7 @@ async function main() {
   say(`  ${(await did('health'))[0].did}`);
   await until('the VM answers again', 15, async () => (await api('GET', `/api/vms/${id}/health`)).now.state === 'ok');
   const second = await bootId();
-  assert.notEqual(second, boot, 'it was not really restarted');
+  assert.notEqual(second, rebooted, 'it was not really restarted');
   await api('PUT', `/api/vms/${id}/health`, { health: null });
 
   await api('PUT', `/api/vms/${id}/timer`, { action: 'suspend', minutes: 1 });

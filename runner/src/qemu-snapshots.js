@@ -8,6 +8,7 @@ import { paths, allDisks, status, requireStopped, err409 } from './qemu-paths.js
 import { diskSnapshots } from './qemu-disks.js';
 import { freeBytes } from './storage.js';
 import { start, stop } from './qemu.js';
+import { endAtRestart } from './freshrestart.js';
 
 // ---------- snapshots (stored inside the qcow2 disks; UEFI vars saved alongside) ----------
 // Taken while the VM is shut down, a snapshot holds the disks. Taken while it runs (a "live"
@@ -90,6 +91,7 @@ export async function createSnapshot(id, name) {
       if (!nodes.length) throw new Error('no disks found');
       const mem = await s.cmd('query-memory-size-summary');
       roomForMemory(mem['base-memory'] + (mem['plugged-memory'] || 0), freeBytes(p.dir));
+      await endAtRestart(s, id);
       await runJob(s, 'snapshot-save', { tag: name, vmstate: nodes[0].node, devices: nodes.map((n) => n.node) });
     } catch (e) {
       throw err409(`Couldn't take a live snapshot: ${friendlySaveError(e)}. You can still take one while the VM is shut down.`);
