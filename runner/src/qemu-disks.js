@@ -5,7 +5,8 @@ import path from 'node:path';
 import { which, run, dataPath } from './util.js';
 import { buildSeed } from './cloudinit.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
-import { saveUnattend } from './windrivers.js';
+import { saveUnattend, legacyWindows } from './windrivers.js';
+import { hardwareSetupPatch } from './win9x.js';
 import { paths, DISK_ID_RE, extraDiskFile, allDisks, requireStopped, err409 } from './qemu-paths.js';
 
 /** Create the VM's directory and disk image (idempotent). */
@@ -27,6 +28,7 @@ export async function prepare(spec, { regenerateSeed = false } = {}) {
       await run(img, ['convert', '-p', ...ko, '-O', 'qcow2', ...kc, src, tmp]);
       const virt = await virtualSize(tmp);
       if (size * 1024 ** 3 > virt) await run(img, ['resize', ...ko, ...crypt.imgArgs(k, tmp), `${size}G`]);
+      if (legacyWindows(spec) === '9x') await prepareWindows98(src, tmp, k);
       fs.renameSync(tmp, p.disk);
     } else {
       await run(img, ['create', '-f', 'qcow2', ...ko, ...kc, p.disk, `${size}G`]);
@@ -43,6 +45,32 @@ export async function prepare(spec, { regenerateSeed = false } = {}) {
     fs.writeFileSync(p.seed, buildSeed(spec.cloudInit, { id: spec.id, hostname: spec.name, shares: spec.shares }));
   }
   return { ok: true };
+}
+
+/**
+ * Make an imported Windows 98 set up its new hardware by itself (win9x.js). Reads the source image,
+ * writes only to the VM's own new disk. The import goes on without it if anything is in the way.
+ */
+async function prepareWindows98(src, disk, k) {
+  const io = which('qemu-io');
+  if (!io) return;
+  const dir = fs.mkdtempSync(path.join(path.dirname(disk), 'win98-'));
+  const piece = path.join(dir, 'piece');
+  const read = async (at, length) => {
+    // whole 512-byte blocks: qemu-img dd counts in them, and everything read here starts on one
+    await run(which('qemu-img'), ['dd', '-O', 'raw', 'bs=512', `skip=${at / 512}`, `count=${at / 512 + Math.ceil(length / 512)}`, `if=${src}`, `of=${piece}`]);
+    return fs.readFileSync(piece).subarray(0, length);
+  };
+  try {
+    const patch = await hardwareSetupPatch(read);
+    if (!patch.length) return;
+    const target = k ? [...k.objects, ...crypt.imgArgs(k, disk)] : ['-f', 'qcow2', disk];
+    await run(io, [...patch.flatMap(({ at, byte }) => ['-c', `write -q -P ${byte} ${at} 1`]), ...target]);
+  } catch (e) {
+    console.error('Windows 98 will ask about its new hardware:', e.message);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 async function virtualSize(file, force = false) {
