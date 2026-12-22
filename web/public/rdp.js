@@ -168,6 +168,7 @@ window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (!client) return;
+    fit();
     const size = wanted();
     // on a phone, opening the keyboard also "resizes" the page: only a real change (turning it) counts
     if (phone && (phone.typing() || (size.width === asked.width && size.height === asked.height))) return;
