@@ -5,7 +5,7 @@ import { backupDue } from './schedule.js';
 import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit, deviceLoginOn, ensureBackupDir } from './core.js';
 import { alertOwner } from './alerts.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
-import { usedHostPorts, freePort } from './vm-fields.js';
+import { takenPorts, freePort } from './vm-fields.js';
 import { copyOf } from './vm-copy.js';
 import { provision, withStatus } from './provision.js';
 
@@ -114,8 +114,8 @@ backupsRoutes.post('/api/backups/restore', wrap(async (req, res) => {
   const rel = String(req.body?.path || '');
   if (!BACKUP_PATH_RE.test(rel)) throw bad('invalid backup path');
   const m = await runner('GET', `/api/backups/manifest?dest=${encodeURIComponent(dest)}&path=${encodeURIComponent(rel)}`);
-  const used = usedHostPorts();
   const rest = copyOf(m.vm);
+  const used = await takenPorts([...(rest.portForwards || []).map((f) => f.host), ...(rest.rdp?.port ? [rest.rdp.port] : [])]);
   const name = String(req.body?.name || `${rest.name} (restored)`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const vm = {

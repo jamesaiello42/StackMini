@@ -10,6 +10,7 @@
 - **Storage page:** what your machines, snapshots, backups and images take up, biggest first. Open it from the **Host** page.
 - **Saved commands:** keep a command and run it again on one or several machines.
 - **Small fixes:** the runner's name in the top bar of a phone ends in "…" when it's too long, the buttons of a file check sit at the edge, and the harmless test file works on Ubuntu 26.04 too.
+- **A new, cloned or restored machine no longer gets a port that another program on the Mac has.** It couldn't start then, for example when something else used port 2222, which the first machine gets for SSH.
 - **Protect a machine:** tick **Protect this machine** under **Danger zone** on its page, and it can't be deleted, forced off, reset or put back to a snapshot until you untick it.
 - **Web pages of a machine:** add a port or an address on its page, and it opens with one tap from the Machines page.
 - **Notes on snapshots,** such as "before the big update".

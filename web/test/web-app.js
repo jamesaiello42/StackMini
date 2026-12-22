@@ -23,6 +23,7 @@ export const running = new Set();
 /** What the runner says about a test template; a test can change it. */
 export const answers = { readiness: { os: 'windows', ready: true, items: [{ id: 'agent', ok: true, blocking: false, label: 'The guest agent answers' }] } };
 export const autoSignIns = [];
+export const busyPorts = []; // what other programs on the Mac have
 export const suspended = new Set();
 const paused = new Set();
 export const sandboxRuns = [];
@@ -49,6 +50,7 @@ before(async () => {
       if (req.method === 'PUT' && /^\/api\/filechecks\/fck\w+\/file$/.test(req.url)) uploads.push(body);
       const m = req.url.match(/\/api\/vms\/(\w+)\/(\w+)/);
       let out = { ok: true };
+      if (req.url === '/api/ports/busy') out = { busy: JSON.parse(body).ports.filter((p) => busyPorts.includes(p)) };
       if (req.method === 'GET' && req.url === '/api/filechecks') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(fileChecks)); }
       if (req.url.startsWith('/api/sandbox/runs')) {
         const id = req.url.match(/runs\/(sbx\w+)/)?.[1];
