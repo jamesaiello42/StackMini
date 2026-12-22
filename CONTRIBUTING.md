@@ -47,7 +47,11 @@ CI also boots a real (emulated) VM through the API, restores its backup and comp
 | `web/src/server.js` | REST API, auth, ISO library, provisioning, console proxy |
 | `web/src/catalog.js` | Installer ISOs, cloud images and per-OS defaults |
 | `web/src/schedule.js` | When a scheduled backup is due |
-| `web/public/` | The whole frontend (`app.js`, `console.html`, `styles.css`) |
+| `web/public/app.js` | The page: signing in, the router, the Machines page, a VM's page, new VMs |
+| `web/public/page-*.js` | The other pages: Image library, Sandbox, Host, Settings |
+| `web/public/common.js` | What every page uses: DOM helpers, `api()`, shared state, dialogs, toasts |
+| `web/public/folder-picker.js`, `import-appliance.js`, `backups.js`, `shares.js` | Parts used by more than one page |
+| `web/public/console.html`, `rdp.html`, `styles.css` | The console, Remote Desktop, all styles |
 
 ## Guidelines
 
