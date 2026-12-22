@@ -27,6 +27,8 @@ cd web && npm test      # API integration tests against a fake runner
 
 `web/test/browser.test.js` opens the page in a headless Chrome (or Chromium, Edge) with made-up VMs, and checks the layout at phone and desktop widths, script errors, and what the page says when the runner or the connection goes away. Without a browser installed those checks are skipped; CI always runs them. `CHROME_PATH` picks a browser.
 
+`node --test web/test/gui-smoke.mjs` is the end-to-end test: a real Chrome clicks through the real page, with the real web app, runner and QEMU behind it. It signs in, creates a VM, starts it, types in its console, pauses, backs up, takes and restores a snapshot, restores the backup as a second VM, deletes, brings back and erases, and compares what is on the disks. It takes about 45 seconds, works in a scratch folder with ports of its own, and never sees your VMs. It needs QEMU and a browser, and because it starts VMs `check.sh` doesn't run it: run it yourself after changing one of those features. `SMOKE_SHOTS=folder` saves a picture after every step.
+
 CI also boots a real (emulated) VM through the API, restores its backup and compares the disks, builds both Docker images and runs shellcheck. Changes to documentation alone don't start it.
 
 ## Where things live

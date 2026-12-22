@@ -1,4 +1,4 @@
-// Drives a headless Chrome for browser.test.js over its DevTools protocol, with the `ws` package
+// Drives a headless Chrome for browser.test.js and gui-smoke.mjs over its DevTools protocol, with the `ws` package
 // the web app already uses. The browser gets a throwaway profile, so it never sees your own tabs,
 // sign-ins or settings.
 import fs from 'node:fs';
@@ -76,8 +76,19 @@ export async function launch(bin) {
     });
     // the tab Chrome opened by itself: a second one would be in the background, where pages don't draw
     const { targetId } = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'page');
-    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-    return { page: await openPage((method, params) => send(method, params, sessionId), (fn) => listeners.push((m) => m.sessionId === sessionId && fn(m))),
+    const attach = async (id) => {
+      const { sessionId } = await send('Target.attachToTarget', { targetId: id, flatten: true });
+      return openPage((method, params) => send(method, params, sessionId), (fn) => listeners.push((m) => m.sessionId === sessionId && fn(m)));
+    };
+    /** The window that the page opened by itself, once its address has this text in it. */
+    const popup = async (address) => {
+      for (const end = Date.now() + 15000; Date.now() < end; await sleep(100)) {
+        const t = (await send('Target.getTargets')).targetInfos.find((x) => x.type === 'page' && x.targetId !== targetId && x.url.includes(address));
+        if (t) return { ...(await attach(t.targetId)), close: () => send('Target.closeTarget', { targetId: t.targetId }) };
+      }
+      throw new Error(`Waited 15 seconds for the page to open a window with ${address}`);
+    };
+    return { page: await attach(targetId), popup,
       close: async () => { await send('Browser.close').catch(() => {}); ws.terminate(); await cleanUp(); } };
   } catch (e) {
     killAll();
@@ -93,6 +104,14 @@ async function openPage(send, onEvent) {
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') problems.push(params.args.map((a) => a.value ?? a.description).join(' '));
     if (method === 'Log.entryAdded' && params.entry.level === 'error' && params.entry.source !== 'network') problems.push(params.entry.text);
   });
+  // confirm() and prompt() stop the page until they are answered: page.answer() says how, in advance
+  const answers = [];
+  onEvent(({ method, params }) => {
+    if (method !== 'Page.javascriptDialogOpening') return;
+    const a = answers.shift();
+    if (!a || !params.message.includes(a.question)) problems.push(`A question nobody expected: ${params.message}`);
+    send('Page.handleJavaScriptDialog', { accept: !!a, promptText: a?.text ?? params.defaultPrompt }).catch((e) => problems.push(e.message));
+  });
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Log.enable');
@@ -107,6 +126,38 @@ async function openPage(send, onEvent) {
     problems,
     run,
     goto: (url) => send('Page.navigate', { url }),
+    /** Say OK to the next confirm() or prompt() that has this text in it, and type `text` into the prompt. */
+    answer: (question, text = undefined) => { answers.push({ question, text }); },
+    /** A real mouse click in the middle of an element: it only works on something a person could click too. */
+    async click(selector) {
+      // Chrome drops clicks on something it hasn't drawn yet
+      await this.until(`${selector} to be drawn`, (sel) => document.querySelector(sel)?.offsetParent && new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r(true))); }), selector);
+      const at = await this.until(`${selector} to be there, switched on and not covered`, (sel) => {
+        const el = document.querySelector(sel);
+        if (!el || el.disabled) return null;
+        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const r = el.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const top = document.elementFromPoint(x, y);
+        return r.width && top && (el.contains(top) || top.closest('label')?.contains(el)) ? { x, y } : null;
+      }, selector);
+      const mouse = { ...at, button: 'left', clickCount: 1 };
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse });
+    },
+    /** Click a text box and type over what is in it. */
+    async fill(selector, text) {
+      await this.click(selector);
+      await this.until(`${selector} to have the cursor`, (sel) => { const el = document.querySelector(sel); if (document.activeElement !== el) return false; el.select(); return true; }, selector);
+      await send('Input.insertText', { text: String(text) });
+      const now = await run((sel) => document.querySelector(sel).value, selector);
+      if (now !== String(text)) throw new Error(`Typed into ${selector}, but it has ${now.length} characters instead of ${String(text).length}`);
+    },
+    /** Press and release one key: a letter, or a named key such as ArrowDown. */
+    async press(key, windowsVirtualKeyCode) {
+      const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
+      for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode });
+    },
     /** Wait until the function returns something true in the page. */
     async until(what, fn, ...args) {
       for (const end = Date.now() + 15000; ;) {
