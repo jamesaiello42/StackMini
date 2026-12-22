@@ -5,6 +5,7 @@ import path from 'node:path';
 import { which, run, dataPath, pidAlive, readPid, tailFile, sleep } from './util.js';
 import { qmp, QmpSession } from './qmp.js';
 import { restoreInternalHubs } from './network.js';
+import { restoreFronts } from './fronts.js';
 import { lanAddress, lanForwardCommand } from './rdp.js';
 import { paths, monitorSock, status, err409, diskErrors } from './qemu-paths.js';
 
@@ -189,6 +190,7 @@ export function restoreCpuLimits() {
     try { cmds.push(fs.readFileSync(path.join(paths(id).dir, 'last-command.txt'), 'utf8')); } catch {}
   }
   restoreInternalHubs(cmds);
+  restoreFronts(ids).catch((e) => console.error('forwarded ports:', e.message));
 }
 
 // ---------- screenshot ----------
