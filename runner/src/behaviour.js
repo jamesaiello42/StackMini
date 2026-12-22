@@ -104,6 +104,9 @@ const PROGRAM = /\.(exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|j
 // (and Microsoft's per-user apps, which Windows starts by itself at sign-in)
 const SYSTEM_DIR = /^([a-z]:\\windows\\|[a-z]:\\program files( \(x86\))?\\|[a-z]:\\programdata\\microsoft\\windows defender\\|[a-z]:\\users\\[^\\]+\\appdata\\local\\microsoft\\(onedrive|windowsapps|edgewebview)\\|\/(usr|bin|sbin|lib|lib64|snap|opt)\/)/i;
 
+// Defender adds a driver service of its own (MpKsl…) while it scans: not the file's doing
+const DEFENDER_OWN = /\\programdata\\microsoft\\windows defender\\/i;
+
 /** Collects what a check saw: start with the "before" snapshot, add samples, finish with the last one. */
 export function newWatch(before) {
   return {
@@ -136,7 +139,7 @@ export function addSample(w, snap) {
 export function buildReport(w, { sample, files, defender, fakenet } = {}) {
   const flags = [];
   const before = new Set(w.before?.autoruns || []);
-  const autoruns = (w.last?.autoruns || []).filter((a) => !before.has(a)).slice(0, 100);
+  const autoruns = (w.last?.autoruns || []).filter((a) => !before.has(a) && !DEFENDER_OWN.test(a)).slice(0, 100);
   const sampleLc = String(sample || '').toLowerCase();
   const processes = [...w.processes.values()].slice(0, 200).map((p) => ({
     ...p,

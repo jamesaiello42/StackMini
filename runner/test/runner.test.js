@@ -2011,3 +2011,14 @@ test('file check: cancelled while the file is uploading, it stays cancelled', as
   assert.ok(!fs.existsSync(path.join(process.env.VMM_DATA_DIR, 'filecheck', run.id, 'sample')), 'and its file is gone');
   fc.deleteRun(run.id);
 });
+
+test("behaviour report: Defender's own scan driver service isn't a new autostart", async () => {
+  const b = await import('../src/behaviour.js');
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  b.addSample(w, { processes: [], autoruns: [
+    'Service : MpKsl4a1b2c3d = \\??\\C:\\ProgramData\\Microsoft\\Windows Defender\\Definition Updates\\{0A1B}\\MpKslDrv.sys',
+    'Service : evil = C:\\Users\\Public\\evil.exe',
+  ], connections: [], dns: [] });
+  const rep = b.buildReport(w, {});
+  assert.deepEqual(rep.autoruns, ['Service : evil = C:\\Users\\Public\\evil.exe']);
+});
