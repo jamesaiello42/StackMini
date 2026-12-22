@@ -8,8 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { AlertWatch } from '../src/alert-watch.js';
-import { RestartLimit, wantsRestart } from '../src/crash-restart.js';
+import { AlertWatch, RestartLimit, wantsRestart } from '../src/alert-watch.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 21000 + Math.floor(Math.random() * 1000);

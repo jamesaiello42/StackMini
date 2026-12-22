@@ -1,29 +1,8 @@
 // Starts a VM again when its QEMU died, for VMs that have "Start again by itself if it crashes" on.
 import { saveDb, isBusy } from './core.js';
 import { startVm } from './vms.js';
+import { RestartLimit, MAX_RESTARTS } from './alert-watch.js';
 
-const HOUR_MS = 3600_000;
-export const MAX_RESTARTS = 3; // in an hour: a VM that keeps crashing needs a person, not another start
-
-// never while it moves to another Mac: there QEMU ends on purpose, and a start here would run it twice
-export const wantsRestart = (vm) => vm.restartOnCrash === true && vm.engine === 'qemu' && !vm.template && !vm.pending && vm.migration?.state !== 'running';
-
-/** Counts the restarts of each VM. In memory: a restart of StackMini may start the count again. */
-export class RestartLimit {
-  constructor() { this.times = new Map(); }
-
-  /** May this VM be started again now? Counts it when it may. */
-  allow(id, now = Date.now()) {
-    const recent = (this.times.get(id) || []).filter((t) => now - t < HOUR_MS);
-    const ok = recent.length < MAX_RESTARTS;
-    if (ok) recent.push(now);
-    this.times.set(id, recent);
-    return ok;
-  }
-
-  /** The start didn't happen after all. */
-  undo(id) { this.times.get(id)?.pop(); }
-}
 const limit = new RestartLimit();
 
 /** Starts it, and returns what to tell the owner: { title, message }, or null when the runner is busy with it (look again later). */

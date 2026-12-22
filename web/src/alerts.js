@@ -2,8 +2,8 @@
 // nobody is looking. Off until it's turned on in Settings.
 import express from 'express';
 import { db, saveDb, findVm, runner, wrap, bad, audit } from './core.js';
-import { AlertWatch, askedToStop } from './alert-watch.js';
-import { wantsRestart, restartAfterCrash } from './crash-restart.js';
+import { AlertWatch, askedToStop, wantsRestart } from './alert-watch.js';
+import { restartAfterCrash } from './crash-restart.js';
 
 const TICK_MS = 30_000;
 const KEEP_MS = 3600_000; // an alert that can't be sent (no internet) is tried again for an hour
