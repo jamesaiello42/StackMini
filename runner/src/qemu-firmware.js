@@ -2,7 +2,7 @@
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, which, run, pidAlive, vmProcessAlive, readPid, sleep } from './util.js';
+import { DATA_DIR, which, run, vmProcessAlive, sleep } from './util.js';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
