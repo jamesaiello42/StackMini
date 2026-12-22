@@ -168,11 +168,12 @@ For the whole screen without Safari's bars, add StackMini to the Home Screen and
 ```powershell
 msiexec /a E:\guest-agent\qemu-ga-x86_64.msi TARGETDIR=C:\qga /qn
 $exe = (Get-ChildItem C:\qga -Recurse -Filter qemu-ga.exe | Select-Object -First 1).FullName
-sc.exe create qemu-ga binPath= "`"$exe`" -d" start= auto
+sc.exe create qemu-ga binPath= "`"$exe`" -d --retry-path" start= auto
+Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' HiberbootEnabled 0
 Start-Service qemu-ga
 ```
 
-`msiexec /a` only unpacks the files; `sc.exe` makes the agent a service that starts with Windows. Without the VSS provider, the agent can't freeze Windows' file systems for a backup snapshot; everything StackMini uses it for (Remote Desktop, files, IP address, shutdown) works.
+`msiexec /a` only unpacks the files; `sc.exe` makes the agent a service that starts with Windows. The `HiberbootEnabled` line turns off Windows' Fast Startup: with it on, **Shut down** only hibernates Windows' core, and the agent stops answering when the VM's devices change before the next start, as in a copy for a file check. Without the VSS provider, the agent can't freeze Windows' file systems for a backup snapshot; everything StackMini uses it for (Remote Desktop, files, IP address, shutdown) works.
 
 **macOS guests:** choose a fresh install from Apple's restore image (about 15 GB, 20 to 40 minutes) or a prebuilt Cirrus Labs image (`admin`/`admin`). Apple's license allows at most two macOS VMs running at once. Tart is free for personal use; check its license for other uses.
 

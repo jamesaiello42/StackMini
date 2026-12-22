@@ -17,6 +17,7 @@ $r.powershell = $PSVersionTable.PSVersion.ToString()
 $r.arch = $env:PROCESSOR_ARCHITECTURE
 $r.build = [Environment]::OSVersion.Version.Build
 $r.users = @(Get-LocalUser | Where-Object { $_.Enabled -and $_.Name -notin @('Administrator','DefaultAccount','Guest','WDAGUtilityAccount') } | ForEach-Object { $_.Name })
+$r.fastStartup = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power' -ErrorAction SilentlyContinue).HiberbootEnabled
 $r | ConvertTo-Json -Compress -Depth 3
 `;
 
@@ -42,6 +43,9 @@ export function windowsItems(out) {
       'Update them while the VM still has internet: Windows Security → Virus & threat protection → Protection updates.'),
     item('user', users.length > 0, users.length ? `A local account to run files as (${users.join(', ')})` : 'A local account to run files as',
       'Create a local (non-Microsoft) account and sign in to it once.'),
+    // with it on, a shut-down Windows is only hibernated, and the agent never answers in a copy
+    item('faststartup', r.fastStartup !== 1, 'Fast Startup is off',
+      "File checks get stuck with it on. In an administrator PowerShell in the VM: Set-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power' HiberbootEnabled 0. Then shut the VM down.", { blocking: r.fastStartup === 1 }),
   ];
 }
 

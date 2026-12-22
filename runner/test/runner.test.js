@@ -703,7 +703,8 @@ test('Windows on ARM: the answer file installs the x64 guest agent at first sign
   assert.match(GA_SCRIPT_TEXT, /msiexec\.exe -Wait -PassThru -ArgumentList @\('\/a', [^\r]*'TARGETDIR="' \+ \$dir[^\r]*'\/qn'\)/);
   assert.match(GA_SCRIPT_TEXT, /\$dir = 'C:\\qga'/);
   assert.match(GA_SCRIPT_TEXT, /Join-Path \$PSScriptRoot 'guest-agent\\qemu-ga-x86_64\.msi'/);
-  assert.match(GA_SCRIPT_TEXT, /New-Service -Name qemu-ga [^\r]*-BinaryPathName \('"' \+ \$exe \+ '" -d'\) -StartupType Automatic/);
+  assert.match(GA_SCRIPT_TEXT, /New-Service -Name qemu-ga [^\r]*-BinaryPathName \('"' \+ \$exe \+ '" -d --retry-path'\) -StartupType Automatic/);
+  assert.match(GA_SCRIPT_TEXT, /Session Manager\\Power' -Name HiberbootEnabled -Value 0/, 'Fast Startup off');
   assert.match(GA_SCRIPT_TEXT, /Start-Service -Name qemu-ga/);
   assert.match(GA_SCRIPT_TEXT, /Start-Transcript -Path \(Join-Path \$dir 'stackmini-install\.log'\)/);
   assert.ok(GA_SCRIPT_TEXT.split('\n').slice(0, -1).every((l) => l.endsWith('\r')), 'CRLF line ends');
@@ -1637,6 +1638,9 @@ test('test template readiness: Windows and Linux answers become a checklist', as
   assert.equal(off.find((x) => x.id === 'defender').ok, false);
   assert.match(off.find((x) => x.id === 'signatures').label, /40 days/);
   assert.ok(off.every((x) => !x.blocking), 'Defender and definitions are warnings, not blockers');
+  const fast = windowsItems('{"defender":{"on":true,"realtime":true,"signatureAgeDays":1},"users":["tester"],"fastStartup":1}').find((x) => x.id === 'faststartup');
+  assert.deepEqual([fast.ok, fast.blocking], [false, true], 'copies of a hibernated Windows never answer');
+  assert.match(fast.hint, /HiberbootEnabled 0/);
   const broken = windowsItems('not json');
   assert.equal(broken[0].blocking, true);
   assert.equal(broken[0].ok, false);

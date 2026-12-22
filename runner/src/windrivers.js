@@ -38,7 +38,10 @@ export const GA_SCRIPT_TEXT = [
   "  if ($p.ExitCode -ne 0) { throw \"msiexec /a failed with $($p.ExitCode)\" }",
   "  $exe = (Get-ChildItem -Path $dir -Recurse -Filter qemu-ga.exe | Select-Object -First 1).FullName",
   "  if (-not $exe) { throw 'qemu-ga.exe not found after unpacking' }",
-  "  New-Service -Name qemu-ga -DisplayName 'QEMU Guest Agent' -BinaryPathName ('\"' + $exe + '\" -d') -StartupType Automatic | Out-Null",
+  "  New-Service -Name qemu-ga -DisplayName 'QEMU Guest Agent' -BinaryPathName ('\"' + $exe + '\" -d --retry-path') -StartupType Automatic | Out-Null",
+  // Fast Startup hibernates Windows' core instead of shutting it down. A VM whose devices change
+  // before its next start (a copy, or no network card) then wakes up with an agent that never answers.
+  "  Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power' -Name HiberbootEnabled -Value 0",
   '  Start-Service -Name qemu-ga',
   "  Write-Output \"qemu-ga installed: $exe\"",
   '} finally { Stop-Transcript | Out-Null }',
