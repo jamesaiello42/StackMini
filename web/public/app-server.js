@@ -4,7 +4,7 @@ import { locationField } from '/folder-picker.js';
 import { networkFields, readNetwork, setupNetworkToggle } from '/vm-hardware.js';
 import { setupGithubImport } from '/new-vm.js';
 
-const MAX_APPS = 15; // the same as web/src/apps.js
+const MAX_APPS = 15; // the same as web/src/app-rules.js
 const IMAGE = 'ubuntu-26.04';
 
 /** The apps that have every word of the search in their name, description or category. The name counts first. */

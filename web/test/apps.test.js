@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { BASE, cookie, bodies, running, runner, waitFor } from './web-app.js';
 import { APPS, publicApps } from '../src/app-catalog.js';
 import { appSetup } from '../src/app-setup.js';
-import { readLook, cleanApps, MAX_APPS } from '../src/apps.js';
+import { readLook, cleanApps, MAX_APPS } from '../src/app-rules.js';
 import { copyOf } from '../src/vm-copy.js';
 
 const api = (method, p, body, headers = {}) => fetch(BASE + p, { method, headers: { cookie, 'x-vmm': '1', 'content-type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined });

@@ -5,7 +5,8 @@ import { LONG, db, saveDb, runner, specFor, bad, backupDir } from './core.js';
 import { healthWatch } from './health-watch.js';
 import { cleanLocation, cleanName } from './names.js';
 import { library, refreshLibrary, inLibrary } from './library.js';
-import { cleanApps, appForwards } from './apps.js';
+import { appForwards } from './apps.js';
+import { cleanApps } from './app-rules.js';
 import { validateVm, usedHostPorts, freePort } from './vm-fields.js';
 
 function hostAddress(req) {
