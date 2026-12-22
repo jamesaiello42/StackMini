@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🖥️ StackMini
+# StackMini
 
 ### Like Proxmox, but for Mac minis
 
@@ -16,13 +16,13 @@ Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · RE
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
-**[▶ Demo](docs/demo.gif):** Quick create an Ubuntu VM, sign in on the browser console, share it with a link, and the phone layout.
+**[Demo](docs/demo.gif):** Quick create an Ubuntu VM, sign in on the browser console, share it with a link, and the phone layout.
 
 ![Demo: quick create, console, share link, phone layout](docs/demo.gif)
 
 </div>
 
-## 💡 Why StackMini
+## Why StackMini
 
 Most VM apps for the Mac (UTM, Parallels, VMware Fusion) are desktop apps for one person sitting at that Mac. StackMini treats the Mac as a **server**, the way Proxmox treats a Linux box:
 
@@ -37,70 +37,70 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 
 > **New name.** VM Manager is now **StackMini**. Internal names keep the old spelling so existing installs keep working: the data folder `~/VMManager`, the `VMM_*` settings, the `com.vmmanager.runner` service, the `vm-manager` folder, Docker container and log names.
 
-## ✨ Features
+## Features
 
 ### Create machines
 
-- **⚡ Quick create:** pick Ubuntu, Debian, Fedora or AlmaLinux and get a VM you can SSH into in about a minute. Cloud-init sets up your user, so there's no installer to click through. Type your GitHub username to add your public SSH keys.
-- **📦 App server:** pick from 52 Docker apps, such as Jellyfin, Nextcloud, Home Assistant and Immich, and get a Linux server that installs them by itself. Each opens with one tap.
-- **💿 Install from an ISO:** a one-click catalog of popular distros, any URL, or your own upload. Windows 11 comes ready with UEFI, Secure Boot, a TPM 2.0 chip and network drivers, and can skip the Microsoft account.
-- **🍎 macOS guests** on Apple Silicon, through [Tart](https://tart.run) and Apple's Virtualization framework.
-- **🕹️ Older Windows:** presets for Windows 10, 7, XP, and 95, 98 or Me, with hardware they know. They're emulated on Apple Silicon, so they're slow.
-- **📦 Bring your own:** import `qcow2`, `vmdk`, `vdi`, `vhdx` or `raw` disks, and `.ova` files from VirtualBox or VMware. Export VMs as `.ova` too.
-- **🧩 Templates and clones:** turn a VM into a locked template and deploy new ones in seconds. Linked clones only store their changes, so 10 copies of a 20 GB VM start out at a few MB each.
+- **Quick create:** pick Ubuntu, Debian, Fedora or AlmaLinux and get a VM you can SSH into in about a minute. Cloud-init sets up your user, so there's no installer to click through. Type your GitHub username to add your public SSH keys.
+- **App server:** pick from 52 Docker apps, such as Jellyfin, Nextcloud, Home Assistant and Immich, and get a Linux server that installs them by itself. Each opens with one tap.
+- **Install from an ISO:** a one-click catalog of popular distros, any URL, or your own upload. Windows 11 comes ready with UEFI, Secure Boot, a TPM 2.0 chip and network drivers, and can skip the Microsoft account.
+- **macOS guests** on Apple Silicon, through [Tart](https://tart.run) and Apple's Virtualization framework.
+- **Older Windows:** presets for Windows 10, 7, XP, and 95, 98 or Me, with hardware they know. They're emulated on Apple Silicon, so they're slow.
+- **Bring your own:** import `qcow2`, `vmdk`, `vdi`, `vhdx` or `raw` disks, and `.ova` files from VirtualBox or VMware. Export VMs as `.ova` too.
+- **Templates and clones:** turn a VM into a locked template and deploy new ones in seconds. Linked clones only store their changes, so 10 copies of a 20 GB VM start out at a few MB each.
 
 ### Use them from anywhere
 
-- **🖥️ Console in the browser:** full screen, sound, up to 4 monitors, Ctrl+Alt+Del, screenshots and screen recording.
-- **🪟 Remote Desktop for Windows,** in the browser (preview) or in Microsoft's Windows App.
-- **📱 Made for phones too:** add it to your home screen and it works like an app. The console has a trackpad mode, a touch mode, pinch to zoom and a row with the keys phones lack. Remote Desktop takes the phone's shape.
-- **📋 Clipboard and files:** copy and paste both ways, drop files onto the console, and share folders from the Mac.
-- **🔗 Share links:** let someone use one machine's screen for 30 minutes to 30 days without your login, view only or with keyboard and mouse.
-- **🔎 Quick switcher:** press ⌘K, type part of a VM's name, and open, start or suspend it.
-- **🌐 Web pages of a VM:** Home Assistant, a NAS or your own app opens with one tap from the VM's card.
+- **Console in the browser:** full screen, sound, up to 4 monitors, Ctrl+Alt+Del, screenshots and screen recording.
+- **Remote Desktop for Windows,** in the browser (preview) or in Microsoft's Windows App.
+- **Made for phones too:** add it to your home screen and it works like an app. The console has a trackpad mode, a touch mode, pinch to zoom and a row with the keys phones lack. Remote Desktop takes the phone's shape.
+- **Clipboard and files:** copy and paste both ways, drop files onto the console, and share folders from the Mac.
+- **Share links:** let someone use one machine's screen for 30 minutes to 30 days without your login, view only or with keyboard and mouse.
+- **Quick switcher:** press ⌘K, type part of a VM's name, and open, start or suspend it.
+- **Web pages of a VM:** Home Assistant, a NAS or your own app opens with one tap from the VM's card.
 
 ### Run them by themselves
 
-- **⏰ Schedule and timer:** start, suspend or shut down a VM at set times, once in half an hour to 12 hours, or when it has been idle for hours.
-- **🔁 Autostart and start order:** VMs come back after a restart of the Mac, in the order you choose.
-- **🩺 Health check and restart after a crash:** get an alert, or a restart, when a VM stops answering or its process dies.
-- **🔔 Alerts on your phone** when a VM crashes, a backup fails, a drive is nearly full or the runner is offline.
-- **🔋 Power cut:** suspend VMs when the Mac runs on a battery or UPS, and start them again after.
-- **⬆️ Linux updates:** see how many are waiting and install them with one tap, after a snapshot (apt and dnf).
-- **🏷️ Groups:** start, suspend, back up or snapshot all machines of a tag, or run one command on several and compare the results.
-- **☕ Keeps the Mac awake** while a VM runs, and lets it sleep when none does.
+- **Schedule and timer:** start, suspend or shut down a VM at set times, once in half an hour to 12 hours, or when it has been idle for hours.
+- **Autostart and start order:** VMs come back after a restart of the Mac, in the order you choose.
+- **Health check and restart after a crash:** get an alert, or a restart, when a VM stops answering or its process dies.
+- **Alerts on your phone** when a VM crashes, a backup fails, a drive is nearly full or the runner is offline.
+- **Power cut:** suspend VMs when the Mac runs on a battery or UPS, and start them again after.
+- **Linux updates:** see how many are waiting and install them with one tap, after a snapshot (apt and dnf).
+- **Groups:** start, suspend, back up or snapshot all machines of a tag, or run one command on several and compare the results.
+- **Keeps the Mac awake** while a VM runs, and lets it sleep when none does.
 
 ### Keep them safe
 
-- **📸 Snapshots:** roll back with one click. A live snapshot includes the memory, so the VM goes on exactly where it was. Take them by hand, or daily or weekly.
-- **💾 Scheduled backups** to an external drive or network share, while the VM runs. Old ones are pruned, and any backup restores as a new VM.
-- **🔐 Encryption:** a VM's disks and TPM, with a password (AES-256).
-- **🛡️ Protect a machine:** one tick, and it can't be deleted, forced off, reset or rolled back. Deleted VMs stay in **Recently deleted** for 7 days.
-- **🚚 Live migration (experimental):** move a running VM to another Mac without shutting it down. Disks and memory travel encrypted.
+- **Snapshots:** roll back with one click. A live snapshot includes the memory, so the VM goes on exactly where it was. Take them by hand, or daily or weekly.
+- **Scheduled backups** to an external drive or network share, while the VM runs. Old ones are pruned, and any backup restores as a new VM.
+- **Encryption:** a VM's disks and TPM, with a password (AES-256).
+- **Protect a machine:** one tick, and it can't be deleted, forced off, reset or rolled back. Deleted VMs stay in **Recently deleted** for 7 days.
+- **Live migration (experimental):** move a running VM to another Mac without shutting it down. Disks and memory travel encrypted.
 
 ### Test code and files you don't trust
 
-- **🧪 AI test sandbox:** run your project's tests in a throwaway VM, so code written by an AI assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. A small CLI exits with the test's exit code.
-- **🔬 Check a file:** open it in a throwaway, isolated Windows or Linux VM and get screenshots and a report: what it started, changed and tried to reach. On Windows, Microsoft Defender's verdict too. It can't prove that a file is safe.
-- **🏝️ Isolated VMs and a fake internet:** no way to the Mac, your network or the internet, and a helper that answers in the internet's place and logs every attempt.
+- **AI test sandbox:** run your project's tests in a throwaway VM, so code written by an AI assistant (Ollama, LM Studio, Aider, Continue…) can't touch your Mac. A small CLI exits with the test's exit code.
+- **Check a file:** open it in a throwaway, isolated Windows or Linux VM and get screenshots and a report: what it started, changed and tried to reach. On Windows, Microsoft Defender's verdict too. It can't prove that a file is safe.
+- **Isolated VMs and a fake internet:** no way to the Mac, your network or the internet, and a helper that answers in the internet's place and logs every attempt.
 
 ### See what's going on
 
-- **📊 Live dashboard:** each VM's screen, CPU and RAM, with tags, notes, favourites, search and sorting.
-- **📈 Usage history** of each VM and of the Mac, over 24 hours and 7 days.
-- **💽 Storage page:** what VMs, snapshots, backups and images take up, and how full the drives inside your VMs are.
-- **📜 Activity:** what happened to your VMs, when, and who did it.
-- **🤖 REST API with tokens,** and metrics for Prometheus, Grafana and Home Assistant.
+- **Live dashboard:** each VM's screen, CPU and RAM, with tags, notes, favourites, search and sorting.
+- **Usage history** of each VM and of the Mac, over 24 hours and 7 days.
+- **Storage page:** what VMs, snapshots, backups and images take up, and how full the drives inside your VMs are.
+- **Activity:** what happened to your VMs, when, and who did it.
+- **REST API with tokens,** and metrics for Prometheus, Grafana and Home Assistant.
 
 ### Hardware and network
 
-- **🔌 USB passthrough:** flash drives, Arduinos, security keys and game controllers, live or at every start.
-- **🧊 3D acceleration (experimental):** OpenGL and Vulkan for Linux, Direct3D 11 for Windows on ARM, on the Mac's GPU.
-- **🌐 Networks:** NAT with port forwards, bridged (its own address on your home network), internal networks between VMs, or none. Up to 4 network cards, and you can unplug the cable of a running VM.
-- **🗄️ Disks:** up to 8 extra ones, compact them, swap discs while the VM runs, and keep or move each VM on the drive you choose.
-- **⚖️ CPU limit** and low priority, so a busy VM leaves room for the rest.
+- **USB passthrough:** flash drives, Arduinos, security keys and game controllers, live or at every start.
+- **3D acceleration (experimental):** OpenGL and Vulkan for Linux, Direct3D 11 for Windows on ARM, on the Mac's GPU.
+- **Networks:** NAT with port forwards, bridged (its own address on your home network), internal networks between VMs, or none. Up to 4 network cards, and you can unplug the cable of a running VM.
+- **Disks:** up to 8 extra ones, compact them, swap discs while the VM runs, and keep or move each VM on the drive you choose.
+- **CPU limit** and low priority, so a busy VM leaves room for the rest.
 
-**🪶 Small:** no frameworks and no build step, with four runtime dependencies in total.
+**Small:** no frameworks and no build step, with four runtime dependencies in total.
 
 | Quick create | VM details | Console |
 |---|---|---|
@@ -110,7 +110,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 |---|---|---|
 | ![The quick switcher: typing "de" lists matching machines and what can be done with them](docs/screenshots/quick-switcher.png) | ![The Activity page: what happened to each machine, when, and who did it](docs/screenshots/activity.png) | ![The Storage page: machines, backups and images, biggest first](docs/screenshots/storage.png) |
 
-## 🚀 Install (Mac mini)
+## Install (Mac mini)
 
 Requirements: macOS 13 or later, [Homebrew](https://brew.sh), and [Docker Desktop](https://www.docker.com/products/docker-desktop/) or [OrbStack](https://orbstack.dev).
 
@@ -136,7 +136,7 @@ curl -fsSL https://raw.githubusercontent.com/jamesaiello42/StackMini/main/instal
 ./setup.sh   # on Linux it uses docker-compose.linux.yml: both parts in Docker, with /dev/kvm passed through
 ```
 
-## 🧠 How it works
+## How it works
 
 ```
  Browser ──► Web app (Docker) ──────────► Runner (native, on the host) ──► QEMU + HVF/KVM   Linux · Windows · BSD
@@ -146,7 +146,7 @@ curl -fsSL https://raw.githubusercontent.com/jamesaiello42/StackMini/main/instal
 
 Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervisor, and VMs started inside Docker would be fully emulated. The web app therefore runs in Docker, and a small native **runner** (Node.js, one dependency) starts VMs with hardware acceleration. The two share a data folder (`~/VMManager` by default) and talk over HTTP using a shared token.
 
-## 📖 Usage tips
+## Usage tips
 
 **Pick ARM64 images on Apple Silicon.** They run at near-native speed. x86-64 images work too, but they're emulated and roughly 5 to 20× slower. A desktop (GNOME, KDE) suffers most. The image library has ARM64 ISOs of Ubuntu Desktop, Fedora Workstation, Debian and Kali Linux. A new VM takes the CPU type of the ISO you pick, and it gets at least 4 vCPUs and 8 GB for a desktop ISO.
 
@@ -154,7 +154,7 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 ![The App server dialog: a searchable list of Docker apps with a few picked](docs/screenshots/app-server.png)
 
-**📦 App server** on the Machines page makes a Linux server with the Docker apps you pick. Search the list (52 apps, such as Jellyfin, Nextcloud, Home Assistant, Immich and Grafana), tick up to 15, choose a password and click **Create server**. StackMini creates an Ubuntu 26.04 VM with enough memory for them, and at its first start the VM installs Docker and the apps. That takes a few minutes, depending on your internet connection.
+**App server** on the Machines page makes a Linux server with the Docker apps you pick. Search the list (52 apps, such as Jellyfin, Nextcloud, Home Assistant, Immich and Grafana), tick up to 15, choose a password and click **Create server**. StackMini creates an Ubuntu 26.04 VM with enough memory for them, and at its first start the VM installs Docker and the apps. That takes a few minutes, depending on your internet connection.
 
 <img src="docs/screenshots/apps-card.png" alt="The Apps card of an app server: four apps running, each with its address and log" width="420">
 
@@ -212,7 +212,7 @@ For the whole screen without Safari's bars, add StackMini to the Home Screen and
 
   Also check that the other device is on the same Wi-Fi, without a VPN of its own.
 
-**Remote Desktop in the browser (preview; signed in to Windows 11 Pro ARM64 on 2026-12-20).** **Open in the browser** on the Remote Desktop card opens a page that signs in to Windows through guacd. guacd runs in Docker on 127.0.0.1:4822 only; start it with `docker-compose up -d guacd`. Your Windows password goes in a one-time ticket that lasts 60 seconds and is never put in a URL. It isn't saved unless you tick **Remember password in this Mac's Keychain** (macOS only): the runner then keeps it in your login Keychain as a `StackMini-RDP` item for that VM (see it in Keychain Access), and the page offers **Connect as …** and **Forget saved password** next time. It's readable whenever you're logged in to the Mac, even for an encrypted VM that's locked. It never goes on a command line or in a log, deleting a VM permanently removes it, and share links can never use it. The first time, StackMini reads Windows' Remote Desktop certificate inside the VM through the guest agent and pins it, so certificate checks stay on; that needs the guest agent (on Windows 11 ARM64, see below). Share links with console or full-use access show a **🖥 Remote Desktop** button in their console when Remote Desktop is on for the VM: the guest signs in with a Windows account of their own (your password is never used), view-only links can't, and revoking or expiry disconnects it (`share-rdp-open` in `audit.log`). Design: [RDP-PLAN.md](RDP-PLAN.md).
+**Remote Desktop in the browser (preview; signed in to Windows 11 Pro ARM64 on 2026-12-20).** **Open in the browser** on the Remote Desktop card opens a page that signs in to Windows through guacd. guacd runs in Docker on 127.0.0.1:4822 only; start it with `docker-compose up -d guacd`. Your Windows password goes in a one-time ticket that lasts 60 seconds and is never put in a URL. It isn't saved unless you tick **Remember password in this Mac's Keychain** (macOS only): the runner then keeps it in your login Keychain as a `StackMini-RDP` item for that VM (see it in Keychain Access), and the page offers **Connect as …** and **Forget saved password** next time. It's readable whenever you're logged in to the Mac, even for an encrypted VM that's locked. It never goes on a command line or in a log, deleting a VM permanently removes it, and share links can never use it. The first time, StackMini reads Windows' Remote Desktop certificate inside the VM through the guest agent and pins it, so certificate checks stay on; that needs the guest agent (on Windows 11 ARM64, see below). Share links with console or full-use access show a **Remote Desktop** button in their console when Remote Desktop is on for the VM: the guest signs in with a Windows account of their own (your password is never used), view-only links can't, and revoking or expiry disconnects it (`share-rdp-open` in `audit.log`). Design: [RDP-PLAN.md](RDP-PLAN.md).
 
 **Guest agent on Windows 11 ARM64.** The virtio-win disc has no ARM64 guest agent, and its `guest-agent\qemu-ga-x86_64.msi` fails to install on Windows on ARM: its VSS provider can't register through COM+ (error `80110401`), so the whole MSI rolls back. The x64 agent itself runs fine under Windows' emulation. **A new Windows on ARM VM with a local account installs it by itself** at its first sign-in: the drivers disc carries the MSI and `stackmini-guest-agent.ps1`, which does the steps below (log: `C:\qga\stackmini-install.log`). For a VM made without a local account, or before this, install it yourself in an administrator PowerShell (the virtio-win disc is `E:` here):
 
@@ -244,7 +244,7 @@ Start-Service qemu-ga
 - Snapshots can be deleted while the VM runs.
 
 **Storage locations** (**Settings → Storage locations**)
-- Every folder field (storage locations, backup folder, a VM's folder, shared folders, the sandbox's project folder, **Move…**) has a **📁 Browse** button that opens a folder picker for the Mac's disks and drives, with **New folder**. You can still type or paste a path.
+- Every folder field (storage locations, backup folder, a VM's folder, shared folders, the sandbox's project folder, **Move…**) has a **Browse** button that opens a folder picker for the Mac's disks and drives, with **New folder**. You can still type or paste a path.
 - **Default folder for new machines:** new, cloned, imported, deployed and restored VMs go here, for example `/Volumes/External/VMs`. Each VM gets its own subfolder (`<name>-<id>`). Existing VMs stay where they are.
 - **Image library folder:** where ISO downloads, uploads and exported appliances go. When you change it, the files already in the library can move along (tick the box).
 - **One VM somewhere else:** open **Storage location** when creating a VM (or the field in Quick create, Clone, Deploy and Import), and type a folder.
@@ -256,7 +256,7 @@ Start-Service qemu-ga
 **Appliances (.ova)**
 - **Import:** put the `.ova` in the image library (upload it or download it from a URL), then **Import appliance…** on the Machines page, or **Import…** next to it in the library. StackMini reads the name, OS, CPUs, memory, firmware and disks, and converts the disks to qcow2 straight out of the `.ova`. Windows VMs get NVMe and Intel e1000e so they boot without VirtIO drivers.
 - Most `.ova` files from VirtualBox and VMware on Intel PCs are x86-64 VMs, which an Apple Silicon Mac can only emulate (slowly). VMware Fusion on Apple Silicon exports ARM64 VMs, which run natively.
-- **Export:** on the VM's page, **Storage & export → Export…** (shut it down first). The `.ova` (OVF 1.0 with streamOptimized VMDK disks) lands in the image library, where you can download it with ⬇. In VirtualBox, turn on **Enable EFI** under System after importing a VM that used UEFI.
+- **Export:** on the VM's page, **Storage & export → Export…** (shut it down first). The `.ova` (OVF 1.0 with streamOptimized VMDK disks) lands in the image library, where you can download it with its download button. In VirtualBox, turn on **Enable EFI** under System after importing a VM that used UEFI.
 
 **Encryption** (QEMU VMs, **Storage & export → Encrypt…**)
 - Every disk is encrypted with LUKS (AES-256-XTS) and the TPM's state with AES-256, using a password you choose (at least 8 characters). **If you forget the password, the VM can't be recovered.** Delete the VM's snapshots first, and shut it down. Encrypting rewrites the disks, so a big VM takes a while.
@@ -278,11 +278,11 @@ Start-Service qemu-ga
 
 **Screen size:** the console's size menu (⋯ bar) can make the VM follow the window (**VM follows the window**, or the **sharp (HiDPI)** version that uses your screen's real pixels), keep a fixed size (1280 × 800 to 2560 × 1440), or keep the VM's own size. This works for QEMU VMs with the VirtIO GPU display, which Linux VMs use; a Linux text console can't grow past the size it booted with. Quick Create VMs start with **Keep the VM's size**, because a Linux text console keeps its number of lines, so a smaller screen would hide the last ones; pick another size any time and the browser remembers it. **Screen size at start** (VM settings, VM shut down) sets the size a VM boots with, and for macOS VMs it has a **Retina** option. Windows on ARM keeps its default display (ramfb), whose size is set in the VM firmware: turn on **Boot menu at start**, press Esc as the VM starts, then **Device Manager › OVMF Platform Configuration › Change Preferred Resolution** (up to 1024 × 768). Windows 11 on ARM (build 26300) didn't boot past the firmware screen with the VirtIO GPU display, so don't switch a Windows VM to it.
 
-**Multiple monitors:** set **Monitors** (Advanced hardware) to 2-4. This needs the VirtIO GPU display and no 3D. Each extra monitor opens in its own console window from the 🖥 buttons on the console. The guest needs a VirtIO GPU driver (built into Linux; for Windows, the VirtIO drivers ISO); then arrange the monitors in the guest's display settings.
+**Multiple monitors:** set **Monitors** (Advanced hardware) to 2-4. This needs the VirtIO GPU display and no 3D. Each extra monitor opens in its own console window from the monitor buttons on the console. The guest needs a VirtIO GPU driver (built into Linux; for Windows, the VirtIO drivers ISO); then arrange the monitors in the guest's display settings.
 
 **CPU limit and priority** (Advanced hardware, QEMU VMs): **CPU limit** caps how much of each CPU the VM may use (90% to 10%), like VirtualBox's execution cap; it changes right away, even while the VM runs. **Low** priority lets your Mac's own apps go first when both want the CPU (normal priority comes back at the next start). A VM using USB capture runs QEMU as root, so the limit can't be applied to it.
 
-**Networking modes:** NAT (default), Bridged, **Internal network** (VMs with the same network name reach each other and nothing else; there's no DHCP, so give them fixed addresses such as `10.10.0.1/24` and `10.10.0.2/24`), and **Not connected**. While a QEMU VM runs, **✂️ Unplug cable** on its page disconnects its network the way pulling the cable would, and **🔌 Plug in cable** connects it again.
+**Networking modes:** NAT (default), Bridged, **Internal network** (VMs with the same network name reach each other and nothing else; there's no DHCP, so give them fixed addresses such as `10.10.0.1/24` and `10.10.0.2/24`), and **Not connected**. While a QEMU VM runs, **Unplug cable** on its page disconnects its network the way pulling the cable would, and **Plug in cable** connects it again.
 
 **Share links** (a machine's page → **Share links → Share…**): make a link that lets someone use that one machine's screen in their browser without your login, until it ends.
 - Pick how long it works (30 minutes, 1 hour, 4 hours, 1 day or a custom number of minutes up to 30 days), what the person can do (**View only**, **Use the console**, or also **start, shut down and restart**), an optional maximum number of opens (each new browser counts; a reload doesn't) and a label. The link and a QR code are shown once; StackMini keeps only a hash of it.
@@ -298,7 +298,7 @@ Start-Service qemu-ga
 
 **Compact disks:** run `sudo fstrim -av` (Linux) or Optimize Drives (Windows) in the VM, shut it down, then **Storage & export → Compact**. Disks with snapshots are skipped, because rewriting them would drop the snapshots.
 
-**Console extras:** 📷 saves a screenshot and ⏺ **Record** records the screen (with sound when it's on) to a video file in your browser's downloads. **Boot menu at start** (Advanced hardware) shows the firmware's boot menu for 5 seconds; press Esc or F12 in the console.
+**Console extras:** the camera button saves a screenshot and **Record** records the screen (with sound when it's on) to a video file in your browser's downloads. **Boot menu at start** (Advanced hardware) shows the firmware's boot menu for 5 seconds; press Esc or F12 in the console.
 
 **Pause, resume and suspend** (QEMU VMs)
 - **Pause** freezes the VM in memory; **Resume** carries on. The Mac keeps the VM's memory in use while it's paused.
@@ -399,16 +399,16 @@ sensor:
 
 | | Linux VM | Windows VM | macOS VM (Tart) |
 |---|---|---|---|
-| Shared clipboard (text) | ✅ with `spice-vdagent` (desktop session) | ✅ with the [virtio-win guest tools](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/latest-virtio/virtio-win-guest-tools.exe) | ❌ |
-| Drag and drop or paste files in, browse and download | ✅ with `qemu-guest-agent` (Quick Create installs it) | ✅ with the virtio-win guest tools | ❌ (use a shared folder) |
-| Shared folders | ✅ 9p, mounted at `/mnt/<name>` | ⚠️ no driver; use the Mac's File Sharing (SMB) at `\\10.0.2.2\Folder` | ✅ `/Volumes/My Shared Files/<name>` |
+| Shared clipboard (text) | Yes, with `spice-vdagent` (desktop session) | Yes, with the [virtio-win guest tools](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/latest-virtio/virtio-win-guest-tools.exe) | No |
+| Drag and drop or paste files in, browse and download | Yes, with `qemu-guest-agent` (Quick Create installs it) | Yes, with the virtio-win guest tools | No (use a shared folder) |
+| Shared folders | Yes: 9p, mounted at `/mnt/<name>` | No driver; use the Mac's File Sharing (SMB) at `\\10.0.2.2\Folder` | Yes: `/Volumes/My Shared Files/<name>` |
 
-- **Clipboard:** the console's 📋 panel shows what was copied in the VM, and the console's ⌘V or Ctrl+V pastes your clipboard into the VM. The clipboard is text only. Without guest tools, switch the panel to **Paste by typing**. Over plain `http://` the browser won't let a page write to your clipboard on its own, so click **Copy to this computer**. On `localhost` or HTTPS it's automatic.
-- **Files:** dropped files go to the VM user's Downloads folder (or home on servers), or to the folder open in the 📁 panel. Existing files are never overwritten: a copy becomes `name (1).ext`. Copies go through the guest agent in 1 MB pieces, which is much slower than a shared folder, so use a shared folder for large files. Fedora and AlmaLinux block the agent's file commands by default, so use a shared folder there.
+- **Clipboard:** the console's clipboard panel shows what was copied in the VM, and the console's ⌘V or Ctrl+V pastes your clipboard into the VM. The clipboard is text only. Without guest tools, switch the panel to **Paste by typing**. Over plain `http://` the browser won't let a page write to your clipboard on its own, so click **Copy to this computer**. On `localhost` or HTTPS it's automatic.
+- **Files:** dropped files go to the VM user's Downloads folder (or home on servers), or to the folder open in the files panel. Existing files are never overwritten: a copy becomes `name (1).ext`. Copies go through the guest agent in 1 MB pieces, which is much slower than a shared folder, so use a shared folder for large files. Fedora and AlmaLinux block the agent's file commands by default, so use a shared folder there.
 - **Shared folders:** add or remove them on the VM's page. A running Linux VM (QEMU) changes them on the spot: StackMini unmounts its shared folders through the guest agent, saves the VM's memory, starts QEMU again with the new folders, loads the memory and mounts them again (new ones at `/mnt/<name>`). The VM pauses for about 8 seconds and its programs carry on. If a program in the VM has a shared folder open (a terminal inside it counts), StackMini refuses and says which folder. A removed folder's device stays in the VM, pointing at an empty read-only folder, until the VM restarts. Windows, macOS/Rosetta (Tart: shares are set when the VM starts), encrypted and 3D VMs need the VM shut down. The live change needs the guest agent and a VM started by this version of StackMini. StackMini refuses `/` and any folder that contains its own data folder, because a VM could otherwise reach other VMs' disks. Files a Linux VM creates appear on the Mac owned by your user. With the Linux Docker runner, the folder must also be mounted into the runner container.
 
 **USB passthrough**
-- On the VM's page, the **USB devices** card lists what's plugged into the host. **Attach now** hands a device to the running VM; **At every start** attaches it each time the VM boots, whenever it's plugged in. The console's 🔌 **USB** button does the same live. Saved devices can be changed while the VM runs.
+- On the VM's page, the **USB devices** card lists what's plugged into the host. **Attach now** hands a device to the running VM; **At every start** attaches it each time the VM boots, whenever it's plugged in. The console's **USB** button does the same live. Saved devices can be changed while the VM runs.
 - While a VM has a device, the host can't use it. Detach it (or shut the VM down) to get it back.
 - **On a Mac:** devices macOS is using can't be handed to a running VM: keyboards, mice, built-in devices, and USB drives. **Ejecting a drive isn't enough:** macOS keeps its driver on it. To use a drive in a VM, turn on USB capture (below), eject the drive in Finder but leave it plugged in, tick **At every start** and start (or restart) the VM. Devices without a macOS driver (Arduinos, many serial adapters, dongles, controllers) work best.
 - **On Linux:** the runner needs access to `/dev/bus/usb`: run it as a user with udev permission for the device, or use the Docker runner, which maps `/dev/bus/usb` in `docker-compose.linux.yml`. Devices are matched by vendor and product ID, so with two identical devices plugged in, use **Attach now**, which picks the exact one.
@@ -430,7 +430,7 @@ sensor:
 
 **Sound**
 - New Windows VMs have sound on. For any other VM, set **Advanced hardware → Sound → On (auto)** while it's stopped. Auto picks Intel HD Audio, except for Windows on ARM, which gets USB audio, because Windows has built-in drivers for both.
-- In the console, click **🔇 Sound off** to turn it on (browsers only allow audio after a click). Expect about 0.1 s of delay. This browser remembers it: open a console again and sound starts with your first tap or click (**🔊 Tap for sound**). It also comes back after you looked at another app, and on an iPhone it plays in silent mode too.
+- In the console, click **Sound off** to turn it on (browsers only allow audio after a click). Expect about 0.1 s of delay. This browser remembers it: open a console again and sound starts with your first tap or click (**Tap for sound**). It also comes back after you looked at another app, and on an iPhone it plays in silent mode too.
 - How it works: QEMU's VNC server captures the VM's audio, the runner pulls it over a separate audio-only VNC connection (`runner/src/audio.js`), and the console plays it with the Web Audio API. macOS guests (Tart) have no sound in the console.
 
 **3D acceleration (experimental)**
@@ -551,7 +551,7 @@ On the **Sandbox** page, under **Check a file**, pick a file, a test template, t
 - **Windows:** to see a program's windows, set the template to sign in automatically. While the VM runs, choose it under **Test templates**, open **Windows: auto sign-in**, and give a local account and its password. The password is checked first, then stored in the VM's registry (and so in every copy): use an account made only for this VM. It's kept where Windows keeps sign-in secrets (the LSA secret store), not as plain text in the registry. A test template isn't in that list: turn it back into a VM first, and make it a test template again afterwards. **Turn off** switches it off and removes the stored password. Otherwise the file opens as SYSTEM behind the lock screen, without a visible window; the run says which.
 - **Microsoft Defender:** a Windows check waits (up to 3 minutes) for Defender's real-time protection before copying the file in. When the time is up, it scans the file again if it's still there and asks Defender what it found in that copy. "Found nothing" counts only if protection was on; otherwise the run says there's no verdict. A detection shows as a **Red flag** with its name and severity, and in the log. EICAR shows up as `Virus:DOS/EICAR_Test_File`.
 - **The report:** the check takes a snapshot of the VM before the file goes in, samples it every 15 seconds while it runs, and compares. On Windows it also turns on Windows' log of started programs in the copy, so programs that start and end between samples are listed too. It lists new programs, new ways to start automatically (Run keys, Startup folders, scheduled tasks and services on Windows; cron, systemd units, autostart and shell profiles on Linux), network connections, names looked up, and new or changed files where programs drop things. With **Fake internet**, it also reads the helper's log: every address, port and name the VM tried to reach. The verdict is **Clearly malicious** (Defender found something), **Suspicious** (a program ran from outside the system folders, a new autostart entry, a dropped program file, a connection or a name lookup), or **No red flags found**. Each flag says why.
-- **Try it:** **🧪 Try a harmless test file** checks a small script made for the template's system. It copies `ping` (Windows) or `sleep` (Linux) out of the system folders and starts it, adds an autostart entry for it, looks up a made-up name, and on Windows tries one connection. The report should say **Suspicious** and list those flags. That's a quick way to see that a new test template works.
+- **Try it:** **Try a harmless test file** checks a small script made for the template's system. It copies `ping` (Windows) or `sleep` (Linux) out of the system folders and starts it, adds an autostart entry for it, looks up a made-up name, and on Windows tries one connection. The report should say **Suspicious** and list those flags. That's a quick way to see that a new test template works.
 - **VirusTotal:** **Ask VirusTotal** on a check looks its SHA-256 up, to see what about 70 other antivirus engines said about the same file. Only the hash is sent, never the file, and only when you click. It needs your own free API key from [virustotal.com](https://www.virustotal.com/) (4 lookups a minute, 500 a day): put `VIRUSTOTAL_API_KEY=...` in `.env`, then pass it to the web app in `docker-compose.yml` (`VIRUSTOTAL_API_KEY: ${VIRUSTOTAL_API_KEY:-}` under `environment:`) and run `docker-compose up -d`. A file VirusTotal has never seen proves nothing either way. Answers are kept for an hour.
 - **What it can't tell you:** a check is not proof that a file is safe. Clever programs notice VMs, or wait longer than the check. Treat a quiet result as "no red flags found". Never test real malware you don't need to: [EICAR's test file](https://www.eicar.org/download-anti-malware-testfile/) is the harmless way to see it work.
 - **API:** `PUT /api/filechecks?template=ID&name=FILE&durationSec=300&network=none|fakenet` with the file as the body; `GET /api/filechecks`, `GET /api/filechecks/:id`, `…/log`, `…/shots/:n`; `POST …/cancel`; `DELETE /api/filechecks/:id`. One check runs at a time; files up to 512 MB.
@@ -563,31 +563,31 @@ On the **Sandbox** page, under **Check a file**, pick a file, a test template, t
 - **Add to Home Screen:** in Safari, tap Share → **Add to Home Screen** (on Android, Chrome's menu → **Install app**). StackMini then opens full screen like an app, and you can **pull down** on a page to refresh it.
 - **Find a VM:** the magnifier at the top opens the quick switcher from any page.
 - **Tab bar:** Machines, Images, Sandbox, Host and Settings sit at the bottom. Rows with lots of buttons keep the main two; the rest are under **⋯ More**.
-- **Console:** the top bar keeps Back, the VM's name, ⌨️ (keyboard plus a row of special keys) and the mode button. **⋯** shows the rest (quality, clipboard, files, USB, Ctrl+Alt+Del, screenshot, record).
-  - **🖱 Mouse mode** (default), like RealVNC Viewer: drag to move the pointer, tap to click, double-tap and drag to drag, two-finger tap to right-click, two-finger drag to scroll, three-finger tap to middle-click.
-  - **👆 Touch mode:** tap to click where you touch, hold to right-click, drag to drag, two-finger drag to scroll.
+- **Console:** the top bar keeps Back, the VM's name, the keyboard button (keyboard plus a row of special keys) and the mode button. **⋯** shows the rest (quality, clipboard, files, USB, Ctrl+Alt+Del, screenshot, record).
+  - **Mouse mode** (default), like RealVNC Viewer: drag to move the pointer, tap to click, double-tap and drag to drag, two-finger tap to right-click, two-finger drag to scroll, three-finger tap to middle-click.
+  - **Touch mode:** tap to click where you touch, hold to right-click, drag to drag, two-finger drag to scroll.
   - **Pinch to zoom** in either mode to read small text. The zoom button (for example **2.5× ✕**) zooms back out.
 
-## 🧪 Tested guest operating systems
+## Tested guest operating systems
 
 What has really been installed and run on StackMini, on an Apple Silicon Mac mini. Feature-by-feature results are in [TESTING.md](TESTING.md). **When you test a guest OS, update its row here** (or add one), with the date.
 
 | OS and version | Architecture | How it runs | Install | Network | Console and resize | Guest agent | Status | Last tested | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| Windows 11 (build 26300) | ARM64 | HVF native | ✅ ISO, local account, TPM, Secure Boot | ✅ VirtIO (drivers disc during Setup) | ✅ console; ⚠️ fixed size, 800×600 to 1024×768 (ramfb) | ✅ installed at first sign-in, file copy | Works with notes | 2026-12-21 | The VirtIO GPU display hangs at "Start boot option": keep ramfb. x64 apps run through Windows' own Prism emulation |
-| Ubuntu Server 26.04 | ARM64 | HVF native | ✅ ISO from the catalog | ✅ NAT, port forwards | ✅ follows the window (VirtIO GPU) | ✅ file copy, shared folders | Works | 2026-12-18 | |
-| Ubuntu 26.04 cloud image (Quick create) | ARM64 | HVF native | ✅ cloud-init, SSH key | ✅ SSH through the forwarded port | ✅ | ✅ | Works | 2026-12-19 | Ready in about 40 s |
-| Ubuntu 26.04 with Xfce | ARM64 | HVF native | ✅ Xfce added to the cloud image | ✅ | ✅ desktop, follows the window | ✅ | Works | 2026-12-19 | The desktop in the README screenshots |
-| Ubuntu Desktop 26.04.1 | ARM64 | HVF native | ✅ live installer reached | ✅ | ✅ | ⏳ | Works with notes | 2026-12-20 | Installer on screen 91 s after start (4 vCPU, 8 GB). Full install not run yet |
-| Ubuntu Desktop 26.04.1 | x86-64 | TCG emulated | ⚠️ live session very slow | ✅ | ✅ | ⏳ | Slow | 2026-12-20 | Login screen after 7.5 min, no installer after 15 min (4 vCPU, 8 GB). Use the ARM64 ISO |
-| Ubuntu 26.04 with Rosetta (Quick create, x86 apps) | ARM64 | Tart (Virtualization.framework) + Rosetta | ✅ cloud-init | ✅ bridged; ⚠️ NAT gets no address while the Mac's VPN is on | ✅ text console | — | Works with notes | 2026-12-19 | x86_64 programs and `linux/amd64` containers 1.4–1.6× the native time |
-| macOS 26 | ARM64 | Tart (Virtualization.framework) | ✅ fresh install from Apple's restore image | ⚠️ a VPN's "invisible on LAN" setting blocks DHCP (the app says so) | ✅ console, screen picture | — | Works with notes | 2026-12-18 | Snapshots (shut down) and restore work |
-| Windows 10 22H2 | x86-64 | TCG emulated | ⚠️ Setup reached in about 30 s; full install not run | ⏳ | ✅ Setup on screen | ⏳ | Slow | 2026-12-19 | Windows 11 on ARM is much faster on Apple Silicon |
-| Windows 7 Professional SP1 (32-bit) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, e1000) | ✅ full install, product key skipped, about 17 min from boot to desktop | ✅ e1000 found during Setup | ✅ console, 800×600 | ✅ HD Audio (volume icon, no error) | Works (slow) | 2026-12-20 | 2 vCPU, 3 GB. Mouse (USB tablet) worked from the first screen |
-| Windows 98 Second Edition (imported VirtualBox disk) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, PCnet, VGA, SB16) | ✅ imported, new hardware found, desktop; install from CD not tested | ✅ PCnet gets an address (internet blocked during the test); after the import the card first had to be removed once in Device Manager | ✅ 800×600 | ✅ Sound Blaster 16 | Works with notes | 2026-12-22 | Tested on a Linux host with QEMU 11.2, not yet on a Mac. Windows 95 and Me not tested |
-| Windows XP Professional SP3 (volume license) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, RTL8139, Cirrus, AC97) | ✅ about 13 min to the product key; VL media needs a key (James entered his) | ✅ RTL8139, internet works | ✅ Cirrus | ✅ AC97 sound | Works (slow) | 2026-12-20 | Sound and internet checked by James at the desktop |
+| Windows 11 (build 26300) | ARM64 | HVF native | Works: ISO, local account, TPM, Secure Boot | Works: VirtIO (drivers disc during Setup) | Works: console; fixed size, 800×600 to 1024×768 (ramfb) | Works: installed at first sign-in, file copy | Works with notes | 2026-12-21 | The VirtIO GPU display hangs at "Start boot option": keep ramfb. x64 apps run through Windows' own Prism emulation |
+| Ubuntu Server 26.04 | ARM64 | HVF native | Works: ISO from the catalog | Works: NAT, port forwards | Works: follows the window (VirtIO GPU) | Works: file copy, shared folders | Works | 2026-12-18 | |
+| Ubuntu 26.04 cloud image (Quick create) | ARM64 | HVF native | Works: cloud-init, SSH key | Works: SSH through the forwarded port | Works | Works | Works | 2026-12-19 | Ready in about 40 s |
+| Ubuntu 26.04 with Xfce | ARM64 | HVF native | Works: Xfce added to the cloud image | Works | Works: desktop, follows the window | Works | Works | 2026-12-19 | The desktop in the README screenshots |
+| Ubuntu Desktop 26.04.1 | ARM64 | HVF native | Works: live installer reached | Works | Works | Not tested | Works with notes | 2026-12-20 | Installer on screen 91 s after start (4 vCPU, 8 GB). Full install not run yet |
+| Ubuntu Desktop 26.04.1 | x86-64 | TCG emulated | Limited: live session very slow | Works | Works | Not tested | Slow | 2026-12-20 | Login screen after 7.5 min, no installer after 15 min (4 vCPU, 8 GB). Use the ARM64 ISO |
+| Ubuntu 26.04 with Rosetta (Quick create, x86 apps) | ARM64 | Tart (Virtualization.framework) + Rosetta | Works: cloud-init | Works: bridged; NAT gets no address while the Mac's VPN is on | Works: text console | — | Works with notes | 2026-12-19 | x86_64 programs and `linux/amd64` containers 1.4–1.6× the native time |
+| macOS 26 | ARM64 | Tart (Virtualization.framework) | Works: fresh install from Apple's restore image | Limited: a VPN's "invisible on LAN" setting blocks DHCP (the app says so) | Works: console, screen picture | — | Works with notes | 2026-12-18 | Snapshots (shut down) and restore work |
+| Windows 10 22H2 | x86-64 | TCG emulated | Limited: Setup reached in about 30 s; full install not run | Not tested | Works: Setup on screen | Not tested | Slow | 2026-12-19 | Windows 11 on ARM is much faster on Apple Silicon |
+| Windows 7 Professional SP1 (32-bit) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, e1000) | Works: full install, product key skipped, about 17 min from boot to desktop | Works: e1000 found during Setup | Works: console, 800×600 | Works: HD Audio (volume icon, no error) | Works (slow) | 2026-12-20 | 2 vCPU, 3 GB. Mouse (USB tablet) worked from the first screen |
+| Windows 98 Second Edition (imported VirtualBox disk) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, PCnet, VGA, SB16) | Works: imported, new hardware found, desktop; install from CD not tested | Works: PCnet gets an address (internet blocked during the test); after the import the card first had to be removed once in Device Manager | Works: 800×600 | Works: Sound Blaster 16 | Works with notes | 2026-12-22 | Tested on a Linux host with QEMU 11.2, not yet on a Mac. Windows 95 and Me not tested |
+| Windows XP Professional SP3 (volume license) | x86 (32-bit) | TCG emulated (older PC: BIOS, IDE, RTL8139, Cirrus, AC97) | Works: about 13 min to the product key; VL media needs a key (James entered his) | Works: RTL8139, internet works | Works: Cirrus | Works: AC97 sound | Works (slow) | 2026-12-20 | Sound and internet checked by James at the desktop |
 
-## 🤖 REST API
+## REST API
 
 ![Settings & API: an API token named ci, alerts and share links](docs/screenshots/api.png)
 
@@ -654,7 +654,7 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 
 </details>
 
-## ⚙️ Configuration (`.env`)
+## Configuration (`.env`)
 
 | Variable | Meaning |
 |---|---|
@@ -672,7 +672,7 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 
 After you change `.env`, run `docker compose up -d` and `./runner/scripts/install-macos.sh`.
 
-## 🛠️ Day-to-day
+## Day-to-day
 
 ```bash
 docker compose logs -f                          # web app logs
@@ -682,7 +682,7 @@ launchctl kickstart -k gui/$(id -u)/com.vmmanager.runner   # after an update: re
 ./runner/scripts/uninstall-macos.sh             # remove the runner (keeps your VMs)
 ```
 
-## 🩺 Troubleshooting
+## Troubleshooting
 
 - **"Runner offline":** check the runner log. Some Docker setups, such as Colima, can't reach services bound to the Mac's `127.0.0.1`. Set `RUNNER_BIND=0.0.0.0` in `.env` and re-run the runner installer. The token still protects the runner, but your firewall should block port 7070 from outside.
 - **A VM won't start:** the error appears as a notification. The exact QEMU command is under **Details → Logs**.
@@ -699,13 +699,13 @@ launchctl kickstart -k gui/$(id -u)/com.vmmanager.runner   # after an update: re
 - **Sandbox command not found:** the sandbox runs what's installed in the template. Add the tool there (for example `python3-venv`, `nodejs`, `build-essential`), or install it as part of the command when internet is on.
 - **Quick create can't SSH in yet:** wait about 30 seconds for cloud-init. Check **Logs → Serial console** for `Cloud-init … finished`.
 
-## 🆚 StackMini vs. Proxmox
+## StackMini vs. Proxmox
 
 StackMini is a lightweight manager for a Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots, encryption, live migration from one Mac to another, and an API. Proxmox still does much more: real clusters with shared storage and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough (StackMini's 3D is virtualized, not passthrough). Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps StackMini fills.
 
 *Proxmox is a trademark of Proxmox Server Solutions GmbH. StackMini is an independent project and is not affiliated with or endorsed by Proxmox.*
 
-## 🔒 Security
+## Security
 
 **Sign in with a code.** Turn on **Settings → Sign in another device → Allow sign-in with a code** (off by default). The sign-in page then offers **Sign in with a code**: the new device shows a code like `ABCD-EFGH`. On a device that's already signed in, type it under **Settings → Sign in another device**, check which device asks (browser, system and IP address), then **Approve** or **Deny**. The new device gets an ordinary session. Codes last 5 minutes, work once and are stored only as hashes. Making codes and entering them are rate-limited. Only a signed-in browser can approve (not an API token or a share link). Each code made, approved, denied or expired goes to the audit log, without the code. While the setting is off, every endpoint answers 404 and the sign-in page doesn't show the option.
 
@@ -718,7 +718,7 @@ Login uses a signed, httpOnly session cookie. Requests that change anything also
 - **HTTPS:** set `HTTPS=on` and run `docker compose up -d`. Open `https://…:8080`; the browser warns once because the certificate is self-signed. To be sure it's yours, compare the SHA-256 fingerprint in the browser's certificate details with the one in `docker logs vm-manager`. Re-run `./setup.sh` or edit `TLS_HOSTNAMES` if you open it by another name or address.
 - **Trusted HTTPS without warnings:** with [Tailscale](https://tailscale.com) on the Mac, `tailscale serve --bg 8080` gives the UI a real certificate at `https://<mac-name>.<tailnet>.ts.net`, reachable only from your own devices. It works with `WEB_BIND=127.0.0.1` too. Leave `HTTPS=off` in that case, because Tailscale handles it.
 
-## 🤝 Contributing
+## Contributing
 
 PRs welcome! See [CONTRIBUTING.md](CONTRIBUTING.md). There's no build step: edit, refresh, `npm test`.
 
