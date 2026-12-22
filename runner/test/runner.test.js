@@ -1819,6 +1819,8 @@ test('file check: Windows 11 is named as such, and what Defender found becomes r
   assert.equal(one.checked, true);
   assert.deepEqual(one.detections.map((d) => [d.name, d.severity, d.removed]), [['Virus:DOS/EICAR_Test_File', 'severe', true]]);
   assert.match(one.detections[0].files[0], /sample-275a021b\.com/);
+  const d = { name: 'Virus:DOS/EICAR_Test_File', severity: 5, files: ['file:_C:\\x.com'], removed: true };
+  assert.equal(fc.parseDefender(JSON.stringify({ ok: true, detections: [d, d, { ...d, files: ['file:_C:\\y.com'] }] })).detections.length, 2, 'the same find is listed once');
   assert.deepEqual(fc.parseDefender('{"ok":true,"realtime":true,"fileThere":false,"dropped":2,"detections":[]}'),
     { checked: true, realtime: true, scanned: false, fileThere: false, dropped: 2, detections: [] });
   assert.equal(fc.parseDefender('{"ok":true,"detections":[]}').realtime, false, 'no answer about protection is not "on"');
