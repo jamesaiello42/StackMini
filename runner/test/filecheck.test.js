@@ -168,3 +168,16 @@ test('auto sign-in: off removes the stored password', async () => {
   assert.deepEqual(await c.autoSignIn(agent('off'), { os: 'windows' }, { off: true }), { on: false });
   await assert.rejects(c.autoSignIn(agent('stillthere'), { os: 'windows' }, { off: true }), (e) => e.status === 502);
 });
+
+test('auto sign-in: the password goes into the LSA secret, never the plain registry value', async () => {
+  const c = await import('../src/checkready.js');
+  const script = c.autoSignInScript('tester', 'pw');
+  assert.match(script, /\[VmmLsa\]::Store\('DefaultPassword', \$p\)/, 'Winlogon reads the secret first, so a stale one is replaced');
+  assert.doesNotMatch(script, /Set-ItemProperty[^\n]*-Name DefaultPassword/, 'no plain-text copy in the registry');
+  assert.match(script, /Remove-ItemProperty -Path \$w -Name DefaultPassword/, 'an old plain-text copy is removed');
+  assert.ok(script.indexOf('ValidateCredentials') < script.indexOf("Store('DefaultPassword'"), 'checked before it is stored');
+  assert.ok(script.indexOf("Store('DefaultPassword'") < script.indexOf("AutoAdminLogon -Value '1'"), 'stored before it is turned on');
+  assert.match(c.AUTO_SIGNIN_OFF_SCRIPT, /\[VmmLsa\]::Store\('DefaultPassword', \$null\)/, 'off deletes the secret too');
+  const agent = (word) => ({ async cmd(name) { return name === 'guest-exec' ? { pid: 1 } : { exited: true, exitcode: 0, 'out-data': Buffer.from(`${word}\n`).toString('base64') }; } });
+  await assert.rejects(c.autoSignIn(agent('nosecret'), { os: 'windows' }, { user: 'tester', password: 'pw' }), (e) => e.status === 502 && /store the password/.test(e.message));
+});

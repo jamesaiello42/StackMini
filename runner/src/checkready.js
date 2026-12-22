@@ -92,6 +92,41 @@ export function autoSignInRequest(body) {
   return { user, password };
 }
 
+// Winlogon reads the password from the LSA secret "DefaultPassword" when there is one, before the
+// registry value, so a secret left by an earlier setup (netplwiz, Sysinternals Autologon) wins
+// over a new registry password, and the sign-in fails. The password goes into that secret, as
+// Microsoft recommends, and the plain registry value is removed. [VmmLsa]::Store(name, $null)
+// deletes the secret. Prints nothing; returns 0 or a Windows error code.
+const LSA_TYPE = `if (-not ('VmmLsa' -as [type])) { Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class VmmLsa {
+  [StructLayout(LayoutKind.Sequential)] struct U { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+  [StructLayout(LayoutKind.Sequential)] struct A { public int Length; public IntPtr RootDirectory; public IntPtr ObjectName; public int Attributes; public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService; }
+  [DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr system, ref A attrs, int access, out IntPtr handle);
+  [DllImport("advapi32.dll")] static extern uint LsaStorePrivateData(IntPtr handle, ref U key, IntPtr data);
+  [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr handle);
+  [DllImport("advapi32.dll")] static extern int LsaNtStatusToWinError(uint status);
+  static U Str(string s) { U u = new U(); u.Buffer = Marshal.StringToHGlobalUni(s); u.Length = (ushort)(s.Length * 2); u.MaximumLength = (ushort)(s.Length * 2 + 2); return u; }
+  public static int Store(string name, string value) {
+    A a = new A(); a.Length = Marshal.SizeOf(typeof(A));
+    IntPtr h;
+    uint st = LsaOpenPolicy(IntPtr.Zero, ref a, 0x00000020, out h);
+    if (st != 0) return LsaNtStatusToWinError(st);
+    U k = Str(name); U v = new U(); IntPtr pv = IntPtr.Zero;
+    try {
+      if (value != null) { v = Str(value); pv = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(U))); Marshal.StructureToPtr(v, pv, false); }
+      st = LsaStorePrivateData(h, ref k, pv);
+      return st == 0 ? 0 : LsaNtStatusToWinError(st);
+    } finally {
+      LsaClose(h);
+      Marshal.FreeHGlobal(k.Buffer);
+      if (pv != IntPtr.Zero) { Marshal.ZeroFreeGlobalAllocUnicode(v.Buffer); Marshal.FreeHGlobal(pv); }
+    }
+  }
+}
+'@ }`;
+
 // The values go in as base64 (psString): nothing typed can become PowerShell code. Prints one
 // word: on, nouser or badpassword. The password is checked before anything is stored, so a typo
 // can't leave the VM trying a wrong password at every start.
@@ -105,7 +140,9 @@ if (-not $ctx.ValidateCredentials($u, $p)) { Write-Output 'badpassword'; exit 0 
 $w = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'
 Set-ItemProperty -Path $w -Name DefaultUserName -Value $u
 Set-ItemProperty -Path $w -Name DefaultDomainName -Value $env:COMPUTERNAME
-Set-ItemProperty -Path $w -Name DefaultPassword -Value $p
+${LSA_TYPE}
+if ([VmmLsa]::Store('DefaultPassword', $p) -ne 0) { Write-Output 'nosecret'; exit 0 }
+Remove-ItemProperty -Path $w -Name DefaultPassword -ErrorAction SilentlyContinue
 Set-ItemProperty -Path $w -Name AutoAdminLogon -Value '1'
 Remove-ItemProperty -Path $w -Name AutoLogonCount -ErrorAction SilentlyContinue
 Write-Output 'on'`;
@@ -115,6 +152,9 @@ Write-Output 'on'`;
 export const AUTO_SIGNIN_OFF_SCRIPT = `$w = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'
 Set-ItemProperty -Path $w -Name AutoAdminLogon -Value '0'
 Remove-ItemProperty -Path $w -Name DefaultPassword -ErrorAction SilentlyContinue
+${LSA_TYPE}
+$e = [VmmLsa]::Store('DefaultPassword', $null)
+if ($e -ne 0 -and $e -ne 2) { Write-Output 'stillthere'; exit 0 }
 if ((Get-ItemProperty -Path $w).PSObject.Properties.Name -contains 'DefaultPassword') { Write-Output 'stillthere' } else { Write-Output 'off' }`;
 
 /** Turn auto sign-in on (or off, with { off: true }) in a running Windows VM. { on, user? } or an error. */
@@ -130,6 +170,7 @@ export async function autoSignIn(a, info, body) {
   const word = String(r.out || '').trim().split(/\s+/).pop();
   if (word === 'nouser') throw fail(400, `There's no enabled local account named ${user} in the VM`);
   if (word === 'badpassword') throw fail(400, `That isn't ${user}'s password`);
+  if (word === 'nosecret') throw fail(502, 'The VM could not store the password for auto sign-in');
   if (word !== 'on') throw fail(502, 'The VM could not turn auto sign-in on');
   return { on: true, user };
 }
