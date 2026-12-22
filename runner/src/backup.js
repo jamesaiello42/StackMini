@@ -4,10 +4,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { which, run, vmDir, sleep } from './util.js';
 import { createVmDir, removeVmDir, freeBytes } from './storage.js';
 import { onDisk } from './durable.js';
+import { convert, roomCheck } from './imgconvert.js';
 import { QmpSession } from './qmp.js';
 import * as qemu from './qemu.js';
 import * as tart from './tart.js';
@@ -52,40 +52,6 @@ function dirSize(p) {
     total += e.isDirectory() ? dirSize(f) : fs.statSync(f).size;
   }
   return total;
-}
-
-const KEEP_FREE = 2 * 1024 ** 3;
-
-/**
- * Backups on the drive the VM is on could fill it, and then every running VM there freezes.
- * Returns a check that throws before that happens. On a drive of their own they may fill it.
- */
-function roomCheck(dest, id) {
-  const dev = (p) => { try { return fs.statSync(p).dev; } catch { return null; } };
-  if (dev(dest) !== dev(vmDir(id))) return () => {};
-  return () => {
-    const free = freeBytes(dest);
-    if (free != null && free < KEEP_FREE) throw new Error('Stopped before the backup filled the drive your VM is on. Free some space, or choose a backup folder on another drive in Settings.');
-  };
-}
-
-/** Run qemu-img with -p and report progress (0-100). room() throws when it has to stop. */
-function runProgress(args, onPct, room) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(which('qemu-img'), args);
-    let err = '';
-    const watch = setInterval(() => {
-      try { room(); } catch (e) { clearInterval(watch); reject(e); child.kill(); }
-    }, 1000);
-    child.once('close', () => clearInterval(watch));
-    child.stdout.on('data', (d) => {
-      const m = String(d).match(/\(([\d.]+)\/100%\)/g);
-      if (m) onPct(parseFloat(m[m.length - 1].slice(1)));
-    });
-    child.stderr.on('data', (d) => (err += d));
-    child.on('error', reject);
-    child.on('exit', (code, signal) => (signal ? reject(new Error(`qemu-img was stopped (${signal})`)) : code === 0 ? resolve() : reject(new Error(`qemu-img: ${err.trim() || code}`))));
-  });
 }
 
 const NODE_RE = /^vmmbk[0-9a-f]{6}$/;
@@ -155,7 +121,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
   const vmFolder = path.join(dest, `${slug(spec.name)}-${id}`);
   const final = path.join(vmFolder, stamp());
   const partial = `${final}.partial`;
-  const room = roomCheck(dest, id);
+  const room = roomCheck(dest);
   const copy = async () => {
     room();
     // what a backup left that was cut off (only one runs at a time)
@@ -188,13 +154,13 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
       } else {
         for (const [n, c] of copies.entries()) {
           job.phase = `copying${label(c)}`;
-          await crypt.withKey(id, (k) => runProgress(['convert', '-p', ...(k ? k.objects : []), '-O', 'qcow2', ...(k ? k.create : []), ...crypt.imgArgs(k, c.disk.file), c.target], (x) => (job.progress = part(n, x) * half), room));
+          await crypt.withKey(id, (k) => convert([...(k ? k.objects : []), '-O', 'qcow2', ...(k ? k.create : []), ...crypt.imgArgs(k, c.disk.file), c.target], { onPct: (x) => (job.progress = part(n, x) * half), room }));
         }
       }
       if (compress) {
         for (const [n, c] of copies.entries()) {
           job.phase = `compressing${label(c)}`;
-          await runProgress(['convert', '-p', '-c', '-O', 'qcow2', c.target, path.join(partial, c.name)], (x) => (job.progress = 50 + part(n, x) / 2), room);
+          await convert(['-c', '-O', 'qcow2', c.target, path.join(partial, c.name)], { onPct: (x) => (job.progress = 50 + part(n, x) / 2), room });
           fs.rmSync(c.target);
         }
       }

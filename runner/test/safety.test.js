@@ -166,10 +166,41 @@ test("a backup or a restore never fills the VMs' drive", async () => {
   try {
     const job = startBackup({ id, name: 'web' }, { dest });
     while (getJob(job.id).state === 'running') await wait(20);
-    assert.match(getJob(job.id).error, /before the backup filled the drive/);
+    assert.match(getJob(job.id).error, /filled the drive your VMs are on/);
     await assert.rejects(restoreBackup(dest, 'web-1/2026-01-01T00-00-00', { id: 'bkfull02', name: 'r' }), /Not enough free space/);
     assert.equal(fs.existsSync(vmDir('bkfull02')), false, 'nothing is left of it');
   } finally { stat.mock.restore(); }
+});
+
+test("copying a disk stops before it fills the VMs' drive, and only there", async () => {
+  const { roomCheck } = await import('../src/imgconvert.js');
+  fs.mkdirSync(vmDir('room0001'), { recursive: true });
+  cleanups.push(() => fs.rmSync(vmDir('room0001'), { recursive: true, force: true }));
+  let free = 3 * 1024 ** 3;
+  const stat = mock.method(fs, 'statfsSync', () => ({ bavail: free, bsize: 1 }));
+  try {
+    const room = roomCheck(vmDir('room0001'));
+    const compacting = roomCheck(vmDir('room0001'), { keepFree: 512 * 1024 ** 2 });
+    const elsewhere = roomCheck('/dev/null'); // another file system
+    room();
+    free = 1024 ** 3;
+    assert.throws(room, (e) => e.status === 409 && /filled the drive your VMs are on/.test(e.message));
+    compacting();
+    free = 0;
+    assert.throws(compacting, /filled the drive/);
+    elsewhere();
+  } finally { stat.mock.restore(); }
+});
+
+test('the image library lists what it can when a file is gone', async () => {
+  const { listLibrary } = await import('../src/isos.js');
+  fs.mkdirSync(isoDir(), { recursive: true });
+  const link = path.join(isoDir(), 'unplugged.iso');
+  fs.symlinkSync('/nonexistent/unplugged.iso', link);
+  fs.writeFileSync(path.join(isoDir(), 'here.iso'), 'x');
+  cleanups.push(() => { fs.rmSync(link, { force: true }); fs.rmSync(path.join(isoDir(), 'here.iso'), { force: true }); });
+  const names = listLibrary().isos.map((i) => i.name);
+  assert.ok(names.includes('here.iso') && !names.includes('unplugged.iso'));
 });
 
 test("deleting: a VM that can't be recorded stays where it is", async () => {

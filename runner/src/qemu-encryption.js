@@ -6,6 +6,7 @@ import { which, run, vmProcessAlive } from './util.js';
 import { paths, allDisks, requireStopped, err409 } from './qemu-paths.js';
 import { diskSnapshots } from './qemu-disks.js';
 import { onDisk } from './durable.js';
+import { convert } from './imgconvert.js';
 
 // ---------- encryption ----------
 async function requireNoSnapshots(id, what) {
@@ -27,7 +28,6 @@ function requireTpmStopped(p) {
  */
 async function rewriteDisks(id, fromPw, toPw) {
   const { tpmDir } = paths(id);
-  const img = which('qemu-img');
   const done = [];
   const from = fromPw ? crypt.secretFile(fromPw) : null;
   const to = toPw ? crypt.secretFile(toPw) : null;
@@ -38,7 +38,7 @@ async function rewriteDisks(id, fromPw, toPw) {
       const tmp = `${d.file}.crypt`;
       fs.rmSync(tmp, { force: true });
       done.push({ file: d.file, tmp });
-      await run(img, ['convert', ...(kf ? kf.objects : []), ...(kt ? kt.objects : []), '-O', 'qcow2', ...(kt ? kt.create : []), ...crypt.imgArgs(kf, d.file), tmp]);
+      await convert([...(kf ? kf.objects : []), ...(kt ? kt.objects : []), '-O', 'qcow2', ...(kt ? kt.create : []), ...crypt.imgArgs(kf, d.file), tmp]);
       await onDisk(tmp);
     }
     await crypt.rekeyTpm(tpmDir, fromPw, toPw);

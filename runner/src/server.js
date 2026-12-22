@@ -473,6 +473,7 @@ const server = http.createServer({ requestTimeout: 0 }, async (req, res) => {
         'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(libDl[1])}`,
       });
       const rs = fs.createReadStream(file);
+      rs.on('error', () => res.destroy()); // its drive was unplugged
       rs.pipe(res);
       res.on('close', () => rs.destroy());
     } catch (e) {
