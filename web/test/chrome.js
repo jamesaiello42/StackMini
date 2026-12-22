@@ -45,7 +45,7 @@ export async function launch(bin) {
   try {
     const url = await new Promise((resolve, reject) => {
       let log = '';
-      const timer = setTimeout(() => reject(new Error(`Chrome didn't start in 30 seconds: ${log.slice(-500)}`)), 30000);
+      const timer = setTimeout(() => reject(new Error(`Chrome didn't start in 90 seconds: ${log.slice(-500)}`)), 90000); // GitHub's computers can be slow
       child.stderr.on('data', (d) => {
         log += d;
         const m = log.match(/DevTools listening on (ws:\S+)/);
