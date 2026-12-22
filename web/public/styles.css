@@ -573,3 +573,4 @@ form.changed .save-row #discard { display: inline-flex; }
 .act-row { display: grid; grid-template-columns: 74px 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
 .act-row time { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; padding-top: 2px; }
 .us-none .us-plot { display: none; }
+.vm-card [data-act=timer] { display: none; } /* only in the ⋯ sheet: a fifth button breaks the row */

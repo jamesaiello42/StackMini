@@ -274,6 +274,17 @@ check('phone: a favourite on top, a timer, automatic snapshots, and the activity
   await open('#/vm/aaaa0001', 'Small Linux');
   await page.run(() => document.querySelector('#timer-cancel').click());
   await page.until('no timer', () => document.querySelector('#timer-set'));
+  await open('#/', 'Machines');
+  await page.until('the ⋯ button', () => document.querySelector('.vm-card[data-id=aaaa0001] .more-btn'));
+  await page.run(() => document.querySelector('.vm-card[data-id=aaaa0001] .more-btn').click());
+  await page.run(() => [...document.querySelectorAll('.sheet-item')].find((b) => /Timer/.test(b.textContent)).click());
+  assert.equal(await page.run(() => { const m = document.querySelector('.modal'); return m.scrollWidth - m.clientWidth; }), 0);
+  await page.run(() => document.querySelector('.modal #timer-set').click());
+  await page.until('the timer on the card, and the box closed', () => !document.querySelector('.modal') && /⏳ off/.test(document.querySelector('.vm-card[data-id=aaaa0001]')?.textContent));
+  await page.run(() => document.querySelector('.vm-card[data-id=aaaa0001] [data-act=timer]').click());
+  await page.run(() => document.querySelector('.modal #timer-cancel').click());
+  await page.until('it to be gone again', () => !document.querySelector('.modal') && !/⏳ off/.test(document.querySelector('.vm-card[data-id=aaaa0001]')?.textContent));
+  await open('#/vm/aaaa0001', 'Small Linux');
 
   await page.run(() => {
     document.querySelector('#auto-snap').open = true;

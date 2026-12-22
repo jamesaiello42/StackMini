@@ -9,7 +9,7 @@
 - **Metrics** for Prometheus, Grafana and Home Assistant at `/api/metrics`.
 - **Going back to a snapshot with memory can no longer lose your current disks.** If the VM's hardware settings had changed since the snapshot, its memory couldn't be loaded, but the disks had already gone back, while StackMini said they were unchanged. On a VM that was on, it also stayed stopped without saying so. Now the disks are put back as they were just before, and the message says whether the VM was turned off. Restart the runner after updating.
 - **Changing the password of an encrypted VM is safer.** If the TPM (Windows 11) couldn't change over, the disks already had only the new password while StackMini said it had failed, and the VM didn't start any more. Now the old password is removed last, and keeps working when the change fails. Restart the runner after updating.
-- **Timer:** suspend, shut down or start a VM in half an hour to 12 hours, on its page under **Schedule**.
+- **Timer:** suspend, shut down or start a VM in half an hour to 12 hours, on its page under **Schedule**, or on a phone from **⋯** on the Machines page.
 - **Favourites:** tap the star on a machine to keep it at the top of the Machines page.
 - **Activity:** see what happened to your machines, when, and who did it. There's a card on each machine's page and on the **Host** page, and a page with everything that you can search.
 - **Back up or snapshot a tag's machines together,** next to starting and stopping them.
