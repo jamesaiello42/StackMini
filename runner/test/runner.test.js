@@ -1810,12 +1810,18 @@ test('file check: Windows 11 is named as such, and what Defender found becomes r
   assert.equal(windowsName({ 'pretty-name': 'Windows 10 Pro', 'kernel-release': '19045' }), 'Windows 10 Pro');
   assert.equal(windowsName({}), null);
   const fc = await import('../src/filecheck.js');
-  assert.match(fc.DEFENDER_SCRIPT, /LastBootUpTime/, "only this copy's detections");
+  const ps = fc.defenderScript("C:\\Users\\Public\\Downloads\\sample-275a021b.com");
+  assert.match(ps, /LastBootUpTime/, "only this copy's detections, or ones naming the file");
+  assert.match(ps, /Start-MpScan -ScanType CustomScan -ScanPath \$path/, 'the file is scanned again at the end');
+  assert.doesNotMatch(ps, /sample-275a021b/, 'the path arrives base64-encoded');
+  assert.match(fc.DEFENDER_READY_SCRIPT, /RealTimeProtectionEnabled/);
   const one = fc.parseDefender('x\n{"ok":true,"detections":{"name":"Virus:DOS/EICAR_Test_File","severity":5,"files":["file:_C:\\\\Users\\\\Public\\\\Downloads\\\\sample-275a021b.com"],"removed":true}}');
   assert.equal(one.checked, true);
   assert.deepEqual(one.detections.map((d) => [d.name, d.severity, d.removed]), [['Virus:DOS/EICAR_Test_File', 'severe', true]]);
   assert.match(one.detections[0].files[0], /sample-275a021b\.com/);
-  assert.deepEqual(fc.parseDefender('{"ok":true,"detections":[]}'), { checked: true, detections: [] });
+  assert.deepEqual(fc.parseDefender('{"ok":true,"realtime":true,"fileThere":false,"dropped":2,"detections":[]}'),
+    { checked: true, realtime: true, scanned: false, fileThere: false, dropped: 2, detections: [] });
+  assert.equal(fc.parseDefender('{"ok":true,"detections":[]}').realtime, false, 'no answer about protection is not "on"');
   assert.equal(fc.parseDefender('{"ok":false,"error":"Access denied"}').error, 'Access denied');
   assert.equal(fc.parseDefender('').checked, false);
 });
