@@ -2,9 +2,8 @@
 
 ## Unreleased
 
-<<<<<<< Updated upstream
+- Fix: **Remote Desktop could be silent on an iPhone.** Sound now wakes on any tap, including on the desktop and the key row, and after another app or a call paused it. It also plays in silent mode, like a video does; music from other apps pauses while Windows plays sound. New: **Test sound** in the session menu beeps from the page and says whether Windows is sending sound.
 - Fix: **the key row above the iPhone keyboard did nothing in Remote Desktop.** Tapping Esc, Tab, Ctrl or an arrow closed the keyboard before the key was sent. Keys now go to Windows and the keyboard stays open. Tapping **win** opens Start; hold it to use it with the next key (Win+R). The desktop also no longer shrinks for a moment when the keyboard closes in Brave.
-=======
 - Fixes from a full test of the page on real VMs. Restart the runner after updating.
   - **Live backups missed files saved in the last half minute.** Linux keeps new files in memory for a while, so in a restored backup they were missing or empty (a package installed just before the backup was broken). The runner now has a Linux VM write its files to disk first, through the guest agent.
   - **Templates:** a template could be erased, or turned back into a VM, while a linked clone of it was in Recently deleted, which would have made that clone impossible to restore. Now it's refused, and a linked clone can only be restored when its template is there.
@@ -14,8 +13,6 @@
   - **Fake internet:** names didn't resolve (INetSim's DNS server doesn't work on Ubuntu 24.04) and the web server had no pages. dnsmasq now answers names, every web address gets a page, and the helper no longer takes 2 minutes to start. Delete an existing `fake-internet` helper and set it up again.
   - **Layout:** table headers line up with their columns again, a VM's page no longer scrolls sideways on a phone, and the sign-in-with-a-code card has its gap and a normal **Look up** button.
   - Smaller: starting a locked VM no longer leaves a "last start failed" note, an isolated VM says so on its page and its console has no USB button, view-only share links don't suggest changing the VM's settings, and guest agent errors no longer name folders on the Mac.
-- Fix: **the key row above the iPhone keyboard did nothing in Remote Desktop.** Tapping Esc, Tab, Ctrl or an arrow closed the keyboard before the key was sent. Keys now go to Windows and the keyboard stays open. The desktop also no longer shrinks for a moment when the keyboard closes in Brave.
->>>>>>> Stashed changes
 - Fix: **VM cards keep a steady layout.** The disk figure and the **Details** button used to drop to a line of their own, depending on the card's width and the numbers. CPU and its graph are now always on one line and RAM and disk on the next, and the buttons stay on one row: when they don't all fit, the less used ones (such as **Pause** and **Force off**) are under **⋯ More**.
 - Fix: **a VM's card could show more RAM than the VM has** (24.8 GB for a 16 GB VM). macOS counts memory twice when both the VM and QEMU use it. The card now shows what the VM's own system reports, such as **RAM 6.2 of 16 GB**, when the guest agent answers. Without it, the card shows the Mac's figure as **up to**, never above the VM's size. If QEMU holds far more than double counting explains, the card says so. Restart the runner after updating.
 - **Remote Desktop is made for phones.** The desktop takes the phone's shape, with a small floating bar for zoom, the session menu and the keyboard. Drag the bar along the top or side edges. The menu switches between mouse pointer and touch, and has Start, Switch apps, Ctrl+Alt+Del, Back to StackMini and Disconnect. The keyboard comes with a row of keys phones lack, and opening it slides the desktop instead of shrinking it. Computers with a mouse are unchanged. The console's pinch zoom also keeps its edges right now.

@@ -19,6 +19,7 @@ const phone = matchMedia('(pointer: coarse)').matches ? initPhone({
   Guacamole,
   getClient: () => client,
   getName: () => $('#rdp-vm').textContent,
+  testSound: () => testSound(),
   onHome: () => { closeClient(); location.href = share ? `/share/${share}` : `/#/vm/${encodeURIComponent(vmId)}`; },
   onDisconnect: () => { closeClient(); showError('Disconnected. Your programs keep running in Windows.'); },
 }) : null;
@@ -131,6 +132,8 @@ async function connect(sign) {
     client = null;
     if ($('#rdp-login').classList.contains('hidden')) showError('Remote Desktop disconnected. Connect again to carry on where you left off.');
   };
+  heardWindows = false;
+  c.onaudio = () => { heardWindows = true; return null; }; // null: Guacamole's own player
   c.getDisplay().onresize = fit;
   c.connect(`ticket=${encodeURIComponent(body.ticket)}`);
 
@@ -146,9 +149,33 @@ async function connect(sign) {
 }
 
 // set up once per page, for whichever connection is current
-// sound plays through Web Audio, which a browser may keep paused until the person clicks or types
-const resumeSound = () => Guacamole.AudioContextFactory.getAudioContext()?.resume?.().catch(() => {});
-for (const ev of ['pointerdown', 'pointerup', 'keydown', 'touchstart']) document.addEventListener(ev, resumeSound, { passive: true });
+// Sound plays through Web Audio, which a browser may keep paused until the person clicks or types.
+// An iPhone also pauses it again after a call or a look at another app, and only the end of a touch
+// or a click may wake it. The screen and the key row keep their touches to themselves, so listen on
+// the window, before them.
+function resumeSound() {
+  // iPhones play web pages' sound like a ringtone, muted by silent mode, unless it's called playback
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* the default then */ }
+  const ctx = Guacamole.AudioContextFactory.getAudioContext();
+  if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+}
+const wakeSound = () => { if (client) resumeSound(); };
+for (const ev of ['pointerdown', 'pointerup', 'mousedown', 'keydown', 'touchend', 'click']) window.addEventListener(ev, wakeSound, { passive: true, capture: true });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeSound(); });
+let heardWindows = false; // Windows has played something in this connection
+/** A short beep from this page (not from Windows), and whether Windows has sent any sound: tells the two apart. */
+function testSound() {
+  resumeSound();
+  const ctx = Guacamole.AudioContextFactory.getAudioContext();
+  if (!ctx) return 'This browser can\u2019t play sound';
+  const tone = ctx.createOscillator(), volume = ctx.createGain();
+  tone.frequency.value = 660;
+  volume.gain.value = 0.2;
+  tone.connect(volume).connect(ctx.destination);
+  tone.start();
+  tone.stop(ctx.currentTime + 0.35);
+  return heardWindows ? 'Beep! Windows is sending sound too' : 'Beep! Nothing from Windows yet';
+}
 // keys go to Windows only while connected (returning false keeps them from the browser);
 // on the sign-in form they type into the form as usual (true lets them through)
 const keyboard = new Guacamole.Keyboard(document);
