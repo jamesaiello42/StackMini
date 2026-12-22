@@ -525,3 +525,38 @@ esac
     fs.rmSync(vmDir('tartsafe1'), { recursive: true, force: true });
   }
 });
+
+test('after a live snapshot QEMU ends at a restart, and that is told from turning it off', async () => {
+  const { endAtRestart, wantsStart, forget } = await import('../src/freshrestart.js');
+  const dir = vmDir('fresh001');
+  fs.mkdirSync(dir, { recursive: true });
+  const log = path.join(dir, 'restart.log');
+  const said = [];
+  const s = { cmd: async (name, args) => {
+    said.push([name, args['command-line'] || args]);
+    if (/^logfile/.test(args['command-line'])) fs.writeFileSync(log, '');
+    return name === 'human-monitor-command' ? '' : {};
+  } };
+  fs.writeFileSync(path.join(dir, 'last-command.txt'), 'qemu-system-aarch64 -accel tcg,thread=multi');
+  await endAtRestart(s, 'fresh001');
+  assert.deepEqual([said.length, wantsStart('fresh001')], [0, false], 'only Apple\'s hypervisor has the bug');
+  fs.writeFileSync(path.join(dir, 'last-command.txt'), 'qemu-system-aarch64 -accel hvf -cpu host');
+  await endAtRestart(s, 'fresh001');
+  assert.deepEqual(said, [['human-monitor-command', 'trace-event qemu_system_shutdown_request on'],
+    ['human-monitor-command', `logfile "${log}"`], ['set-action', { reboot: 'shutdown' }]]);
+  assert.equal(wantsStart('fresh001'), true);
+  fs.writeFileSync(path.join(dir, 'suspend-state.bin'), '');
+  assert.equal(wantsStart('fresh001'), false, 'suspended');
+  fs.rmSync(path.join(dir, 'suspend-state.bin'));
+  fs.writeFileSync(path.join(dir, 'qemu.pid'), '999999');
+  assert.equal(wantsStart('fresh001'), false, 'crashed');
+  fs.rmSync(path.join(dir, 'qemu.pid'));
+  fs.writeFileSync(log, 'qemu_system_shutdown_request reason=6\n');
+  assert.equal(wantsStart('fresh001'), false, 'turned off');
+  forget('fresh001');
+  assert.equal(wantsStart('fresh001'), false);
+  said.length = 0;
+  await endAtRestart({ cmd: async (name, args) => { said.push(name); return "unknown command: 'trace-event'"; } }, 'fresh001');
+  assert.deepEqual(said, ['human-monitor-command'], 'a QEMU without the log is left as it was');
+  fs.rmSync(dir, { recursive: true });
+});

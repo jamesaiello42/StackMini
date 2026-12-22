@@ -15,6 +15,7 @@ import { sleep, pidAlive, readPid, run, which } from './util.js';
 import * as qemu from './qemu.js';
 import * as crypt from './crypt.js';
 import { createVmDir, removeVmDir } from './storage.js';
+import { endAtRestart } from './freshrestart.js';
 
 const TLS_ID = 'vmmtls';
 // the source's client credentials: a VM that arrived here still holds the server ones (TLS_ID)
@@ -219,6 +220,7 @@ export async function migrateOut(id, target) {
     for (let i = 0; i < 600 && (await s.cmd('query-block-jobs')).some((j) => mirrors.includes(j.device)); i++) await sleep(100);
     if ((await s.cmd('query-block-jobs')).some((j) => mirrors.includes(j.device))) throw new Error("The disk copy didn't finish");
     await s.cmd('migrate-set-parameters', { 'tls-creds': TLS_OUT, 'max-bandwidth': 10 * 1024 ** 3 });
+    await endAtRestart(s, id); // for when it fails and the VM goes on here
     await s.cmd('migrate', { uri: `tcp:${addr}:${migPort}` });
     for (;;) {
       const m = await s.cmd('query-migrate');

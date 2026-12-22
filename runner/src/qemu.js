@@ -22,6 +22,7 @@ import { secureBootOf, secureFirmware, findFirmware, ensureVars, startTpm, isoEf
 import { prepare } from './qemu-disks.js';
 import { roomCheck } from './imgconvert.js';
 import { onDisk } from './durable.js';
+import * as freshrestart from './freshrestart.js';
 import { setRdpLan, pressBootKey, applyCpuLimits } from './qemu-live.js';
 
 export * from './qemu-paths.js';
@@ -366,6 +367,7 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   }
 
   for (const f of [p.vnc, p.qmp, p.pid, p.qga, p.paused, p.linkDown, monitorSock(p, 1), monitorSock(p, 2), monitorSock(p, 3)]) try { fs.unlinkSync(f); } catch {}
+  freshrestart.forget(spec.id); // a new QEMU restarts by itself again
   const netw = qemuNetwork(spec, forwardsString(spec));
   const extraNets = extraNetworks(spec);
   const wraps = [netw, ...extraNets].filter((n) => n.wrap);
@@ -533,6 +535,7 @@ export async function suspend(id) {
   const s = await QmpSession.open(p.qmp);
   try {
     room();
+    await freshrestart.endAtRestart(s, id); // for when it can't be saved and goes on
     await s.cmd('stop');
     try {
       await s.cmd('migrate', { uri: `file:${tmp}` });

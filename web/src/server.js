@@ -35,6 +35,7 @@ import { startAutoSnapshots } from './auto-snapshots.js';
 import { activityRoutes } from './activity.js';
 import { healthRoutes, startHealth } from './health.js';
 import { batteryRoutes, startBattery } from './battery.js';
+import { startReboots } from './reboots.js';
 import { metricsRoutes } from './metrics.js';
 import { migrateRoutes, followMove } from './migrate.js';
 import { encryptionRoutes } from './encryption.js';
@@ -375,6 +376,7 @@ server.listen(PORT, LISTEN_HOST, () => {
   startPowerSchedule();
   startAutoSnapshots();
   startHealth();
+  startReboots();
   startBattery();
   startAlerts();
   startHistory();
