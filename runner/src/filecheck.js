@@ -358,6 +358,15 @@ async function snapshot(qga, info) {
   }
 }
 
+async function startLog(qga, since) {
+  try {
+    const res = await withAgent(qga, (a) => powershell(a, behaviour.windowsStartedScript(since), { timeoutMs: 120000 }));
+    return behaviour.parseStarted(res.out);
+  } catch {
+    return null;
+  }
+}
+
 async function newFiles(qga, info, sample) {
   try {
     const res = await withAgent(qga, (a) => (info.os === 'windows'
@@ -447,6 +456,10 @@ async function execute(r, ctl) {
 
     if (info.os === 'windows') await waitForDefender(r, p.qga, ctl);
     // what the VM looks like before the file: the report is the difference
+    if (info.os === 'windows') {
+      const on = await withAgent(p.qga, (a) => powershell(a, behaviour.WINDOWS_AUDIT_ON, { timeoutMs: 30000 })).catch(() => null);
+      if (!/on\s*$/.test(String(on?.out || ''))) note(r, "Couldn't turn on Windows' log of started programs: short-lived ones may be missed.");
+    }
     const watch = behaviour.newWatch(await snapshot(p.qga, info));
     if (!watch.before) note(r, "Couldn't take the \"before\" snapshot: the report will be thin.");
     setState(r, 'copying');
@@ -485,6 +498,7 @@ async function execute(r, ctl) {
     if (qemu.status(id).running) {
       if (info.os === 'windows') await askDefender(r, p.qga);
       behaviour.addSample(watch, await snapshot(p.qga, info));
+      if (info.os === 'windows' && watch.before?.now) behaviour.addStarted(watch, await startLog(p.qga, watch.before.now), put.path);
       const files = await newFiles(p.qga, info, put.path);
       const fakenet = r.network === 'fakenet' ? await fakenetLog(r, p.qga) : undefined;
       report(r, behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet }), !!watch.before);
