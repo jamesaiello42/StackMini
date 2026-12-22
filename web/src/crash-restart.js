@@ -1,5 +1,5 @@
 // Starts a VM again when its QEMU died, for VMs that have "Start again by itself if it crashes" on.
-import { saveDb, isBusy } from './core.js';
+import { saveDb, isBusy, audit } from './core.js';
 import { startVm } from './vms.js';
 import { RestartLimit, MAX_RESTARTS } from './alert-watch.js';
 
@@ -21,5 +21,6 @@ export async function restartAfterCrash(vm) {
   }
   saveDb();
   console.log(`crash: ${out.title}`);
+  audit(null, 'crash', vm, { did: out.title });
   return out;
 }

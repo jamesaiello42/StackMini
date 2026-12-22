@@ -171,9 +171,9 @@ export function bad(msg, status = 400) {
 }
 
 // ---------- audit log ----------
-// Every destructive action goes to the web log and to <data>/audit.log (append-only, one JSON
+// Every destructive action, and what starts and stops VMs, goes to the web log and to <data>/audit.log (append-only, one JSON
 // object per line): when, what, which VM, and who (the signed-in user or an API token) from where.
-const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
+export const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
 export function audit(req, action, vm, extra = {}) {
   const who = req?.share ? `share link${req.share.label ? ` "${req.share.label}"` : ''}` : req?.viaToken ? `API token "${req.tokenName}"` : req ? `web session (${ADMIN_USER})` : 'web app';
   const entry = { at: new Date().toISOString(), action, vmId: vm?.id ?? null, vmName: vm?.name ?? null, ...extra, source: who, ip: req ? (req.ip || req.socket?.remoteAddress || null) : null };

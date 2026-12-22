@@ -3,6 +3,11 @@
 ## Unreleased
 
 - **Going back to a snapshot with memory can no longer lose your current disks.** If the VM's hardware settings had changed since the snapshot, its memory couldn't be loaded, but the disks had already gone back, while StackMini said they were unchanged. On a VM that was on, it also stayed stopped without saying so. Now the disks are put back as they were just before, and the message says whether the VM was turned off. Restart the runner after updating.
+- **Timer:** suspend, shut down or start a VM in half an hour to 12 hours, on its page under **Schedule**.
+- **Favourites:** tap the star on a machine to keep it at the top of the Machines page.
+- **Activity:** see what happened to your machines, when, and who did it. There's a card on each machine's page and on the **Host** page, and a page with everything that you can search.
+- **Back up or snapshot a tag's machines together,** next to starting and stopping them.
+- **Automatic snapshots:** daily or weekly, keeping only the last few, on a machine's page under **Snapshots**. Off by default, and yours are never deleted.
 - **The installer waits for the old runner to end** before it starts the new one. Before, it could stop with "Bootstrap failed: 5" and leave StackMini without a runner until you ran it again.
 - **Scheduled backups that take longer than a minute were made twice,** right after each other. That took twice the time, and the second one pushed an older backup out. Now there is one.
 - **A scheduled backup isn't skipped any more** when the VM was busy at that moment, or when the runner restarted or didn't answer for a while. It is tried again every minute for an hour, and only then counts as failed.

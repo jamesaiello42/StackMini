@@ -1,4 +1,4 @@
-// Backup and power schedule logic (kept separate so it can be unit-tested).
+// Backup, snapshot and power schedule logic (kept separate so it can be unit-tested).
 
 /** Is a scheduled backup due? Missed runs (host was off) happen as soon as possible the same day. */
 export function backupDue(vm, now = new Date()) {
@@ -11,6 +11,26 @@ export function backupDue(vm, now = new Date()) {
   if (b.schedule === 'weekly' && now.getDay() !== (b.weekday ?? 0)) return false;
   const last = vm.lastBackup?.at ? new Date(vm.lastBackup.at) : null;
   return !last || last < at;
+}
+
+/** How late an automatic snapshot may still be taken: it stops a running VM for a moment, so never in the middle of the day after a night asleep. */
+export const SNAP_WINDOW_MS = 3600e3;
+
+/** The time an automatic snapshot is due for, or null. */
+export function snapDue(vm, now = new Date()) {
+  const s = vm.autoSnap;
+  if (!s || vm.template || vm.pending) return null;
+  const [hh, mm] = s.time.split(':').map(Number);
+  const after = Math.max(Date.parse(s.savedAt) || 0, Date.parse(vm.lastAutoSnap?.slot) || 0);
+  for (const daysBack of [0, 1]) { // yesterday too: 23:55 can still be due at 00:02
+    const at = new Date(now);
+    at.setDate(at.getDate() - daysBack);
+    at.setHours(hh, mm, 0, 0);
+    if (at > now || now - at >= SNAP_WINDOW_MS || at.getTime() <= after) continue;
+    if (s.schedule === 'weekly' && at.getDay() !== s.weekday) continue;
+    return at;
+  }
+  return null;
 }
 
 /** How late a start or stop may still happen. Later than this it's skipped until the next time:
@@ -36,4 +56,13 @@ export function powerDue(vm, now = new Date()) {
     }
   }
   return due;
+}
+
+/** What a timer on a VM's page asks for now, as { action, at, how, timer, late }, or null. */
+export function timerDue(vm, now = new Date()) {
+  const t = vm.timer;
+  if (!t || vm.template || vm.pending) return null;
+  const at = new Date(t.at);
+  if (!(at <= now)) return null;
+  return { action: t.action === 'start' ? 'start' : 'stop', how: t.action, at, timer: t, late: now - at >= POWER_WINDOW_MS };
 }

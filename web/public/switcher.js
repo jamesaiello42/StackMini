@@ -6,7 +6,7 @@ import { statusOf, runVmAction, openConsole, openRdp, rdpReady, recentVms } from
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const PAGES = [
   ['Machines', '#/', 'vms home'], ['Image library', '#/isos', 'iso images downloads'], ['Sandbox', '#/sandbox', 'tests file check'],
-  ['Host', '#/host', 'mac runner'], ['Settings, Backups & API', '#/settings', 'storage tokens'],
+  ['Host', '#/host', 'mac runner'], ['Activity', '#/activity', 'log history events'], ['Settings, Backups & API', '#/settings', 'storage tokens'],
 ];
 
 let vms = []; // as of the last time the switcher was open, shown until the new list is here

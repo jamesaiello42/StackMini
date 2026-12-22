@@ -33,6 +33,8 @@ function neverStartByItself(vm) {
   vm.autostart = false;
   vm.restartOnCrash = false;
   vm.power = null;
+  vm.timer = null;
+  vm.autoSnap = null;
 }
 
 /**

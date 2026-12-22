@@ -561,3 +561,14 @@ form.changed .save-row #discard { display: inline-flex; }
   .jump ~ .card, .jump ~ .section, .jump ~ .grid2 .card { scroll-margin-top: calc(max(8px, env(safe-area-inset-top)) + 109px); }
   form.changed .save-row { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 53px); }
 }
+
+/* ---------- timer, favourites, activity ---------- */
+.timer-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.timer-row select { width: auto; flex: 0 1 auto; }
+.fav { flex: 0 0 auto; background: none; border: 0; color: var(--muted); font-size: 18px; line-height: 1; min-width: 32px; min-height: 32px; margin: -6px -8px -6px 0; cursor: pointer; border-radius: 8px; }
+.fav.on { color: var(--amber); }
+.fav:focus-visible { outline: 2px solid var(--accent); }
+.act-day { font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 12px 0 4px; }
+.act-day:first-child { padding-top: 0; }
+.act-row { display: grid; grid-template-columns: 74px 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+.act-row time { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; padding-top: 2px; }

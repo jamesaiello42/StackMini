@@ -122,6 +122,7 @@ export function validateVm(input, existing = {}) {
   if (input.secureBoot !== undefined) vm.secureBoot = input.secureBoot === null || input.secureBoot === 'auto' ? undefined : !!input.secureBoot;
   if (input.autostart !== undefined) vm.autostart = !!input.autostart;
   if (input.restartOnCrash !== undefined) vm.restartOnCrash = input.restartOnCrash === true;
+  if (input.favorite !== undefined) vm.favorite = input.favorite === true;
   if (input.network !== undefined) vm.network = cleanNetwork(input.network);
   if (input.nics !== undefined) {
     // network cards 2-4
@@ -167,6 +168,7 @@ export function validateVm(input, existing = {}) {
     };
   }
   if (input.power !== undefined) vm.power = cleanPower(input.power);
+  if (input.autoSnap !== undefined) vm.autoSnap = cleanAutoSnap(input.autoSnap);
   str('sourceImage', ISO_RE);
   if (vm.sourceImage && !DISK_RE.test(vm.sourceImage)) throw bad('Disk images must be .qcow2, .img, .vmdk, .vdi, .vhdx or .raw');
   if (input.cloudInit !== undefined) vm.cloudInit = input.cloudInit ? validateCloudInit(input.cloudInit) : null;
@@ -273,6 +275,17 @@ function cleanPower(input) {
   if (!days.length) throw bad('Pick at least one day for the schedule');
   p.days = [...new Set(days)].sort();
   return p;
+}
+
+/** Automatic snapshots: { schedule: daily or weekly, time, weekday, keep }, or null for none. */
+function cleanAutoSnap(input) {
+  if (input === null || input?.schedule === 'off') return null;
+  const { schedule, time = '03:00', weekday = 0, keep = 3 } = input;
+  if (!['daily', 'weekly'].includes(schedule)) throw bad('autoSnap.schedule must be off, daily or weekly');
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw bad('autoSnap.time must be HH:MM');
+  if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw bad('autoSnap.weekday must be 0 (Sunday) to 6 (Saturday)');
+  if (!Number.isInteger(keep) || keep < 1 || keep > 30) throw bad('Keep 1 to 30 automatic snapshots');
+  return { schedule, time, weekday, keep, savedAt: new Date().toISOString() };
 }
 
 /** One network card's settings: { mode, iface?, name? }. */

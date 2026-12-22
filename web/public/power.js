@@ -1,4 +1,4 @@
-// The power schedule: its card on a VM's page and its tag on the Machines page.
+// The power schedule and the timer: their card on a VM's page and its tag on the Machines page.
 import { $, $$, esc, api, act, opt } from '/common.js';
 
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
@@ -11,12 +11,53 @@ const lastLine = (vm) => {
     : `<span class="error">${when}: couldn't ${l.action === 'start' ? 'start it' : 'stop it'}. ${esc(l.error)}</span>`;
 };
 
+const AFTER = [[30, '30 minutes'], [60, '1 hour'], [90, '1½ hours'], [120, '2 hours'], [180, '3 hours'], [240, '4 hours'], [480, '8 hours'], [720, '12 hours']];
+const DOES = { start: ['Starts', 'on'], suspend: ['Suspends', 'off'], shutdown: ['Shuts down', 'off'] };
+/** The timer's time, with the day when it isn't today. */
+const timerAt = (t) => {
+  const d = new Date(t.at);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+};
+
+function timerTag(vm) {
+  if (!vm.timer || vm.template) return '';
+  const [does, short] = DOES[vm.timer.action];
+  return `<span class="tag accent" title="Timer: ${does.toLowerCase()} at ${esc(timerAt(vm.timer))}">⏳ ${short} ${esc(timerAt(vm.timer))}</span>`;
+}
+
+const timerBody = (vm) => {
+  if (vm.timer) return `<div class="u-between u-gap8"><div><b>Timer:</b> ${DOES[vm.timer.action][0].toLowerCase()} at ${esc(timerAt(vm.timer))}</div><button class="btn small" id="timer-cancel">Cancel timer</button></div>`;
+  const on = !!vm.status?.running;
+  const does = on ? [...(vm.engine === 'tart' ? [] : [['suspend', 'Suspend']]), ['shutdown', 'Shut down']] : [['start', 'Start']];
+  return `<div class="timer-row"><b>Timer</b>
+    <select id="timer-does" aria-label="What to do">${opt(...does, does[0][0])}</select>
+    <select id="timer-after" aria-label="When">${AFTER.map(([m, text]) => `<option value="${m}" ${m === 60 ? 'selected' : ''}>in ${text}</option>`).join('')}</select>
+    <button class="btn small" id="timer-set">Set timer</button></div>`;
+};
+
+/** The timer's line on the card, for the VM as it is now. saved(vm) gets the changed VM. */
+export function drawTimer(vm, saved) {
+  const box = $('#timer-box');
+  if (!box) return;
+  const html = timerBody(vm);
+  if (box.dataset.html === html) return; // the page refreshes itself: leave an open list alone
+  box.dataset.html = html;
+  box.innerHTML = html;
+  const put = async (e, body, msg) => {
+    const r = await act(e.target, () => api('PUT', `/api/vms/${vm.id}/timer`, body), msg);
+    if (r) saved(r);
+  };
+  if ($('#timer-cancel')) $('#timer-cancel').onclick = (e) => put(e, { action: null }, 'Timer cancelled');
+  else $('#timer-set').onclick = (e) => put(e, { action: $('#timer-does').value, minutes: Number($('#timer-after').value) }, 'Timer set');
+}
+
 export function powerTag(vm) {
-  if (!vm.power || vm.template) return '';
+  if (!vm.power || vm.template) return timerTag(vm);
   const { start, stop, how } = vm.power;
   const off = how === 'suspend' ? 'suspends' : 'shuts down';
   const title = [start && `starts at ${start}`, stop && `${off} at ${stop}`].filter(Boolean).join(', ');
-  return `<span class="tag" title="Schedule: ${esc(title)}">⏰ ${esc(start && stop ? `${start}–${stop}` : start ? `on ${start}` : `off ${stop}`)}</span>`
+  return timerTag(vm) + `<span class="tag" title="Schedule: ${esc(title)}">⏰ ${esc(start && stop ? `${start}–${stop}` : start ? `on ${start}` : `off ${stop}`)}</span>`
     + (vm.lastPower && !vm.lastPower.ok ? `<span class="tag err-tag" title="${esc(vm.lastPower.error)}">schedule failed</span>` : '');
 }
 
@@ -29,6 +70,7 @@ export function powerCard(vm) {
   const days = p.days || DAYS.map(([d]) => d);
   return `<div class="card stack" id="power-card">
     <h2 class="u-h2">Schedule</h2>
+    <div id="timer-box"></div>
     <div class="hint">Turn this VM on and off by itself, for example on at 08:00 and suspended at 23:00, so it doesn't use the Mac's memory all night.</div>
     <div class="grid2">
       <label class="check"><input type="checkbox" name="pstart-on" ${p.start ? 'checked' : ''}> Start at <input type="time" name="pstart" aria-label="Start time" value="${esc(p.start || '08:00')}"></label>
@@ -48,9 +90,11 @@ export function drawPowerLast(vm) {
   if ($('#power-last')) $('#power-last').innerHTML = lastLine(vm);
 }
 
-export function bindPower(root, id, saved) {
+export function bindPower(root, vm, saved) {
   const card = $('#power-card', root);
   if (!card) return;
+  const { id } = vm;
+  drawTimer(vm, saved);
   const box = (n) => $(`[name="${n}"]`, card);
   const sync = () => {
     for (const k of ['pstart', 'pstop']) box(k).disabled = !box(`${k}-on`).checked;
