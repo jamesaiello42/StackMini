@@ -21,6 +21,8 @@ const OLD = ['auto-2026-03-01-03-00', 'auto-2026-03-02-03-00'];
 
 // id: [what is saved, what the runner says, its snapshots]
 const VMS = {
+  dddd0001: [{}, { running: false }], // wants to restart
+  dddd0002: [{}, { running: false }], // and can't be started
   eeee0001: [{ timer: { action: 'suspend', at: ago(1).toISOString() } }, { running: true }],
   eeee0002: [{ timer: { action: 'shutdown', at: ago(1).toISOString() }, power: { start: null, stop: hhmm(ago(30)), how: 'suspend', days: [0, 1, 2, 3, 4, 5, 6], savedAt: LONG_AGO }, lastPower: { slot: LONG_AGO } }, { running: true }],
   eeee0003: [{ timer: { action: 'shutdown', at: ago(45).toISOString() } }, { running: true }],
@@ -35,6 +37,9 @@ const VMS = {
 };
 let runner, web, dataDir, cookie;
 const calls = [];
+
+const restarted = new Set();
+let looks = 0;
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-daily-'));
@@ -57,6 +62,9 @@ before(async () => {
         else vm[2].splice(vm[2].indexOf(name), 1);
       }
       if (what === 'backup') out = { id: 'j1', state: 'done', result: { path: 'a/b', sizeBytes: 5, live: true } };
+      if (req.url.startsWith('/api/restarts?')) { looks++; out = { ids: ['dddd0001', 'dddd0002'].filter((x) => req.url.includes(x) && !restarted.has(x)) }; }
+      if (what === 'start' && id === 'dddd0001') restarted.add(id);
+      if (what === 'start' && id === 'dddd0002') { status = 500; out = { error: 'no memory left' }; }
       if (req.url === '/api/isos') out = { isos: [], downloads: [] };
       if (req.url === '/api/info') out = { dataDir: '/data' };
       res.writeHead(status, { 'content-type': 'application/json' });
@@ -175,4 +183,13 @@ test('activity: newest first, of one machine or of all, and only when signed in'
   assert.equal((await api('GET', '/api/activity', undefined, {})).status, 401);
   fs.appendFileSync(path.join(dataDir, 'audit.log'), '{"at":"2026');
   assert.equal((await api('GET', '/api/activity')).status, 200, 'a line that was cut off');
+});
+
+test('a VM that ended to restart is started again, once', async () => {
+  for (let i = 0; i < 150 && looks < 3; i++) await new Promise((r) => setTimeout(r, 100));
+  const starts = (id) => calls.filter((c) => c[1] === id && c[2] === 'start').length;
+  assert.deepEqual([starts('dddd0001'), starts('dddd0002')], [1, 1]);
+  const log = await (await fetch(`${BASE}/api/activity`, { headers: { cookie } })).json();
+  assert.deepEqual(log.filter((e) => e.action === 'restarted').map((e) => [e.vmId, e.did]).sort(),
+    [['dddd0001', undefined], ['dddd0002', "vm dddd0002 didn't start again after its restart"]]);
 });

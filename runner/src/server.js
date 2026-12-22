@@ -26,6 +26,7 @@ import * as filecheck from './filecheck.js';
 import { guestMemory } from './guestmem.js';
 import { guestWatch } from './guestwatch.js';
 import { checkVm, resetIfFree } from './health.js';
+import { wantsStart } from './freshrestart.js';
 import { powerSource } from './powersource.js';
 import * as usb from './usb.js';
 import * as isolation from './isolation.js';
@@ -268,6 +269,8 @@ const routes = [
     if (!/^[a-z0-9]{4,32}$/.test(body.spec?.id || '')) throw httpError(400, 'bad id');
     return withVm(body.spec.id, 'being restored', () => backup.restoreBackup(body.dest, body.path, body.spec));
   }],
+  // which of these VMs ended because they wanted to restart (freshrestart.js); the web app starts them again
+  ['GET', /^\/api\/restarts$/, (m, req, url) => ({ ids: (url.searchParams.get('ids') || '').split(',').filter((id) => /^[a-z0-9]{4,32}$/.test(id) && wantsStart(id)) })],
   ['GET', /^\/api\/stats$/, async (m, req, url) => {
     // ids=qemu:abc,tart:def
     const items = (url.searchParams.get('ids') || '').split(',').filter(Boolean).map((x) => {
