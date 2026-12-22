@@ -1190,6 +1190,27 @@ test('Windows 7 and XP get an older PC: i440FX, BIOS, IDE, USB 1.1 tablet, inbox
   assert.equal(legacyWindows({ os: 'linux', arch: 'x86_64', winVersion: '7' }), null);
 });
 
+test('Windows 95, 98 and Me get only hardware they know, and a CPU that survives a restart', async () => {
+  const { audioDevice } = await import('../src/qemu.js');
+  const nine = { os: 'windows', arch: 'x86_64', firmware: 'bios', winVersion: '9x', cpus: 4, memoryMB: 4096, audio: 'auto' };
+  const a = args(nine, { accel: 'tcg', vdagent: true });
+  assert.match(a, /-machine pc,pcspk-audiodev=snd0/);
+  assert.match(a, /-cpu pentium3,-apic /, 'with an APIC, Windows 98 hangs at its logo after a restart');
+  assert.match(a, /-smp 1 -m 512 /, 'one CPU and at most 512 MB, whatever is saved');
+  assert.match(a, /ide-hd,bus=ide\.0,unit=0,drive=hd0/);
+  assert.match(a, /ide-cd,bus=ide\.1,unit=0,drive=cd0/);
+  assert.match(a, /-device cirrus-vga/);
+  assert.match(a, /-device pcnet,netdev=net0/);
+  assert.match(a, /-device sb16,audiodev=snd0/);
+  assert.doesNotMatch(a, /xhci|usb-|uhci|virt|vdagent|nvme|if=pflash|hv-/, 'an unknown device would ask for the Windows CD');
+  assert.match(args({ ...nine, display: 'std' }, { accel: 'tcg' }), /-device VGA,edid=off/);
+  assert.doesNotMatch(args({ ...nine, usb: [{ vendorId: '2341', productId: '0043' }], shares: [{ tag: 'a', path: '/x' }] }, { accel: 'tcg' }), /usb-host|9p/);
+  assert.match(args(nine, { accel: 'hvf' }), /-cpu pentium3,-apic /, "today's CPUs are too new for it");
+  assert.equal(audioDevice({ ...nine, audio: 'hda' }), 'sb16');
+  assert.equal(audioDevice({ ...nine, audio: 'off' }), null);
+  assert.throws(() => args({ ...nine, disks: [{ id: 'd1' }, { id: 'd2' }] }), /one extra disk/);
+});
+
 test('shared folders keep their PCI slot, and only they may differ when changed live', async () => {
   const { shareSlots, baseArgsHash, argsHash } = await import('../src/qemu.js');
   const a = args({ os: 'linux', arch: 'aarch64', shares: [{ tag: 'b', path: '/x', slot: 3 }, { tag: 'a', path: '/y' }] });

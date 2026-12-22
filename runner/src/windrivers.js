@@ -229,14 +229,15 @@ export function unattendXml(arch, { name, password = '' }, vmName = null, { rdp 
  * goes only into this file (readable by the Mac user only) and the drivers disc, never into the
  * saved VM list. Later calls without the password leave the file alone.
  */
-/** 'xp' or '7' for an x86 Windows XP or 7 VM (old PC hardware, see qemu.js), else null. */
+export const LEGACY_NAME = { 7: 'Windows 7', xp: 'Windows XP', '9x': 'Windows 95, 98 and Me' };
+/** '9x' (95, 98, Me), 'xp' or '7' for an x86 VM of that Windows (old PC hardware, see qemu.js), else null. */
 export function legacyWindows(spec) {
-  return spec.os === 'windows' && spec.arch === 'x86_64' && ['7', 'xp'].includes(spec.winVersion) ? spec.winVersion : null;
+  return spec.os === 'windows' && spec.arch === 'x86_64' && Object.hasOwn(LEGACY_NAME, spec.winVersion || '') ? spec.winVersion : null;
 }
 
 export function saveUnattend(spec, vmDirPath) {
   const acct = spec.localAccount;
-  if (spec.os !== 'windows' || !acct?.name || legacyWindows(spec)) return null; // 7/XP: no answer file of this kind
+  if (spec.os !== 'windows' || !acct?.name || legacyWindows(spec)) return null; // 7 and older: no answer file of this kind
   const file = path.join(vmDirPath, UNATTEND);
   if (fs.existsSync(file)) return file;
   fs.writeFileSync(file, unattendXml(spec.arch, acct, spec.name, { rdp: !!spec.rdp?.enabled }), { mode: 0o600 });
@@ -267,7 +268,7 @@ async function makeIso(srcDir, out, label) {
  * Returns { file } when there's a disc to attach, or { warning } saying why not.
  */
 export async function windowsDriversDisc(spec, vmDirPath) {
-  // Windows 7 and XP get devices with drivers built in (IDE, e1000/rtl8139), no VirtIO disc
+  // Windows 7 and older get devices with drivers built in (IDE, e1000/rtl8139/pcnet), no VirtIO disc
   if (spec.os !== 'windows' || !spec.iso || spec.bootFromCd === false || legacyWindows(spec)) return {};
   const out = path.join(vmDirPath, DRIVERS_ISO);
   const src = findVirtioIso(spec);

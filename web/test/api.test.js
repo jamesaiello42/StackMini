@@ -286,6 +286,23 @@ test('Windows 7 and XP: x86-64 only, BIOS, no TPM, no answer file', async () => 
   assert.equal(ten.firmware, 'uefi', 'Windows 10 keeps UEFI');
 });
 
+test('Windows 95, 98 and Me: x86-64, BIOS, one CPU, at most 512 MB; an existing VM can be switched', async () => {
+  let r = await api('POST', '/api/vms', { name: 'nine-box', os: 'windows', winVersion: '9x', cpus: 4, memoryMB: 4096 });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  assert.deepEqual([vm.arch, vm.firmware, vm.tpm, vm.cpus, vm.memoryMB], ['x86_64', 'bios', false, 1, 512]);
+  r = await api('PATCH', `/api/vms/${vm.id}`, { usb: [{ vendorId: '2341', productId: '0043' }] });
+  assert.equal(r.status, 400);
+  r = await api('POST', '/api/vms', { name: 'wrong-version', os: 'windows', arch: 'x86_64', winVersion: '11', cpus: 2, memoryMB: 1024, firmware: 'uefi' });
+  const wrong = await r.json();
+  r = await api('PATCH', `/api/vms/${wrong.id}`, { winVersion: '9x', memoryMB: 1024, cpus: 2, firmware: 'uefi', tpm: true });
+  const fixed = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(fixed));
+  assert.deepEqual([fixed.winVersion, fixed.firmware, fixed.tpm, fixed.cpus, fixed.memoryMB], ['9x', 'bios', false, 1, 512]);
+  r = await api('POST', '/api/vms', { name: 'nine-arm', os: 'windows', arch: 'aarch64', winVersion: '9x' });
+  assert.equal(r.status, 400);
+});
+
 test('Remote Desktop: Windows on NAT only, a free loopback port, kept across edits', async () => {
   let r = await api('POST', '/api/vms', { name: 'rdp-win', os: 'windows', arch: 'aarch64', rdp: { enabled: true }, portForwards: [{ proto: 'tcp', host: 33890, guest: 80 }] });
   const vm = await r.json();
