@@ -2120,3 +2120,37 @@ test("behaviour report: every command's helper under the guest agent is the chec
   assert.deepEqual(rep.processes.map((p) => p.pid).sort(), [4700, 4764, 4800]);
   assert.ok(!rep.flags.some((f) => /gspawn/.test(f.text)), "the agent's helpers aren't flagged");
 });
+
+test('isoEfiArch: spots the CPU a UEFI installer disc boots (ARM64, x64, both, neither, missing)', async () => {
+  const { isoEfiArch } = await import('../src/qemu-firmware.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-efiarch-'));
+  const SEC = 2048; // the El Torito logical block size
+  // a minimal UEFI-bootable disc: boot record volume descriptor at sector 17,
+  // the boot catalog at sector 18, the UEFI image at sector 19
+  const write = (name, magic) => {
+    const buf = Buffer.alloc(21 * SEC);
+    const brvd = 17 * SEC;
+    buf.write('CD001', brvd + 1, 'latin1'); // the standard identifier
+    buf.write('EL TORITO SPECIFICATION', brvd + 7, 'latin1'); // the system identifier
+    buf.writeUInt32LE(18, brvd + 0x47); // the boot catalog's LBA
+    const cat = 18 * SEC;
+    buf[cat] = 0x01; // the catalog header
+    buf[cat + 1] = 0xef; // UEFI platform
+    buf[cat + 32] = 0x88; // the default boot entry
+    buf.writeUInt16LE(16, cat + 38); // image sectors (the reader reads at least 8 MiB anyway)
+    buf.writeUInt32LE(19, cat + 40); // the UEFI image's LBA
+    if (magic) buf.write(magic, 19 * SEC, 'latin1'); // the loader file name inside the image
+    const f = path.join(dir, name);
+    fs.writeFileSync(f, buf);
+    return f;
+  };
+  try {
+    assert.equal(isoEfiArch(write('arm64.iso', 'BOOTAA64EFI')), 'aarch64');
+    assert.equal(isoEfiArch(write('x64.iso', 'BOOTX64 EFI')), 'x86_64');
+    assert.equal(isoEfiArch(write('both.iso', 'BOOTAA64EFI BOOTX64 EFI')), 'both');
+    assert.equal(isoEfiArch(write('neither.iso', 'just some other bytes')), null);
+    assert.equal(isoEfiArch(path.join(dir, 'missing.iso')), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
