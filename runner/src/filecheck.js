@@ -1,0 +1,360 @@
+// File checks: run a file you don't trust in a throwaway, isolated copy of a test template.
+//
+// A check makes a linked clone of the template (isolated: no network to the Mac, LAN or real
+// internet; optionally the "fakenet" fake internet), boots it, copies the file in through the
+// guest agent, opens it as the template's user, takes a screenshot every 15 seconds while it
+// runs, and deletes the VM when the time is up. The file itself is kept on the Mac only until
+// it has been copied into the VM: stored under its run folder as "sample" with no extension and
+// read-only, so it can't be opened by a double-click by mistake. Its SHA-256 stays in the run.
+//
+// Runs live in <data>/filecheck/<run id>/ (run.json, log.txt, shots/NNN.png).
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
+import { DATA_DIR, sleep } from './util.js';
+import * as qemu from './qemu.js';
+import { withAgent, guestInfo, powershell, exec, writeFile, safeName } from './guestagent.js';
+
+const ROOT = () => path.join(DATA_DIR, 'filecheck');
+const KEEP_RUNS = 30;
+const FILE_LIMIT = 512 * 1024 ** 2;
+const SHOT_EVERY_MS = 15000;
+const MAX_SHOTS = 60;
+const BOOT_LIMIT_MS = 10 * 60e3;
+const FINAL = ['done', 'error', 'cancelled'];
+export const NETWORKS = ['none', 'fakenet'];
+
+const err = (status, message) => Object.assign(new Error(message), { status });
+export const isRunId = (id) => /^fck[a-f0-9]{8}$/.test(id || '');
+const runDir = (id) => {
+  if (!isRunId(id)) throw err(400, 'bad run id');
+  return path.join(ROOT(), id);
+};
+const samplePath = (id) => path.join(runDir(id), 'sample');
+const shotsDir = (id) => path.join(runDir(id), 'shots');
+
+const active = new Map(); // run id -> { cancel }
+const queue = [];
+
+function save(r) {
+  fs.mkdirSync(runDir(r.id), { recursive: true, mode: 0o700 });
+  const tmp = path.join(runDir(r.id), 'run.json.tmp');
+  fs.writeFileSync(tmp, JSON.stringify(r, null, 2));
+  fs.renameSync(tmp, path.join(runDir(r.id), 'run.json'));
+}
+function load(id) {
+  try { return JSON.parse(fs.readFileSync(path.join(runDir(id), 'run.json'), 'utf8')); } catch { return null; }
+}
+const note = (r, msg) => {
+  try { fs.appendFileSync(path.join(runDir(r.id), 'log.txt'), `${new Date().toISOString().slice(11, 19)} ${msg}\n`); } catch {}
+};
+function setState(r, state, extra = {}) {
+  Object.assign(r, { state, ...extra });
+  if (FINAL.includes(state)) r.finishedAt = new Date().toISOString();
+  save(r);
+}
+function publicRun(r) {
+  const { template, ...rest } = r;
+  let shots = 0;
+  try { shots = fs.readdirSync(shotsDir(r.id)).filter((n) => /^\d{3}\.png$/.test(n)).length; } catch {}
+  return { ...rest, template: { id: template.id, name: template.name }, shots, final: FINAL.includes(r.state) };
+}
+
+// ---------- validation ----------
+/** The original file name, kept only for display and for its extension. */
+export function cleanFileName(name) {
+  return safeName(String(name || 'file').split(/[\\/]/).pop()).slice(0, 120);
+}
+/** The name it gets in the VM: "sample-<first 8 of its hash>" plus its extension, if a simple one. */
+export function guestFileName(fileName, sha256) {
+  const ext = (/\.([A-Za-z0-9]{1,8})$/.exec(fileName) || [])[1];
+  return `sample-${sha256.slice(0, 8)}${ext ? `.${ext.toLowerCase()}` : ''}`;
+}
+
+export function validateRequest(b) {
+  const t = b.template || {};
+  if (!/^[a-z0-9]{4,32}$/.test(t.id || '') || !t.spec) throw err(400, 'template is required');
+  if (t.spec.engine && t.spec.engine !== 'qemu') throw err(400, 'A test template is a QEMU VM');
+  if (!['windows', 'linux'].includes(t.spec.os)) throw err(400, 'A test template is a Windows or Linux VM');
+  const durationSec = Math.round(Number(b.durationSec ?? 300));
+  if (!(durationSec >= 30 && durationSec <= 3600)) throw err(400, 'durationSec must be between 30 and 3600');
+  const network = b.network === 'fakenet' ? 'fakenet' : 'none';
+  return {
+    fileName: cleanFileName(b.fileName),
+    durationSec, network,
+    template: { id: t.id, name: String(t.name || t.id).slice(0, 64), spec: t.spec },
+  };
+}
+
+/** The spec a check's VM starts with: the template's, isolated, on no network or fakenet. */
+export function checkSpec(r) {
+  const t = r.template.spec;
+  return {
+    ...t, id: r.id, name: `filecheck-${r.id.slice(3)}`, engine: 'qemu', isolated: true,
+    network: r.network === 'fakenet' ? { mode: 'internal', name: 'fakenet' } : { mode: 'none' }, nics: [],
+    iso: null, extraIso: null, bootFromCd: false, sourceImage: null, cloudInit: null, autostart: false,
+  };
+}
+
+// ---------- the scripts that open the file in the VM ----------
+const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
+const psValue = (v) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(v)}')))`;
+
+/**
+ * Windows: open the file as the signed-in user (a scheduled task with an interactive logon), so
+ * a program shows its windows on the screen the screenshots see. Without a signed-in user it
+ * starts as SYSTEM instead. Prints "user" or "system".
+ */
+export function windowsOpenScript(file, user) {
+  return `$path = ${psValue(file)}; $user = ${psValue(user || '')}; $how = 'system'
+if ($user) {
+  try {
+    $act = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/c start "" "' + $path + '"')
+    $who = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
+    Register-ScheduledTask -TaskName 'StackMiniFileCheck' -Action $act -Principal $who -Force -ErrorAction Stop | Out-Null
+    Start-ScheduledTask -TaskName 'StackMiniFileCheck' -ErrorAction Stop
+    $how = 'user'
+  } catch { $how = 'system' }
+}
+if ($how -eq 'system') { Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', 'start', '""', ('"' + $path + '"')) }
+Write-Output $how`;
+}
+/** Linux: make it executable and start it in the background as the user ($1 file, $2 user). */
+export const LINUX_OPEN_SCRIPT = `f="$1"; u="$2"; d=$(dirname -- "$f")
+chmod +x -- "$f"
+if [ -n "$u" ] && [ "$u" != root ]; then
+  runuser -u "$u" -- sh -c 'cd -- "$1" && setsid -- "$2" > "$2.out" 2>&1 < /dev/null &' sh "$d" "$f"
+  echo user
+else
+  (cd -- "$d" && setsid -- "$f" > "$f.out" 2>&1 < /dev/null &)
+  echo root
+fi`;
+
+// ---------- public API ----------
+/** Create a run that waits for its file (PUT …/file). */
+export function createRun(body) {
+  const req = validateRequest(body);
+  const r = { id: `fck${crypto.randomBytes(4).toString('hex')}`, ...req, state: 'uploading', createdAt: new Date().toISOString() };
+  save(r);
+  prune();
+  return publicRun(r);
+}
+
+/** Receive the file, hash it, queue the run. */
+export async function receiveFile(id, stream) {
+  const r = load(id);
+  if (!r) throw err(404, 'run not found');
+  if (r.state !== 'uploading') throw err(409, 'This run already has its file');
+  const hash = crypto.createHash('sha256');
+  let size = 0;
+  const count = new Transform({
+    transform(chunk, enc, cb) {
+      size += chunk.length;
+      if (size > FILE_LIMIT) return cb(err(413, 'The file is larger than 512 MB'));
+      hash.update(chunk);
+      cb(null, chunk);
+    },
+  });
+  const file = samplePath(id);
+  try {
+    await pipeline(stream, count, fs.createWriteStream(file, { mode: 0o400 }));
+  } catch (e) {
+    fs.rmSync(file, { force: true });
+    setState(r, 'error', { error: e.message });
+    throw e.status ? e : err(400, `Upload failed: ${e.message}`);
+  }
+  if (!size) {
+    fs.rmSync(file, { force: true });
+    setState(r, 'error', { error: 'The file is empty' });
+    throw err(400, 'The file is empty');
+  }
+  r.sha256 = hash.digest('hex');
+  r.size = size;
+  note(r, `Received ${r.fileName}: ${size} bytes, SHA-256 ${r.sha256}`);
+  setState(r, 'queued');
+  queue.push(id);
+  pump();
+  return publicRun(r);
+}
+
+export function getRun(id) {
+  const r = load(id);
+  if (!r) throw err(404, 'run not found');
+  return publicRun(r);
+}
+export function listRuns() {
+  let ids = [];
+  try { ids = fs.readdirSync(ROOT()).filter(isRunId); } catch {}
+  return ids.map(load).filter(Boolean).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(publicRun);
+}
+export function readLog(id) {
+  runDir(id);
+  try { return { text: fs.readFileSync(path.join(runDir(id), 'log.txt'), 'utf8').slice(-200000) }; } catch { return { text: '' }; }
+}
+export function shot(id, n) {
+  if (!/^\d{1,3}$/.test(String(n))) throw err(400, 'bad screenshot number');
+  const f = path.join(shotsDir(id), `${String(n).padStart(3, '0')}.png`);
+  if (!fs.existsSync(f)) throw err(404, 'no such screenshot');
+  return fs.readFileSync(f);
+}
+export async function cancelRun(id) {
+  const r = load(id);
+  if (!r) throw err(404, 'run not found');
+  if (FINAL.includes(r.state)) return publicRun(r);
+  const qi = queue.indexOf(id);
+  if (qi >= 0 || r.state === 'uploading') {
+    if (qi >= 0) queue.splice(qi, 1);
+    fs.rmSync(samplePath(id), { force: true });
+    note(r, 'Cancelled before it started.');
+    setState(r, 'cancelled');
+    return publicRun(r);
+  }
+  const a = active.get(id);
+  if (a) a.cancel = true;
+  await qemu.stop(id, { force: true }).catch(() => {});
+  return publicRun(load(id) || r);
+}
+export function deleteRun(id) {
+  const r = load(id);
+  if (!r) throw err(404, 'run not found');
+  if (!FINAL.includes(r.state)) throw err(409, 'Cancel the run first');
+  fs.rmSync(runDir(id), { recursive: true, force: true });
+  return { ok: true };
+}
+/** Is any unfinished check using this template? */
+export function templateInUse(templateId) {
+  let ids = [];
+  try { ids = fs.readdirSync(ROOT()).filter(isRunId); } catch {}
+  return ids.map(load).some((r) => r && r.template.id === templateId && !FINAL.includes(r.state));
+}
+
+function prune() {
+  const done = listRuns().filter((r) => r.final);
+  for (const r of done.slice(KEEP_RUNS)) fs.rmSync(runDir(r.id), { recursive: true, force: true });
+}
+
+// one check at a time: each is a whole VM
+let busy = false;
+function pump() {
+  if (busy || !queue.length) return;
+  const id = queue.shift();
+  const r = load(id);
+  if (!r || r.state !== 'queued') return pump();
+  busy = true;
+  const ctl = { cancel: false };
+  active.set(id, ctl);
+  execute(r, ctl).finally(() => {
+    active.delete(id);
+    busy = false;
+    pump();
+  });
+}
+
+// ---------- one run ----------
+async function execute(r, ctl) {
+  const id = r.id;
+  const spec = checkSpec(r);
+  const p = qemu.paths(id);
+  const checkCancel = () => { if (ctl.cancel) throw Object.assign(new Error('Cancelled'), { cancelled: true }); };
+  let created = false;
+  setState(r, 'creating', { startedAt: new Date().toISOString() });
+  try {
+    note(r, `Making a throwaway, isolated copy of "${r.template.name}" (network: ${r.network === 'fakenet' ? 'fake internet' : 'none'})`);
+    await qemu.clone(r.template.id, spec, { linked: true });
+    created = true;
+    checkCancel();
+
+    setState(r, 'booting');
+    await qemu.start(spec);
+    const bootBy = Date.now() + BOOT_LIMIT_MS;
+    let info = null;
+    for (;;) {
+      checkCancel();
+      if (Date.now() > bootBy) throw new Error('The guest agent did not answer within 10 minutes');
+      if (!qemu.status(id).running) throw new Error('The VM stopped while booting');
+      info = await withAgent(p.qga, (a) => guestInfo(a), { syncTimeout: 2000 }).catch(() => null);
+      if (info) break;
+      await sleep(2000);
+    }
+    note(r, `Booted: ${info.osName || info.os}${info.user ? `, user ${info.user}` : ''}`);
+    await takeShot(r);
+    checkCancel();
+
+    setState(r, 'copying');
+    const name = guestFileName(r.fileName, r.sha256);
+    const dir = info.downloads || (info.os === 'windows' ? 'C:\\Users\\Public\\Downloads' : '/tmp');
+    const put = await withAgent(p.qga, (a) => writeFile(a, info, dir, name, fs.createReadStream(samplePath(id))));
+    // the VM has it now: the Mac's copy goes
+    fs.rmSync(samplePath(id), { force: true });
+    note(r, `Copied into the VM as ${put.path}`);
+    checkCancel();
+
+    setState(r, 'running', { guestPath: put.path, runningSince: new Date().toISOString() });
+    const how = await withAgent(p.qga, async (a) => {
+      const res = info.os === 'windows'
+        ? await powershell(a, windowsOpenScript(put.path, info.user), { timeoutMs: 60000 })
+        : await exec(a, '/bin/sh', ['-c', LINUX_OPEN_SCRIPT, 'sh', put.path, info.user || ''], { timeoutMs: 60000 });
+      return String(res.out || '').trim().split('\n').pop() || '?';
+    });
+    r.openedAs = ['user', 'system', 'root'].includes(how) ? how : 'unknown';
+    note(r, `Opened it as ${r.openedAs === 'user' ? `the user ${info.user}` : r.openedAs === 'system' ? 'SYSTEM (nobody was signed in)' : r.openedAs}. Watching for ${r.durationSec} s.`);
+    save(r);
+
+    const until = Date.now() + r.durationSec * 1000;
+    while (Date.now() < until) {
+      checkCancel();
+      if (!qemu.status(id).running) {
+        note(r, 'The VM shut down or restarted by itself during the check.');
+        r.vmStopped = true;
+        break;
+      }
+      await sleep(Math.min(SHOT_EVERY_MS, Math.max(0, until - Date.now())));
+      await takeShot(r);
+    }
+    note(r, 'Time is up.');
+    setState(r, 'done');
+  } catch (e) {
+    if (e.cancelled || ctl.cancel) {
+      note(r, 'Cancelled.');
+      setState(r, 'cancelled');
+    } else {
+      note(r, `Error: ${e.message}`);
+      setState(r, 'error', { error: String(e.message).slice(0, 1000) });
+    }
+  } finally {
+    fs.rmSync(samplePath(id), { force: true });
+    if (created) {
+      await qemu.remove(id).catch((e) => note(r, `Couldn't delete the check's VM: ${e.message}`));
+      note(r, 'Deleted the VM.');
+    }
+  }
+}
+
+async function takeShot(r) {
+  try {
+    const dir = shotsDir(r.id);
+    fs.mkdirSync(dir, { recursive: true });
+    const n = fs.readdirSync(dir).filter((x) => /^\d{3}\.png$/.test(x)).length;
+    if (n >= MAX_SHOTS) return;
+    const png = await qemu.screenshot(r.id);
+    if (png) fs.writeFileSync(path.join(dir, `${String(n + 1).padStart(3, '0')}.png`), png);
+  } catch {}
+}
+
+/** After a runner restart: checks that were in flight can't continue. Clean them up. */
+export async function recover() {
+  let ids = [];
+  try { ids = fs.readdirSync(ROOT()).filter(isRunId); } catch {}
+  for (const id of ids) {
+    const r = load(id);
+    if (!r || FINAL.includes(r.state)) continue;
+    if (r.state === 'queued' && fs.existsSync(samplePath(id))) { queue.push(id); continue; }
+    fs.rmSync(samplePath(id), { force: true });
+    note(r, 'The runner restarted during this check, so it was stopped.');
+    setState(r, 'error', { error: 'The runner restarted during this check' });
+    await qemu.remove(id).catch(() => {});
+  }
+  pump();
+}

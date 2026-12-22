@@ -1542,3 +1542,59 @@ test('test template readiness: Windows and Linux answers become a checklist', as
   assert.match(lin.find((x) => x.id === 'tool-python3').hint, /apt install python3/);
   assert.doesNotMatch(WINDOWS_SCRIPT, /Set-MpPreference|Disable/i, 'the check only reads; it never turns Defender off');
 });
+
+test('file check: the VM is an isolated copy, on no network or the fake internet only', async () => {
+  const fc = await import('../src/filecheck.js');
+  const isolation = await import('../src/isolation.js');
+  const spec = { id: 'tpl12345', name: 'win', os: 'windows', arch: 'aarch64', engine: 'qemu', cpus: 4, memoryMB: 8192,
+    network: { mode: 'nat' }, shares: [{ tag: 'x', path: '/Users/x' }], clipboard: true, isolated: true };
+  const r = { id: 'fck0123abcd', network: 'none', template: { id: 'tpl12345', name: 'win', spec } };
+  const s = fc.checkSpec(r);
+  assert.equal(s.id, 'fck0123abcd');
+  assert.equal(s.isolated, true);
+  assert.deepEqual(s.network, { mode: 'none' });
+  assert.deepEqual(s.nics, []);
+  const locked = isolation.lockDown(s); // what qemu.start really runs
+  assert.deepEqual([locked.shares, locked.clipboard], [[], false]);
+  assert.deepEqual(fc.checkSpec({ ...r, network: 'fakenet' }).network, { mode: 'internal', name: 'fakenet' });
+  assert.throws(() => fc.validateRequest({ template: { id: 'tpl12345', spec: { ...spec, os: 'macos' } } }), /Windows or Linux/);
+  assert.throws(() => fc.validateRequest({ template: { id: 'tpl12345', spec }, durationSec: 5 }), /durationSec/);
+  assert.equal(fc.validateRequest({ template: { id: 'tpl12345', spec }, network: 'internet' }).network, 'none', 'no real internet, ever');
+});
+
+test('file check: names in the VM and the opening scripts never splice in raw text', async () => {
+  const fc = await import('../src/filecheck.js');
+  const sha = 'ab'.repeat(32);
+  assert.equal(fc.guestFileName('Setup.EXE', sha), 'sample-abababab.exe');
+  assert.equal(fc.guestFileName('notes', sha), 'sample-abababab');
+  assert.equal(fc.guestFileName('x.$(rm -rf)', sha), 'sample-abababab');
+  assert.equal(fc.cleanFileName('C:\\evil\\..\\a"b.exe'), 'a_b.exe');
+  const ps = fc.windowsOpenScript("C:\\Users\\o'brien\\Downloads\\sample-abababab.exe", "o'brien");
+  assert.doesNotMatch(ps, /o'brien/, 'values arrive base64-encoded');
+  assert.match(ps, /LogonType Interactive/);
+  assert.match(fc.LINUX_OPEN_SCRIPT, /runuser -u "\$u"/);
+});
+
+test('file check: the upload is hashed, size-limited and stored read-only, then queued', async () => {
+  const fc = await import('../src/filecheck.js');
+  const { Readable } = await import('node:stream');
+  const crypto = await import('node:crypto');
+  const spec = { id: 'tplzzzz1', os: 'linux', arch: 'aarch64', engine: 'qemu' };
+  const run = fc.createRun({ template: { id: 'tplzzzz1', name: 't', spec }, fileName: 'eicar.com', durationSec: 60 });
+  assert.match(run.id, /^fck[a-f0-9]{8}$/);
+  assert.equal(run.state, 'uploading');
+  const body = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
+  const got = await fc.receiveFile(run.id, Readable.from([Buffer.from(body)]));
+  assert.equal(got.sha256, crypto.createHash('sha256').update(body).digest('hex'));
+  assert.equal(got.size, body.length);
+  await assert.rejects(() => fc.receiveFile(run.id, Readable.from([Buffer.from('x')])), /already has its file/);
+  const empty = fc.createRun({ template: { id: 'tplzzzz1', name: 't', spec }, fileName: 'e' });
+  await assert.rejects(() => fc.receiveFile(empty.id, Readable.from([])), /empty/);
+  // no such template, so the run ends in an error once it tries to clone; it must not hang
+  for (let i = 0; i < 50 && !fc.getRun(run.id).final; i++) await new Promise((r) => setTimeout(r, 50));
+  const done = fc.getRun(run.id);
+  assert.ok(done.final, done.state);
+  assert.ok(!fs.existsSync(path.join(process.env.VMM_DATA_DIR, 'filecheck', run.id, 'sample')), 'the Mac keeps no copy of the file');
+  fc.deleteRun(run.id);
+  fc.deleteRun(empty.id);
+});

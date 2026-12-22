@@ -40,6 +40,7 @@ before(async () => {
       bodies[`${req.method} ${req.url.split('?')[0]}`] = body;
       if (req.url.includes('/files/download')) { res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="a.txt"' }); return res.end('file-bytes'); }
       if (req.method === 'PUT' && /\/files\?/.test(req.url)) uploads.push(body);
+      if (req.method === 'PUT' && /^\/api\/filechecks\/fck\w+\/file$/.test(req.url)) uploads.push(body);
       const m = req.url.match(/\/api\/vms\/(\w+)\/(\w+)/);
       let out = { ok: true };
       if (req.url.startsWith('/api/sandbox/runs')) {
@@ -127,6 +128,7 @@ before(async () => {
       else if (m && m[2] === 'suspend' && req.method === 'POST') { running.delete(m[1]); paused.delete(m[1]); suspended.add(m[1]); out = { ok: true, bytes: 1234 }; }
       else if (m && m[2] === 'suspend' && req.method === 'DELETE') suspended.delete(m[1]);
       else if (m && m[2] === 'disks' && req.method === 'POST') out = { ok: true, sizeGB: JSON.parse(body).sizeGB };
+      else if (req.method === 'POST' && req.url === '/api/filechecks') out = { id: 'fck00000001', state: 'uploading' };
       else if (req.url.endsWith('/check-readiness')) out = checkReadiness;
       else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null, paused: paused.has(m[1]), suspended: suspended.has(m[1]) };
       else if (m && m[2] === 'gpu') out = req.method === 'GET' ? { active: false, installed: false, testSigning: false } : { ok: true, rebooting: true };
@@ -757,6 +759,33 @@ const waitFor = async (fn, ms = 5000) => {
   for (let i = 0; i < ms / 50; i++) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 50)); }
   return false;
 };
+
+test('file checks: need a test template, refuse fake internet until it is set up, stream the file to the runner', async () => {
+  let r = await fetch(`${BASE}/api/filechecks?name=a.exe`, { method: 'PUT', headers: { cookie, 'x-vmm': '1', 'content-type': 'application/octet-stream' }, body: 'MZ' });
+  assert.equal(r.status, 400, 'no test template yet');
+  r = await api('POST', '/api/vms', { name: 'fc-tpl', os: 'linux', arch: 'aarch64', network: { mode: 'nat' } });
+  const vm = await r.json();
+  running.add(vm.id);
+  checkReadiness = { os: 'linux', ready: true, items: [] };
+  await api('GET', `/api/vms/${vm.id}/check-readiness`);
+  running.delete(vm.id);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/check-template`)).status, 200);
+  const put = (q) => fetch(`${BASE}/api/filechecks?${new URLSearchParams(q)}`, { method: 'PUT', headers: { cookie, 'x-vmm': '1', 'content-type': 'application/octet-stream' }, body: 'MZ-bytes' });
+  r = await put({ template: vm.id, name: 'a.exe', network: 'fakenet' });
+  assert.equal(r.status, 409, 'fake internet must be set up first');
+  r = await put({ template: vm.id, name: 'a.exe', durationSec: '120' });
+  assert.equal(r.status, 200, await r.clone().text());
+  const created = JSON.parse(bodies['POST /api/filechecks']);
+  assert.equal(created.template.id, vm.id);
+  assert.equal(created.template.spec.isolated, true);
+  assert.equal(created.network, 'none');
+  assert.equal(created.fileName, 'a.exe');
+  assert.ok(uploads.some((u) => String(u) === 'MZ-bytes'), 'the file went to the runner');
+  assert.equal((await api('GET', '/api/filechecks/../x')).status, 404);
+  assert.equal((await api('GET', '/api/filechecks/fckzz/log')).status, 400);
+  await api('POST', `/api/vms/${vm.id}/template`, { on: false });
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
 
 test('test templates: checked while running, made while shut down, isolated for good', async () => {
   let r = await api('POST', '/api/vms', { name: 'check-win', os: 'windows', arch: 'aarch64', network: { mode: 'nat' } });
