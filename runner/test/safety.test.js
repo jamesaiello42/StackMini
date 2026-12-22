@@ -1,0 +1,158 @@
+// Things that must never lose a VM's disk or stop the runner.
+import './scratch-data.js';
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { withVm, busyWith } from '../src/vmlock.js';
+import { filesNamedBy } from '../src/imagecheck.js';
+import { vmDir, isoDir, vmProcessAlive } from '../src/util.js';
+import { argsHash, buildArgs, finishResume, settle, paths } from '../src/qemu.js';
+
+const cleanups = [];
+after(() => cleanups.forEach((f) => f()));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('one job at a time per VM; reading jobs can share; a second start waits', async () => {
+  let release;
+  const moving = withVm('lock0001', 'being moved', () => new Promise((r) => { release = r; }));
+  assert.equal(busyWith('lock0001'), 'being moved');
+  await assert.rejects(withVm('lock0001', 'starting', () => assert.fail('must not run')), (e) => e.status === 409 && /being moved/.test(e.message));
+  assert.equal(await withVm('lock0002', 'starting', () => 'other VM'), 'other VM');
+  release();
+  await moving;
+  assert.equal(busyWith('lock0001'), null);
+
+  let done;
+  const backup = withVm('lock0001', 'being backed up', () => new Promise((r) => { done = r; }), { shared: true });
+  assert.equal(await withVm('lock0001', 'being cloned', () => 'copied', { shared: true }), 'copied');
+  await assert.rejects(withVm('lock0001', 'starting', () => {}, { join: true }), /being backed up/);
+  done();
+  await backup;
+
+  const order = [];
+  const start = (n) => withVm('lock0001', 'starting', async () => { order.push(`${n} in`); await wait(20); order.push(`${n} out`); }, { join: true });
+  await Promise.all([start(1), start(2)]);
+  assert.deepEqual(order, ['1 in', '1 out', '2 in', '2 out']);
+  await assert.rejects(withVm('lock0001', 'starting', () => { throw new Error('no'); }), /no/);
+  assert.equal(busyWith('lock0001'), null, 'a failed job lets go too');
+});
+
+test('a disk image that reads other files is recognised', () => {
+  assert.deepEqual(filesNamedBy({ format: 'qcow2', children: [{ name: 'file', info: { filename: 'a.qcow2' } }] }, 'a.qcow2'), []);
+  assert.deepEqual(filesNamedBy({ 'backing-filename': 'x', 'full-backing-filename': '/etc/x' }, 'a.qcow2'), ['/etc/x']);
+  assert.deepEqual(filesNamedBy({ 'format-specific': { data: { 'data-file': '/etc/y' } } }, 'a.qcow2'), ['/etc/y']);
+  assert.deepEqual(filesNamedBy({ children: [{ name: 'extents.0', info: { filename: '/etc/z' } }] }, 'a.vmdk'), ['/etc/z']);
+  assert.deepEqual(filesNamedBy({ 'format-specific': { data: { extents: [{ filename: 'a.vmdk' }, { filename: '/etc/z' }] } } }, 'a.vmdk'), ['/etc/z']);
+});
+
+test("a pid file from before the Mac restarted doesn't make another program the VM", () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pid-')), 'qemu.pid');
+  fs.writeFileSync(f, String(process.pid));
+  assert.equal(vmProcessAlive(f, 'pidtest1'), true, 'written since the start: trusted');
+  assert.equal(vmProcessAlive(f, 'pidtest1', { bootedAt: Date.now() + 60_000 }), false, 'older, and this program is not the VM');
+  fs.writeFileSync(f, '999999999');
+  assert.equal(vmProcessAlive(f, 'pidtest1'), false);
+});
+
+test('discs are read as plain discs, and a VM suspended before that still resumes', () => {
+  fs.mkdirSync(isoDir(), { recursive: true });
+  fs.writeFileSync(path.join(isoDir(), 'plain.iso'), 'x');
+  const p = { dir: '/d', disk: '/d/disk.qcow2', vars: '/d/v', pid: '/d/pid', qmp: '/d/qmp', vnc: '/d/vnc', serial: '/d/s', tpmSock: '/d/t', seed: '/nonexistent/x' };
+  const args = buildArgs({ id: 'abcd1234', name: 'vm', arch: 'x86_64', firmware: 'bios', cpus: 1, memoryMB: 512, iso: 'isos/plain.iso', bootFromCd: true }, { p, accel: 'tcg', tpm: false });
+  assert.match(args.join(' '), /media=cdrom,readonly=on,file=\S*plain\.iso,format=raw /);
+  assert.equal(argsHash(args), argsHash(args.map((x) => x.replace(/,format=raw$/, (m) => (/media=cdrom/.test(x) ? '' : m)))));
+});
+
+/** A stand-in for QEMU's monitor. answers: command -> value, or a function returning it. */
+async function fakeQemu(id, answers) {
+  const p = paths(id);
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.pid, String(process.pid));
+  const asked = [];
+  const server = net.createServer((c) => {
+    c.on('error', () => {});
+    c.write('{"QMP":{}}\n');
+    c.on('data', (d) => {
+      for (const line of d.toString().split('\n').filter(Boolean)) {
+        const { execute } = JSON.parse(line);
+        if (execute !== 'qmp_capabilities') asked.push([execute, fs.existsSync(p.state)]);
+        const a = answers[execute];
+        c.write(JSON.stringify({ return: (typeof a === 'function' ? a() : a) ?? {} }) + '\n');
+      }
+    });
+  });
+  await new Promise((r) => server.listen(p.qmp, r));
+  cleanups.push(() => { server.close(); fs.rmSync(vmDir(id), { recursive: true, force: true }); });
+  return { p, asked };
+}
+
+test('resume: the saved memory is gone before the guest runs, however long loading takes', async () => {
+  let n = 0;
+  const { p, asked } = await fakeQemu('resume01', { 'query-status': () => ({ status: ++n < 4 ? 'inmigrate' : 'paused' }), 'query-migrate': { status: 'active' } });
+  fs.writeFileSync(p.state, 'memory');
+  await finishResume(p, 'resume01');
+  assert.equal(fs.existsSync(p.state), false);
+  assert.deepEqual(asked.at(-1), ['cont', false], 'the file went before the guest was let go');
+});
+
+test('after a runner restart: a VM frozen by an unfinished suspend goes on', async () => {
+  const { p, asked } = await fakeQemu('settle01', { 'query-migrate': { status: 'cancelled' } });
+  fs.writeFileSync(`${p.state}.partial`, 'half');
+  assert.equal(await settle('settle01'), 'continued');
+  assert.deepEqual(asked.map((x) => x[0]), ['migrate_cancel', 'query-migrate', 'cont']);
+  assert.equal(fs.existsSync(`${p.state}.partial`), false);
+});
+
+test('after a runner restart: a resumed VM loses its old saved memory', async () => {
+  const { p } = await fakeQemu('settle02', { 'query-status': { status: 'running' } });
+  fs.writeFileSync(p.state, 'memory');
+  assert.equal(await settle('settle02'), 'resumed');
+  assert.equal(fs.existsSync(p.state), false);
+});
+
+test("deleting: a VM that can't be recorded stays where it is", async () => {
+  const { moveToTrash, TRASH_DIR } = await import('../src/trash.js');
+  fs.mkdirSync(vmDir('trashfail1'), { recursive: true });
+  fs.writeFileSync(path.join(vmDir('trashfail1'), 'disk.qcow2'), 'x');
+  const now = 1700000000000;
+  fs.mkdirSync(path.join(TRASH_DIR, `trashfail1-${now}.json`), { recursive: true }); // the record can't be written
+  cleanups.push(() => fs.rmSync(vmDir('trashfail1'), { recursive: true, force: true }));
+  assert.throws(() => moveToTrash('trashfail1', { now }));
+  assert.ok(fs.existsSync(path.join(vmDir('trashfail1'), 'disk.qcow2')));
+});
+
+test('a broken request or WebSocket frame never stops the runner', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-safety-'));
+  const port = 21000 + Math.floor(Math.random() * 9000);
+  const id = 'frame001';
+  fs.mkdirSync(path.join(data, 'vms', id), { recursive: true });
+  const vnc = net.createServer((c) => c.on('error', () => {}));
+  await new Promise((r) => vnc.listen(path.join(data, 'vms', id, 'vnc.sock'), r));
+  const token = 'safety-test-token-1234';
+  const child = spawn(process.execPath, ['src/server.js'], { cwd: path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), stdio: 'ignore',
+    env: { ...process.env, VMM_DATA_DIR: data, RUNNER_PORT: String(port), RUNNER_TOKEN: token } });
+  cleanups.push(() => { child.kill(); vnc.close(); fs.rmSync(data, { recursive: true, force: true }); });
+  const alive = () => fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.ok, () => false);
+  for (let i = 0; i < 100 && !(await alive()); i++) await wait(100);
+  const raw = (text, then) => new Promise((resolve) => {
+    let got = '';
+    const c = net.connect(port, '127.0.0.1', () => c.write(text));
+    c.on('data', (d) => { if (!got && then) c.write(then); got += d; });
+    c.on('error', () => {});
+    c.on('close', () => resolve(got));
+    setTimeout(() => c.destroy(), 1500);
+  });
+  assert.match(await raw('GET // HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'), /^HTTP\/1\.1 400/);
+  const upgrade = (p) => `GET ${p} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`;
+  assert.match(await raw(upgrade('//')), /401/);
+  // a frame with reserved bits set and no mask: not allowed
+  const answer = await raw(upgrade(`/api/vms/${id}/vnc`), Buffer.from([0xff, 0x01, 0x00]));
+  assert.match(answer, /101 Switching Protocols/);
+  await wait(200);
+  assert.ok(await alive(), 'still running');
+});

@@ -1,7 +1,8 @@
 // Encrypting and decrypting a VM: its disks and its TPM.
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
-import { which, run, pidAlive, readPid } from './util.js';
+import path from 'node:path';
+import { which, run, vmProcessAlive } from './util.js';
 import { paths, allDisks, requireStopped, err409 } from './qemu-paths.js';
 import { diskSnapshots } from './qemu-disks.js';
 
@@ -13,7 +14,7 @@ async function requireNoSnapshots(id, what) {
 }
 
 function requireTpmStopped(p) {
-  if (pidAlive(readPid(p.tpmPid))) throw err409('The VM\'s TPM is still running. Try again in a moment.');
+  if (vmProcessAlive(p.tpmPid, path.basename(p.dir))) throw err409('The VM\'s TPM is still running. Try again in a moment.');
 }
 
 /** Re-write every disk: plain -> encrypted (to = password) or encrypted -> plain (to = null). */

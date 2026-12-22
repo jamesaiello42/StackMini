@@ -304,6 +304,7 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 // ---------- console WebSocket proxy: browser <-> web app <-> runner <-> VM VNC ----------
 const TLS = tlsOptions({ dataDir: DATA_DIR });
 const server = TLS ? https.createServer({ cert: TLS.cert, key: TLS.key }, app) : http.createServer(app);
+server.requestTimeout = 0; // an upload of a big ISO or file takes longer than Node's 5 minutes
 server.on('upgrade', (req, socket, head) => {
   const sm = req.url.match(/^\/ws\/share\/([\w-]{43})(\/audio)?(?:\?|$)/);
   if (sm) return shareUpgrade(req, socket, head, sm[1], sm[2] ? 'audio' : 'vnc');
@@ -317,6 +318,7 @@ server.on('upgrade', (req, socket, head) => {
   }
   if (m[1] === 'rdp') return rdpUpgrade(req, socket, head, vm);
   wss.handleUpgrade(req, socket, head, (client) => {
+    client.on('error', () => {}); // a broken frame only closes this connection; unheard, it would end the web app
     const params = new URL(req.url, 'http://x').searchParams;
     const head = Math.max(0, Math.min(3, parseInt(params.get('head'), 10) || 0));
     // the main screen's console takes part in "who sets the VM's size"
@@ -339,6 +341,11 @@ server.on('upgrade', (req, socket, head) => {
 
 // On boot: finish interrupted provisioning and start VMs marked "autostart"
 async function onBoot() {
+  for (const vm of db.vms) {
+    // a move changes nothing about the VM itself, and the runner finishes it on its own
+    if (vm.pending?.stage === 'moving') delete vm.pending;
+    if (vm.migration?.state === 'running') vm.migration = { ...vm.migration, state: 'error', error: 'StackMini restarted during the move. Check on the other Mac whether the VM arrived before you start it here.', at: new Date().toISOString() };
+  }
   for (const vm of db.vms.filter((v) => v.pending && v.pending.stage !== 'error')) {
     vm.pending = { stage: 'error', error: 'Interrupted by a restart; delete this VM and try again' };
   }

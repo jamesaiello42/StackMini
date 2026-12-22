@@ -1,5 +1,5 @@
 // The power schedule: starts VMs, and suspends or shuts them down, at the times chosen on their page.
-import { db, saveDb, findVm, runner } from './core.js';
+import { db, saveDb, findVm, runner, isBusy } from './core.js';
 import { powerDue, POWER_WINDOW_MS } from './schedule.js';
 import { alertOwner } from './alerts.js';
 import { startVm } from './vms.js';
@@ -41,6 +41,7 @@ async function runDue(vm, { action, at }) {
       await startVm(vm);
       return done({ ok: true, did: 'started' });
     } catch (e) {
+      if (isBusy(e)) return later(e.message);
       return done({ ok: false, error: e.status === 423 ? "It's encrypted and locked: unlock it, then start it" : e.message });
     }
   }
@@ -59,6 +60,7 @@ async function runDue(vm, { action, at }) {
     vm.lastAction = { action: 'stop', at: new Date().toISOString() };
     return done({ ok: true, did: 'asked to shut down', ...(r?.note ? { note: r.note } : {}) });
   } catch (e) {
+    if (isBusy(e)) return later(e.message);
     return done({ ok: false, error: e.message });
   }
 }

@@ -89,6 +89,7 @@ backupsRoutes.post('/api/backups/restore', wrap(async (req, res) => {
     ...rest, name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), restoredFrom: rel,
     template: false, baseTemplate: null, autostart: false, sourceImage: null, backup: { schedule: 'off' }, pending: { stage: 'restoring' },
     portForwards: (rest.portForwards || []).map((f) => ({ ...f, host: freePort(f.host, used, f.proto) })),
+    ...(rest.rdp?.port ? { rdp: { ...rest.rdp, port: freePort(rest.rdp.port, used) } } : {}),
   };
   db.vms.push(vm);
   saveDb();

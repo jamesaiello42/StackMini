@@ -5,7 +5,7 @@ import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, readPid, sleep } from './util.js';
+import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readPid, sleep } from './util.js';
 import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
 import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
@@ -231,7 +231,7 @@ export function buildArgs(spec, ctx) {
   if (cdBus === 'scsi') a.push('-device', 'virtio-scsi-pci,id=scsi0');
   cds.forEach((cd, i) => {
     if (cd.file && !fs.existsSync(cd.file)) throw new Error(`ISO not found: ${path.basename(cd.file)}`);
-    a.push('-drive', `if=none,id=cd${i},media=cdrom,readonly=on${cd.file ? `,file=${cd.file.replace(/,/g, ',,')}` : ''}`);
+    a.push('-drive', `if=none,id=cd${i},media=cdrom,readonly=on${cd.file ? `,file=${cd.file.replace(/,/g, ',,')},format=raw` : ''}`);
     const bi = cd.boot == null ? '' : `,bootindex=${cd.boot}`;
     if (cdBus === 'usb') a.push('-device', `usb-storage,bus=xhci.0,drive=cd${i},removable=on${bi}`);
     else if (cdBus === 'scsi') a.push('-device', `scsi-cd,bus=scsi0.0,drive=cd${i}${bi}`);
@@ -440,7 +440,7 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   } finally {
     if (encrypted) fs.rmSync(keyFile, { force: true });
   }
-  if (resuming) await finishResume(p);
+  if (resuming) await finishResume(p, spec.id);
   if (!resuming && !paused && !incoming) pressBootKey(spec).catch(() => {});
   const cpu = applyCpuLimits(spec);
   if (cpu.warning && !warning) warning = cpu.warning;
@@ -558,24 +558,76 @@ export async function suspend(id) {
   return { ok: true, bytes: fs.statSync(p.state).size };
 }
 
-/** After QEMU has loaded a saved state: start the guest and drop the state file. */
-async function finishResume(p) {
-  let loaded = false;
-  for (let i = 0; i < 600; i++) {
+/**
+ * After QEMU has loaded a saved state: drop the state file and start the guest. The file must
+ * never outlive that moment: loading old memory onto a disk that has changed since ruins the
+ * guest's files. So the file goes before the guest runs, and a QEMU that couldn't load it is
+ * ended before the file is kept for another try.
+ */
+export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
+  const until = Date.now() + timeoutMs; // a lot of memory on a slow drive takes minutes
+  for (let i = 0; ; i++) {
     const st = await qmp(p.qmp, 'query-status').catch(() => null);
     if (st && st.status !== 'inmigrate') {
-      if (st.status === 'paused' || st.status === 'prelaunch' || st.status === 'postmigrate') await qmp(p.qmp, 'cont');
-      loaded = true;
-      break;
+      discardState(p);
+      if (st.status !== 'running') {
+        await qmp(p.qmp, 'cont').catch((e) => {
+          fs.writeFileSync(p.paused, ''); // so the page offers Resume
+          throw new Error(`The VM is back, but still paused (${e.message}). Click Resume.`);
+        });
+      }
+      return;
     }
-    const m = await qmp(p.qmp, 'query-migrate').catch(() => null);
-    if (m?.status === 'failed') throw new Error(`Couldn't load the saved state: ${m['error-desc'] || 'failed'}`);
     // QEMU quit while loading (it rejected the state): keep the saved state for another try
     if (!st && i > 20 && !pidAlive(readPid(p.pid))) throw new Error("QEMU stopped while loading the saved state. It's kept, so nothing is lost.");
+    const m = await qmp(p.qmp, 'query-migrate').catch(() => null);
+    const why = m?.status === 'failed' ? `Couldn't load the saved state: ${m['error-desc'] || 'failed'}.` : Date.now() > until ? "The saved state didn't load in time." : null;
+    if (why) {
+      await stop(id, { force: true }).catch(() => {});
+      throw new Error(`${why} It's kept, so nothing is lost.`);
+    }
     await sleep(100);
   }
-  if (!loaded) throw new Error("The saved state didn't load in time. It's kept, so nothing is lost.");
-  discardState(p);
+}
+
+/**
+ * The runner starts: finish what an earlier runner was in the middle of. A VM that was being
+ * suspended is frozen until someone lets it go on; one that was loading its saved state still
+ * has the state file, which must go (see finishResume).
+ */
+export async function settle(id) {
+  const p = paths(id);
+  const st = status(id);
+  const partial = p.state + '.partial';
+  if (!st.running) {
+    fs.rmSync(partial, { force: true });
+    return null;
+  }
+  if (fs.existsSync(p.state)) {
+    const now = await qmp(p.qmp, 'query-status');
+    if (now.status !== 'postmigrate') {
+      await finishResume(p, id);
+      return 'resumed';
+    }
+    // everything was saved and QEMU was about to quit
+    if (!fs.existsSync(p.stateInfo)) fs.copyFileSync(p.stateInfo + '.next', p.stateInfo);
+    await stop(id, { force: true });
+    fs.rmSync(p.paused, { force: true });
+    return 'suspended';
+  }
+  if (fs.existsSync(partial)) {
+    await qmp(p.qmp, 'migrate_cancel').catch(() => {});
+    // cancelling takes a moment, and the guest can't go on before that
+    for (let i = 0; i < 100; i++) {
+      const m = await qmp(p.qmp, 'query-migrate').catch(() => null);
+      if (!['setup', 'active', 'device', 'cancelling'].includes(m?.status)) break;
+      await sleep(100);
+    }
+    if (!fs.existsSync(p.paused)) await qmp(p.qmp, 'cont');
+    fs.rmSync(partial, { force: true });
+    return 'continued';
+  }
+  return null;
 }
 
 function discardState(p) {
@@ -596,8 +648,10 @@ export async function remove(id, { trash = null } = {}) {
   crypt.forget(id);
   await stop(id, { force: true }).catch(() => {});
   const tp = readPid(p.tpmPid);
-  if (pidAlive(tp)) try { process.kill(tp, 'SIGTERM'); } catch {}
+  if (vmProcessAlive(p.tpmPid, id)) try { process.kill(tp, 'SIGTERM'); } catch {}
   for (let i = 0; i < 20 && status(id).running; i++) await sleep(100);
+  // never delete the files of a VM that is still using them
+  if (status(id).running) throw err409("The VM couldn't be turned off, so it wasn't deleted. Try Force off first.");
   // the socket folder of a VM on another drive (see sockDir); a restored VM makes a new one
   if (p.sockDir !== p.dir) fs.rmSync(p.sockDir, { recursive: true, force: true });
   if (trash) return { ok: true, trash: moveToTrash(id, { entry: trash.entry || null }) };

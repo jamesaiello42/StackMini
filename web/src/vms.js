@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { PROFILES } from './catalog.js';
 import {
   RUNNER_URL, RUNNER_TOKEN, LONG, OLD_WINDOWS, db, saveDb, findVm, runner, specFor, actionOf, wrap, bad,
-  audit, qemuVmFor,
+  audit, qemuVmFor, isBusy,
 } from './core.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { library, refreshLibrary, inLibrary, ensureVirtioDrivers, VIRTIO_WAIT } from './library.js';
@@ -71,10 +71,12 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const used = usedHostPorts();
-  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, ...rest } = src;
+  const { id, createdAt, lastAction, status, pending, template, lastBackup, backup, power, lastPower, migration, ...rest } = src;
   const vm = {
     ...rest, name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
     autostart: false, sourceImage: null, pending: { stage: 'cloning' },
+    baseTemplate: null, // a full copy needs no template, even when it's a copy of a linked clone
+    ...(src.rdp?.port ? { rdp: { ...src.rdp, port: freePort(33890, used) } } : {}),
     // forwarded host ports must be unique, so the copy gets the next free ones
     portForwards: (src.portForwards || []).map((f) => ({ ...f, host: freePort(f.host + 1, used, f.proto) })),
   };
@@ -160,6 +162,7 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   // the engine (and with it Rosetta) is chosen when the VM is made
   const { engine, arch, os, sourceImage, cloudInit, rosetta, ...changes } = req.body || {};
   if (changes.iso !== undefined || changes.extraIso !== undefined) await refreshLibrary();
+  const before = structuredClone(vm);
   const next = validateVm(changes, vm);
   const changed = (k) => changes[k] !== undefined && JSON.stringify(next[k]) !== JSON.stringify(vm[k]);
   const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated']
@@ -201,7 +204,8 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
   if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
   if (next.diskGB > vm.diskGB && vm.engine === 'qemu') await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: next.diskGB });
-  Object.assign(vm, next);
+  // only what this request changed: a backup or another page may have changed the rest meanwhile
+  for (const k of Object.keys(next)) if (JSON.stringify(next[k]) !== JSON.stringify(before[k])) vm[k] = next[k];
   saveDb();
   res.json({ ...(await withStatus(vm)), ...(live?.changed ? { sharesLive: live } : {}) });
 }));
@@ -257,8 +261,8 @@ export async function startVm(vm) {
   try {
     started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
   } catch (e) {
-    // locked is not a failure: the page asks for the password and starts the VM again
-    if (e.status === 423) delete vm.startError; else vm.startError = e.message;
+    // locked is not a failure: the page asks for the password and starts the VM again. Nor is busy: just too early
+    if (e.status === 423) delete vm.startError; else if (!isBusy(e)) vm.startError = e.message;
     saveDb();
     throw e;
   }

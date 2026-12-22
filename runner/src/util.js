@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 
 export const DATA_DIR = path.resolve(
   (process.env.VMM_DATA_DIR || path.join(os.homedir(), 'VMManager')).replace(/^~(?=$|\/)/, os.homedir())
@@ -118,6 +118,28 @@ export function readPid(file) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Is the program whose pid is in `file` running, and is it this VM's? After the Mac restarts, a
+ * pid left in a file can belong to any other program, which must not look like the VM (Force off
+ * would end it). A pid file written since the Mac started is trusted; for an older one, the
+ * program's command line has to name the VM. If that can't be read, assume it is the VM.
+ */
+const oldPids = new Map(); // file -> { key, ours }
+export function vmProcessAlive(file, id, { bootedAt = Date.now() - os.uptime() * 1000 } = {}) {
+  const pid = readPid(file);
+  if (!pidAlive(pid)) return false;
+  let written;
+  try { written = fs.statSync(file).mtimeMs; } catch { return false; }
+  if (written >= bootedAt) return true;
+  const key = `${pid}:${written}`;
+  if (oldPids.get(file)?.key !== key) {
+    let ours = true;
+    try { ours = execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 }).includes(id); } catch {}
+    oldPids.set(file, { key, ours });
+  }
+  return oldPids.get(file).ours;
 }
 
 export function tailFile(file, maxBytes = 64 * 1024) {

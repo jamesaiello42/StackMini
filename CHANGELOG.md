@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Safer VMs: fixes from a full review of the code.** Restart the runner after updating.
+  - **One job at a time per VM.** A VM could be started while it was being moved, compacted, encrypted, backed up or cloned, or started twice at the same moment, which could lose what it wrote to its disk. The second job is now refused with a message that says what the VM is busy with.
+  - **Resuming a suspended VM that takes long to load** could leave the saved memory behind. Loading it again later would have damaged the VM's files. It now waits, and the saved memory is gone before the VM runs. A VM caught halfway by a runner restart is put right when the runner starts.
+  - **The list of VMs** started empty when its file couldn't be read, and the next change saved that over it. StackMini now keeps a copy from before each change and uses it, and never overwrites a list it can't read.
+  - **Moving, cloning or compacting a big VM** no longer fails in the page after 5 minutes while it carries on underneath. Uploads that take longer than 5 minutes work too.
+  - **Live migration:** when the other Mac's last answer got lost, the VM that had just arrived there was deleted. It is now asked again and never deleted.
+  - **A restart during a move** told you to delete the VM. A VM that can't be turned off is no longer deleted, and one that can't be put in Recently deleted stays where it is.
+  - **Security:** a broken request or console connection could stop the runner or the web app. Imported disk images can no longer pull in other files from the Mac.
+  - Smaller: after the Mac restarts, another program can't be mistaken for a VM; cancelling a download from a VM no longer blocks its guest agent; copies of VMs get their own Remote Desktop port; a full copy of a linked clone no longer counts as linked.
 - **A tag's machines together:** pick a tag on the Machines page to start, suspend or shut down all its machines at once. It asks first, says what didn't work, and never forces a machine off.
 - **Run a command on several machines** and see the results side by side: **Run a command…** on the Machines page. It uses the guest agent (sh on Linux, PowerShell on Windows). Not for isolated or macOS machines, and only from a signed-in browser. Restart the runner after updating.
 - **Usage history:** a VM's page shows its CPU, RAM and disk over the last 24 hours or 7 days, and the **Host** page shows the Mac's CPU and RAM. Point at a graph, or drag a finger along it, to read a moment. It starts filling after this update.

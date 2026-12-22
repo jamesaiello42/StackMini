@@ -7,6 +7,8 @@ import path from 'node:path';
 import { which, run, libraryPath, isoDir } from './util.js';
 import { allDisks, paths, extraDiskFile, status } from './qemu.js';
 import { ensureVmDir, removeVmDir } from './storage.js';
+import { withVm } from './vmlock.js';
+import { checkImage } from './imagecheck.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const xmlEsc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
@@ -300,6 +302,7 @@ export async function importDisks(id, name, { location = null, vmName = null } =
         src = [`json:${JSON.stringify({ driver: fmt, file: { driver: 'raw', offset: d.entry.offset, size: d.entry.size, file: { driver: 'file', filename: file } } })}`];
       }
       try {
+        await checkImage(src.at(-1), { args: src.slice(0, -1), name: d.href });
         await run(img, ['convert', '-O', 'qcow2', ...src, tmp]);
         fs.renameSync(tmp, dest);
       } finally {
@@ -321,7 +324,9 @@ const exporting = new Set();
 export const exportActive = (id) => exporting.has(id);
 
 /** Export a shut-down VM as "<fileName>.ova" in the image library. */
-export async function exportOva(id, spec, fileName) {
+export const exportOva = (id, spec, fileName) => withVm(id, 'being exported', () => writeOva(id, spec, fileName), { shared: true });
+
+async function writeOva(id, spec, fileName) {
   if (status(id).running) throw bad('Shut the VM down before you export it', 409);
   if (!/^[\w.\-]{1,100}\.ova$/i.test(fileName || '')) throw bad('The file name must end in .ova and use letters, numbers, . _ -');
   const lib = isoDir();
