@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A VM on NAT can't reach services on your Mac any more.** Before, a program in the VM could use anything that listens on the Mac for the Mac itself, through the address `10.0.2.2`. Internet, port forwards and Remote Desktop work as before. If a VM needs the Mac, for example a Windows VM that opens the Mac's File Sharing at `\\10.0.2.2`, turn on **Let it reach this Mac** in its settings. Restart the runner after updating; each VM is covered from its next start.
 - **Sandbox:** a new run starts with its network on **None**, every time you open the page. Pick **Internet** when the command downloads something. `vmm-sandbox.mjs` and the API do the same: a script that downloads something, or uses a Git repository, needs `--internet` (API: `network: 'internet'`). Restart the runner after updating.
 - **A sandbox run with internet can't reach your Mac or home network any more.** It gets web pages and downloads only, and a VM you keep from a run has no network. Programs that ignore the usual proxy settings, such as Gradle and Maven, need them set in the command.
 - **Security: StackMini trusts less of what comes from outside it.** Machines, disk images, appliances, backups and share links are checked more strictly, and what they can send is limited. A backup that was changed after StackMini made it can be refused when you restore it. Restart the runner after updating.

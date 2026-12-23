@@ -96,6 +96,8 @@ export function hardwareFields(vm, { isNew }) {
           <div class="hint u-mb8">Port forwarding (host → guest), e.g. 2222 → 22 for SSH. Reach it at the Mac's IP.</div>
           <div id="pf-list" class="stack u-gap8"></div>
           <button type="button" class="btn small u-mt8" id="pf-add">+ Add forward</button>
+          <label class="check u-mt8"><input type="checkbox" name="reachMac" ${vm.reachMac ? 'checked' : ''}> Let it reach this Mac at 10.0.2.2</label>
+          <div class="hint">Off, programs in the VM can't use services on your Mac, such as File Sharing. Its internet and port forwards work either way.</div>
         </div>
         <div id="nic-section">
           <div class="hint u-mb8">More network cards (up to 3), each on its own network. On a Mac, only one card per VM can be bridged.</div>
@@ -178,7 +180,7 @@ export function readHardware(root) {
     const el = val(k);
     if (el && !el.disabled) out[k] = el.value || null;
   }
-  for (const k of ['bootFromCd', 'tpm', 'secureBoot', 'clipboard', 'bootMenu']) if (val(k)) out[k] = val(k).checked;
+  for (const k of ['bootFromCd', 'tpm', 'secureBoot', 'clipboard', 'bootMenu', 'reachMac']) if (val(k)) out[k] = val(k).checked;
   if (val('audio')) out.audio = val('audio').value;
   if (val('cpuCap')) out.cpuCap = parseInt(val('cpuCap').value, 10) || 100;
   if (val('cpuPriority')) out.cpuPriority = val('cpuPriority').value;

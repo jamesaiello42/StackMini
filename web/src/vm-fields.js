@@ -146,6 +146,7 @@ export function validateVm(input, existing = {}) {
     });
   }
   if (input.bootMenu !== undefined) vm.bootMenu = !!input.bootMenu;
+  if (input.reachMac !== undefined) vm.reachMac = input.reachMac === true;
   // Windows 7 and older run on an older emulated PC (BIOS, IDE; see runner/src/qemu.js)
   oneOf('winVersion', ['11', '10', ...OLD_WINDOWS]);
   if (OLD_WINDOWS.includes(vm.winVersion) && vm.os === 'windows') {
@@ -272,7 +273,8 @@ export function validateSaved(record) {
   const disks = saved.disks || [];
   if (!Array.isArray(disks) || disks.some((d) => !/^d[1-8]$/.test(d?.id) || !(d.sizeGB >= 1))) throw bad('invalid disks');
   if (saved.apps !== undefined && !(Array.isArray(saved.apps) && saved.apps.every((a) => /^[a-z0-9-]{1,40}$/.test(a)))) throw bad('invalid apps');
-  return { ...validateVm(saved, saved), iso: iso || null, extraIso: extraIso || null };
+  // a backup made elsewhere doesn't get to open the Mac: turn it on again in Settings
+  return { ...validateVm(saved, saved), reachMac: false, iso: iso || null, extraIso: extraIso || null };
 }
 
 /** The power schedule: { start, stop, how, days }, or null for none. Times are HH:MM or null. */

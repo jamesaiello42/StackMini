@@ -10,6 +10,7 @@ import { qmp, QmpSession } from './qmp.js';
 import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
 import { identity } from './disguise.js';
 import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub } from './network.js';
+import { hostBlock } from './hostblock.js';
 import { removeVmDir } from './storage.js';
 import { windowsDriversDisc, legacyWindows, LEGACY_NAME } from './windrivers.js';
 import { rdpForward, rdpPort } from './rdp.js';
@@ -400,7 +401,6 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
   // classes in that child (saving the GIC state when suspending), and the Objective-C runtime
   // kills a forked child that does that. QEMU never relies on what the check protects.
   if (process.platform === 'darwin') env.OBJC_DISABLE_INITIALIZE_FORK_SAFETY = 'YES';
-  let cmd = netw.wrap ? [...netw.wrap, bin, ...args] : [bin, ...args];
   // Saved USB devices + USB capture enabled: start through the root wrapper so QEMU can take
   // the devices from macOS, then run as this user (see scripts/vmm-qemu-capture).
   let usbCapture = false;
@@ -410,10 +410,13 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
     // the wrapper only accepts a real folder (not the link to another drive) and gives back only its files
     else if (fs.lstatSync(p.dir).isSymbolicLink()) warning = "USB capture doesn't work for VMs kept on another drive or folder yet, so devices macOS is using stay with the Mac.";
     else {
-      cmd = ['sudo', '-n', CAPTURE_HELPER, path.resolve(p.dir), path.resolve(bin), ...args];
       usbCapture = true;
     }
   }
+  const block = hostBlock(spec, { hubs: [netw, ...extraNets].filter((n) => n.hub).map((n) => n.hub.port), usbCapture });
+  if (block.warning && !warning) warning = block.warning;
+  const cmd = usbCapture ? ['sudo', '-n', CAPTURE_HELPER, path.resolve(p.dir), path.resolve(bin), ...args]
+    : [...(netw.wrap || []), ...block.wrap, bin, ...args];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
   fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), bin: path.basename(bin) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
@@ -423,7 +426,13 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
   // the password reaches QEMU through a 0600 file that's deleted once QEMU has opened the disks
   if (encrypted) fs.writeFileSync(keyFile, password, { mode: 0o600 });
   try {
-    await run(cmd[0], cmd.slice(1), { cwd: p.dir, env });
+    await run(cmd[0], cmd.slice(1), { cwd: p.dir, env }).catch((e) => {
+      // a macOS update may break sandbox-exec: the VM still starts then, and says what it lost
+      if (!block.wrap.length || !/sandbox-exec: /.test(e.stderr || '')) throw e;
+      const plain = [...(netw.wrap || []), bin, ...args];
+      warning = `This VM can reach services on your Mac: ${e.stderr.trim().slice(0, 200)}`;
+      return run(plain[0], plain.slice(1), { cwd: p.dir, env });
+    });
     frontsReady(spec.id);
   } catch (e) {
     closeFronts(spec.id);

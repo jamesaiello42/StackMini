@@ -12,7 +12,7 @@ export function sharesCard(vm) {
     ? 'They appear in the VM under <code>/Volumes/My Shared Files/&lt;name&gt;</code>.'
     : win
       ? `Windows has no driver for this kind of shared folder. Instead, share the folder with the Mac's own File Sharing (System Settings → General → Sharing → File Sharing) and open
-         <code>\\\\${smbHost}\\FolderName</code> in Windows Explorer. For single files, drag them onto the console.`
+         <code>\\\\${smbHost}\\FolderName</code> in Windows Explorer. ${vm.network?.mode === 'bridged' || vm.reachMac ? '' : 'First shut the VM down and turn on <b>Let it reach this Mac</b> under Settings → Advanced hardware. '}For single files, drag them onto the console.`
       : `Quick Create VMs mount them at <code>/mnt/&lt;name&gt;</code> on first boot. Otherwise click <b>Mount in VM</b> (needs the guest agent), or run
          <code>sudo mount -t 9p -o trans=virtio,version=9p2000.L &lt;name&gt; /mnt/&lt;name&gt;</code>.`;
   // a running Linux VM (QEMU) can change them live: StackMini saves its memory, adds or removes

@@ -196,3 +196,22 @@ test('sandbox run with internet: only the public web, never the Mac, the home ne
   assert.match(netdev, /^user,id=net0,restrict=on,guestfwd=tcp:10\.0\.2\.100:3128-cmd:\S+nc -U '\/data\/a,,hostfwd=x\/web\.sock'$/);
   assert.throws(() => webForward("/data/it's/web.sock"), /quotes/);
 });
+
+test('a VM on NAT runs under a rule that keeps it from the Mac, unless it is allowed to', async () => {
+  const { hostBlock, profile } = await import('../src/hostblock.js');
+  const mac = (spec, more) => hostBlock(spec, { platform: 'darwin', exists: () => true, ...more });
+  for (const spec of [{}, { network: { mode: 'nat' } }, { network: { mode: 'bridged' }, nics: [{ mode: 'nat' }] }, { network: { mode: 'none' }, nics: [{}] }]) {
+    const { wrap, warning } = mac(spec);
+    assert.deepEqual([wrap[0], wrap[1], warning], ['/usr/bin/sandbox-exec', '-p', null], JSON.stringify(spec));
+    assert.match(wrap[2], /\(deny network-outbound \(remote ip "localhost:\*"\)\)/);
+  }
+  // nothing to block: allowed, not on NAT, already cut off (sandbox runs), or not a Mac
+  for (const spec of [{ reachMac: true }, { network: { mode: 'internal' } }, { network: { mode: 'none' } }, { network: { mode: 'nat', restrict: true } }]) assert.deepEqual(mac(spec), { wrap: [], warning: null });
+  assert.deepEqual(hostBlock({}, { platform: 'linux' }), { wrap: [], warning: null });
+  // it can't be done: the VM starts, and says so
+  assert.match(mac({}, { usbCapture: true }).warning, /USB capture/);
+  assert.match(mac({}, { exists: () => false }).warning, /can reach services on your Mac/);
+  // the VM's own internal network stays reachable for QEMU, and only that port; the last rule that fits counts
+  const rules = profile([23456]);
+  assert.ok(rules.indexOf('deny') < rules.indexOf('localhost:23456'));
+});
