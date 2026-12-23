@@ -13,6 +13,7 @@ import { LoginLimiter, minutesText, certNames, tlsOptions } from '../src/securit
 import { inlineScriptHashes, contentSecurityPolicy } from '../src/csp.js';
 import { sha512crypt, isSha512Crypt } from '../src/sha512crypt.js';
 import net from 'node:net';
+import { freePort } from './free-port.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -113,7 +114,7 @@ function get(url, { method = 'GET', body, ca } = {}) {
 }
 
 test('web server: wrong passwords get locked out with 429 and Retry-After, even the right one', async () => {
-  const port = 19000 + Math.floor(Math.random() * 500);
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const s = await startWeb({ PORT: String(port) }, base);
   try {
@@ -130,7 +131,7 @@ test('web server: wrong passwords get locked out with 429 and Retry-After, even 
 });
 
 test('web server: HTTPS=on serves HTTPS with the generated certificate; LISTEN_HOST limits the address', async () => {
-  const port = 19500 + Math.floor(Math.random() * 400);
+  const port = await freePort();
   const base = `https://localhost:${port}`;
   // the CA is the self-signed cert itself, read once the server has made it
   const dataDirProbe = { ca: undefined };
@@ -208,7 +209,7 @@ function rawUpgrade(port, url, headers) {
 }
 
 test('web server: CSP header on pages; junk Origin or cookie on a WebSocket is refused without stopping the server', async () => {
-  const port = 19000 + Math.floor(Math.random() * 500);
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const s = await startWeb({ PORT: String(port) }, base);
   try {
@@ -227,7 +228,7 @@ test('web server: CSP header on pages; junk Origin or cookie on a WebSocket is r
 });
 
 test('web server: changing ADMIN_PASSWORD signs out existing sessions', async () => {
-  const port = 19000 + Math.floor(Math.random() * 500);
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-sec-'));
   const me = (cookie) => fetch(base + '/api/me', { headers: { cookie } }).then((r) => r.status);
@@ -266,7 +267,7 @@ test('sha512crypt: matches the reference vector and makes random salts', () => {
 });
 
 test('web server: a plain guest password saved by an older version is replaced by its hash at start', async () => {
-  const port = 19000 + Math.floor(Math.random() * 500);
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-sec-'));
   fs.writeFileSync(path.join(dataDir, 'vms.json'), JSON.stringify({ vms: [

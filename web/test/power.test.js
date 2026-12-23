@@ -10,9 +10,10 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { powerDue } from '../src/schedule.js';
+import { freePort } from './free-port.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 20000 + Math.floor(Math.random() * 1000);
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 const LONG_AGO = '2026-01-01T00:00:00.000Z';

@@ -9,9 +9,10 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { snapDue, timerDue } from '../src/schedule.js';
+import { freePort } from './free-port.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 23000 + Math.floor(Math.random() * 1000);
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const LONG_AGO = '2026-01-01T00:00:00.000Z';
 const ago = (min) => new Date(Date.now() - min * 60e3);

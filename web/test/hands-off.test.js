@@ -12,9 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { isIdle } from '../src/idle-watch.js';
 import { inOrder, pauseAfter } from '../src/start-order.js';
 import { CHECK, readCheck, readProgress } from '../src/updates-script.js';
+import { freePort } from './free-port.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 24000 + Math.floor(Math.random() * 1000);
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const LONG_AGO = '2026-01-01T00:00:00.000Z';
 const STEP = 5 * 60e3;

@@ -7,12 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { freePort } from './free-port.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // every file of the web app's server, for the checks on what it may write to the log
 export const WEB_SOURCE = fs.readdirSync(path.join(ROOT, 'src')).filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(path.join(ROOT, 'src', f), 'utf8')).join('\n');
 export const TOKEN = 'test-runner-token-123456';
-export const PORT = 18000 + (process.pid % 1000); // the test files run at the same time, each with its own web app
+export const PORT = await freePort(); // the test files run at the same time, each with its own web app
 export const BASE = `http://127.0.0.1:${PORT}`;
 export let runner; // the fake one's HTTP server
 let web;

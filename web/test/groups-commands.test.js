@@ -8,9 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { freePort } from './free-port.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 22000 + Math.floor(Math.random() * 1000);
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const SECRET = 'hunter2-in-a-command';
 const STATUS = { dddd0001: { running: true }, dddd0002: { running: true, backup: { phase: 'copying', progress: 5 } }, dddd0003: { running: true, paused: true }, dddd0004: { running: false }, dddd0005: { running: false } };
