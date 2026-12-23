@@ -2,6 +2,10 @@
 import './scratch-data.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { args } from './qemu-args.js';
 import * as d from '../src/disguise.js';
 import * as b from '../src/behaviour.js';
@@ -64,4 +68,22 @@ test('disguise: asking what kind of PC this is becomes a flag; ordinary commands
   const flag = b.buildReport(w, { sample: 'C:\\Users\\a\\Downloads\\x.exe', probes }).flags.find((f) => /kind of PC/.test(f.text));
   assert.match(flag.text, /reg query.*; x\.exe read Disk\\Enum$/, 'Windows reading its own registry is not a flag');
   assert.equal(b.buildReport(b.newWatch(snap), { probes: d.parseProbes('nonsense') }).verdict, 'clean');
+});
+
+test('disguise: an installer gets "I accept" and Enter, until the check ends', async () => {
+  const sock = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-keys-')), 'q.sock');
+  const keys = [];
+  const server = net.createServer((c) => {
+    c.write('{"QMP":{}}\n');
+    c.on('data', (d) => d.toString().trim().split('\n').forEach((l) => {
+      const m = JSON.parse(l);
+      if (m.execute === 'send-key') keys.push(m.arguments.keys.map((k) => k.data).join('+'));
+      c.write('{"return":{}}\n');
+    }));
+  });
+  await new Promise((r) => server.listen(sock, r));
+  try {
+    await d.pressNext(sock, () => keys.length >= 2, 10);
+    assert.deepEqual(keys, ['alt+a', 'ret']);
+  } finally { server.close(); }
 });

@@ -116,7 +116,7 @@ export function mousePath(a, b, steps = 16) {
     return [0, 1].map((k) => Math.round(Math.max(0, Math.min(32767, a[k] + (b[k] - a[k]) * e))));
   });
 }
-/** Moves the pointer every few seconds until stop() is true. It never clicks: a click could press a button in the file's own windows. */
+/** Moves the pointer every few seconds until stop() is true. It never clicks (pressNext below answers an installer's questions). */
 export async function moveMouse(qmpSock, stop) {
   let at = [16000, 16000];
   while (!stop()) {
@@ -128,6 +128,22 @@ export async function moveMouse(qmpSock, stop) {
     }
     at = to;
     for (let wait = 1500 + crypto.randomInt(4000); wait > 0 && !stop(); wait -= 250) await sleep(250);
+  }
+}
+
+// Nobody is there to click through an installer. Alt+A is "I agree" (NSIS) and "I accept" (Inno
+// Setup, Windows Installer) in English; Enter presses the default button: Next, Install, Finish.
+const NEXT_KEYS = [['alt', 'a'], ['ret']];
+/** Presses "I accept" and Enter every few seconds until stop() is true. */
+export async function pressNext(qmpSock, stop, everyMs = 8000) {
+  const pause = async (ms) => { for (let left = ms; left > 0 && !stop(); left -= 250) await sleep(Math.min(250, left)); };
+  for (;;) {
+    await pause(everyMs);
+    for (const keys of NEXT_KEYS) {
+      if (stop()) return;
+      await qmp(qmpSock, 'send-key', { keys: keys.map((k) => ({ type: 'qcode', data: k })) }).catch(() => {});
+      await pause(700);
+    }
   }
 }
 
@@ -168,5 +184,5 @@ export function parseProbes(out) {
   let r = null;
   try { r = JSON.parse(String(out).trim().split('\n').pop()); } catch {}
   const list = Array.isArray(r?.probes) ? r.probes : [];
-  return list.slice(0, 200).map((x) => ({ path: String(x?.path || '').slice(0, 400), key: String(x?.key || '').slice(0, 400) })).filter((x) => x.path && x.key);
+  return list.slice(0, 200).map((x) => ({ path: String(x?.path || '').slice(0, 400).replace(/^\\(\\\?|\?\?)\\(?=[a-z]:\\)/i, ''), key: String(x?.key || '').slice(0, 400) })).filter((x) => x.path && x.key);
 }

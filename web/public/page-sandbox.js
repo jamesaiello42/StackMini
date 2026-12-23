@@ -110,6 +110,7 @@ function reportBlock(rep) {
   const list = (title, items) => (items.length ? `<div class="hint"><b>${esc(title)}</b></div><ul class="u-ol">${items.map((x) => `<li><code>${esc(x)}</code></li>`).join('')}</ul>` : '');
   return `<div><span class="status ${cls}">${esc(label)}</span>${rep.complete === false ? ' <span class="hint">(saw less than usual)</span>' : ''}</div>
     ${rep.flags?.length ? `<ul class="u-ol">${rep.flags.slice(0, 20).map((f) => `<li class="u-break-word">${esc(f.text)}</li>`).join('')}</ul>` : '<div class="hint">A quiet run is not proof that a file is safe.</div>'}
+    ${rep.notes?.length ? `<div class="hint"><b>Normal for an installer</b></div><ul class="u-ol">${rep.notes.map((n) => `<li class="hint u-break-word">${esc(n)}</li>`).join('')}</ul>` : ''}
     <details><summary class="hint">What it saw: ${rep.processes?.length || 0} new programs, ${rep.files?.total ?? '?'} new files, ${rep.connections?.length || 0} connections</summary>
       ${list('New programs', (rep.processes || []).map((p) => `${p.name}${p.path ? ` (${p.path})` : ''}`))}
       ${list('New ways to start automatically', rep.autoruns || [])}

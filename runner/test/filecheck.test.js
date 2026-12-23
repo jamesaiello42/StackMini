@@ -247,3 +247,12 @@ test('file check: Windows with auto sign-in waits for the user before opening th
   assert.ok(src.indexOf('waitForSignIn(r, p.qga, info, ctl)') < src.indexOf('windowsOpenScript(put.path'), 'it waits before the file opens');
   assert.match(src, /while \(Date\.now\(\) < by && !ctl\.cancel\)/, 'a cancel ends the wait');
 });
+
+test('file check: in the copy, an administrator gets no admin question; the name arrives as base64', async () => {
+  const { windowsAllowAdminScript } = await import('../src/filecheck.js');
+  const s = windowsAllowAdminScript("te'ster");
+  assert.match(s, /ConsentPromptBehaviorAdmin -Value 0/);
+  assert.match(s, /PromptOnSecureDesktop -Value 0/);
+  assert.doesNotMatch(s, /te'ster/);
+  assert.doesNotMatch(s, /EnableLUA/, 'programs still have to ask, so the report can say that they did');
+});
