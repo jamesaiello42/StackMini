@@ -80,10 +80,6 @@ export function validateVm(input, existing = {}) {
   oneOf('diskBus', ['virtio', 'nvme']);
   oneOf('cdBus', ['scsi', 'usb', 'ide']);
   oneOf('audio', ['off', 'auto', 'hda', 'usb']);
-  // experimental 3D (see runner/src/gpu3d.js)
-  oneOf('gpu3d', ['off', 'opengl', 'vulkan', 'neptune']);
-  oneOf('gpu3dDisplay', ['browser', 'window']);
-  int('gpu3dHostmemMB', 256, 8192);
   if (input.clipboard !== undefined) vm.clipboard = !!input.clipboard;
   if (input.usb !== undefined) {
     // USB devices that attach whenever the VM starts (matched by vendor:product)
@@ -240,19 +236,13 @@ export function validateVm(input, existing = {}) {
     for (const f of vm.portForwards || []) used.add(`${f.proto || 'tcp'}:${f.host}`); // and this VM's own
     if (!vm.rdp.port || used.has(`tcp:${vm.rdp.port}`)) vm.rdp = { ...vm.rdp, enabled: true, port: freePort(33890, used) };
   }
-  if (vm.gpu3d && vm.gpu3d !== 'off') {
-    if (vm.engine !== 'qemu') throw bad('3D acceleration is for QEMU VMs');
-    if (vm.os === 'windows' && vm.gpu3d === 'opengl') throw bad('Windows VMs use the "vulkan" or "neptune" 3D mode (they come with the viogpu3d driver)');
-    if (vm.gpu3d === 'neptune' && (vm.os !== 'windows' || vm.arch !== 'aarch64')) throw bad('Neptune (Direct3D 11) is for Windows on ARM VMs');
-    if (vm.os === 'windows' && vm.arch !== 'aarch64') throw bad('3D for Windows needs a Windows on ARM (ARM64) VM');
-  }
   // Isolated VMs (for files you don't trust): no network to the Mac, LAN or internet, and
   // nothing shared with the Mac. The runner enforces it too (runner/src/isolation.js).
   if (input.isolated !== undefined) {
     if (existing.isolated && !input.isolated) throw bad("An isolated VM stays isolated. Delete it when you're done with it.");
     if (input.isolated && !existing.isolated) {
       // turning it on switches off everything that reaches the Mac
-      Object.assign(vm, { isolated: true, shares: [], usb: [], portForwards: [], clipboard: false, audio: 'off', gpu3d: 'off', rdp: { enabled: false } });
+      Object.assign(vm, { isolated: true, shares: [], usb: [], portForwards: [], clipboard: false, audio: 'off', rdp: { enabled: false } });
       if (vm.network?.mode !== 'internal') vm.network = { mode: 'none' };
       vm.nics = (vm.nics || []).filter((n) => n.mode === 'internal');
     }
@@ -262,7 +252,7 @@ export function validateVm(input, existing = {}) {
       throw bad('An isolated VM can only have "No network" or an internal network');
     }
     const loose = [(vm.shares || []).length && 'shared folders', (vm.usb || []).length && 'USB devices', (vm.portForwards || []).length && 'port forwards',
-      vm.clipboard !== false && 'a shared clipboard', (vm.audio || 'off') !== 'off' && 'sound', (vm.gpu3d || 'off') !== 'off' && '3D', vm.rdp?.enabled && 'Remote Desktop'].filter(Boolean);
+      vm.clipboard !== false && 'a shared clipboard', (vm.audio || 'off') !== 'off' && 'sound', vm.rdp?.enabled && 'Remote Desktop'].filter(Boolean);
     if (loose.length) throw bad(`An isolated VM can't have ${loose.join(', ')}`);
   }
   // checked against the library as last read (refreshLibrary() first); skipped if it couldn't be read

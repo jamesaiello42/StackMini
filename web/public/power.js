@@ -65,7 +65,7 @@ const idleLine = (vm) => {
   const when = new Date(l.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   return l.ok ? `Last suspended ${when}.` : `<span class="error">${when}: couldn't be suspended. ${esc(l.error)}</span>`;
 };
-const canIdle = (vm) => vm.engine === 'qemu' && (vm.gpu3d || 'off') === 'off' && !vm.status?.encryption?.encrypted;
+const canIdle = (vm) => vm.engine === 'qemu' && !vm.status?.encryption?.encrypted;
 
 export function powerTag(vm) {
   if (!vm.power || vm.template) return timerTag(vm);
@@ -81,7 +81,7 @@ export function powerCard(vm) {
   const p = vm.power || {};
   const tart = vm.engine === 'tart';
   // these can't be suspended (their page says why when you try)
-  const how = p.how || (tart || (vm.gpu3d || 'off') !== 'off' || vm.status?.encryption?.encrypted ? 'shutdown' : 'suspend');
+  const how = p.how || (tart || vm.status?.encryption?.encrypted ? 'shutdown' : 'suspend');
   const days = p.days || DAYS.map(([d]) => d);
   return `<div class="card stack" id="power-card">
     <h2 class="u-h2">Schedule</h2>

@@ -95,7 +95,6 @@ export function cannotChangeLive(spec) {
   if (spec.engine === 'tart') return "macOS and Rosetta VMs (Tart) get their shared folders when they start. Shut the VM down to change them.";
   if (spec.os === 'windows') return "Windows has no driver for this kind of shared folder. Shut the VM down to change them.";
   if (crypt.isEncrypted(spec.id)) return "Encrypted VMs can't save their memory to disk, which a live change needs. Shut the VM down to change shared folders.";
-  if ((spec.gpu3d || 'off') !== 'off') return "VMs with 3D acceleration can't save their memory to disk, which a live change needs. Shut the VM down to change shared folders.";
   return null;
 }
 

@@ -72,15 +72,14 @@ shareGuestRoutes.get('/api/share/:token', shareRoute(async (req, res, vm, share)
   // Tart's VNC server only listens on the Mac itself; without an answer there is no console yet
   const password = st.running ? await vncPassword(vm).catch(() => null) : null;
   const qemu = vm.engine === 'qemu';
-  const inWindow = qemu && (vm.gpu3d || 'off') !== 'off' && vm.gpu3dDisplay === 'window';
   const input = share.perm !== 'view';
   res.json({
     name: vm.name, os: vm.os, winVersion: vm.winVersion, engine: vm.engine, perm: share.perm, label: share.label, expiresAt: share.expiresAt, now: new Date().toISOString(),
     running: !!st.running, ready: !!st.consoleReady, locked: !!st.encryption?.locked, password,
     unavailable: st.error ? 'The Mac running this machine is not answering.' : null,
     // console tools: the same as the owner's console, limited by what the link allows
-    window: inWindow, monitors: 1, usb: false, resize: input && canResize(vm), textConsole: !!vm.cloudInit,
-    audio: qemu && (vm.audio || 'off') !== 'off' && !inWindow,
+    monitors: 1, usb: false, resize: input && canResize(vm), textConsole: !!vm.cloudInit,
+    audio: qemu && (vm.audio || 'off') !== 'off',
     clipboard: input && qemu && vm.clipboard !== false,
     files: input && qemu && !!share.files,
     // Remote Desktop: the guest signs in to Windows themselves; the owner's password is never used
@@ -124,7 +123,7 @@ shareGuestRoutes.get('/api/share/:token/files/download', shareFiles(async (req, 
 shareGuestRoutes.post('/api/share/:token/:action', actionOf('start', 'stop', 'reset'), shareRoute(async (req, res, vm, share) => {
   if (share.perm !== 'power') return res.status(403).json({ error: 'This link can\'t start or stop the machine.' });
   const a = req.params.action;
-  if (vm.pending || vm.template || vm.migration?.state === 'running') throw bad('This machine can\'t be started or stopped right now.', 409);
+  if (vm.pending || vm.template) throw bad('This machine can\'t be started or stopped right now.', 409);
   const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
   if (a === 'start') {
     if (st.encryption?.locked) throw bad('This machine is locked. Ask its owner to unlock it.', 423);

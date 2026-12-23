@@ -44,7 +44,6 @@ import { healthRoutes, startHealth } from './health.js';
 import { batteryRoutes, startBattery } from './battery.js';
 import { startReboots } from './reboots.js';
 import { metricsRoutes } from './metrics.js';
-import { migrateRoutes, followMove } from './migrate.js';
 import { encryptionRoutes } from './encryption.js';
 import { appliancesRoutes } from './appliances.js';
 import { guestRoutes } from './guest.js';
@@ -311,7 +310,6 @@ app.use(savedCommandRoutes);
 app.use(spaceRoutes);
 app.use(updatesRoutes);
 app.use(appsRoutes);
-app.use(migrateRoutes);
 app.use(encryptionRoutes);
 app.use(appliancesRoutes);
 app.use(guestRoutes);
@@ -348,9 +346,8 @@ async function onBoot() {
   for (const vm of db.vms) {
     // a move changes nothing about the VM itself, and the runner finishes it on its own
     if (vm.pending?.stage === 'moving') delete vm.pending;
-    if (vm.migration?.state === 'running') followMove(vm).catch((e) => console.error(`move of ${vm.name}: ${e.message}`));
   }
-  for (const vm of db.vms.filter((v) => v.pending && !['error', 'migrating'].includes(v.pending.stage))) {
+  for (const vm of db.vms.filter((v) => v.pending && v.pending.stage !== 'error')) {
     vm.pending = { stage: 'error', error: 'Interrupted by a restart; delete this VM and try again' };
   }
   // Before 3.8.1 a failed first start was saved as a failed setup, which left the VM unusable.
@@ -361,7 +358,7 @@ async function onBoot() {
     delete vm.pending;
   }
   saveDb();
-  const auto = inOrder(db.vms.filter((v) => v.autostart && !v.pending && v.migration?.state !== 'running'));
+  const auto = inOrder(db.vms.filter((v) => v.autostart && !v.pending));
   if (!auto.length) return;
   for (let i = 0; i < 60; i++) {
     try {

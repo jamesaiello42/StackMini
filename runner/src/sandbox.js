@@ -163,13 +163,14 @@ function pump() {
 export function vmSpec(r) {
   const t = r.template.spec;
   // A sandbox VM gets nothing that reaches the host: no shared folders, clipboard, USB,
-  // sound, 3D, Remote Desktop, port forwards or network cards besides the one set here. Cloud-init only renames it and sets up its network
+  // sound, Remote Desktop, port forwards or network cards besides the one set here. Cloud-init
+  // only renames it and sets up its network
   // (no package installs, so it boots without internet).
   const ci = t.cloudInit ? { username: t.cloudInit.username, sshKeys: t.cloudInit.sshKeys || [] } : null;
   return {
     ...t, id: vmIdOf(r.id), name: `sandbox-${r.id.slice(3)}`, engine: 'qemu',
     iso: null, extraIso: null, bootFromCd: false, sourceImage: null, portForwards: [], shares: [], usb: [], nics: [], rdp: { enabled: false },
-    audio: 'off', clipboard: false, gpu3d: 'off', autostart: false,
+    audio: 'off', clipboard: false, autostart: false,
     network: { mode: 'nat', restrict: r.network === 'none' }, cloudInit: ci,
   };
 }

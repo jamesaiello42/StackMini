@@ -7,7 +7,6 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { streamVncAudio, AUDIO_FORMAT } from './audio.js';
-import * as migrate from './migrate.js';
 import * as fsbrowse from './fsbrowse.js';
 import * as qemu from './qemu.js';
 import * as qemuSnapshots from './qemu-snapshots.js';
@@ -31,7 +30,6 @@ import { wantsStart } from './freshrestart.js';
 import { powerSource } from './powersource.js';
 import * as usb from './usb.js';
 import * as isolation from './isolation.js';
-import * as gpu3d from './gpu3d.js';
 import * as rdp from './rdp.js';
 import { makeKeychain } from './keychain.js';
 import { timed, watchStalls } from './slow.js';
@@ -157,7 +155,7 @@ const routes = [
     // an unplugged drive still has its link, so it isn't "missing".
     if ('location' in st && st.location === null && !st.running) st.missing = true;
     if (st.running && !st.paused && url.searchParams.get('engine') !== 'tart') st.space = guestWatch(qemu.paths(m[1]).qga, st.pid).space;
-    return { ...st, backup: backup.activeJob(m[1]), migration: migrate.progressOf(m[1]) };
+    return { ...st, backup: backup.activeJob(m[1]) };
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/health$/, async (m, req, url) => {
     const b = await readJson(req);
@@ -204,16 +202,6 @@ const routes = [
   // ---- folder browser (📁 Browse buttons) ----
   ['GET', /^\/api\/fs\/list$/, (m, req, url) => fsbrowse.list(url.searchParams.get('path'), { files: url.searchParams.get('files') === '1', hidden: url.searchParams.get('hidden') === '1', ext: url.searchParams.get('ext') })],
   ['POST', /^\/api\/fs\/mkdir$/, async (m, req) => { const b = await readJson(req); return fsbrowse.mkdir(b.parent, b.name); }],
-  // ---- live migration ----
-  ['GET', /^\/api\/vms\/([a-z0-9]+)\/migration-info$/, (m) => migrate.info(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming$/, locked('arriving from another Mac', async (m, req) => {
-    const b = await readJson(req);
-    if (!b.spec || b.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
-    return migrate.incoming(b.spec, { disks: b.disks || [], qemuVersion: b.qemuVersion || null });
-  })],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming\/finish$/, (m) => migrate.finishIncoming(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/incoming\/abort$/, locked('being removed', async (m, req) => migrate.abortIncoming(m[1], { onlyWaiting: (await readJson(req)).onlyWaiting === true }))],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/migrate-out$/, locked('moving to another Mac', async (m, req) => migrate.migrateOut(m[1], (await readJson(req)).target))],
   // ---- encryption ----
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/unlock$/, async (m, req) => qemu.unlock(m[1], (await readJson(req)).password)],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/lock$/, (m) => qemu.lock(m[1])],
@@ -335,28 +323,6 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/mount$/, async (m, req) => {
     const body = await readJson(req);
     return agentDo(m[1], (a, info) => ga.mountShare(a, info, body));
-  }],
-  // ---- 3D driver for Windows guests (viogpu3d) ----
-  ['GET', /^\/api\/vms\/([a-z0-9]+)\/gpu-driver$/, (m) => agentDo(m[1], async (a, info) => {
-    if (info.os !== 'windows') throw Object.assign(new Error('The 3D driver is for Windows VMs'), { status: 400 });
-    const r = await ga.powershell(a, gpu3d.STATUS_SCRIPT, { timeoutMs: 30000 });
-    return gpu3d.parseDriverStatus(r.out);
-  })],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/gpu-driver$/, async (m, req) => {
-    const body = await readJson(req);
-    return agentDo(m[1], async (a, info) => {
-      if (info.os !== 'windows') throw Object.assign(new Error('The 3D driver is for Windows VMs'), { status: 400 });
-      const pkg = await gpu3d.driverPackage(body.mode);
-      const copied = await ga.writeFile(a, info, 'C:\\Windows\\Temp', pkg.name, fs.createReadStream(pkg.file));
-      const r = await ga.powershell(a, gpu3d.installScript(copied.path), { timeoutMs: 300000 });
-      const code = Number((r.out.match(/PNPUTIL:(-?\d+)/) || [])[1]);
-      // pnputil: 0 = done, 3010 = done, restart needed
-      if (r.code !== 0 || !(code === 0 || code === 3010)) {
-        throw Object.assign(new Error(`Installing the driver failed: ${(r.err || r.out).trim().slice(-600)}`), { status: 500 });
-      }
-      if (body.reboot) await a.cmd('guest-shutdown', { mode: 'reboot' }, 2000).catch(() => {}); // never replies on success
-      return { ok: true, package: pkg.name, sha256: pkg.sha256, rebooting: !!body.reboot, output: r.out.trim().slice(-2000) };
-    });
   }],
   // ---- a command the owner runs in one or more VMs (guestrun.js) ----
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/exec$/, async (m, req) => {
@@ -688,7 +654,7 @@ server.listen(PORT, BIND, () => {
   try { qemu.restoreCpuLimits(); } catch (e) { console.error('cpu limits:', e.message); }
   const vmIds = () => { try { return fs.readdirSync(`${DATA_DIR}/vms`).filter((x) => /^[a-z0-9]{4,32}$/.test(x)); } catch { return []; } };
   for (const id of vmIds()) {
-    withVm(id, 'being checked after a restart', async () => (await migrate.settleOut(id)) || qemu.settle(id))
+    withVm(id, 'being checked after a restart', () => qemu.settle(id))
       .then((r) => r && console.log(`VM ${id}: ${r} after a runner restart`))
       .catch((e) => console.error(`VM ${id} after a runner restart:`, e.message));
   }

@@ -28,7 +28,6 @@ const FIELDS = {
   cdBus: ['CD connection', (x) => x || 'automatic'],
   audio: ['Sound', (x) => x || 'off'],
   clipboard: ['Shared clipboard', (x) => onOff(x !== false)],
-  gpu3d: ['3D', (x) => x || 'off'],
   tpm: ['TPM', onOff],
   secureBoot: ['Secure Boot', (x) => (x == null ? 'automatic' : onOff(x))],
   bootMenu: ['Boot menu', onOff],

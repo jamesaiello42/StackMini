@@ -98,7 +98,7 @@ test('starting again after a crash: only VMs that want it, and 3 times in an hou
   assert.equal(l.allow('a', 62 * min), true, 'a start that did not happen is not counted');
   const vm = { engine: 'qemu', restartOnCrash: true };
   assert.equal(wantsRestart(vm), true);
-  for (const no of [{ restartOnCrash: false }, { restartOnCrash: undefined }, { restartOnCrash: 'yes' }, { engine: 'tart' }, { template: true }, { pending: {} }, { migration: { state: 'running' } }]) assert.equal(wantsRestart({ ...vm, ...no }), false, JSON.stringify(no));
+  for (const no of [{ restartOnCrash: false }, { restartOnCrash: undefined }, { restartOnCrash: 'yes' }, { engine: 'tart' }, { template: true }, { pending: {} }]) assert.equal(wantsRestart({ ...vm, ...no }), false, JSON.stringify(no));
 });
 
 test('a VM frozen by a full drive is told once, and again only after it went on', () => {

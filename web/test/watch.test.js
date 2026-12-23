@@ -123,7 +123,7 @@ before(async () => {
       let out = { ok: true };
       if (what === 'status') out = { running: on[id] };
       if (what === 'health') out = healthy;
-      if (what === 'suspend') { if (id === 'aaaa0002') { status = 400; out = { error: 'has 3D' }; } else on[id] = false; }
+      if (what === 'suspend') { if (id === 'aaaa0002') { status = 400; out = { error: 'has a USB device' }; } else on[id] = false; }
       if (what === 'stop') stopping = true;
       if (what === 'start' && id === 'aaaa0001' && busyStarts++ < 2) { status = 409; out = { error: "This VM is busy: it's being cloned. Try again when that has finished." }; } else if (what === 'start') on[id] = true;
       if (req.url === '/api/power') out = power;

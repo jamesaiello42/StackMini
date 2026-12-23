@@ -1,4 +1,4 @@
-// Inside a running VM: files, shared folders, Remote Desktop, the 3D driver and USB devices.
+// Inside a running VM: files, shared folders, Remote Desktop and USB devices.
 import express from 'express';
 import { saveDb, runner, actionOf, wrap, bad, audit, qemuVm, runnerStream } from './core.js';
 
@@ -98,17 +98,6 @@ guestRoutes.get('/api/vms/:id/rdp/file', wrap(async (req, res) => {
   res.setHeader('content-disposition', `attachment; filename="${vm.name.replace(/[^\w.\-]+/g, '_')}.rdp"`);
   res.send(file);
 }));
-// Windows 3D driver (viogpu3d), installed through the guest agent
-guestRoutes.get('/api/vms/:id/gpu-driver', wrap(async (req, res) => {
-  const vm = qemuVm(req);
-  res.json(await runner('GET', `/api/vms/${vm.id}/gpu-driver`, null, 60000));
-}));
-guestRoutes.post('/api/vms/:id/gpu-driver', wrap(async (req, res) => {
-  const vm = qemuVm(req);
-  if (vm.os !== 'windows' || !['vulkan', 'neptune'].includes(vm.gpu3d)) throw bad('Turn on 3D (Vulkan or Neptune) for this Windows VM first');
-  res.json(await runner('POST', `/api/vms/${vm.id}/gpu-driver`, { mode: vm.gpu3d, reboot: !!req.body?.reboot }, 600000));
-}));
-
 // USB passthrough
 guestRoutes.get('/api/usb/devices', wrap(async (req, res) => res.json(await runner('GET', '/api/usb/devices', null, 15000))));
 guestRoutes.get('/api/vms/:id/usb', wrap(async (req, res) => {

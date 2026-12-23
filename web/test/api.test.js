@@ -1,7 +1,6 @@
 // The web app's API: signing in, and VMs from creating to deleting them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WEB_SOURCE, BASE, calls, uploads, bodies, startFails, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
@@ -315,70 +314,6 @@ test('encryption: passwords must match, wrong unlock is refused, state is kept',
   const acts = raw.trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.vmId === vm.id).map((e) => e.action);
   assert.deepEqual(acts.filter((a) => ['encrypt', 'password-change', 'decrypt'].includes(a)), ['encrypt', 'password-change', 'decrypt']);
   await api('DELETE', `/api/vms/${vm.id}`);
-});
-
-test('live migration: source drives the other Mac; destination accepts with an API token', async () => {
-  // a fake "other Mac" that records what it's asked
-  const seen = [];
-  const other = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => (body += c));
-    req.on('end', () => {
-      seen.push({ url: req.url, auth: req.headers.authorization, body: body ? JSON.parse(body) : null });
-      res.writeHead(200, { 'content-type': 'application/json' });
-      if (req.url === '/api/host') return res.end(JSON.stringify({ connected: true, hostname: 'other-mac', hostArch: 'aarch64' }));
-      if (req.url === '/api/migrations/incoming') return res.end(JSON.stringify({ ok: true, nbdPort: 6000, migPort: 6001, key: 'cd'.repeat(32), exports: ['hd0'] }));
-      res.end('{"ok":true}');
-    });
-  }).listen(0);
-  await new Promise((r) => other.on('listening', r));
-  try {
-    const vm = await (await api('POST', '/api/vms', { name: 'mover', os: 'linux', arch: 'aarch64', cpus: 2 })).json();
-    const url = `http://127.0.0.1:${other.address().port}`;
-    assert.equal((await api('POST', `/api/vms/${vm.id}/migrate`, { url, token: 'vmm_abc' })).status, 409, 'must be running');
-    await api('POST', `/api/vms/${vm.id}/start`);
-    assert.equal((await api('POST', `/api/vms/${vm.id}/migrate`, { url: 'ftp://x', token: 'vmm_abc' })).status, 400);
-    assert.equal((await api('POST', `/api/vms/${vm.id}/migrate`, { url, token: 'nope' })).status, 400);
-    assert.equal((await (await api('PATCH', `/api/vms/${vm.id}`, { restartOnCrash: true })).json()).restartOnCrash, true);
-    const r = await api('POST', `/api/vms/${vm.id}/migrate`, { url, token: 'vmm_abc' });
-    assert.equal(r.status, 200);
-    assert.ok(await waitFor(async () => (await (await api('GET', `/api/vms/${vm.id}`)).json()).migration?.state === 'done'));
-    assert.equal((await (await api('GET', `/api/vms/${vm.id}`)).json()).restartOnCrash, false, 'the old copy must never start by itself');
-    const inc = seen.find((x) => x.url === '/api/migrations/incoming');
-    assert.equal(inc.auth, 'Bearer vmm_abc');
-    assert.equal(inc.body.id, vm.id);
-    assert.equal(inc.body.vm.cpus, 2);
-    assert.equal(inc.body.info.disks[0].drive, 'hd0');
-    assert.ok(seen.some((x) => x.url === `/api/migrations/${vm.id}/finish`));
-    const out = JSON.parse(bodies[`POST /api/vms/${vm.id}/migrate-out`]);
-    assert.deepEqual(out.target, { ok: true, nbdPort: 6000, migPort: 6001, key: 'cd'.repeat(32), exports: ['hd0'], host: '127.0.0.1' });
-    const after = await (await api('GET', `/api/vms/${vm.id}`)).json();
-    assert.equal(after.autostart, false, 'the old copy never starts by itself');
-    await api('POST', `/api/vms/${vm.id}/stop`);
-    await api('DELETE', `/api/vms/${vm.id}`);
-
-    // destination side, with an API token
-    const t = await (await api('POST', '/api/tokens', { name: 'mig' })).json();
-    const bearer = { authorization: `Bearer ${t.token}` };
-    const call = (u, b) => fetch(BASE + u, { method: 'POST', headers: { 'content-type': 'application/json', ...bearer }, body: JSON.stringify(b) });
-    let d = await call('/api/migrations/incoming', { id: 'abcd0001', vm: { name: 'arrived', os: 'linux', arch: 'aarch64', cpus: 3, memoryMB: 2048, diskGB: 8, disks: [{ id: 'd1', sizeGB: 2 }] }, info: { hostArch: 'aarch64', disks: [{ drive: 'hd0', sizeBytes: 8 << 30 }] } });
-    assert.equal(d.status, 200);
-    assert.equal((await d.json()).migPort, 5001);
-    let v = await (await api('GET', '/api/vms/abcd0001')).json();
-    assert.equal(v.status.pending.stage, 'migrating');
-    assert.equal(v.cpus, 3);
-    assert.equal((await call('/api/migrations/incoming', { id: 'abcd0001', vm: { name: 'again' } })).status, 409, 'ids are unique');
-    assert.equal((await call('/api/migrations/incoming', { id: 'abcd0002', vm: { name: 'x86' }, info: { hostArch: 'x86_64' } })).status, 409, 'same kind of Mac only');
-    d = await call('/api/migrations/abcd0001/finish', {});
-    assert.equal(d.status, 200);
-    v = await (await api('GET', '/api/vms/abcd0001')).json();
-    assert.equal(v.pending, undefined);
-    assert.equal((await call('/api/migrations/abcd0001/abort', {})).status, 404, 'an arrived VM is not aborted');
-    await api('DELETE', '/api/vms/abcd0001');
-    await api('DELETE', `/api/tokens/${t.id}`);
-  } finally {
-    other.close();
-  }
 });
 
 test('Windows local account: only the name is saved, the password goes to the runner once', async () => {

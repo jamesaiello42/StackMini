@@ -99,7 +99,7 @@ test('a running VM saved by an older version: its notes can change, its hardware
   running.add(vm.id);
   try {
     // what the page sends along with the notes, written out
-    const form = { tpm: false, secureBoot: false, clipboard: true, bootMenu: false, audio: 'off', monitors: 1, nics: [], network: { mode: 'nat', iface: null }, gpu3d: 'off', portForwards: [] };
+    const form = { tpm: false, secureBoot: false, clipboard: true, bootMenu: false, audio: 'off', monitors: 1, nics: [], network: { mode: 'nat', iface: null }, portForwards: [] };
     assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { ...form, notes: 'new' })).status, 200);
     for (const x of [{ audio: 'hda' }, { monitors: 2 }, { network: { mode: 'none' } }, { clipboard: false }, { cpus: 2 }]) assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { ...form, ...x })).status, 409, JSON.stringify(x));
   } finally { running.delete(vm.id); }

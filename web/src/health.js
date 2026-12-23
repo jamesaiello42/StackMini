@@ -34,7 +34,7 @@ function clean(vm, h) {
 async function look(vm) {
   const h = vm.health;
   const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
-  if (!st.running || st.paused || st.backup || vm.migration?.state === 'running') return watch.forget(vm.id);
+  if (!st.running || st.paused || st.backup) return watch.forget(vm.id);
   const forward = h.kind === 'web' && needsForward(vm) ? forwardOf(vm, h.port) : undefined;
   const r = h.kind === 'web' && needsForward(vm) && !forward ? { ok: null, why: `Its port forward to port ${h.port} is gone` }
     : await runner('POST', `/api/vms/${vm.id}/health?engine=${vm.engine}`, { kind: h.kind, port: h.port, path: h.path, forward });

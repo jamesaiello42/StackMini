@@ -35,14 +35,12 @@ export function statusOf(vm) {
     if (p.stage === 'restoring') return { cls: 'installing', label: 'Restoring backup' };
     if (p.stage === 'importing') return { cls: 'installing', label: 'Importing appliance' };
     if (p.stage === 'moving') return { cls: 'installing', label: 'Moving to new folder' };
-    if (p.stage === 'migrating') return { cls: 'installing', label: 'Arriving from another Mac' };
     return { cls: 'installing', label: 'Preparing disk' };
   }
   if (s.error) return { cls: 'error', label: 'Runner offline' };
   if (s.install === 'creating') return { cls: 'installing', label: 'Installing macOS' };
   if (s.install === 'error') return { cls: 'error', label: 'Install failed' };
   if (vm.template) return { cls: 'template', label: 'Template' };
-  if (s.running && vm.migration?.state === 'running') return { cls: 'installing', label: `Migrating${s.migration?.pct ? ` ${s.migration.pct}%` : ''}` };
   if (s.running && s.diskError) return { cls: 'error', label: s.diskError === 'full' ? 'Frozen: drive full' : 'Frozen: disk error' };
   if (s.running && s.paused) return { cls: 'paused', label: 'Paused' };
   if (s.running) return { cls: 'running', label: 'Running' };

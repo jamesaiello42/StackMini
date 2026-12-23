@@ -114,8 +114,6 @@ before(async () => {
       else if (/\/export$/.test(req.url)) out = { ok: true, name: JSON.parse(body).fileName, size: 999 };
       else if (/\/move$/.test(req.url)) out = { ok: true, path: '/Volumes/X/vm', moved: true };
       else if (/\/compact$/.test(req.url)) out = { ok: true, savedBytes: 5, disks: [] };
-      else if (/\/migration-info$/.test(req.url)) out = { disks: [{ drive: 'hd0', sizeBytes: 1024 }], uefi: true, qemuVersion: '10.1.0', hostArch: 'aarch64' };
-      else if (/\/incoming$/.test(req.url)) out = { ok: true, nbdPort: 5000, migPort: 5001, key: 'ab'.repeat(32), exports: ['hd0'] };
       else if (/\/unlock$/.test(req.url) && JSON.parse(body).password !== 'right password') { res.writeHead(403, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'Wrong password' })); }
       else if (req.url.startsWith('/api/info')) out = { hostArch: 'aarch64', platform: 'darwin', engines: {}, accel: {}, dataDir };
       else if (req.url.startsWith('/api/usb/devices')) out = { available: true, devices: [{ vendorId: '2341', productId: '0043', name: 'Arduino Uno', vendor: 'Arduino', bus: 2, addr: 3 }] };

@@ -58,16 +58,17 @@ Every commit runs the same checks (`scripts/git-hooks/pre-commit`); a failing co
 
 | To change | Edit |
 |---|---|
-| How a VM starts (QEMU arguments, firmware, TPM) | `runner/src/qemu.js` |
+| How a VM starts (QEMU arguments, firmware, TPM) | `runner/src/qemu.js`, `runner/src/qemu-*.js` |
 | macOS VMs | `runner/src/tart.js` |
 | Network modes and cards | `runner/src/network.js` |
 | Where VMs and ISOs are stored | `runner/src/storage.js`, `runner/src/util.js` |
 | Backups, export/import | `runner/src/backup.js`, `runner/src/appliance.js` |
-| Live migration | `runner/src/migrate.js` |
 | Windows driver disc | `runner/src/windrivers.js` |
 | The runner's API | `runner/src/server.js` |
-| The web API, validation, saved VM list | `web/src/server.js` |
-| The page | `web/public/app.js`, `web/public/styles.css`, `web/public/mobile.js` |
+| The web API: signing in and the order of the routes | `web/src/server.js` |
+| The saved VM list, the client for the runner | `web/src/core.js` |
+| The VM API, checking a request's fields | `web/src/vms.js`, `web/src/vm-fields.js` |
+| The page | `web/public/page-*.js` (one per page), `web/public/app.js` (start and router), `web/public/styles.css`, `web/public/mobile.js` |
 | The console | `web/public/console.html`, `console-tools.js`, `console-touch.js` |
 
 ## Locked files

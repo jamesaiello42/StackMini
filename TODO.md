@@ -5,7 +5,6 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 
 ## To test
 
-- [ ] Live migration: tested and fixed between two StackMinis on one Mac (guest crash after arriving, and a VM that had arrived couldn't move on); between two real Macs still needs community testing
 - [ ] IPv4 on Tart's NAT (macOS, and Linux with Rosetta) needs IPv4 forwarding on the Mac. Confirmed on 2026-12-22 on the Mac mini: with `net.inet.ip.forwarding` = 0 a macOS VM had only IPv6 internet; after `sudo sysctl -w net.inet.ip.forwarding=1` a new one had IPv4 too. Still open: what switched it off isn't known, the setting is lost when the Mac restarts, and a Rosetta VM wasn't tested again after the fix
 - [ ] A bridged Rosetta VM stopped seconds after its first start ("The virtual machine stopped unexpectedly"), started together with a second one; the next start worked. Seen once. The log of the run before is now kept (**Run before** under Logs), so the next time it says why
 - [ ] Rosetta Quick create: cloud-init ends with `status: error`, because it starts the QEMU guest agent and these VMs have no port for it. The VM works. The fix is to skip that line for Rosetta in `cloudinit.js`, but a test in `runner.test.js` expects the line, so James decides
@@ -60,4 +59,4 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 
 ## Dropped
 
-- Gaming in a full VM (the 3D and controller support that exists stays)
+- Gaming in a full VM (controller support stays; 3D acceleration was removed)

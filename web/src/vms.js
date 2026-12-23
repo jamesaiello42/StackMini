@@ -168,7 +168,7 @@ vmsRoutes.get('/api/stats', wrap(async (req, res) => {
 // sends these written out, and that isn't new hardware, which would need the VM to be off.
 const HARDWARE_DEFAULTS = {
   tpm: false, clipboard: true, bootMenu: false, audio: 'off', monitors: 1, nics: [], network: { mode: 'nat' }, portForwards: [], shares: [],
-  gpu3d: 'off', gpu3dDisplay: 'browser', gpu3dHostmemMB: 1024, isolated: false,
+  isolated: false,
 };
 const asText = (value) => JSON.stringify(value, (k, v) => (v === null ? undefined : v)); // { iface: null } is the same as no iface
 const orDefault = (vm, k, value) => value ?? (k === 'secureBoot' ? vm.os === 'windows' : HARDWARE_DEFAULTS[k] ?? null);
@@ -183,7 +183,7 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   const before = structuredClone(vm);
   const next = validateVm(changes, vm);
   const changed = (k) => changes[k] !== undefined && asText(orDefault(vm, k, next[k])) !== asText(orDefault(vm, k, vm[k]));
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'gpu3d', 'gpu3dDisplay', 'gpu3dHostmemMB', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated']
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated']
     .some(changed);
   // shared folders can change while a Linux VM runs (the runner says when they can't)
   const sharesChanged = changed('shares') && JSON.stringify((next.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly])) !== JSON.stringify((vm.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly]));
@@ -276,8 +276,6 @@ vmsRoutes.delete('/api/vms/:id', wrap(async (req, res) => {
 
 /** Start a VM, from its page or on its schedule. Returns what the page should say about it. */
 export async function startVm(vm) {
-  // off here can mean that it runs on the other Mac already
-  if (vm.migration?.state === 'running') throw bad("This VM is busy: it's moving to another Mac.", 409);
   if (vm.exportJob?.state === 'running') throw bad('The VM is being exported. Wait for the export to finish before starting it.', 409);
   await refreshLibrary();
   if (vm.iso && library.known && !inLibrary(vm.iso)) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
