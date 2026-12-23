@@ -99,9 +99,10 @@ export function initCheck({ id, panel, screen }) {
         ...(fake?.connections || []).map((c) => row(`${c.remote}:${c.port}`, `${c.proto}${c.remote === '10.66.0.1' ? ', a name below, answered by the fake internet' : ''}${c.count > 1 ? ` ×${c.count}` : ''}`)),
       ].join('');
       const own = new Set(rep.windowsOwn || []);
-      const names = [...new Set([...rep.dns, ...(fake?.dns || [])])].filter((n) => !own.has(n)).map((n) => row(n, '')).join('');
+      const by = (n) => rep.lookups?.find((l) => l.name === n)?.by.join(', ') || '';
+      const names = [...new Set([...rep.dns, ...(fake?.dns || [])])].filter((n) => !own.has(n)).map((n) => row(n, by(n))).join('');
       return `<h3>Connections</h3>${all || empty('None.')}<h3>Names looked up</h3>${names || empty('None.')}
-        ${own.size ? more('own', `Windows' own lookups (${own.size})`, [...own].map((n) => row(n, '')).join(''), 'group') : ''}
+        ${own.size ? more('own', `Windows' own lookups (${own.size})`, [...own].map((n) => row(n, by(n))).join(''), 'group') : ''}
         ${view.run.network === 'fakenet' ? '' : empty('This check has no network, so a program that needs the internet may give up early. Pick Fake internet when you start a check to see more of what it tries.')}`;
     },
     files(rep) {
