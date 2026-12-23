@@ -71,6 +71,29 @@ async function openFat(read) {
   return { extents, load, root };
 }
 
+/**
+ * The heads and sectors per track a FAT disk was set up with: { heads, sectors }, or null.
+ *
+ * Windows 95's startup code asks the BIOS for sectors by cylinder, head and sector, counted the way
+ * the BIOS did when the disk was made. The BIOS picks the number of heads by the disk's size: 128 at
+ * 2 GB, 255 at 8 GB. Enlarging a disk on import changes it, and the PC then hangs at "Booting from
+ * Hard Disk...". Only an answer that the partition table and the boot sector agree on counts.
+ */
+export async function diskGeometry(read) {
+  const mbr = await read(0, SECTOR);
+  if (mbr.length < SECTOR || mbr.readUInt16LE(510) !== 0xaa55) return null;
+  const entries = [0, 1, 2, 3].map((i) => mbr.subarray(446 + i * 16, 462 + i * 16));
+  const part = entries.find((e) => e[0] === 0x80 && [0x01, 0x04, 0x06, 0x0b, 0x0c, 0x0e].includes(e[4]));
+  if (!part) return null;
+  const b = await read(part.readUInt32LE(8) * SECTOR, SECTOR);
+  if (b.length < SECTOR || b.readUInt16LE(510) !== 0xaa55 || b.readUInt16LE(11) !== SECTOR) return null;
+  const sectors = b.readUInt16LE(24);
+  const heads = b.readUInt16LE(26);
+  if (sectors < 1 || sectors > 63 || heads < 1 || heads > 255) return null;
+  // the partition ends on the last head and sector of a cylinder
+  return part[5] === heads - 1 && (part[6] & 63) === sectors ? { heads, sectors } : null;
+}
+
 /** The entry with this 8.3 name ('SYSTEM  DAT') in a folder's data. */
 function findEntry(dir, name) {
   for (let i = 0; i + 32 <= dir.length && dir[i] !== 0; i += 32) {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { hardwareSetupPatch } from '../src/win9x.js';
+import { hardwareSetupPatch, diskGeometry } from '../src/win9x.js';
 import { Win9xMouse, mouseStep } from '../src/win9x-mouse.js';
 
 test('Windows drivers disc: picks each VirtIO driver for the right CPU, newest Windows first', async () => {
@@ -216,6 +216,25 @@ test('An imported Windows 98 disk gets the one byte that makes it set up its har
   await none({ registry: Buffer.alloc(900) });
   assert.deepEqual(await hardwareSetupPatch(reader(Buffer.alloc(4096))), []);
   assert.deepEqual(await hardwareSetupPatch(reader(Buffer.alloc(0))), []);
+});
+
+test('Windows 95, 98 and Me: the heads and sectors a disk was made with, when its two tables agree', async () => {
+  const { disk } = win98Disk({ bits: 16, registry: registryWith([0x08, 0x05, 0, 0]) });
+  const geometry = () => diskGeometry(async (at, length) => Buffer.from(disk.subarray(at, at + length)));
+  assert.equal(await geometry(), null, 'no active partition');
+  disk[446] = 0x80;
+  assert.equal(await geometry(), null, 'nothing filled in');
+  const b = disk.subarray(63 * 512, 64 * 512);
+  b.writeUInt16LE(63, 24);
+  b.writeUInt16LE(128, 26);
+  disk[446 + 5] = 127;
+  disk[446 + 6] = 63 | 0x80; // two bits of the cylinder
+  assert.deepEqual(await geometry(), { heads: 128, sectors: 63 });
+  disk[446 + 5] = 254;
+  assert.equal(await geometry(), null, 'the tables disagree');
+  b.writeUInt16LE(0xffff, 26);
+  assert.equal(await geometry(), null);
+  assert.equal(await diskGeometry(async () => Buffer.alloc(0)), null);
 });
 
 // ---------- the console's mouse on Windows 95, 98 and Me (win9x-mouse.js) ----------

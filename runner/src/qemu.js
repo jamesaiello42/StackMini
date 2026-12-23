@@ -19,7 +19,7 @@ import * as isolation from './isolation.js';
 import { paths, diskErrors, DISK_ID_RE, extraDiskFile, monitorSock, status, err409 } from './qemu-paths.js';
 import { BIN, accelFor, deviceSupported, deviceHasProp, vdagentSupported } from './qemu-features.js';
 import { secureBootOf, secureFirmware, findFirmware, ensureVars, startTpm, isoEfiArch } from './qemu-firmware.js';
-import { prepare } from './qemu-disks.js';
+import { prepare, bootGeometry } from './qemu-disks.js';
 import { roomCheck } from './imgconvert.js';
 import { onDisk } from './durable.js';
 import * as freshrestart from './freshrestart.js';
@@ -110,7 +110,8 @@ export function baseArgsHash(args) {
 
 /** The same two without the forwarded ports: they can change while the VM runs (liveforwards.js), and the guest never sees them. */
 export function looseHashes(args) {
-  const plain = args.map((x, i) => (args[i - 1] === '-netdev' ? x.replace(/,hostfwd=[^,]*/g, '') : x));
+  const plain = args.map((x, i) => (args[i - 1] === '-netdev' ? x.replace(/,hostfwd=[^,]*/g, '')
+    : x.replace(/,lcyls=\d+,lheads=\d+,lsecs=\d+$/, ''))); // only the BIOS reads these (bootGeometry), and a saved state loads with or without them
   return { args: argsHash(plain), base: baseArgsHash(plain) };
 }
 
@@ -210,7 +211,7 @@ export function buildArgs(spec, ctx) {
   // the secondary channel
   if (legacy && (spec.disks || []).length > 1) throw Object.assign(new Error(`${LEGACY_NAME[legacy]} VMs use IDE, which has room for one extra disk`), { status: 400 });
   if (legacy) {
-    a.push('-device', `ide-hd,bus=ide.0,unit=0,drive=hd0,bootindex=${diskIdx}`);
+    a.push('-device', `ide-hd,bus=ide.0,unit=0,drive=hd0,bootindex=${diskIdx}${(win9x && ctx.geometry) || ''}`);
   } else if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') {
     a.push('-device', `nvme,drive=hd0,serial=${pc ? pc.diskSerial : `vmm${spec.id}`},bootindex=${diskIdx}`);
   } else {
@@ -349,6 +350,7 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
     }
   }
   const accel = accelFor(spec.arch);
+  const geometry = legacyWindows(spec) === '9x' ? await bootGeometry(spec.id) : '';
   let tpm = false;
   let tpmDevice = null;
   let tpmWarning = null;
@@ -384,7 +386,7 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
   if (!fs.existsSync(p.state) && !shareChange) setRemovedShares(spec.id, []);
   const emptyShare = path.join(p.dir, 'removed-share');
   if (ghostShares.length) fs.mkdirSync(emptyShare, { recursive: true, mode: 0o500 });
-  const args = buildArgs(spec, { p, accel, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent: vdagentSupported(bin), platform: process.platform, keyFile: encrypted ? keyFile : null });
+  const args = buildArgs(spec, { p, accel, geometry, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent: vdagentSupported(bin), platform: process.platform, keyFile: encrypted ? keyFile : null });
   if (spec.isolated) isolation.checkArgs(args);
   isolation.mark(p.dir, !!spec.isolated);
   // Suspended earlier: load the saved memory instead of booting. The hardware must be exactly
