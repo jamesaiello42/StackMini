@@ -3,7 +3,7 @@
 const OWN = [
   'id', 'createdAt', 'status', 'pending', 'lastAction', 'startError', // the VM itself and what it's doing
   'template', 'baseTemplate',
-  'backup', 'lastBackup', 'exportJob', 'migration', // its jobs: one that's running isn't the copy's
+  'backup', 'lastBackup', 'exportJob', // its jobs: one that's running isn't the copy's
   'power', 'lastPower', 'timer', 'autoSnap', 'autoSnaps', 'lastAutoSnap', 'health', // what happens to it by itself
   'favorite', 'protected', 'links', 'snapNotes', 'idle', 'lastIdle', 'order', 'updates',
 ];

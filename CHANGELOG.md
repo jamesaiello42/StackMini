@@ -4,6 +4,7 @@
 
 - **App server:** search a list of 52 Docker apps, such as Jellyfin, Nextcloud and Home Assistant, pick the ones you want, and get a Linux server that installs them by itself. They open with one tap from the Machines page. Restart the runner after updating.
 - **The pages of an app server load every time.** On a Mac, QEMU has room for one waiting connection, and a browser opens several, so Jellyfin or Portainer often didn't load. Now StackMini's runner takes the connections and hands them on. Restart the runner after updating, then turn an app server that is on off and on again.
+- **Moving a running VM to another Mac is gone** (live migration). It was experimental and never tried between two real Macs, and starting, stopping and scheduling VMs all had to allow for it. To take a VM to another Mac, shut it down and use **Export**, or restore a backup there. Finish a move that is going on before you update. Restart the runner after updating.
 - **Updates of Linux machines:** see on a machine's page how many are waiting, and install them with one tap, with a snapshot first. For systems with apt or dnf that have the guest agent. Nothing is restarted for you. A machine that is still going through its first start says so, instead of "Up to date".
 - **Installing Linux updates no longer says it failed** when a small update restarts the machine's guest agent right away. The updates themselves went on; StackMini stopped following them.
 - **Suspend a machine by itself** when it did nothing for 1 to 12 hours, under **Schedule** on its page. Off by default.

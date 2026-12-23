@@ -72,7 +72,7 @@ It needs Chrome (or Chromium, Edge, Brave) and the web app's packages, nothing e
 | `web/src/core.js` | What the other files build on: the saved VM list, the client for the runner, route helpers, the audit log |
 | `web/src/vms.js`, `vm-disks.js`, `vm-fields.js`, `provision.js` | The VM API, disks and snapshots, checking a request's fields, making a new VM |
 | `web/src/vm-copy.js` | What a clone, a machine from a template or a restored backup takes over. A new field that belongs to one VM only goes on its list |
-| `web/src/library.js`, `backups.js`, `trash.js`, `sandbox.js`, `appliances.js`, `migrate.js`, `encryption.js`, `guest.js`, `console.js`, `share-links.js` | One part of the API each |
+| `web/src/library.js`, `backups.js`, `trash.js`, `sandbox.js`, `appliances.js`, `encryption.js`, `guest.js`, `console.js`, `share-links.js` | One part of the API each |
 | `scripts/shots.mjs`, `scripts/shots/` | Screenshots and demo GIFs with made-up machines |
 | `web/src/catalog.js` | Installer ISOs, cloud images and per-OS defaults |
 | `web/src/schedule.js` | When a scheduled backup, start or stop is due |

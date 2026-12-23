@@ -90,8 +90,7 @@ export class AlertWatch {
 const HOUR_MS = 3600_000;
 export const MAX_RESTARTS = 3; // in an hour: a VM that keeps crashing needs a person, not another start
 
-// never while it moves to another Mac: there QEMU ends on purpose, and a start here would run it twice
-export const wantsRestart = (vm) => vm.restartOnCrash === true && vm.engine === 'qemu' && !vm.template && !vm.pending && vm.migration?.state !== 'running';
+export const wantsRestart = (vm) => vm.restartOnCrash === true && vm.engine === 'qemu' && !vm.template && !vm.pending;
 
 /** Counts the restarts of each VM. In memory: a restart of StackMini may start the count again. */
 export class RestartLimit {

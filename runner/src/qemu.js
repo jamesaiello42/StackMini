@@ -305,7 +305,7 @@ export function buildArgs(spec, ctx) {
   return a;
 }
 
-export async function start(spec, { paused = false, incoming = null, shareChange = false } = {}) {
+export async function start(spec, { paused = false, shareChange = false } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
   // an isolated VM starts locked down, whatever its saved settings say (see isolation.js)
@@ -383,7 +383,7 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   const keyFile = path.join(p.dir, '.unlock-key');
   // Windows installer: a disc with the VirtIO drivers where Setup finds them by itself
   let drivers = {};
-  if (!fs.existsSync(p.state) && !incoming) drivers = await windowsDriversDisc(spec, p.dir).catch((e) => ({ warning: `Couldn't prepare the VirtIO drivers for Windows Setup: ${e.message}` }));
+  if (!fs.existsSync(p.state)) drivers = await windowsDriversDisc(spec, p.dir).catch((e) => ({ warning: `Couldn't prepare the VirtIO drivers for Windows Setup: ${e.message}` }));
   else if (spec.os === 'windows' && spec.iso && spec.bootFromCd !== false && fs.existsSync(path.join(p.dir, 'win-drivers.iso'))) drivers = { file: path.join(p.dir, 'win-drivers.iso') }; // same devices as when it was saved
   // shared folders removed while the VM ran stay as empty devices until it really restarts
   const ghostShares = !spec.isolated && (fs.existsSync(p.state) || shareChange) ? removedShares(spec.id) : [];
@@ -406,9 +406,6 @@ export async function start(spec, { paused = false, incoming = null, shareChange
       throw Object.assign(new Error("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh."), { status: 409 });
     }
     args.push('-incoming', `file:${p.state}`);
-  } else if (incoming) {
-    // live migration target: wait for the VM's memory and state to arrive (TLS, one-time key)
-    args.push('-object', `tls-creds-psk,id=vmmtls,endpoint=server,dir=${incoming.tlsDir}`, '-incoming', 'defer');
   } else if (paused) {
     args.push('-S'); // CPUs stay stopped until told to run (used to load a snapshot first)
   }
@@ -435,7 +432,7 @@ export async function start(spec, { paused = false, incoming = null, shareChange
       usbCapture = true;
     }
   }
-  const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S' || /^tls-creds-psk,/.test(x) || (x === '-object' && /^tls-creds-psk,/.test(args[i + 1] || ''))));
+  const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
   fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), bin: path.basename(bin) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
@@ -453,14 +450,13 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   } finally {
     if (encrypted) fs.rmSync(keyFile, { force: true });
   }
-  fs.rmSync(path.join(p.dir, 'migrated-out.json'), { force: true }); // it's used here again (migrate.js)
   if (resuming) await finishResume(p, spec.id);
-  if (!resuming && !paused && !incoming) pressBootKey(spec).catch(() => {});
+  if (!resuming && !paused) pressBootKey(spec).catch(() => {});
   const cpu = applyCpuLimits(spec);
   if (cpu.warning && !warning) warning = cpu.warning;
   // "Allow Remote Desktop from my network": opened through the monitor, not the command line, so
   // the Mac's address (which DHCP can change) never changes the VM's saved-state checks
-  if (spec.rdp?.lan && rdpPort(spec) && !incoming) {
+  if (spec.rdp?.lan && rdpPort(spec)) {
     try { await setRdpLan(spec.id, true); } catch (e) { if (!warning) warning = `Remote Desktop from your network isn't open: ${e.message}`; }
   }
   return { ok: true, accel, tpm, usbCapture, ...(resuming ? { resumed: true } : {}), ...(g3d ? { gpu3d: g3d } : {}), ...(warning ? { warning } : {}) };

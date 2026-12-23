@@ -40,7 +40,6 @@ export async function runOne(action, vm, { snapshot } = {}) {
   }
   if (!st.running) return 'It was already off.';
   if (st.backup) throw bad("It's being backed up, so it was left on");
-  if (vm.migration?.state === 'running') throw bad("It's being moved to another Mac, so it was left on");
   if (st.paused) throw bad("It's paused, so it was left as it is");
   let note = null;
   if (action === 'suspend') {

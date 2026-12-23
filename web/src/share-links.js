@@ -124,7 +124,7 @@ shareGuestRoutes.get('/api/share/:token/files/download', shareFiles(async (req, 
 shareGuestRoutes.post('/api/share/:token/:action', actionOf('start', 'stop', 'reset'), shareRoute(async (req, res, vm, share) => {
   if (share.perm !== 'power') return res.status(403).json({ error: 'This link can\'t start or stop the machine.' });
   const a = req.params.action;
-  if (vm.pending || vm.template || vm.migration?.state === 'running') throw bad('This machine can\'t be started or stopped right now.', 409);
+  if (vm.pending || vm.template) throw bad('This machine can\'t be started or stopped right now.', 409);
   const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
   if (a === 'start') {
     if (st.encryption?.locked) throw bad('This machine is locked. Ask its owner to unlock it.', 423);
