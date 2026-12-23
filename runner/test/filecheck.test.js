@@ -256,3 +256,12 @@ test('file check: in the copy, an administrator gets no admin question; the name
   assert.doesNotMatch(s, /te'ster/);
   assert.doesNotMatch(s, /EnableLUA/, 'programs still have to ask, so the report can say that they did');
 });
+
+test('file check: more time is added up to an hour in all, and only while the file runs', async () => {
+  const { laterEnd, changeTime } = await import('../src/filecheck.js');
+  assert.equal(laterEnd(300e3, 0, 300), 600e3);
+  assert.equal(laterEnd(3500e3, 0, 300), 3600e3);
+  assert.throws(() => laterEnd(3600e3, 0, 300), /an hour at most/);
+  for (const bad of [0, -5, 'x', undefined, 1e9]) assert.throws(() => laterEnd(300e3, 0, bad), /between/);
+  assert.throws(() => changeTime('fck00000000', { finish: true }), (e) => e.status >= 400);
+});

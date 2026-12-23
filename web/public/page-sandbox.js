@@ -147,7 +147,7 @@ async function drawFileChecks(force = false) {
   if (!list) return;
   const runs = await api('GET', '/api/filechecks').catch(() => null);
   if (!Array.isArray(runs)) return;
-  const key = JSON.stringify(runs.map((r) => [r.id, r.state, r.shots, !!r.defender, r.report?.verdict]));
+  const key = JSON.stringify(runs.map((r) => [r.id, r.state, r.shots, !!r.defender, r.report?.verdict, r.endsAt]));
   if (!force && key === fcLast) return;
   fcLast = key;
   list.innerHTML = runs.length ? runs.map((r) => {
@@ -156,13 +156,13 @@ async function drawFileChecks(force = false) {
     const shots = Array.from({ length: Math.min(r.shots || 0, 60) }, (_, i) => i + 1);
     return `<div class="stack u-mb16" data-fc="${esc(r.id)}">
       <div class="u-between u-gap8"><div><b>${esc(r.fileName)}</b> <span class="status ${cls}">${esc(label)}</span>
-        <div class="hint">${r.sha256 ? `SHA-256 <code>${esc(r.sha256)}</code> · ` : ''}${esc(r.template?.name || '')} · ${r.network === 'fakenet' ? 'fake internet' : 'no network'} · ${Math.round((r.durationSec || 0) / 60)} min${r.openedAs ? ` · opened as ${esc(r.openedAs)}` : ''}</div>
+        <div class="hint">${r.sha256 ? `SHA-256 <code>${esc(r.sha256)}</code> · ` : ''}${esc(r.template?.name || '')} · ${r.network === 'fakenet' ? 'fake internet' : 'no network'} · ${Math.round((r.durationSec || 0) / 60)} min${r.openedAs ? ` · opened as ${esc(r.openedAs)}` : ''}${r.state === 'running' && r.endsAt ? ` · ends at ${esc(new Date(r.endsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}` : ''}</div>
         ${reportBlock(r.report)}
         ${defenderLine(r.defender)}
         ${vtLine(vtResults.get(r.id))}
         ${r.openedAs === 'system' ? '<div class="hint">Nobody was signed in to Windows, so the file ran behind the lock screen and the screenshots show only that. Turn on auto sign-in under Test templates to see its windows.</div>' : ''}
         ${r.error ? `<div class="hint">${esc(r.error)}</div>` : ''}</div>
-        <div class="btn-row">${r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>'}
+        <div class="btn-row">${['booting', 'copying', 'running'].includes(r.state) ? `<a class="btn small primary" href="/console.html?check=${id}" target="_blank" rel="noopener" title="See its screen live and use its mouse and keyboard. StackMini then stops moving the mouse and pressing keys.">🖥 Live screen</a>` : ''}${r.state === 'running' ? '<button class="btn small ghost" data-fc-more>+5 min</button><button class="btn small ghost" data-fc-finish title="Stop watching and make the report">Finish now</button>' : ''}${r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>'}
           <button class="btn small ghost" data-fc-log>Log</button>${r.sha256 ? '<button class="btn small ghost" data-fc-vt title="Sends only the file\'s SHA-256">Ask VirusTotal</button>' : ''}</div></div>
       ${shots.length ? `<div class="btn-row">${shots.map((n) => `<a href="/api/filechecks/${id}/shots/${n}" target="_blank" rel="noopener"><img src="/api/filechecks/${id}/shots/${n}" alt="Screenshot ${n}" width="120" loading="lazy"></a>`).join('')}</div>` : ''}
       <pre class="log hidden u-mh480" data-fc-logtext></pre></div>`;
@@ -170,6 +170,8 @@ async function drawFileChecks(force = false) {
   $$('[data-fc]', list).forEach((row) => {
     const id = encodeURIComponent(row.dataset.fc);
     if ($('[data-fc-cancel]', row)) $('[data-fc-cancel]', row).onclick = async (e) => { await act(e.target, () => api('POST', `/api/filechecks/${id}/cancel`), 'Cancelling…'); drawFileChecks(true); };
+    if ($('[data-fc-more]', row)) $('[data-fc-more]', row).onclick = async (e) => { await act(e.target, () => api('POST', `/api/filechecks/${id}/time`, { addSec: 300 }), 'Added time'); drawFileChecks(true); };
+    if ($('[data-fc-finish]', row)) $('[data-fc-finish]', row).onclick = async (e) => { await act(e.target, () => api('POST', `/api/filechecks/${id}/time`, { finish: true }), 'Making the report…'); drawFileChecks(true); };
     if ($('[data-fc-del]', row)) $('[data-fc-del]', row).onclick = async (e) => { await act(e.target, () => api('DELETE', `/api/filechecks/${id}`), 'Deleted'); drawFileChecks(true); };
     if ($('[data-fc-vt]', row)) $('[data-fc-vt]', row).onclick = async (e) => {
       const v = await act(e.target, () => api('POST', `/api/filechecks/${id}/virustotal`));
@@ -230,6 +232,7 @@ async function drawFileCheckForm() {
         <label>Network<select name="network">${opt(['none', 'None'], ['fakenet', `Fake internet${fake.state === 'ready' ? '' : ' (set it up first)'}`], 'none')}</select></label>
         <label>Watch for (min)<input type="number" name="minutes" min="1" max="60" value="5"></label>
       </div>
+      <label class="check"><input type="checkbox" name="handsOn"> I'll use its screen myself (StackMini won't move the mouse or press Next in installers)</label>
       <div class="btn-row"><button class="btn primary" type="submit">🔍 Check this file</button>
         <button class="btn" type="button" id="fc-try" title="A harmless file that copies and starts a system program, adds an autostart entry and looks up a name, to see what a report looks like">🧪 Try a harmless test file</button></div>
     </form>` : '<div class="hint">Make a test template first (below).</div>'}
@@ -238,7 +241,7 @@ async function drawFileCheckForm() {
   const form = $('#fc-form');
   const start = async (btn, file, name) => {
     const q = new URLSearchParams({ template: $('[name=template]', form).value, network: $('[name=network]', form).value,
-      durationSec: String(Math.max(1, Math.min(60, parseInt($('[name=minutes]', form).value, 10) || 5)) * 60), name });
+      durationSec: String(Math.max(1, Math.min(60, parseInt($('[name=minutes]', form).value, 10) || 5)) * 60), name, ...($('[name=handsOn]', form).checked ? { handsOn: '1' } : {}) });
     const ok = await act(btn, async () => {
       const res = await fetch(`/api/filechecks?${q}`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'x-vmm': '1' }, body: file });
       const j = await res.json().catch(() => ({}));

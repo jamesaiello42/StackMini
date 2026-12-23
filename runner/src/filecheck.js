@@ -34,7 +34,7 @@ const { dir: runDir, save, load, setState } = runs;
 const samplePath = (id) => path.join(runDir(id), 'sample');
 const shotsDir = (id) => path.join(runDir(id), 'shots');
 
-const active = new Map(); // run id -> { cancel }
+const active = new Map(); // run id -> { cancel, handsOn, until }
 const queue = [];
 
 // parts of a message come from the VM (user and file names, addresses): one message stays one line
@@ -72,7 +72,7 @@ export function validateRequest(b) {
   const fakenetHelper = network === 'fakenet' && /^[a-z0-9]{4,32}$/.test(b.fakenetHelper || '') ? b.fakenetHelper : null;
   return {
     fileName: cleanFileName(b.fileName),
-    durationSec, network, fakenetHelper,
+    durationSec, network, fakenetHelper, handsOn: b.handsOn === true,
     template: { id: t.id, name: String(t.name || t.id).slice(0, 64), spec: t.spec },
   };
 }
@@ -85,6 +85,7 @@ export function checkSpec(r) {
     network: r.network === 'fakenet' ? { mode: 'internal', name: 'fakenet' } : { mode: 'none' }, nics: [],
     iso: null, extraIso: null, bootFromCd: false, sourceImage: null, cloudInit: null, autostart: false,
     disguise: true, // looks like an ordinary PC
+    clipboard: false, // the live screen must not share this computer's clipboard with the file
   };
 }
 
@@ -231,6 +232,42 @@ export async function cancelRun(id) {
 }
 export const deleteRun = runs.remove;
 
+/** Someone opened the check's live screen: from now on the mouse and the keys are theirs. */
+export function tookOver(id) {
+  const ctl = active.get(id);
+  if (!ctl || ctl.handsOn) return;
+  ctl.handsOn = true;
+  if (ctl.run) { ctl.run.handsOn = true; note(ctl.run, 'You opened the live screen: the mouse and the keys are yours now.'); save(ctl.run); }
+}
+const WATCH_LIMIT_MS = 3600e3;
+/** When a check ends with addSec more, an hour after it began at the latest. */
+export function laterEnd(until, began, addSec) {
+  const add = Math.round(Number(addSec));
+  if (!(add >= 30 && add <= 3600)) throw err(400, 'addSec must be between 30 and 3600');
+  const later = Math.min(until + add * 1000, began + WATCH_LIMIT_MS);
+  if (later <= until) throw err(409, 'A check can watch for an hour at most');
+  return later;
+}
+/** While the file runs: { addSec } watches longer (up to an hour in all), { finish: true } ends now with a report. */
+export function changeTime(id, { addSec, finish } = {}) {
+  runs.get(id);
+  const ctl = active.get(id);
+  if (!ctl?.until || ctl.run?.state !== 'running') throw err(409, 'The file is not running');
+  const r = ctl.run;
+  if (finish === true) {
+    ctl.until = Date.now();
+    note(r, 'You ended the watching early.');
+  } else {
+    const began = Date.parse(r.runningSince);
+    ctl.until = laterEnd(ctl.until, began, addSec);
+    r.durationSec = Math.round((ctl.until - began) / 1000);
+    note(r, `You added time: watching for ${r.durationSec} s in all.`);
+  }
+  r.endsAt = new Date(ctl.until).toISOString();
+  save(r);
+  return publicRun(r);
+}
+
 // one check at a time: each is a whole VM
 let busy = false;
 function pump() {
@@ -239,7 +276,7 @@ function pump() {
   const r = load(id);
   if (!r || r.state !== 'queued') return pump();
   busy = true;
-  const ctl = { cancel: false };
+  const ctl = { cancel: false, handsOn: r.handsOn === true, until: 0, run: r };
   active.set(id, ctl);
   execute(r, ctl).catch((e) => console.error(`file check ${id}:`, e.message)).finally(() => {
     active.delete(id);
@@ -510,20 +547,24 @@ async function execute(r, ctl) {
     note(r, `Opened it as ${r.openedAs === 'user' ? `the user ${info.user}` : r.openedAs === 'system' ? 'SYSTEM (nobody was signed in)' : r.openedAs}. Watching for ${r.durationSec} s.`);
     save(r);
 
-    const until = Date.now() + r.durationSec * 1000;
-    disguise.moveMouse(p.qmp, () => ctl.cancel || runs.isFinal(r) || Date.now() >= until || !qemu.status(id).running).catch(() => {});
-    if (info.os === 'windows' && /\.(exe|msi)$/i.test(put.path)) disguise.pressNext(p.qmp, () => ctl.cancel || runs.isFinal(r) || Date.now() >= until || !qemu.status(id).running).catch(() => {});
-    while (Date.now() < until) {
+    ctl.until = Date.now() + r.durationSec * 1000;
+    r.endsAt = new Date(ctl.until).toISOString();
+    save(r);
+    const handsOff = () => ctl.handsOn || ctl.cancel || runs.isFinal(r) || Date.now() >= ctl.until || !qemu.status(id).running;
+    disguise.moveMouse(p.qmp, handsOff).catch(() => {});
+    if (info.os === 'windows' && /\.(exe|msi)$/i.test(put.path)) disguise.pressNext(p.qmp, handsOff).catch(() => {});
+    while (Date.now() < ctl.until) {
       checkCancel();
       if (!qemu.status(id).running) {
         note(r, 'The VM shut down or restarted by itself during the check.');
         r.vmStopped = true;
         break;
       }
-      await sleep(Math.min(SHOT_EVERY_MS, Math.max(0, until - Date.now())));
+      for (const next = Date.now() + SHOT_EVERY_MS; Date.now() < Math.min(next, ctl.until) && !ctl.cancel;) await sleep(500);
       await takeShot(r);
       if (qemu.status(id).running) behaviour.addSample(watch, await snapshot(p.qga, info));
     }
+    ctl.until = 0;
     note(r, 'Time is up.');
     if (qemu.status(id).running) {
       if (info.os === 'windows') await askDefender(r, p.qga);

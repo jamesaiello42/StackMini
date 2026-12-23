@@ -122,6 +122,7 @@ test('the console, its sound and Remote Desktop: each reaches its own stream of 
     ['console/strm0001?head=2', 'strm0001/vnc?engine=qemu&head=2', false],
     ['console/strm0001?head=9', 'strm0001/vnc?engine=qemu&head=3', false],
     ['console/strm0098', 'strm0098/vnc?engine=qemu&head=0&mouse=9x', false],
+    ['filecheck/fck0123abcd', 'fck0123abcd/vnc?engine=qemu&head=0', false],
     ['audio/strm0001', 'strm0001/audio?engine=qemu&head=0', false],
     [`rdp/strm0001?ticket=${ticket}`, `strm0001/rdp?ticket=${ticket}`, true],
   ]) {
@@ -135,6 +136,10 @@ test('the console, its sound and Remote Desktop: each reaches its own stream of 
     assert.deepEqual(got[1], text ? [Buffer.from('3.key,2.97,1.1;'), false] : [input, true], page);
     if (page.includes('client=')) assert.equal((await w.api('GET', '/api/vms/strm0001/console-size?client=ownerclient1')).owner, true, 'the first console sets the size');
     ws.close();
+  }
+  for (const [page, cookie] of [['filecheck/fck0123abcd', ''], ['filecheck/strm0001', w.cookie], ['console/fck0123abcd', w.cookie]]) {
+    const ws = new WebSocket(`ws://127.0.0.1:${w.port}/ws/${page}`, { headers: { cookie } });
+    await assert.rejects(new Promise((resolve, reject) => { ws.on('open', resolve); ws.on('error', reject); }), /401/, `${page}: signed in, and only a check's own id`);
   }
   const bad = new WebSocket(`ws://127.0.0.1:${w.port}/ws/rdp/strm0001?ticket=short`, { headers: { cookie: w.cookie } });
   await assert.rejects(new Promise((resolve, reject) => { bad.on('open', resolve); bad.on('error', reject); }), /403/);
