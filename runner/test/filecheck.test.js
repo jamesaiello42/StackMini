@@ -265,3 +265,18 @@ test('file check: more time is added up to an hour in all, and only while the fi
   for (const bad of [0, -5, 'x', undefined, 1e9]) assert.throws(() => laterEnd(300e3, 0, bad), /between/);
   assert.throws(() => changeTime('fck00000000', { finish: true }), (e) => e.status >= 400);
 });
+
+test('file check: its page gets the run, the time and the log; nobody takes over a check that is not running', async () => {
+  const { createRun, liveView, tookOver, cancelRun, deleteRun } = await import('../src/filecheck.js');
+  const r = createRun({ fileName: 'a.exe', template: { id: 'tpl00001', name: 'tpl', spec: { os: 'windows' } } });
+  const v = liveView(r.id);
+  assert.equal(v.run.state, 'uploading');
+  assert.equal('spec' in v.run.template, false);
+  assert.deepEqual([v.live, v.reporting], [null, false]);
+  assert.ok(Math.abs(Date.parse(v.now) - Date.now()) < 5000);
+  assert.throws(() => tookOver(r.id), (e) => e.status === 409);
+  await cancelRun(r.id);
+  assert.match(liveView(r.id).log, /Cancelled/);
+  await deleteRun(r.id);
+  assert.throws(() => liveView(r.id), (e) => e.status === 404);
+});

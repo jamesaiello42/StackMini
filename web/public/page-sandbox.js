@@ -162,7 +162,7 @@ async function drawFileChecks(force = false) {
         ${vtLine(vtResults.get(r.id))}
         ${r.openedAs === 'system' ? '<div class="hint">Nobody was signed in to Windows, so the file ran behind the lock screen and the screenshots show only that. Turn on auto sign-in under Test templates to see its windows.</div>' : ''}
         ${r.error ? `<div class="hint">${esc(r.error)}</div>` : ''}</div>
-        <div class="btn-row">${['booting', 'copying', 'running'].includes(r.state) ? `<a class="btn small primary" href="/console.html?check=${id}" target="_blank" rel="noopener" title="See its screen live and use its mouse and keyboard. StackMini then stops moving the mouse and pressing keys.">🖥 Live screen</a>` : ''}${r.state === 'running' && r.endsAt ? '<button class="btn small ghost" data-fc-more>+5 min</button><button class="btn small ghost" data-fc-finish title="Stop watching and make the report">Finish now</button>' : ''}${r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>'}
+        <div class="btn-row">${r.state !== 'uploading' ? `<a class="btn small ${r.final ? '' : 'primary'}" href="/console.html?check=${id}" title="${r.final ? 'The screenshots to step through, with everything the file did' : 'Its screen, which you can use, with everything the file does beside it'}">${r.final ? '📄 Open' : '🖥 Open live'}</a>` : ''}${r.state === 'running' && r.endsAt ? '<button class="btn small ghost" data-fc-more>+5 min</button><button class="btn small ghost" data-fc-finish title="Stop watching and make the report">Finish now</button>' : ''}${r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>'}
           <button class="btn small ghost" data-fc-log>Log</button>${r.sha256 ? '<button class="btn small ghost" data-fc-vt title="Sends only the file\'s SHA-256">Ask VirusTotal</button>' : ''}</div></div>
       ${shots.length ? `<div class="btn-row">${shots.map((n) => `<a href="/api/filechecks/${id}/shots/${n}" target="_blank" rel="noopener"><img src="/api/filechecks/${id}/shots/${n}" alt="Screenshot ${n}" width="120" loading="lazy"></a>`).join('')}</div>` : ''}
       <pre class="log hidden u-mh480" data-fc-logtext></pre></div>`;
@@ -232,7 +232,7 @@ async function drawFileCheckForm() {
         <label>Network<select name="network">${opt(['none', 'None'], ['fakenet', `Fake internet${fake.state === 'ready' ? '' : ' (set it up first)'}`], 'none')}</select></label>
         <label>Watch for (min)<input type="number" name="minutes" min="1" max="60" value="5"></label>
       </div>
-      <label class="check"><input type="checkbox" name="handsOn"> I'll use its screen myself (StackMini won't move the mouse or press Next in installers)</label>
+      <label class="check"><input type="checkbox" name="handsOn"> I'll do all the clicking (StackMini won't move the mouse or press Next in installers, not even until I click)</label>
       <div class="btn-row"><button class="btn primary" type="submit">🔍 Check this file</button>
         <button class="btn" type="button" id="fc-try" title="A harmless file that copies and starts a system program, adds an autostart entry and looks up a name, to see what a report looks like">🧪 Try a harmless test file</button></div>
     </form>` : '<div class="hint">Make a test template first (below).</div>'}
@@ -248,7 +248,7 @@ async function drawFileCheckForm() {
       if (!res.ok) throw new Error(j.error || `Upload failed (${res.status})`);
       return j;
     }, 'File check started');
-    if (ok) { form.reset(); drawFileChecks(true); }
+    if (ok) location.href = `/console.html?check=${encodeURIComponent(ok.id)}`;
   };
   if (form) form.onsubmit = (e) => {
     e.preventDefault();

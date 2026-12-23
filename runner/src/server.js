@@ -255,6 +255,8 @@ const routes = [
   ['GET', /^\/api\/filechecks\/(fck[a-f0-9]{8})\/log$/, (m) => filecheck.readLog(m[1])],
   ['POST', /^\/api\/filechecks\/(fck[a-f0-9]{8})\/cancel$/, (m) => filecheck.cancelRun(m[1])],
   ['POST', /^\/api\/filechecks\/(fck[a-f0-9]{8})\/time$/, async (m, req) => filecheck.changeTime(m[1], await readJson(req))],
+  ['GET', /^\/api\/filechecks\/(fck[a-f0-9]{8})\/live$/, (m) => filecheck.liveView(m[1])],
+  ['POST', /^\/api\/filechecks\/(fck[a-f0-9]{8})\/takeover$/, (m) => filecheck.tookOver(m[1])],
   ['DELETE', /^\/api\/filechecks\/(fck[a-f0-9]{8})$/, (m) => filecheck.deleteRun(m[1])],
   // ---- backups ----
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/backup$/, async (m, req) => {
@@ -639,7 +641,6 @@ server.on('upgrade', (req, socket, head) => {
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
     ws.on('error', () => {}); // a broken frame only closes this connection; unheard, it would end the runner
-    if (m[2] === 'vnc') filecheck.tookOver(m[1]); // a file check's live screen: StackMini's own mouse and keys stop
     const tcp = target.path ? net.connect(target.path) : net.connect(target.port, target.host);
     tcp.on('data', (d) => ws.readyState === 1 && ws.send(d));
     tcp.on('close', () => ws.close());

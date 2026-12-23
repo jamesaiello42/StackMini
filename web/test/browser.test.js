@@ -88,6 +88,10 @@ function runnerAnswer(url, method, body) {
   if (url.pathname === '/api/fs/list') return { path: dataDir, parent: '/tmp', dirs: ['vms', 'isos'], files: [], truncated: false, writable: true, missing: false, sep: '/', roots: [{ label: 'Home', path: '/Users/me' }] };
   if (url.pathname === '/api/trash') return { days: 7, items: [], totalBytes: 0 };
   if (url.pathname === '/api/filechecks') return checks;
+  if (url.pathname.startsWith('/api/filechecks/') && url.pathname.endsWith('/live')) {
+    const { live, ...run } = checks[0];
+    return { run, live: run.final ? null : live, now: new Date().toISOString(), reporting: false, log: '12:00:00 Booted: Windows\n12:00:05 Opened it' };
+  }
   if (url.pathname.startsWith('/api/filechecks/')) return checks[0];
   if (url.pathname === '/api/sandbox/runs' || url.pathname === '/api/backups') return [];
   return { ok: true };
@@ -512,11 +516,44 @@ check('file check: a running one offers its live screen, more time and an early 
     await page.size(820, 900);
     assert.ok(await tooWide() <= 0, 'fits a tablet');
     await page.goto(`${BASE}/console.html?check=fck0123abcd`);
-    await page.until('the wait for the screen', () => /screen isn't there yet/.test(document.querySelector('#overlay').textContent));
+    await page.until('the wait for the screen', () => /Getting the sandbox ready/.test(document.querySelector('#overlay').textContent));
     assert.deepEqual(await page.run(() => ['#clip-btn', '#files-btn', '#usb-btn', '#vmsize', '#vmsize-hint'].filter((s) => document.querySelector(s).getClientRects().length)), []);
     assert.equal(await page.run(() => document.querySelector('#back').getAttribute('href')), '/#/sandbox');
+    // what the file does, beside the screen, while it does it
+    const evil = '<img src=x onerror=alert(1)>';
+    const SETUP = 'C:\\Users\\pat\\Downloads\\Setup.exe';
+    const live = {
+      verdict: 'suspicious', notes: ['It asked for administrator rights and got them'], autoruns: [`Run key HKCU : ${evil} = x`], dns: ['stackmini-test.example'], fakenet: null, sampleRan: true,
+      flags: [{ level: 'suspicious', at: 65, text: `Tried to connect to 203.0.113.9 port 443 (SynSent) ${evil}` }],
+      processes: [
+        { pid: 10, parent: 4, name: 'cmd.exe', path: 'C:\\Windows\\System32\\cmd.exe', cmd: `cmd /c start "" "${SETUP}"`, sample: true, outside: false },
+        { pid: 11, parent: 10, name: 'Setup.exe', path: SETUP, cmd: SETUP, sample: true, outside: false },
+        { pid: 12, parent: 11, name: evil, path: 'C:\\Users\\Public\\x.exe', cmd: 'x', sample: false, outside: true },
+        { pid: 90, parent: 4, name: 'svchost.exe', path: 'C:\\Windows\\System32\\svchost.exe', cmd: '', sample: false, outside: false },
+      ],
+      connections: [{ remote: '203.0.113.9', port: 443, state: 'SynSent', pid: 12 }],
+      files: { total: 2, list: [{ path: 'C:\\Users\\Public\\a.txt', size: 5 }, { path: 'C:\\Users\\Public\\x.exe', size: 5000 }] },
+    };
+    checks[0].endsAt = new Date(Date.now() + 200e3).toISOString();
+    checks[0].live = live;
+    await page.until('the programs', () => document.querySelectorAll('#ck-body details').length >= 4);
+    const tree = await page.run(() => [...document.querySelectorAll('#ck-body > details:not(.group) summary')].map((s) => `${s.querySelector('[data-depth]').dataset.depth} ${s.querySelector('b').textContent}`));
+    assert.deepEqual(tree, ['0 cmd.exe', '1 Setup.exe', `2 ${evil}`], 'who started what, and other programs apart');
+    assert.match(await page.run(() => document.querySelector('.ck-head').textContent), /1 warning so far[\s\S]*[23]:\d\d left/);
+    const shown = (tab) => page.run((k) => { document.querySelector(`[data-tab=${k}]`).click(); return document.querySelector('#ck-body').textContent; }, tab);
+    assert.match(await shown('flags'), /1:05 Tried to connect[\s\S]*Normal for an installer/);
+    assert.match(await shown('network'), /203\.0\.113\.9:443[\s\S]*SynSent · <img[\s\S]*stackmini-test\.example/);
+    assert.match(await shown('files'), /start automatically[\s\S]*x\.exe[\s\S]*a\.txt/, 'program files first');
+    assert.match(await shown('log'), /Opened it/);
+    assert.equal(await page.run(() => document.querySelectorAll('#ck-body img').length), 0, 'text from the VM is only text');
+    for (const [w, h, phone] of [[390, 844, true], [820, 900], [1280, 900]]) {
+      await page.size(w, h, phone);
+      assert.ok(await page.run(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('#screen').getBoundingClientRect().height > 200 && document.querySelector('#ck-body').getBoundingClientRect().height > 150), `fits ${w} px`);
+    }
     checks[0].final = true;
     checks[0].state = 'done';
+    checks[0].report = { ...live, complete: true };
+    await page.until('the report', () => /Suspicious/.test(document.querySelector('#ck-verdict').textContent) && !document.querySelector('#ck-finish').getClientRects().length);
     await page.until('the end', () => /check has ended/.test(document.querySelector('#overlay').textContent));
   } finally {
     checks.length = 0;
