@@ -6,7 +6,7 @@ import { which, run, dataPath } from './util.js';
 import { buildSeed } from './cloudinit.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
 import { saveUnattend, legacyWindows } from './windrivers.js';
-import { hardwareSetupPatch } from './win9x.js';
+import { hardwareSetupPatch, diskGeometry } from './win9x.js';
 import { withVm } from './vmlock.js';
 import { checkImage } from './imagecheck.js';
 import { onDisk } from './durable.js';
@@ -93,8 +93,32 @@ async function prepareWindows98(src, disk, k) {
   }
 }
 
-async function virtualSize(file, force = false) {
-  const { stdout } = await run(which('qemu-img'), ['info', ...(force ? ['-U'] : []), '--output=json', file]);
+/** How a stopped Windows 95, 98 or Me VM's disk counts its sectors (diskGeometry in win9x.js), as QEMU's disk options, or ''. */
+export async function bootGeometry(id) {
+  const io = which('qemu-io');
+  const disk = paths(id).disk;
+  if (!io || !fs.existsSync(disk)) return '';
+  try {
+    return await crypt.withKey(id, async (k) => {
+      const target = k ? [...k.objects, ...crypt.imgArgs(k, disk)] : ['-f', 'qcow2', disk];
+      const read = async (at, length) => {
+        const { stdout } = await run(io, ['-r', '-c', `read -v ${at} ${length}`, ...target]);
+        const bytes = [...stdout.matchAll(/^[0-9a-f]{8,}:((?: +[0-9a-f]{2}){1,16}) /gm)].map((m) => m[1].replace(/ /g, ''));
+        return Buffer.from(bytes.join(''), 'hex');
+      };
+      const g = await diskGeometry(read);
+      if (!g) return '';
+      const cylinders = Math.min(1024, Math.floor((await virtualSize(disk, false, k)) / 512 / (g.heads * g.sectors)));
+      return cylinders ? `,lcyls=${cylinders},lheads=${g.heads},lsecs=${g.sectors}` : '';
+    });
+  } catch (e) {
+    console.error("Couldn't read how the disk counts its sectors:", e.message);
+    return '';
+  }
+}
+
+async function virtualSize(file, force = false, k = null) {
+  const { stdout } = await run(which('qemu-img'), ['info', ...(force ? ['-U'] : []), '--output=json', ...(k ? k.objects : []), ...crypt.imgArgs(k, file)]);
   return JSON.parse(stdout)['virtual-size'];
 }
 

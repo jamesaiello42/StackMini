@@ -326,7 +326,7 @@ test('Windows 7 and XP get an older PC: i440FX, BIOS, IDE, USB 1.1 tablet, inbox
 });
 
 test('Windows 95, 98 and Me get only hardware they know, and a CPU that survives a restart', async () => {
-  const { audioDevice } = await import('../src/qemu.js');
+  const { audioDevice, looseHashes } = await import('../src/qemu.js');
   const nine = { os: 'windows', arch: 'x86_64', firmware: 'bios', winVersion: '9x', cpus: 4, memoryMB: 4096, audio: 'auto' };
   const a = args(nine, { accel: 'tcg', vdagent: true });
   assert.match(a, /-machine pc,pcspk-audiodev=snd0/);
@@ -342,6 +342,11 @@ test('Windows 95, 98 and Me get only hardware they know, and a CPU that survives
   assert.doesNotMatch(args({ ...nine, usb: [{ vendorId: '2341', productId: '0043' }], shares: [{ tag: 'a', path: '/x' }] }, { accel: 'tcg' }), /usb-host|9p/);
   assert.match(args(nine, { accel: 'hvf' }), /-cpu pentium3,-apic /, "today's CPUs are too new for it");
   assert.equal(audioDevice({ ...nine, audio: 'hda' }), 'sb16');
+  const geometry = ',lcyls=1024,lheads=128,lsecs=63';
+  assert.match(args(nine, { accel: 'tcg', geometry }), /ide-hd,bus=ide\.0,unit=0,drive=hd0,bootindex=\d,lcyls=1024,lheads=128,lsecs=63 /, 'an enlarged disk still starts');
+  assert.doesNotMatch(args({ ...nine, winVersion: 'xp' }, { accel: 'tcg', geometry }), /lheads/);
+  const disk = (g) => ['-device', `ide-hd,drive=hd0,bootindex=0${g}`];
+  assert.deepEqual(looseHashes(disk(geometry)), looseHashes(disk('')), 'a VM suspended before this still resumes');
   const me = args({ ...nine, audio: 'ac97' }, { accel: 'tcg' });
   assert.match(me, /-device AC97,audiodev=snd0/, "Windows Me has a driver for it");
   assert.doesNotMatch(me, /sb16/);
