@@ -190,3 +190,25 @@ test('a question the runner never got is asked once more; the first good answer 
   assert.match(w.err, /GET \/api\/filechecks: the runner didn't answer within 2500 ms; asked again, and it did/);
   assert.doesNotMatch(w.err, new RegExp(id));
 });
+
+test('questions share a connection, one that the runner closes is replaced, and a lost question is asked up to three times', async () => {
+  const w = await webWith({ 'vms.json': { vms: [] } });
+  const seen = new Set();
+  const onRequest = (req) => { if (req.url === '/api/filechecks') seen.add(req.socket); };
+  runner.prependListener('request', onRequest);
+  const answers = (n) => { lost['/api/filechecks'] = Array.from({ length: n }, () => [0, 200, ['fine']]); };
+  try {
+    answers(4);
+    for (let i = 0; i < 4; i++) assert.deepEqual(await w.api('GET', '/api/filechecks'), ['fine']);
+    assert.equal(seen.size, 1);
+    answers(1);
+    runner.closeAllConnections();
+    assert.deepEqual(await w.api('GET', '/api/filechecks'), ['fine']);
+    assert.equal(seen.size, 2);
+    lost['/api/filechecks'] = [[], [], [0, 200, ['the third answer']]];
+    assert.deepEqual(await w.api('GET', '/api/filechecks'), ['the third answer']);
+    assert.match(w.err, /answer within 5000 ms; asked again/);
+  } finally {
+    runner.off('request', onRequest);
+  }
+});

@@ -75,14 +75,15 @@ if (db.vms.map((v) => hashStoredPassword(v.cloudInit)).some(Boolean)) {
  * A JSON request that waits for its answer as long as timeoutMs says. (fetch gives up after 5
  * minutes without an answer, whatever its signal says, and copying a disk takes longer.)
  */
-function requestJson(url, { method = 'GET', headers = {}, body, timeoutMs }) {
+function requestJson(url, { method = 'GET', headers = {}, body, timeoutMs, agent = false, signal }) {
   return new Promise((resolve, reject) => {
     const text = body ? JSON.stringify(body) : null;
     const u = new URL(url);
+    const timeout = AbortSignal.timeout(timeoutMs);
     const req = (u.protocol === 'https:' ? https : http).request(u, {
-      method, agent: false,
+      method, agent: u.protocol === 'http:' && agent,
       headers: { ...headers, 'content-type': 'application/json', 'content-length': text ? Buffer.byteLength(text) : 0 },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
@@ -93,7 +94,11 @@ function requestJson(url, { method = 'GET', headers = {}, body, timeoutMs }) {
         resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, data });
       });
     });
-    req.on('error', reject);
+    req.on('error', (e) => {
+      // the runner closed the kept connection just then: ask on a new one
+      if (agent && req.reusedSocket && e.code === 'ECONNRESET') return resolve(requestJson(url, { method, headers, body, timeoutMs, signal }));
+      reject(e);
+    });
     req.end(text);
   });
 }
@@ -102,26 +107,36 @@ function requestJson(url, { method = 'GET', headers = {}, body, timeoutMs }) {
 export const isBusy = (e) => e.status === 409 && /^This VM is busy/.test(e.message);
 
 const ASK_AGAIN_MS = 2500;
+const MAX_TRIES = 3;
+// Questions share a few connections that stay open: each new one is another that can get lost.
+const kept = new http.Agent({ keepAlive: true, maxFreeSockets: 8 });
 /**
  * A short question to the runner. Docker now and then loses a new connection to the Mac: the runner
- * never sees it, and nothing says so. Without an answer in ASK_AGAIN_MS it is asked once more, and
- * the first good answer counts. Only for questions (GET): a job must never be started twice.
+ * never sees it, and nothing says so. Without an answer in ASK_AGAIN_MS it is asked again on a new
+ * connection, and the first good answer counts. Only for questions (GET): a job must never be
+ * started twice.
  */
 async function ask(url, opts, label) {
-  const first = requestJson(url, opts);
-  let timer;
-  const soon = await Promise.race([first, new Promise((r) => { timer = setTimeout(r, ASK_AGAIN_MS); })]).finally(() => clearTimeout(timer));
-  if (soon) return soon;
-  const again = requestJson(url, { ...opts, timeoutMs: opts.timeoutMs - ASK_AGAIN_MS });
+  const tries = [];
+  const settled = new AbortController(); // then the tries that are still waiting can stop
   const good = (asked, n) => asked.then((r) => { if (!r.ok) throw Object.assign(new Error('not a good answer'), { answer: r }); return { r, n }; });
-  try {
-    const { r, n } = await Promise.any([good(first, 1), good(again, 2)]);
-    if (n === 2) console.warn(`${label}: the runner didn't answer within ${ASK_AGAIN_MS} ms; asked again, and it did`);
-    return r;
-  } catch (e) {
-    const answered = e.errors.find((x) => x.answer);
-    if (answered) return answered.answer; // it did answer: with an error
-    throw e.errors[0];
+  for (let n = 1; ; n++) {
+    tries.push(good(requestJson(url, { ...opts, timeoutMs: opts.timeoutMs - (n - 1) * ASK_AGAIN_MS, agent: n === 1 && kept, signal: settled.signal }), n));
+    let timer;
+    const end = await Promise.race([
+      Promise.any(tries).catch((e) => ({ errors: e.errors })),
+      ...(n < MAX_TRIES ? [new Promise((r) => { timer = setTimeout(r, ASK_AGAIN_MS); })] : []),
+    ]);
+    clearTimeout(timer);
+    if (!end) continue;
+    settled.abort();
+    if (end.errors) {
+      const answered = end.errors.find((x) => x.answer);
+      if (answered) return answered.answer; // it did answer: with an error
+      throw end.errors[0];
+    }
+    if (end.n > 1) console.warn(`${label}: the runner didn't answer within ${(end.n - 1) * ASK_AGAIN_MS} ms; asked again, and it did`);
+    return end.r;
   }
 }
 

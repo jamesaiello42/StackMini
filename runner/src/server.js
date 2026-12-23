@@ -644,6 +644,7 @@ server.on('upgrade', (req, socket, head) => {
 
 refreshMemory();
 setInterval(refreshMemory, 30_000).unref();
+server.keepAliveTimeout = 65_000; // the web app keeps a few connections open, and asks something at least once a minute
 server.listen(PORT, BIND, () => {
   watchStalls();
   const i = info();
