@@ -21,6 +21,7 @@ import {
 } from '/vm-hardware.js';
 import { drawWebLinks } from '/links.js';
 import { appsCard, drawApps } from '/apps-card.js';
+import { containersCard, drawContainers } from '/containers.js';
 import { updatesCard, drawUpdates } from '/updates.js';
 import { deployModal } from '/new-vm.js';
 import { sharesCard, bindShares, usbCard, bindUsb, rdpCard, bindRdp } from '/vm-cards.js';
@@ -58,6 +59,14 @@ export async function viewVm(id) {
       if (r) { vm = r; drawHead(); }
     };
   };
+  // a container's ports opened while the page was open: Settings has them too, so that saving it doesn't close them
+  const portsChanged = (list) => {
+    const form = $('#settings');
+    if (!form || form.classList.contains('changed')) return;
+    vm.portForwards = list;
+    setupPortForwards(form, list);
+    saved();
+  };
   const refresh = async () => {
     const wasPending = !!vm.status?.pending;
     const wasRunning = !!vm.status?.running;
@@ -74,7 +83,7 @@ export async function viewVm(id) {
     drawSpace(vm);
     if (wasBackingUp && !vm.status?.backup) { loadBackups(); lastLine(); }
     if ($('#vm-head')) drawHead();
-    if (wasRunning !== !!vm.status?.running) { drawApps(vm); drawUpdates(vm); loadSnaps(); drawDrives(); }
+    if (wasRunning !== !!vm.status?.running) { drawApps(vm); drawContainers(vm, portsChanged); drawUpdates(vm); loadSnaps(); drawDrives(); }
   };
 
   v.innerHTML = `
@@ -114,6 +123,7 @@ export async function viewVm(id) {
       </form>
       <div class="stack">
         ${appsCard(vm)}
+        ${containersCard(vm)}
         <div class="card stack">
           <h2 class="u-h2">Logs</h2>
           <div class="btn-row" id="log-tabs"></div>
@@ -171,6 +181,7 @@ export async function viewVm(id) {
   jumpBar($('.jump', v), v);
   bindHealth(v, id);
   drawApps(vm);
+  drawContainers(vm, portsChanged);
   drawUpdates(vm);
   drawSpace(vm);
   bindUsage(v, id, vm.engine === 'tart' ? [DISK] : [CPU, ram(vm.memoryMB), DISK, NET]);

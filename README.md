@@ -43,6 +43,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 
 - **Quick create:** pick Ubuntu, Debian, Fedora or AlmaLinux and get a VM you can SSH into in about a minute. Cloud-init sets up your user, so there's no installer to click through. Type your GitHub username to add your public SSH keys.
 - **App server:** pick from 17 Docker apps, such as Jellyfin, Nextcloud, Home Assistant and Immich, and get a Linux server that installs them by itself. Each opens with one tap.
+- **Your own containers:** deploy any Compose file or Dockerfile on a Linux machine from its page. StackMini installs Docker and opens the ports.
 - **Install from an ISO:** a one-click catalog of popular distros, any URL, or your own upload. Windows 11 comes ready with UEFI, Secure Boot, a TPM 2.0 chip and network drivers, and can skip the Microsoft account.
 - **macOS guests** on Apple Silicon, through [Tart](https://tart.run) and Apple's Virtualization framework.
 - **Older Windows:** presets for Windows 10, 7, XP, and 95, 98 or Me, with hardware they know. They're emulated on Apple Silicon, so they're slow.
@@ -162,6 +163,14 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 - **Where things are:** each app is a folder in `/opt/apps` on the server, with its `compose.yaml`, its passwords (`.env`) and its data. Media and downloads are in `/srv/media`. The files are yours to change; StackMini doesn't write over them.
 - **Update an app:** `cd /opt/apps/jellyfin && sudo docker compose pull && sudo docker compose up -d`. Back up the machine first if its data matters.
 - **Pi-hole** can only serve your other devices when the server is on the **Bridged** network.
+
+**Your own containers** go on any Linux machine that runs: open its page and click **Deploy a container…** on the **Containers** card. Paste or open a Compose file or a Dockerfile, or start from an app of the list, such as Jellyfin, and change what you like. StackMini installs Docker if the machine doesn't have it, starts the container, and opens its ports on the Mac while the machine runs. **App server** has the same form for a new server.
+
+- **What it needs:** the guest agent (Quick create and App server install it), a system whose own packages have Docker with Compose 2 (Ubuntu, Debian 13), or Docker already installed, and a network on NAT or Bridged. Images need a version for the machine's processor: ARM64 on Apple Silicon.
+- **Dockerfile:** only the file itself is sent, so it can't `COPY` files from your computer. Give the ports, or let StackMini use its `EXPOSE` lines.
+- **Ports:** devices on your network can reach them, like an app server's. A port below 1024 gets 8000 added (80 becomes 8080), and one that's taken gets the next free one.
+- **Edit… and Remove…:** deploying again also gets the newest images. Removing keeps the data in `/opt/apps` unless you tick the box.
+- **Passwords** in the files stay in the machine; StackMini doesn't store them.
 
 The apps are their makers' own images, or LinuxServer.io's. Apps that only work over HTTPS, such as Vaultwarden, aren't in the list, because the server has no certificate.
 
@@ -581,6 +590,7 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 |---|---|---|
 | GET / POST | `/api/vms` | List and create (ISO install or `sourceImage` import) |
 | POST | `/api/vms/quick` | Cloud image + cloud-init (`image`, `cloudInit{username, sshKeys, password, packages, customUserData}`, and `apps`: a list of app ids for an app server) |
+| GET / POST / DELETE | `/api/vms/:id/containers`, `/api/vms/:id/containers/:name`, `/api/vms/:id/containers/:name/log` | Your own containers: list, deploy (`name`, `kind: 'compose'\|'dockerfile'`, `compose` or `dockerfile`, `env`, `port`, `replace`), read the files or the log, remove (`data: true` deletes its data). From a signed-in browser only |
 | GET / PATCH / DELETE | `/api/vms/:id` | Read, change settings, delete (to Recently deleted; `?permanent=1` erases it right away) |
 | GET / DELETE | `/api/trash` | Recently deleted: list (with sizes), or erase everything in it |
 | POST / DELETE | `/api/trash/:key/restore`, `/api/trash/:key` | Restore a deleted VM, or erase it now |
