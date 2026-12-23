@@ -322,7 +322,7 @@ test("behaviour: on the fake internet, Windows' own traffic is no red flag, and 
   const b = await import('../src/behaviour.js');
   const w = () => b.newWatch({ agent: 5, processes: [], autoruns: [], connections: [], dns: [] });
   const quiet = { dns: ['www.msftconnecttest.com', 'settings-win.data.microsoft.com', '1.0.66.10.in-addr.arpa'], connections: [
-    { remote: '10.66.0.1', port: 443, proto: 'TCP', count: 40 }, { remote: '10.66.0.255', port: 137, proto: 'UDP', count: 1 }, { remote: '239.255.255.250', port: 1900, proto: 'UDP', count: 2 }] };
+    { remote: '10.66.0.1', port: 443, proto: 'TCP', count: 40 }, { remote: '10.66.0.1', port: 0, proto: 'ICMP', count: 1 }, { remote: '10.66.0.255', port: 137, proto: 'UDP', count: 1 }, { remote: '239.255.255.250', port: 1900, proto: 'UDP', count: 2 }] };
   const calm = w();
   b.addSample(calm, { processes: [], autoruns: [], dns: [], connections: [{ remote: '10.66.0.1', port: 443, state: 'TimeWait', pid: 0 }] });
   const rep = b.buildReport(calm, { sample: 'C:\\a.exe', fakenet: quiet });
@@ -356,13 +356,16 @@ test('behaviour: a name counts when the file asked for it, not when Windows did'
     { pid: 9, parent: 4, name: 'a.exe', path: 'C:\\a.exe', cmd: '' }, { pid: 10, parent: 9, name: 'curl.exe', path: `${sys}curl.exe`, cmd: '' },
     { pid: 20, parent: 700, name: 'dropped.exe', path: 'C:\\Users\\Public\\dropped.exe', cmd: '' }] });
   const lookups = b.parseLookups(JSON.stringify({ lookups: [
-    { pid: 700, name: 'store.example.' }, { pid: 700, name: 'Both.example' }, { pid: 10, name: 'both.example' }, { pid: 20, name: 'dropped.example' }, { pid: 999, name: 'unknown.example' }, { pid: 9, name: 'printer' }] }));
+    { pid: 700, name: 'store.example.' }, { pid: 700, name: 'Both.example' }, { pid: 10, name: 'both.example' }, { pid: 20, name: 'dropped.example' }, { pid: 999, name: 'unknown.example' }, { pid: 9, name: 'printer' }, { pid: 9, name: '..localmachine' }] }));
   const rep = b.buildReport(w, { sample: 'C:\\a.exe', lookups, fakenet: { dns: ['store.example', 'both.example', 'raw.example'], connections: [] } });
   const text = rep.flags.map((f) => f.text).join('\n');
   assert.match(text, /Looked up 2 names on the fake internet: both\.example, raw\.example$/m, 'the file asked, or nobody knows who did');
   assert.match(text, /Looked up 2 names: dropped\.example, unknown\.example$/m);
   assert.deepEqual(rep.windowsOwn, ['store.example']);
   assert.deepEqual(rep.lookups.find((l) => l.name === 'both.example').by, ['svchost.exe', 'curl.exe']);
+  // with Windows' log of started programs, a process that isn't in it was there before the file
+  b.addStarted(w, [], 'C:\\a.exe');
+  assert.match(b.buildReport(w, { sample: 'C:\\a.exe', lookups }).flags.map((f) => f.text).join('\n'), /Looked up 2 names: both\.example, dropped\.example$/m);
   assert.deepEqual(b.parseLookups('nothing'), []);
   assert.doesNotMatch(b.windowsLookupsScript("2026-12-22'; calc"), /calc/, 'the time goes in encoded');
 });

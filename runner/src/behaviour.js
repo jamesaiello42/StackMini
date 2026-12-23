@@ -97,7 +97,7 @@ $r | ConvertTo-Json -Compress -Depth 4
 
 /** Its output as a list of { name, pid }. A name without a dot is a PC on the same network: left out. */
 export const parseLookups = (out) => arr(lastJson(out)?.lookups).slice(0, 500)
-  .map((x) => ({ name: str(x?.name, 255).toLowerCase().replace(/\.$/, ''), pid: Number(x?.pid) || 0 })).filter((x) => x.name.includes('.'));
+  .map((x) => ({ name: str(x?.name, 255).toLowerCase().replace(/\.$/, ''), pid: Number(x?.pid) || 0 })).filter((x) => /^[^.]+\./.test(x.name));
 
 // One line of JSON: every program started since the "before" snapshot (the guest's own clock),
 // from the Security log. Only that time goes into the script, base64-encoded. after: a record's
@@ -280,7 +280,7 @@ const WINDOWS_NAMES = ['www.msftconnecttest.com', 'ipv6.msftconnecttest.com', 'd
   'clients2.google.com', 'config.edge.skype.com', 'ecs.office.com', 'assets.msn.com', 'api.msn.com', 'www.msn.com', 'ntp.msn.com', 'www.bing.com', 'th.bing.com', 'r.bing.com', 'www.xboxab.com',
   'wdcp.microsoft.com', 'wdcpalt.microsoft.com', 'edge.microsoft.com', 'fe3cr.delivery.mp.microsoft.com', 'slscr.update.microsoft.com', 'go.microsoft.com',
   'edge-consumer-static.azureedge.net', 'searchapp.bundleassets.example', 'ocsp.digicert.com', 'crl3.digicert.com', 'crl4.digicert.com', 'oneocsp.microsoft.com', 'www.microsoft.com'];
-const WINDOWS_ZONES = ['.data.microsoft.com', '.windowsupdate.com', '.update.microsoft.com', '.delivery.mp.microsoft.com', '.cdp.microsoft.com', '.iris.microsoft.com', '.smartscreen.microsoft.com', '.nelreports.net', '.in-addr.arpa', '.ip6.arpa'];
+const WINDOWS_ZONES = ['.data.microsoft.com', '.windowsupdate.com', '.update.microsoft.com', '.mp.microsoft.com', '.cdp.microsoft.com', '.iris.microsoft.com', '.smartscreen.microsoft.com', '.nelreports.net', '.in-addr.arpa', '.ip6.arpa'];
 export const windowsOwnName = (name) => {
   const n = String(name).toLowerCase().replace(/\.$/, '');
   return WINDOWS_NAMES.includes(n) || WINDOWS_ZONES.some((z) => n.endsWith(z));
@@ -289,7 +289,7 @@ export const windowsOwnName = (name) => {
 // more than the name does (which has a flag of its own). An address the file knew by itself keeps
 // its number in the log. Broadcasts are Windows saying hello on its network.
 const HELPER = '10.66.0.1';
-const isChatter = (c) => (c.remote === HELPER && [80, 443].includes(c.port)) || c.remote === '10.66.0.255' || c.remote === '255.255.255.255' || /^(22[4-9]|23\d)\./.test(c.remote);
+const isChatter = (c) => (c.remote === HELPER && ([80, 443].includes(c.port) || c.proto === 'ICMP')) || c.remote === '10.66.0.255' || c.remote === '255.255.255.255' || /^(22[4-9]|23\d)\./.test(c.remote);
 
 /** What came on the fake internet since `before` (the log as it was when the file was opened). */
 export function fakenetSince(now, before) {
@@ -347,12 +347,13 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
   const before = new Set(w.before?.autoruns || []);
   const autoruns = (w.last?.autoruns || []).filter((a) => !before.has(a) && !DEFENDER_OWN.test(a)).slice(0, 100);
   const sampleLc = String(sample || '').toLowerCase();
-  const processes = [...w.processes.values()].slice(0, 200).map((p) => ({
+  const everyProcess = [...w.processes.values()].map((p) => ({
     ...p,
     // the file itself, or what runs it (cmd.exe for a .bat, sh for a script)
     sample: !!sampleLc && ((!!p.path && p.path.toLowerCase() === sampleLc) || String(p.cmd || '').toLowerCase().includes(sampleLc)),
     outside: !!p.path && !SYSTEM_DIR.test(p.path) && p.path.toLowerCase() !== sampleLc && !innoSetup(p.path, sample) && !innoHelper(p.path),
   }));
+  const processes = everyProcess.slice(0, 200);
   const connections = [...w.connections.values()].slice(0, 100);
   const dns = [...new Set([...w.newDns, ...lookups.map((l) => l.name).filter((n) => !fakenet?.dns.includes(n))])].slice(0, 100);
   const programs = (files?.files || []).filter((f) => PROGRAM.test(f.path) && !RECENT_LNK.test(f.path));
@@ -380,13 +381,18 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
   for (const a of autoruns) flags.push({ level: 'suspicious', text: `New way to start automatically: ${a}` });
   if (dropped.length) flags.push({ level: 'suspicious', text: `It wrote ${dropped.length} program file${dropped.length === 1 ? '' : 's'}: ${dropped.slice(0, 5).map((f) => f.path).join(', ')}${dropped.length > 5 ? ', …' : ''}` });
   // on the fake internet, what Windows itself does there is no red flag
-  const fromFile = descendants(processes);
+  const fromFile = descendants(everyProcess);
   for (const c of connections.filter((x) => !fakenet || !isChatter(x) || fromFile.has(x.pid))) flags.push({ level: 'suspicious', text: `Tried to connect to ${c.remote} port ${c.port} (${c.state})` });
   for (const c of (fakenet?.connections || []).filter((x) => !isChatter(x))) flags.push({ level: 'suspicious', text: `Reached the fake internet: ${c.remote} port ${c.port} (${c.proto}${c.count > 1 ? `, ${c.count} times` : ''})` });
   // a name only Windows' own programs asked for, and none that the file started, is no red flag;
   // one that nothing is known about is, unless Windows always asks for it
-  const running = new Map([...(w.before?.processes || []), ...processes].map((p) => [p.pid, p]));
-  const windowsAsked = (pid) => !fromFile.has(pid) && running.has(pid) && (SYSTEM_DIR.test(running.get(pid).path) || !running.get(pid).path);
+  const running = new Map([...(w.before?.processes || []), ...everyProcess].map((p) => [p.pid, p]));
+  const windowsAsked = (pid) => {
+    const p = running.get(pid);
+    // Windows logs every program that starts: one it didn't log was there before the file
+    if (!p) return !!w.startLog;
+    return !fromFile.has(pid) && (!p.path || SYSTEM_DIR.test(p.path));
+  };
   const askers = (n) => [...new Set(lookups.filter((l) => l.name === n).map((l) => l.pid))];
   const windowsOwn = [...new Set([...dns, ...(fakenet?.dns || [])])].filter((n) => windowsOwnName(n) || (askers(n).length > 0 && askers(n).every(windowsAsked)));
   const lookedUp = (names, where) => {
