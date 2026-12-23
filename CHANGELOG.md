@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Security: StackMini trusts less of what comes from outside it.** Machines, disk images, appliances, backups and share links are checked more strictly, and what they can send is limited. A backup that was changed after StackMini made it can be refused when you restore it. Restart the runner after updating.
 - **App server:** search a list of 52 Docker apps, such as Jellyfin, Nextcloud and Home Assistant, pick the ones you want, and get a Linux server that installs them by itself. They open with one tap from the Machines page. Restart the runner after updating.
 - **The pages of an app server load every time.** On a Mac, QEMU has room for one waiting connection, and a browser opens several, so Jellyfin or Portainer often didn't load. Now StackMini's runner takes the connections and hands them on. Restart the runner after updating, then turn an app server that is on off and on again.
 - **Updates of Linux machines:** see on a machine's page how many are waiting, and install them with one tap, with a snapshot first. For systems with apt or dnf that have the guest agent. Nothing is restarted for you. A machine that is still going through its first start says so, instead of "Up to date".

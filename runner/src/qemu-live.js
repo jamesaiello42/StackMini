@@ -35,6 +35,14 @@ export async function checkDiskError(id) {
   diskErrors.set(id, { pid, why });
 }
 
+const MAX_SERIAL = 64 * 1024 ** 2;
+/** A VM's serial log has no end: one that writes to it all the time would fill the Mac's drive. */
+export function trimSerial(id, max = MAX_SERIAL) {
+  const { serial } = paths(id);
+  // blocks, not size: QEMU goes on writing where it was, so the file keeps its length with a hole at the start
+  try { if (fs.statSync(serial).blocks * 512 > max) fs.truncateSync(serial, 0); } catch {} // no log yet
+}
+
 // ---------- removable media (live) ----------
 /** Put a disc in a CD drive of a running VM, or eject it (file = null). slot 0 = installer, 1 = extra. */
 export async function changeMedia(id, slot, iso) {

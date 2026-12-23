@@ -55,6 +55,24 @@ test('share links: view-only consoles drop keys, mouse and clipboard; unknown me
   assert.match(new RfbInputFilter({ viewOnly: true }).push(Buffer.concat([Buffer.from('RFB 003.008\n'), Buffer.from([30])])).error, /security type/);
 });
 
+test('share links: a guest can\'t make StackMini hold endless data, or send the VM a power message', async () => {
+  const { RfbInputFilter } = await import('../src/shares.js');
+  const hand = Buffer.concat([Buffer.from('RFB 003.008\n'), Buffer.from([1, 1])]);
+  const cut = (n) => { const b = Buffer.alloc(8); b[0] = 6; b.writeInt32BE(n, 4); return b; };
+  for (const n of [0x7fffffff, -0x80000000, 5 * 1024 ** 2]) {
+    assert.match(new RfbInputFilter({ viewOnly: true }).push(Buffer.concat([hand, cut(n)])).error, /too long/);
+  }
+  // a long paste still arrives whole, and quickly, in however many pieces
+  const f = new RfbInputFilter({ viewOnly: false });
+  const paste = Buffer.concat([hand, cut(1024 ** 2), Buffer.alloc(1024 ** 2, 'a')]);
+  const out = [];
+  const started = Date.now();
+  for (let i = 0; i < paste.length; i += 16) out.push(...f.push(paste.subarray(i, i + 16)).pass);
+  assert.ok(Buffer.concat(out).equals(paste));
+  assert.ok(Date.now() - started < 5000);
+  assert.deepEqual(new RfbInputFilter({ viewOnly: false }).push(Buffer.concat([hand, Buffer.from([250, 0, 1, 2])])).pass.length, 3, 'only the greeting is passed on');
+});
+
 test('share links: guest gets one VM only, view-only input never reaches the VM, revoking disconnects', async () => {
   const { WebSocketServer, WebSocket } = await import('ws');
   const vm = await (await api('POST', '/api/vms', { name: 'share-me', os: 'linux', diskGB: 4 })).json();

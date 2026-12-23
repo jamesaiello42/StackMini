@@ -40,14 +40,16 @@ test('restoring a backup brings back every file, leaves the backup alone and cle
   const set = path.join(root, 'web-ab12', '2026-01-01T00-00-00');
   fs.mkdirSync(path.join(set, 'tpm'), { recursive: true });
   const files = ['disk.qcow2', 'disk-d1.qcow2', 'efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json', 'tpm/tpm2-00.permall'];
-  for (const f of files) fs.writeFileSync(path.join(set, f), `contents of ${f}`);
+  // the disks start like a qcow2 image that names no other file
+  const contents = (f) => `${/^disk/.test(f) ? `QFI\u00fb\0\0\0\u0003${'\0'.repeat(72)}` : ''}contents of ${f}`;
+  for (const f of files) fs.writeFileSync(path.join(set, f), contents(f), 'latin1');
   fs.writeFileSync(path.join(set, 'vm.json'), '{"vm":{"name":"web"}}');
   const id = 'rest0001';
   try {
     await restoreBackup(root, 'web-ab12/2026-01-01T00-00-00', { id, name: 'web (restored)' });
     for (const f of files) {
-      assert.equal(fs.readFileSync(path.join(vmDir(id), f), 'utf8'), `contents of ${f}`, f);
-      assert.equal(fs.readFileSync(path.join(set, f), 'utf8'), `contents of ${f}`, `${f} in the backup`);
+      assert.equal(fs.readFileSync(path.join(vmDir(id), f), 'latin1'), contents(f), f);
+      assert.equal(fs.readFileSync(path.join(set, f), 'latin1'), contents(f), `${f} in the backup`);
     }
     // never over a VM that exists
     fs.writeFileSync(path.join(vmDir(id), 'disk.qcow2'), 'newer work');

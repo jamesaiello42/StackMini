@@ -156,6 +156,7 @@ app.post('/api/login', wrap(async (req, res) => {
   res.json({ ok: true, user: ADMIN_USER });
 }));
 app.post('/api/logout', (req, res) => {
+  if (req.headers['x-vmm'] !== '1') return res.status(403).json({ error: 'missing x-vmm header' });
   res.clearCookie('vmm_session');
   res.json({ ok: true });
 });

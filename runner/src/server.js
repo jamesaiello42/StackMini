@@ -70,8 +70,8 @@ function httpError(status, message) {
   return e;
 }
 
-function authorized(req, url) {
-  const given = (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('token') || '';
+function authorized(req) {
+  const given = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const a = Buffer.from(given);
   const b = Buffer.from(TOKEN);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
@@ -480,7 +480,7 @@ const server = http.createServer({ requestTimeout: 0 }, async (req, res) => {
     res.end(JSON.stringify(obj));
   };
   if (url.pathname === '/healthz') return send(200, { ok: true });
-  if (!authorized(req, url)) return send(401, { error: 'unauthorized' });
+  if (!authorized(req)) return send(401, { error: 'unauthorized' });
   const shot = url.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/screenshot$/);
   if (shot && req.method === 'GET') {
     try {
@@ -633,7 +633,7 @@ const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
   const url = urlOf(req);
   const m = url?.pathname.match(/^\/api\/vms\/([a-z0-9]+)\/(vnc|audio|rdp)$/);
-  if (!m || !authorized(req, url)) {
+  if (!m || !authorized(req)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     return socket.destroy();
   }
@@ -701,7 +701,10 @@ server.listen(PORT, BIND, () => {
   setInterval(async () => {
     if (looking) return;
     looking = true;
-    for (const id of vmIds()) if (!busyWith(id) && !backup.activeJob(id)) await qemu.checkDiskError(id).catch(() => {});
+    for (const id of vmIds()) {
+      qemu.trimSerial(id);
+      if (!busyWith(id) && !backup.activeJob(id)) await qemu.checkDiskError(id).catch(() => {});
+    }
     looking = false;
   }, 15_000).unref();
   // Recently deleted: erase what's older than its 7 days, now and once a day

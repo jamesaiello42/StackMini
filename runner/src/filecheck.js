@@ -36,8 +36,10 @@ const shotsDir = (id) => path.join(runDir(id), 'shots');
 const active = new Map(); // run id -> { cancel }
 const queue = [];
 
+// parts of a message come from the VM (user and file names, addresses): one message stays one line
+export const oneLine = (msg) => String(msg).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').slice(0, 2000);
 const note = (r, msg) => {
-  try { fs.appendFileSync(path.join(runDir(r.id), 'log.txt'), `${new Date().toISOString().slice(11, 19)} ${msg}\n`); } catch {}
+  try { fs.appendFileSync(path.join(runDir(r.id), 'log.txt'), `${new Date().toISOString().slice(11, 19)} ${oneLine(msg)}\n`); } catch {}
 };
 function publicRun(r) {
   const { template, ...rest } = r;

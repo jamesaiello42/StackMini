@@ -255,7 +255,7 @@ export function buildArgs(spec, ctx) {
   const netw = ctx.net || qemuNetwork(spec, forwardsString(spec));
   if (netw.netdev) {
     a.push('-netdev', netw.netdev);
-    const nic = spec.nic || defaultNic;
+    const nic = NIC_MODELS.includes(spec.nic) ? spec.nic : defaultNic;
     a.push('-device', `${nic},netdev=net0,mac=${macFor(spec.id)}`);
   } else if (!(spec.nics || []).length) {
     a.push('-nic', 'none'); // no network card at all
@@ -265,7 +265,7 @@ export function buildArgs(spec, ctx) {
   extra.forEach((n, i) => {
     if (!n.netdev) return;
     a.push('-netdev', n.netdev);
-    const model = NIC_MODELS.includes(spec.nics[i].model) ? spec.nics[i].model : (spec.nic || defaultNic);
+    const model = NIC_MODELS.includes(spec.nics[i].model) ? spec.nics[i].model : NIC_MODELS.includes(spec.nic) ? spec.nic : defaultNic;
     a.push('-device', `${model},netdev=net${i + 1},mac=${macFor(`${spec.id}:${i + 1}`)}`);
   });
 
@@ -292,6 +292,7 @@ export function buildArgs(spec, ctx) {
   }
   slots.sort((x, y) => x.slot - y.slot);
   for (const { sh, slot } of slots) {
+    if (!/^[\w-]{1,31}$/.test(sh.tag)) throw Object.assign(new Error('Share names use letters, digits, - and _ (up to 31)'), { status: 400 });
     const hostPath = String(sh.path).replace(/,/g, ',,'); // QEMU option syntax: a literal comma is ",,"
     a.push('-fsdev', `local,id=fs${slot},path=${hostPath},security_model=mapped-xattr${sh.readonly ? ',readonly=on' : ''}`,
       '-device', `virtio-9p-pci,id=share${slot},fsdev=fs${slot},mount_tag=${sh.tag},addr=0x${(SHARE_SLOT0 + slot).toString(16)}`);

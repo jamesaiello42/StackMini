@@ -17,3 +17,18 @@ test('a copy of a VM keeps its hardware, not its jobs, schedules or state', () =
   assert.deepEqual(copyOf(vm), { name: 'web', os: 'linux', engine: 'qemu', cpus: 2, memoryMB: 2048, tags: ['lab'], notes: 'x', portForwards: vm.portForwards });
   assert.deepEqual(vm, before, 'the VM itself is left alone');
 });
+
+test('a record out of a backup is checked like a request', async () => {
+  process.env.RUNNER_TOKEN ||= 'test-runner-token-123456';
+  process.env.ADMIN_PASSWORD ||= 'test';
+  const { validateSaved } = await import('../src/vm-fields.js');
+  const vm = { name: 'web', os: 'linux', engine: 'qemu', arch: 'aarch64', cpus: 2, memoryMB: 2048, diskGB: 20, firmware: 'uefi', tpm: false, iso: 'gone-by-now.iso',
+    network: { mode: 'nat', iface: null }, nics: [{ mode: 'internal', iface: null, name: 'lab' }], shares: [{ tag: 'docs', path: '/tmp/docs', readonly: true, slot: 3 }],
+    disks: [{ id: 'd1', sizeGB: 10, addedAt: 'x' }], portForwards: [{ proto: 'tcp', host: 2222, guest: 22 }], tags: ['lab'], notes: 'x', cloudImage: 'ubuntu-26.04' };
+  const back = validateSaved(structuredClone(vm));
+  for (const k of Object.keys(vm)) assert.deepEqual(back[k], vm[k], k);
+  for (const change of [{ nic: 'e1000,romfile=/etc/passwd' }, { diskBus: 'x' }, { cpus: '<b>' }, { iso: '../../x.iso' }, { disks: [{ id: '../x', sizeGB: 1 }] },
+    { shares: [{ tag: 'a,b', path: '/tmp' }] }, { network: { mode: 'bridged', iface: 'en0,x=y' } }, { apps: ['x; reboot'] }]) {
+    assert.throws(() => validateSaved({ ...vm, ...change }), { status: 400 }, JSON.stringify(change));
+  }
+});

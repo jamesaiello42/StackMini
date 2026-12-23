@@ -103,6 +103,8 @@ export class ShareStore {
   }
 }
 
+const MAX_CLIPBOARD = 4 * 1024 ** 2;
+
 /**
  * Filters what a share guest's browser sends to the VM's VNC server. With `viewOnly`, key presses,
  * mouse and clipboard never reach the VM, whatever the page does. Messages it can't parse end the
@@ -112,13 +114,32 @@ export class RfbInputFilter {
   constructor({ viewOnly, dropResize = () => false }) {
     this.viewOnly = viewOnly;
     this.dropResize = dropResize; // another console sets the VM's size
-    this.buf = Buffer.alloc(0);
+    this.store = Buffer.alloc(0); // room for the message that is coming in
+    this.used = 0;
+    this.want = 0; // its length, once that's known
     this.stage = 'version';
   }
 
   /** Feed bytes from the client; returns { pass: Buffer[] , error? }. */
   push(data) {
-    this.buf = Buffer.concat([this.buf, Buffer.from(data)]);
+    const d = Buffer.from(data);
+    if (this.used + d.length > this.store.length) {
+      const bigger = Buffer.alloc(Math.max(this.used + d.length, this.want));
+      this.store.copy(bigger, 0, 0, this.used);
+      this.store = bigger;
+    }
+    d.copy(this.store, this.used);
+    this.used += d.length;
+    if (this.used < this.want) return { pass: [] };
+    this.buf = this.store.subarray(0, this.used);
+    const out = this.read();
+    this.store = Buffer.from(this.buf);
+    this.used = this.store.length;
+    return out;
+  }
+
+  /** Takes the complete messages off the front of buf. */
+  read() {
     const pass = [];
     for (;;) {
       const n = this.next();
@@ -135,7 +156,8 @@ export class RfbInputFilter {
   /** Length of the next complete message (and whether to drop it), or null if more bytes are needed. */
   next() {
     const b = this.buf;
-    const need = (len, drop = false) => (b.length >= len ? { len, drop } : null);
+    this.want = 0;
+    const need = (len, drop = false) => { if (b.length >= len) return { len, drop }; this.want = len; return null; };
     switch (this.stage) {
       case 'version': { const r = need(12); if (r) this.stage = 'security'; return r; }
       case 'security': {
@@ -161,10 +183,14 @@ export class RfbInputFilter {
       case 3: return need(10); // FramebufferUpdateRequest
       case 4: return need(8, input); // KeyEvent
       case 5: return need(6, input); // PointerEvent
-      case 6: return b.length < 8 ? null : need(8 + Math.abs(b.readInt32BE(4)), input); // ClientCutText (negative = extended)
+      case 6: { // ClientCutText (negative = extended)
+        if (b.length < 8) return null;
+        const size = Math.abs(b.readInt32BE(4));
+        return size > MAX_CLIPBOARD ? this.fail('clipboard text too long') : need(8 + size, input);
+      }
       case 150: return need(10); // EnableContinuousUpdates
       case 248: return b.length < 9 ? null : need(9 + b[8]); // ClientFence
-      case 250: return need(4, input); // XVP (shutdown/reboot)
+      case 250: return need(4, true); // XVP (shutdown/reboot): the page's power buttons ask StackMini, which checks the link
       case 251: return b.length < 8 ? null : need(8 + b[6] * 16, input || this.dropResize()); // SetDesktopSize
       case 255: { // QEMU extensions
         if (b.length < 2) return null;
