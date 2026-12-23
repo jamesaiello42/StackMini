@@ -171,7 +171,7 @@ export const mouseParam = (vm) => (vm.engine === 'qemu' && vm.os === 'windows' &
 export function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
     diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta, rdp, winVersion } = vm;
-  return { id, name, engine, os, arch, ...(vm.isolated ? { isolated: true } : {}), ...(winVersion ? { winVersion } : {}), cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
+  return { id, name, engine, os, arch, ...(vm.isolated ? { isolated: true } : {}), ...(vm.reachMac ? { reachMac: true } : {}), ...(winVersion ? { winVersion } : {}), cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     screen: screen || null,
     rdp: rdp?.enabled ? { enabled: true, port: rdp.port, ...(rdp.lan ? { lan: true } : {}) } : { enabled: false },
     portForwards, ...(vm.apps?.length ? { steadyForwards: true } : {}), bootFromCd, tart, cloudInit: cloudInit && vm.apps?.length ? { ...cloudInit, ...appSetup(vm.apps) } : cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],

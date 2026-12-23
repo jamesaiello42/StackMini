@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { calls, bodies, api, dataDir } from './web-app.js';
+import { calls, bodies, api, dataDir, running } from './web-app.js';
 
 test('x86 apps (Rosetta): a Linux VM on Tart, with its limits', async () => {
   // the fake runner has no Tart, so Quick create says what's missing
@@ -276,4 +276,15 @@ test('hardware: CPU limit, priority, extra network cards and monitors are valida
   assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/cpu-limit`]), { cap: 50, priority: 'low' });
   await api('POST', `/api/vms/${vm.id}/stop`);
   await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('"Let it reach this Mac" is off, reaches the runner when it is on, and needs the VM off', async () => {
+  const { specFor } = await import('../src/core.js');
+  let vm = await (await api('POST', '/api/vms', { name: 'reach', os: 'linux' })).json();
+  assert.equal(specFor(vm).reachMac, undefined);
+  vm = await (await api('PATCH', `/api/vms/${vm.id}`, { reachMac: true })).json();
+  assert.equal(specFor(vm).reachMac, true);
+  running.add(vm.id);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { reachMac: false })).status, 409);
+  running.delete(vm.id);
 });

@@ -168,7 +168,7 @@ vmsRoutes.get('/api/stats', wrap(async (req, res) => {
 // sends these written out, and that isn't new hardware, which would need the VM to be off.
 const HARDWARE_DEFAULTS = {
   tpm: false, clipboard: true, bootMenu: false, audio: 'off', monitors: 1, nics: [], network: { mode: 'nat' }, portForwards: [], shares: [],
-  isolated: false,
+  isolated: false, reachMac: false,
 };
 const asText = (value) => JSON.stringify(value, (k, v) => (v === null ? undefined : v)); // { iface: null } is the same as no iface
 const orDefault = (vm, k, value) => value ?? (k === 'secureBoot' ? vm.os === 'windows' : HARDWARE_DEFAULTS[k] ?? null);
@@ -183,7 +183,7 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   const before = structuredClone(vm);
   const next = validateVm(changes, vm);
   const changed = (k) => changes[k] !== undefined && asText(orDefault(vm, k, next[k])) !== asText(orDefault(vm, k, vm[k]));
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated']
+  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated', 'reachMac']
     .some(changed);
   // shared folders can change while a Linux VM runs (the runner says when they can't)
   const sharesChanged = changed('shares') && JSON.stringify((next.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly])) !== JSON.stringify((vm.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly]));

@@ -31,6 +31,7 @@ const FIELDS = {
   tpm: ['TPM', onOff],
   secureBoot: ['Secure Boot', (x) => (x == null ? 'automatic' : onOff(x))],
   bootMenu: ['Boot menu', onOff],
+  reachMac: ['Reach this Mac', onOff],
   cpuCap: ['CPU limit', (x) => `${x || 100}%`],
   cpuPriority: ['CPU priority', (x) => x || 'normal'],
   usb: ['USB devices at start', (x) => list(x, (d) => d.name)],
