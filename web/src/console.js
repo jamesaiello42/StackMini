@@ -47,17 +47,16 @@ consoleRoutes.get('/api/vms/:id/console', wrap(async (req, res) => {
   if (!vm) throw bad('not found', 404);
   const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
   const password = await vncPassword(vm);
-  const inWindow = vm.engine === 'qemu' && (vm.gpu3d || 'off') !== 'off' && vm.gpu3dDisplay === 'window';
   // an emulated VM (x86-64 on Apple Silicon) is slow to take typed keys: the console types slower
   const hostArch = vm.engine === 'qemu' ? (await runner('GET', '/api/info').catch(() => ({}))).hostArch : null;
   res.json({
     ready: !!st.consoleReady, password, name: vm.name, engine: vm.engine, os: vm.os, arch: vm.arch || null, winVersion: vm.winVersion,
     emulated: !!(hostArch && vm.arch && vm.arch !== hostArch),
-    window: inWindow, running: !!st.running,
-    monitors: vm.engine === 'qemu' && (vm.display || (vm.os === 'windows' ? 'x' : 'virtio')) === 'virtio' && (vm.gpu3d || 'off') === 'off' ? vm.monitors || 1 : 1,
-    audio: vm.engine === 'qemu' && (vm.audio || 'off') !== 'off' && !inWindow,
+    running: !!st.running,
+    monitors: vm.engine === 'qemu' && (vm.display || (vm.os === 'windows' ? 'x' : 'virtio')) === 'virtio' ? vm.monitors || 1 : 1,
+    audio: vm.engine === 'qemu' && (vm.audio || 'off') !== 'off',
     // no sound card: the console still shows the button, greyed, saying how to add one
-    audioOff: vm.engine === 'qemu' && (vm.audio || 'off') === 'off' && !inWindow,
+    audioOff: vm.engine === 'qemu' && (vm.audio || 'off') === 'off',
     clipboard: vm.engine === 'qemu' && vm.clipboard !== false,
     files: vm.engine === 'qemu',
     usb: vm.engine === 'qemu' && !vm.isolated,

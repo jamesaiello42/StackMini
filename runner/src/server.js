@@ -31,7 +31,6 @@ import { wantsStart } from './freshrestart.js';
 import { powerSource } from './powersource.js';
 import * as usb from './usb.js';
 import * as isolation from './isolation.js';
-import * as gpu3d from './gpu3d.js';
 import * as rdp from './rdp.js';
 import { makeKeychain } from './keychain.js';
 import { timed, watchStalls } from './slow.js';
@@ -335,28 +334,6 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/mount$/, async (m, req) => {
     const body = await readJson(req);
     return agentDo(m[1], (a, info) => ga.mountShare(a, info, body));
-  }],
-  // ---- 3D driver for Windows guests (viogpu3d) ----
-  ['GET', /^\/api\/vms\/([a-z0-9]+)\/gpu-driver$/, (m) => agentDo(m[1], async (a, info) => {
-    if (info.os !== 'windows') throw Object.assign(new Error('The 3D driver is for Windows VMs'), { status: 400 });
-    const r = await ga.powershell(a, gpu3d.STATUS_SCRIPT, { timeoutMs: 30000 });
-    return gpu3d.parseDriverStatus(r.out);
-  })],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/gpu-driver$/, async (m, req) => {
-    const body = await readJson(req);
-    return agentDo(m[1], async (a, info) => {
-      if (info.os !== 'windows') throw Object.assign(new Error('The 3D driver is for Windows VMs'), { status: 400 });
-      const pkg = await gpu3d.driverPackage(body.mode);
-      const copied = await ga.writeFile(a, info, 'C:\\Windows\\Temp', pkg.name, fs.createReadStream(pkg.file));
-      const r = await ga.powershell(a, gpu3d.installScript(copied.path), { timeoutMs: 300000 });
-      const code = Number((r.out.match(/PNPUTIL:(-?\d+)/) || [])[1]);
-      // pnputil: 0 = done, 3010 = done, restart needed
-      if (r.code !== 0 || !(code === 0 || code === 3010)) {
-        throw Object.assign(new Error(`Installing the driver failed: ${(r.err || r.out).trim().slice(-600)}`), { status: 500 });
-      }
-      if (body.reboot) await a.cmd('guest-shutdown', { mode: 'reboot' }, 2000).catch(() => {}); // never replies on success
-      return { ok: true, package: pkg.name, sha256: pkg.sha256, rebooting: !!body.reboot, output: r.out.trim().slice(-2000) };
-    });
   }],
   // ---- a command the owner runs in one or more VMs (guestrun.js) ----
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/exec$/, async (m, req) => {

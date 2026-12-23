@@ -11,7 +11,7 @@ const ACTIONS = {
   stop: { label: 'Shut down', doing: 'Shutting down', done: 'asked to shut down', can: (vm, s) => s.running && !s.paused && !s.backup && ready(s) },
   suspend: { label: 'Suspend', doing: 'Suspending', done: 'suspended', can: (vm, s) => vm.engine === 'qemu' && s.running && !s.paused && !s.backup && !s.encryption?.encrypted && ready(s) },
   backup: { label: 'Back up', doing: 'Queueing', done: 'waiting for their backup, one after another', can: (vm, s) => ready(s) },
-  snapshot: { label: 'Snapshot', doing: 'Taking a snapshot of', done: 'have a new snapshot', can: (vm, s) => !s.suspended && !s.backup && !(s.running && (vm.engine !== 'qemu' || s.encryption?.encrypted || (vm.gpu3d || 'off') !== 'off')) && ready(s) },
+  snapshot: { label: 'Snapshot', doing: 'Taking a snapshot of', done: 'have a new snapshot', can: (vm, s) => !s.suspended && !s.backup && !(s.running && (vm.engine !== 'qemu' || s.encryption?.encrypted)) && ready(s) },
 };
 
 let job = null; // what the server runs or just finished: { id, action, finished, vms: [{ id, name, state, note, error }] }

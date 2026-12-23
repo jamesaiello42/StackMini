@@ -15,7 +15,7 @@ function body(vm, { updates: u, job }) {
     ${u.stale ? '<div class="hint">Some of its package lists couldn\'t be fetched, so there may be more. Check the machine\'s network.</div>' : ''}
     ${u.reboot ? '<div class="hint">It needs a restart to finish earlier updates.</div>' : ''}`;
   const result = busy ? `<div class="hint" role="status">${DOING[job.state]}</div>` : job?.state === 'failed' ? `<div class="error u-break-word">${esc(job.error)}</div>` : job?.did ? `<div class="hint" role="status">${esc(job.did)}.</div>` : '';
-  const canSnap = !vm.status?.encryption?.encrypted && (vm.gpu3d || 'off') === 'off';
+  const canSnap = !vm.status?.encryption?.encrypted;
   return `<div class="hint">For systems with apt or dnf that have the guest agent, such as Ubuntu and Debian. Nothing is restarted for you.</div>
     ${found}${result}
     ${job?.log && (busy || job.state === 'failed') ? '<pre class="log" id="updates-log"></pre>' : ''}

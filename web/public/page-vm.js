@@ -16,14 +16,14 @@ import {
   addressUnseenHint, noAddressHint, diskErrorHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, openConsole,
 } from '/vm-info.js';
 import {
-  setupNetworkToggle, isoOptions, hardwareFields, setupPortForwards, setupNics, bindGpu3d, readHardware,
+  setupNetworkToggle, isoOptions, hardwareFields, setupPortForwards, setupNics, readHardware,
   WIN_VERSIONS,
 } from '/vm-hardware.js';
 import { drawWebLinks } from '/links.js';
 import { appsCard, drawApps } from '/apps-card.js';
 import { updatesCard, drawUpdates } from '/updates.js';
 import { deployModal } from '/new-vm.js';
-import { sharesCard, bindShares, usbCard, bindUsb, rdpCard, bindRdp, gpuDriverCard, bindGpuDriver } from '/vm-cards.js';
+import { sharesCard, bindShares, usbCard, bindUsb, rdpCard, bindRdp } from '/vm-cards.js';
 
 // ---------------- VM detail ----------------
 export async function viewVm(id) {
@@ -89,7 +89,7 @@ export async function viewVm(id) {
     ${vm.status?.pending?.stage === 'error' ? `<div class="warn u-mb16">Setup failed: ${esc(vm.status.pending.error)}</div>` : ''}
     ${vm.status?.startError ? `<div class="warn u-mb16">The last start failed: ${esc(vm.status.startError)}</div>` : ''}
     ${vm.rosetta ? `<div class="info u-mb16"><b>x86 apps (Rosetta).</b> This ARM64 Linux VM runs x86_64 programs and <span class="mono">linux/amd64</span> containers (for example <span class="mono">docker run --platform linux/amd64 …</span>) through Apple's Rosetta, at close to native speed.
-      It runs on Virtualization.framework, so it has no snapshots while running, USB, shared folders, port forwards, extra disks or network cards, file copy, sound or 3D. SSH to it from this Mac at its own address${vm.status?.ip ? ` (<span class="mono">${esc(vm.status.ip)}</span>)` : ''}. A VPN app on the Mac can keep it off the network (NAT); bridged networking avoids that.</div>` : ''}
+      It runs on Virtualization.framework, so it has no snapshots while running, USB, shared folders, port forwards, extra disks or network cards, file copy or sound. SSH to it from this Mac at its own address${vm.status?.ip ? ` (<span class="mono">${esc(vm.status.ip)}</span>)` : ''}. A VPN app on the Mac can keep it off the network (NAT); bridged networking avoids that.</div>` : ''}
     ${vm.template ? `<div class="info u-mb16"><b>This is a template.</b> It can't be started; deploy new VMs from it instead. Its disk is locked read-only so linked VMs stay valid.
       <div class="btn-row u-mt10"><button class="btn small primary" id="tpl-deploy">Deploy</button><button class="btn small" id="tpl-off">Convert back to a VM</button></div></div>` : ''}
     ${vm.baseTemplate ? `<div class="hint u-linked">Linked to template <a href="#/vm/${vm.baseTemplate}">${esc(state.tplName || 'template')}</a>: its disk only stores changes on top of it.</div>` : ''}
@@ -154,7 +154,6 @@ export async function viewVm(id) {
         ${vm.template ? '' : '<div class="card stack" id="weblinks-card"></div><div class="card stack" id="links-card"></div>'}
         ${usbCard(vm)}
         ${rdpCard(vm)}
-        ${gpuDriverCard(vm)}
         ${vm.engine === 'qemu' ? '<div class="card stack" id="storage-card"></div>' : ''}
         ${activityCard()}
         <div class="card stack">
@@ -170,10 +169,6 @@ export async function viewVm(id) {
   setupPortForwards(v, vm.portForwards);
   setupNics(v, vm.nics);
   setupNetworkToggle(v);
-  const hwRoot = $('[name=gpu3d]', v)?.closest('form, .card, details') || v;
-  hwRoot.dataset.os = vm.os;
-  hwRoot.dataset.arch = vm.arch;
-  bindGpu3d(hwRoot);
   const saved = trackChanges($('#settings'));
   jumpBar($('.jump', v), v);
   bindHealth(v, id);
@@ -384,7 +379,6 @@ export async function viewVm(id) {
   bindShares(v, vm, id, () => viewVm(id));
   bindUsb(v, vm, id);
   bindRdp(v, vm, id, () => viewVm(id));
-  bindGpuDriver(v, vm, id);
 
   const powerSaved = (r) => { vm = r; drawPowerLast(vm); drawTimer(vm, powerSaved); };
   bindPower(v, vm, powerSaved);

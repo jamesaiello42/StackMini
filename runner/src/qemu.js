@@ -4,12 +4,10 @@ import * as cpulimit from './cpulimit.js';
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readPid, sleep } from './util.js';
 import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
 import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
-import { gpu3dInfo, gpu3dOf, gpuDevice, gpuDisplay, gpuEnv } from './gpu3d.js';
 import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub } from './network.js';
 import { removeVmDir } from './storage.js';
 import { windowsDriversDisc, legacyWindows, LEGACY_NAME } from './windrivers.js';
@@ -46,11 +44,11 @@ function forwardsString(spec, fronts = []) {
   return out + rdpForward(spec); // Remote Desktop: on the Mac's loopback only
 }
 
-/** How many monitors the VM gets (2-4 need the VirtIO display, without 3D). */
+/** How many monitors the VM gets (2-4 need the VirtIO display). */
 export function monitorsOf(spec) {
   const n = Math.max(1, Math.min(4, parseInt(spec.monitors, 10) || 1));
   const display = spec.display || (spec.os === 'windows' ? (spec.arch === 'aarch64' ? 'ramfb' : 'std') : 'virtio');
-  return display === 'virtio' && !gpu3dOf(spec) ? n : 1;
+  return display === 'virtio' ? n : 1;
 }
 
 /** The VirtIO GPU's size at start ("1920x1080" -> ",xres=1920,yres=1080"); the console can change it later. */
@@ -127,8 +125,6 @@ export function buildArgs(spec, ctx) {
   const vmName = String(spec.name || spec.id).replace(/,/g, ',,');
   a.push('-name', (ctx.platform || process.platform) === 'linux' ? `${vmName},process=vmm-${spec.id}` : vmName);
   const audio = audioDevice(spec);
-  const g3d = ctx.gpu3d || null; // experimental 3D: { mode, display, hostmemMB }
-  const inWindow = g3d?.display === 'window';
   // with sound on, x86 VMs also get the PC speaker (old games and BIOS beeps)
   const board = legacy ? 'pc' : 'q35';
   a.push('-machine', isArm ? 'virt' : audio ? `${board},pcspk-audiodev=snd0` : board);
@@ -147,16 +143,9 @@ export function buildArgs(spec, ctx) {
   a.push('-pidfile', p.pid, '-qmp', `unix:${p.qmp},server=on,wait=off`);
   // Sound goes to the "none" backend (no speakers on the host) and is captured by the VNC
   // server, which streams it to the browser console (see audio.js).
-  // In a window on the Mac's screen there's no browser console, so sound plays on the Mac.
-  if (audio) a.push('-audiodev', inWindow ? `${ctx.platform === 'darwin' ? 'coreaudio' : 'none'},id=snd0` : 'none,id=snd0');
-  if (inWindow) {
-    // A GL window gives VNC no picture at all, so there's no VNC server; QEMU runs in the
-    // foreground of a detached process (Cocoa can't survive -daemonize's fork).
-    a.push('-display', gpuDisplay(g3d, ctx.platform), '-monitor', 'none', '-serial', `file:${p.serial}`);
-  } else {
-    a.push('-display', g3d ? gpuDisplay(g3d, ctx.platform) : 'none', '-vnc', `unix:${p.vnc}${audio ? ',audiodev=snd0' : ''}`, '-monitor', 'none', '-serial', `file:${p.serial}`);
-    a.push('-daemonize');
-  }
+  if (audio) a.push('-audiodev', 'none,id=snd0');
+  a.push('-display', 'none', '-vnc', `unix:${p.vnc}${audio ? ',audiodev=snd0' : ''}`, '-monitor', 'none', '-serial', `file:${p.serial}`);
+  a.push('-daemonize');
 
   if (isArm || spec.firmware === 'uefi') {
     a.push('-drive', `if=pflash,format=raw,unit=0,readonly=on,file=${fwCode}`);
@@ -181,10 +170,9 @@ export function buildArgs(spec, ctx) {
   // 9x has a Cirrus driver of its own. An imported disk gets Standard VGA instead (the web app
   // sets it), which works with the generic VESA driver such disks often have. No EDID: the
   // monitor it describes would be one more "new hardware"
-  const display = g3d ? 'gl' : win9x ? (spec.display === 'std' ? 'vga9x' : 'cirrus') : spec.display || (isWin ? (isArm ? 'ramfb' : 'std') : 'virtio');
+  const display = win9x ? (spec.display === 'std' ? 'vga9x' : 'cirrus') : spec.display || (isWin ? (isArm ? 'ramfb' : 'std') : 'virtio');
   const heads = monitorsOf(spec);
-  if (display === 'gl') a.push('-device', gpuDevice(g3d, arch));
-  else if (display === 'vga9x') a.push('-device', 'VGA,edid=off');
+  if (display === 'vga9x') a.push('-device', 'VGA,edid=off');
   else if (display === 'cirrus') a.push('-device', 'cirrus-vga');
   else if (display === 'ramfb') a.push('-device', 'ramfb');
   else if (display === 'std') a.push('-device', isArm ? 'bochs-display' : legacy === 'xp' ? 'cirrus-vga' : 'VGA'); // XP has a Cirrus driver, no Bochs one
@@ -313,15 +301,7 @@ export async function start(spec, { paused = false, incoming = null, shareChange
     if (shareChange) throw Object.assign(new Error("This VM is isolated, so it can't have shared folders."), { status: 409 });
     spec = isolation.lockDown(spec);
   }
-  const g3d = gpu3dOf(spec);
-  let bin = which(BIN[spec.arch]);
-  if (g3d) {
-    const info = gpu3dInfo(spec.arch);
-    if (!info.available) throw Object.assign(new Error(`3D acceleration isn't available: ${info.reason}`), { status: 409 });
-    if (!info.modes.includes(g3d.mode)) throw Object.assign(new Error(`This QEMU doesn't support the "${g3d.mode}" 3D mode (it has: ${info.modes.join(', ')}). Update it with ./runner/scripts/enable-3d-macos.sh.`), { status: 409 });
-    if (!info.displays.includes(g3d.display)) throw Object.assign(new Error(g3d.display === 'window' ? 'Showing a VM in a window needs a Mac (Cocoa display).' : "This host can't render 3D off-screen for the browser console; choose the window display."), { status: 409 });
-    bin = info.bin;
-  }
+  const bin = which(BIN[spec.arch]);
   if (!bin) throw new Error(`${BIN[spec.arch]} not found. Install QEMU (brew install qemu).`);
   // installing from a disc made for the other kind of CPU ends in the UEFI shell: say so
   if (spec.iso && spec.bootFromCd && !spec.sourceImage) {
@@ -390,7 +370,7 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   if (!fs.existsSync(p.state) && !shareChange) setRemovedShares(spec.id, []);
   const emptyShare = path.join(p.dir, 'removed-share');
   if (ghostShares.length) fs.mkdirSync(emptyShare, { recursive: true, mode: 0o500 });
-  const args = buildArgs(spec, { p, accel, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent: vdagentSupported(bin), gpu3d: g3d, platform: process.platform, keyFile: encrypted ? keyFile : null });
+  const args = buildArgs(spec, { p, accel, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent: vdagentSupported(bin), platform: process.platform, keyFile: encrypted ? keyFile : null });
   if (spec.isolated) isolation.checkArgs(args);
   isolation.mark(p.dir, !!spec.isolated);
   // Suspended earlier: load the saved memory instead of booting. The hardware must be exactly
@@ -412,12 +392,11 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   } else if (paused) {
     args.push('-S'); // CPUs stay stopped until told to run (used to load a snapshot first)
   }
-  const env = { ...process.env, ...(g3d ? gpuEnv(g3d) : {}) };
+  const env = { ...process.env };
   // -daemonize forks without exec. On macOS, Hypervisor.framework later sets up Objective-C
   // classes in that child (saving the GIC state when suspending), and the Objective-C runtime
   // kills a forked child that does that. QEMU never relies on what the check protects.
   if (process.platform === 'darwin') env.OBJC_DISABLE_INITIALIZE_FORK_SAFETY = 'YES';
-  const inWindow = g3d?.display === 'window';
   let cmd = netw.wrap ? [...netw.wrap, bin, ...args] : [bin, ...args];
   // Saved USB devices + USB capture enabled: start through the root wrapper so QEMU can take
   // the devices from macOS, then run as this user (see scripts/vmm-qemu-capture).
@@ -425,13 +404,10 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   let warning = [tpmWarning, drivers.warning].filter(Boolean).join(' ') || null;
   if ((spec.usb || []).length && usbCaptureInfo().enabled) {
     if (netw.wrap) warning = "USB capture doesn't work together with bridged networking yet, so devices macOS is using stay with the Mac.";
-    else if (inWindow) warning = "USB capture doesn't work with the window display yet (use the browser display), so devices macOS is using stay with the Mac.";
     // the wrapper only accepts a real folder (not the link to another drive) and gives back only its files
     else if (fs.lstatSync(p.dir).isSymbolicLink()) warning = "USB capture doesn't work for VMs kept on another drive or folder yet, so devices macOS is using stay with the Mac.";
     else {
-      // sudo drops the environment, so the Vulkan driver path goes to the wrapper explicitly
-      const icd = env.VK_DRIVER_FILES ? ['--vk-icd', env.VK_DRIVER_FILES] : [];
-      cmd = ['sudo', '-n', CAPTURE_HELPER, ...icd, path.resolve(p.dir), path.resolve(bin), ...args];
+      cmd = ['sudo', '-n', CAPTURE_HELPER, path.resolve(p.dir), path.resolve(bin), ...args];
       usbCapture = true;
     }
   }
@@ -444,8 +420,7 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   // the password reaches QEMU through a 0600 file that's deleted once QEMU has opened the disks
   if (encrypted) fs.writeFileSync(keyFile, password, { mode: 0o600 });
   try {
-    if (inWindow) await startDetached(cmd, { cwd: p.dir, env, p });
-    else await run(cmd[0], cmd.slice(1), { cwd: p.dir, env });
+    await run(cmd[0], cmd.slice(1), { cwd: p.dir, env });
     frontsReady(spec.id);
   } catch (e) {
     closeFronts(spec.id);
@@ -463,31 +438,7 @@ export async function start(spec, { paused = false, incoming = null, shareChange
   if (spec.rdp?.lan && rdpPort(spec) && !incoming) {
     try { await setRdpLan(spec.id, true); } catch (e) { if (!warning) warning = `Remote Desktop from your network isn't open: ${e.message}`; }
   }
-  return { ok: true, accel, tpm, usbCapture, ...(resuming ? { resumed: true } : {}), ...(g3d ? { gpu3d: g3d } : {}), ...(warning ? { warning } : {}) };
-}
-
-/**
- * Start QEMU without -daemonize (window display): a detached process with its output in
- * qemu-window.log. Ready once QMP is listening; if QEMU exits first, its error is reported.
- */
-async function startDetached(cmd, { cwd, env, p }) {
-  const logFile = path.join(p.dir, 'qemu-window.log');
-  const fd = fs.openSync(logFile, 'w');
-  const child = spawn(cmd[0], cmd.slice(1), { cwd, env, detached: true, stdio: ['ignore', fd, fd] });
-  fs.closeSync(fd);
-  let exited = null;
-  child.on('exit', (code, signal) => (exited = { code, signal }));
-  child.on('error', (e) => (exited = { code: -1, error: e.message }));
-  child.unref();
-  for (let i = 0; i < 150; i++) {
-    if (exited) {
-      const out = (() => { try { return fs.readFileSync(logFile, 'utf8').trim(); } catch { return ''; } })();
-      throw new Error(`${path.basename(cmd[0])} failed: ${exited.error || out || `exit code ${exited.code}`}`);
-    }
-    if (fs.existsSync(p.qmp) && pidAlive(readPid(p.pid))) return;
-    await sleep(100);
-  }
-  throw new Error('QEMU did not start within 15 seconds (see qemu-window.log in the VM folder)');
+  return { ok: true, accel, tpm, usbCapture, ...(resuming ? { resumed: true } : {}), ...(warning ? { warning } : {}) };
 }
 
 export async function stop(id, { force = false } = {}) {
@@ -497,7 +448,7 @@ export async function stop(id, { force = false } = {}) {
   cpulimit.release(id); // a VM held in SIGSTOP can't shut down
   if (force) {
     try { await qmp(p.qmp, 'quit'); } catch {}
-    // QEMU can take a moment to tear down (a GL window, for example); don't leave it hanging
+    // QEMU can take a moment to tear down; don't leave it hanging
     for (let i = 0; i < 30 && pidAlive(st.pid); i++) await sleep(100);
     if (pidAlive(st.pid)) try { process.kill(st.pid, 'SIGKILL'); } catch {}
   } else {
@@ -531,11 +482,6 @@ export async function suspend(id) {
   const p = paths(id);
   const st = status(id);
   if (!st.running) throw Object.assign(new Error('The VM is not running'), { status: 409 });
-  let cmd = '';
-  try { cmd = fs.readFileSync(path.join(p.dir, 'last-command.txt'), 'utf8'); } catch {}
-  if (/-display (cocoa|sdl|gtk|egl-headless)/.test(cmd)) {
-    throw Object.assign(new Error("VMs with 3D acceleration can't be suspended. Shut it down instead."), { status: 409 });
-  }
   if (crypt.isEncrypted(id)) throw err409("Encrypted VMs can't be suspended, because their memory would be saved to disk unencrypted. Shut it down instead.");
   const info = JSON.parse(fs.readFileSync(p.stateInfo + '.next', 'utf8'));
   const tmp = p.state + '.partial';

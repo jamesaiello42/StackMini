@@ -210,14 +210,6 @@
         b.onclick = () => window.open(`/console.html?id=${encodeURIComponent(id)}${h ? `&head=${h}` : ''}`, `vmm-${id}-${h}`);
         $('#monitors').append(b);
       }
-      if (c.window) {
-        setConn(c.running ? 'In a window on the Mac' : 'Not running');
-        overlay(c.running
-          ? "This VM uses 3D in a window on the Mac's own screen, so there's no browser console. Play on the Mac, or switch \"3D picture in\" to Browser console in the VM's settings (while it's shut down)."
-          : "This VM shows in a window on the Mac's own screen once it starts.");
-        if (!c.running && (shareToken || retries++ < 60)) later(connect, 3000);
-        return;
-      }
       if (!c.ready) {
         if (shareToken) {
           setConn(c.running ? 'Starting…' : 'Not running');

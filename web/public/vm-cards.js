@@ -1,6 +1,5 @@
-// Cards on a VM's page: shared folders, USB, Remote Desktop and the 3D driver.
+// Cards on a VM's page: shared folders, USB and Remote Desktop.
 import { $, $$, esc, state, api, toast, act } from '/common.js';
-import { GPU3D_LABEL } from '/vm-hardware.js';
 
 // ---------- shared folders ----------
 export function sharesCard(vm) {
@@ -20,8 +19,7 @@ export function sharesCard(vm) {
   // the folder and carries on (a few seconds' pause); others need the VM shut down
   const liveWhy = mac ? 'macOS and Rosetta VMs get their shared folders when they start'
     : win ? 'Windows VMs get their shared folders when they start'
-      : vm.status?.encryption?.encrypted ? "encrypted VMs can't save their memory to disk, which a live change needs"
-        : (vm.gpu3d || 'off') !== 'off' ? "VMs with 3D acceleration can't save their memory to disk, which a live change needs" : null;
+      : vm.status?.encryption?.encrypted ? "encrypted VMs can't save their memory to disk, which a live change needs" : null;
   const suspended = !!vm.status?.suspended;
   const locked = suspended || (running && liveWhy);
   const stoppedOnly = locked ? `disabled title="${suspended ? 'Start the VM first' : `Shut the VM down to change shared folders: ${liveWhy}`}"` : '';
@@ -251,54 +249,6 @@ export function bindRdp(v, vm, id, redraw) {
   $('#rdp-enable', card).onclick = async (e) => {
     const r = await act(e.target, () => api('POST', `/api/vms/${id}/rdp/enable`), 'Remote Desktop turned on in Windows');
     if (r) setTimeout(check, 2000);
-  };
-  check();
-}
-
-// ---------------- Windows 3D driver ----------------
-export function gpuDriverCard(vm) {
-  if (vm.engine !== 'qemu' || vm.os !== 'windows' || !['vulkan', 'neptune'].includes(vm.gpu3d) || vm.template) return '';
-  return `<div class="card stack" id="gpu-card">
-    <h2 class="u-h2">3D driver (experimental)</h2>
-    <div class="hint">Windows needs the test-signed <b>viogpu3d</b> driver for 3D (${esc(GPU3D_LABEL[vm.gpu3d])}).
-      StackMini downloads it from <a href="https://github.com/milesbuckton/kvm-guest-drivers-windows/releases/latest" target="_blank" rel="noopener">kvm-guest-drivers-windows</a>,
-      checks its SHA-256, and installs it through the guest agent: it trusts the driver's test certificate, turns on Windows <b>test signing</b>
-      (a "Test Mode" watermark appears) and turns off hibernation and Fast Startup, which the driver doesn't survive.
-      Needs the virtio-win guest tools in Windows. Alpha software: it can hang or crash Windows.</div>
-    <div id="gpu-status" class="hint">${vm.status?.running ? 'Checking…' : 'Start the VM to check or install the driver.'}</div>
-    <div class="btn-row"><button class="btn small primary" id="gpu-install" ${vm.status?.running ? '' : 'disabled'}>Install 3D driver and restart Windows</button>
-      <button class="btn small" id="gpu-check" ${vm.status?.running ? '' : 'disabled'}>Check again</button></div>
-  </div>`;
-}
-
-export async function bindGpuDriver(v, vm, id) {
-  const card = $('#gpu-card', v);
-  if (!card || !vm.status?.running) return;
-  const status = $('#gpu-status', card);
-  const check = async () => {
-    status.textContent = 'Checking…';
-    try {
-      const s = await api('GET', `/api/vms/${id}/gpu-driver`);
-      status.innerHTML = s.active
-        ? `✅ The 3D driver is running${s.adapter ? ` (${esc(s.adapter)})` : ''}.`
-        : s.rebootNeeded
-          ? '🔄 Installed, but Windows needs a restart before the 3D driver loads. Restart Windows from the Start menu (not Shut down: Fast Startup must stay off).'
-          : `Not installed yet${s.adapter ? `; Windows is using "${esc(s.adapter)}"` : ''}.`;
-    } catch (e) {
-      status.innerHTML = `⚠️ ${esc(e.message)}`;
-    }
-  };
-  $('#gpu-check', card).onclick = check;
-  $('#gpu-install', card).onclick = async (e) => {
-    if (!confirm('Install the experimental 3D driver?\n\nThis turns on Windows test signing (so Windows loads test-signed drivers) and restarts Windows when it\'s done. Save your work in the VM first.')) return;
-    status.textContent = 'Downloading the driver and installing it in Windows. This can take a few minutes…';
-    const r = await act(e.target, () => api('POST', `/api/vms/${id}/gpu-driver`, { reboot: true }), null);
-    if (r) {
-      status.innerHTML = '✅ Installed. Windows is restarting; once it\'s back, click <b>Check again</b>.';
-      toast('3D driver installed; Windows is restarting', 'ok');
-    } else {
-      check();
-    }
   };
   check();
 }
