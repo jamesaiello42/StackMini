@@ -594,6 +594,39 @@ check('sandbox: a new run starts without a network, also when an older version r
   assert.deepEqual(page.problems, []);
 });
 
+check('sandbox: the fake internet card follows its setup by itself, on a phone too', async () => {
+  await page.size(390, 900, true);
+  try {
+    await page.run(() => {
+      window.realFetch = window.fetch;
+      window.fakeState = { state: 'none' };
+      window.fetch = (url, o) => {
+        if (!String(url).endsWith('/api/fake-internet')) return window.realFetch(url, o);
+        if (o?.method === 'POST') window.fakeState = { state: 'setting-up', pending: { stage: 'downloading', received: 30, total: 120 } };
+        const vm = window.fakeState.state === 'none' ? undefined : { id: 'aaaa0001', name: 'fake-internet', running: false };
+        return Promise.resolve(new Response(JSON.stringify({ network: 'fakenet', address: '10.66.0.1', ...window.fakeState, vm }), { headers: { 'content-type': 'application/json' } }));
+      };
+    });
+    await open('#/sandbox', 'Sandbox');
+    await page.until('the button', () => document.querySelector('#fn-setup'));
+    await page.run(() => document.querySelector('#fn-setup').click());
+    const card = (text) => page.until(`"${text}" on the card`, (t) => document.querySelector('#sbx-fakenet')?.textContent.includes(t), text);
+    await card('Downloading Ubuntu (25%)');
+    await page.run(() => { window.fakeState = { state: 'setting-up', running: true }; });
+    await card('is installing its tools');
+    await page.run(() => { window.fakeState = { state: 'failed', error: 'Download failed: no space' }; });
+    await card('Download failed: no space');
+    await page.run(() => { window.fakeState = { state: 'ready' }; });
+    await card('Ready');
+    assert.equal(await page.run(() => document.querySelectorAll('#sbx-fakenet button').length), 0, 'nothing left to press');
+    assert.ok(await page.run(() => document.documentElement.scrollWidth <= window.innerWidth), 'fits a phone');
+  } finally {
+    await page.run(() => { window.fetch = window.realFetch; });
+    await page.size(1280, 900);
+  }
+  assert.deepEqual(page.problems, []);
+});
+
 check('leaving a page before it has loaded: no script errors, and it never draws over the next one', async () => {
   await page.size(1280, 900);
   runnerDelay = 150;

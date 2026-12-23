@@ -503,10 +503,11 @@ An isolated VM is for running files you don't trust. It can't reach the Mac, you
 Some programs only show what they do once they can reach the internet. The fake internet gives isolated VMs something to talk to without any real internet.
 
 - **What it is:** a small Ubuntu helper VM named `fake-internet` on the internal network `fakenet`. It hands out addresses by DHCP, resolves every name to itself and answers web, mail, FTP, IRC and NTP with fake replies ([INetSim](https://www.inetsim.org/)). Connections to any other address are redirected to it, and each one is logged.
-- **Set it up once:** on the **Sandbox** page click **Set up fake internet**. The helper needs the internet once to install its tools, then shuts itself down (a few minutes). Click **Finish setup**: it moves to the `fakenet` network and is isolated for good.
-- **Use it:** start `fake-internet`, then set an isolated VM's network to the internal network `fakenet`. The helper is `10.66.0.1`.
+- **Set it up once:** on the **Sandbox** page click **Set up fake internet**. That's the only step. The helper needs the internet once to install its tools (a few minutes, plus downloading Ubuntu if StackMini doesn't have it yet), then shuts itself down, moves to the `fakenet` network and is isolated for good. The card shows how far it is. If something doesn't install, it stays on and the card says so after 20 minutes.
+- **It turns itself on and off:** a file check with **Fake internet** starts the helper, and it shuts down again about 2 minutes after the last check. It stays on while another running VM uses the `fakenet` network, and when you started it yourself.
+- **Use it with another VM:** start `fake-internet`, then set an isolated VM's network to the internal network `fakenet`. The helper is `10.66.0.1`.
 - **Logs:** INetSim's in `/var/log/inetsim/` on the helper, and every connection attempt in its kernel log (lines starting `fakenet `). The sandbox's file check will collect them into its report.
-- **API:** `GET /api/fake-internet` (state: `none`, `setting-up`, `setup-done`, `ready`), `POST /api/fake-internet`, `POST /api/fake-internet/finish`.
+- **API:** `GET /api/fake-internet` (state: `none`, `setting-up`, `failed`, `setup-done` when it was turned off halfway, `ready`), `POST /api/fake-internet`, `POST /api/fake-internet/finish`.
 
 **Test templates**
 

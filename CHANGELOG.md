@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The fake internet is one click, and turns itself off:** **Set up fake internet** on the Sandbox page now finishes by itself, and its card shows how far it is. A file check turns the helper on, and it shuts down again when no check needs it, which frees 1 GB of memory.
 - **MIDI music plays in Windows 95 and 98.** Their Sound Blaster was missing its music chip, so .mid files were silent. Restart the runner after updating, then shut the machine down and start it once.
 - **Windows 95 no longer stops with a "Windows protection error"** because the processor is too fast for it. Its machine starts slow and gets full speed at the sign-in screen. Restart the runner after updating.
 - **An imported Windows 95 disk no longer hangs at "Booting from Hard Disk..."** when StackMini enlarged it. Restart the runner after updating, then shut the machine down and start it once.

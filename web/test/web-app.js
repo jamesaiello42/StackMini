@@ -150,7 +150,7 @@ before(async () => {
   await new Promise((r) => runner.on('listening', r));
   web = spawn(process.execPath, ['src/server.js'], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: TOKEN, ADMIN_PASSWORD: 'secret' },
+    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: TOKEN, ADMIN_PASSWORD: 'secret', VMM_FAKENET_IDLE_SEC: '1' },
     stdio: 'ignore',
   });
   for (let i = 0; i < 50; i++) {

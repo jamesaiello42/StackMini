@@ -109,12 +109,12 @@ export function fakenetUserData() {
     // after setup this VM has no other network: no DHCP client waiting for a server at boot
     '  - [rm, -f, /etc/netplan/50-cloud-init.yaml]',
     '  - [sh, -c, "echo \'network: {config: disabled}\' > /etc/cloud/cloud.cfg.d/99-fakenet.cfg"]',
-    // ready only if everything installed; otherwise it stays an ordinary VM that does nothing
+    // ready only if everything installed, and only then does it shut down: StackMini takes that as done
     '  - [sh, -c, "command -v inetsim && command -v dnsmasq && command -v iptables && touch /etc/fakenet/ready"]',
     'power_state:',
     '  mode: poweroff',
     '  message: Fake internet set up',
-    '  condition: true',
+    '  condition: test -f /etc/fakenet/ready',
     '',
   ].join('\n');
 }
