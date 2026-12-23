@@ -9,9 +9,10 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { AlertWatch, RestartLimit, wantsRestart } from '../src/alert-watch.js';
+import { freePort } from './free-port.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 21000 + Math.floor(Math.random() * 1000);
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const GB = 1024 ** 3;
 const EVENTS = ['crash', 'failed', 'disk', 'runner'];

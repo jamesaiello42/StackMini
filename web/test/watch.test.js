@@ -12,9 +12,10 @@ import { HealthWatch } from '../src/health-watch.js';
 import { BatteryWatch, nextStep } from '../src/battery-watch.js';
 import { AlertWatch } from '../src/alert-watch.js';
 import { History, samplesFrom } from '../src/history-log.js';
+import { freePort } from './free-port.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 24000 + Math.floor(Math.random() * 1000);
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const GB = 1024 ** 3;
 const MIN = 60_000;

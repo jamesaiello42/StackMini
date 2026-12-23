@@ -9,13 +9,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
+import { freePort } from './free-port.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'resilience-token-123456';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const cleanups = [];
-// below the ports the system hands out by itself, and never the same one twice: another test's server could answer there
-let nextPort = 23000 + Math.floor(Math.random() * 7000);
 let runner;
 const asked = [];
 let vmStatus = { running: true };
@@ -55,7 +54,7 @@ const vm = (id, more = {}) => ({ id, name: id, engine: 'qemu', os: 'linux', arch
 async function webWith(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-res-'));
   for (const [n, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), typeof text === 'string' ? text : JSON.stringify(text));
-  const port = nextPort++;
+  const port = await freePort();
   const child = spawn(process.execPath, ['src/server.js'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'],
     env: { ...process.env, PORT: String(port), DATA_DIR: dir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: TOKEN, ADMIN_PASSWORD: 'secret', MIGRATE_RETRY_MS: '10', BACKUP_TICK_MS: '100' } });
   const w = { dir, port, child, err: '', exited: null };
