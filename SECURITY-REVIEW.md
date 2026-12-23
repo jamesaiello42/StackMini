@@ -22,6 +22,29 @@ needs a mistake, a stolen cookie or an opt-in feature; **Low** = defence in dept
 Earlier fix in the same pass: the generated admin password is no longer printed to the container
 log (7e2b1fd).
 
+## Second pass: what StackMini is given (23 December 2026)
+
+The first pass looked mostly at the network side. This one treated everything StackMini *reads*
+as hostile: a VM that has been taken over, and an image, `.ova` or backup from someone else.
+None of these let a stranger in without a login. All were fixed in PR 159. Findings 13 to 17 were
+reproduced on the old code first. For 18 the attack script ran but was stopped before it gave
+memory figures, and the others were found by reading. Tests are in
+`runner/test/hostile.test.js`, `web/test/share-links.test.js` and `web/test/vm-copy.test.js`.
+
+| # | Finding | Severity | Fix |
+|---|---|---|---|
+| 13 | **A tampered backup could copy a file from the Mac into a VM.** A disk in the backup could name another file as its backing file, or be a symbolic link. | Medium | Restored disks must be qcow2 files that name no other file, and links in a backup are refused. The backup's VM record is checked like any other request. |
+| 14 | **A sandbox run could keep an extra network card** from the VM it was copied from, so "no internet" was not always true. | Medium | The copy starts with no extra cards and with Remote Desktop off. |
+| 15 | **Any program that could reach the internal network's port could join it**, and read or send traffic between VMs. | Medium | The hub ignores senders that are not registered cards. |
+| 16 | **A VM could use up the runner's memory** by flooding the guest agent's channel. | Medium | The data held is capped and the time limit always applies. |
+| 17 | **A crafted `.ova` could hang the runner or fill the drive.** | Medium | Sizes, entry counts and the description file are limited, and unpacking stops before the drive is full. |
+| 18 | **A share-link guest could use up the web app's memory** with a huge clipboard message. | Medium | Clipboard text is capped at 4 MB and console messages at 32 MB. |
+| 19 | A share-link guest could send the console's own power commands, whatever the link allowed. | Low | Those messages are dropped. |
+| 20 | Another site could sign the owner out. | Low | `/api/logout` needs the `x-vmm` header. |
+| 21 | The runner still accepted its token in a URL (see 9). | Low | Only the `Authorization` header works. |
+| 22 | A VM could fill the drive through its serial log, or fake extra lines in the file check's log. | Low | The serial log is emptied above 64 MB, and guest text stays on one line. |
+| 23 | Network card models, share tags and macOS image names reached QEMU or Tart with too little checking. | Low | Card models come from a fixed list, tags are checked, and an image name can't start with `-`. |
+
 ## What was checked and is fine
 
 - **Login:** constant-time compare of user and password; per-address and global lock-out;
@@ -51,3 +74,7 @@ log (7e2b1fd).
 | 8 | **`style-src 'unsafe-inline'`** in the CSP: the page builds markup with `style="…"` attributes. Inline styles can't run script, but they allow some CSS-based tricks if markup is injected. | Low | Move inline styles into `styles.css` over time, then drop `'unsafe-inline'`. |
 | 10 | **Runner errors are shown to the user** as they are (e.g. a QEMU message with a file path). | Low | Fine for the owner; share links only see their own machine's errors. |
 | 11 | **No HSTS** with `HTTPS=on`. | Low | Not added on purpose: with a self-signed certificate HSTS can lock the browser out after a certificate change. Use Tailscale Serve for trusted HTTPS. |
+| 24 | **A VM on NAT can reach services on the Mac that listen on `127.0.0.1`.** That is how QEMU's NAT works. It includes `guacd`, the remote desktop helper, which has no login of its own but runs in a locked-down container. It also lets a VM send traffic one way to an internal network it isn't on. | Medium | Run untrusted files only in a sandbox without internet. A VM you don't trust should have no NAT card. |
+| 25 | **A sandbox run with internet turned on can reach the Mac and the home network**, not only the internet. | Medium (opt-in) | Leave internet off unless the file needs it. |
+| 26 | **A share link with file transfer reads and writes the VM's files as its administrator.** | Low (opt-in) | Turn file transfer on only for people who may have full control of that VM. |
+| 27 | **A restored backup keeps its shared folders and its Remote Desktop setting.** | Low | After restoring a backup you didn't make, look at both before starting the VM. |
