@@ -290,8 +290,9 @@ export async function viewSandbox() {
         <div class="grid3">
           <label>Time limit (min)<input type="number" name="timeoutMin" min="1" max="360" value="${last.timeoutMin || 15}"></label>
           <label>Keep the VM<select name="keep">${opt(['never', 'Never'], ['on-failure', 'If it fails'], ['always', 'Always'], last.keep || 'never')}</select></label>
-          <label class="check u-mt22" title="Off: the VM can't reach the internet or your Mac"><input type="checkbox" name="internet" ${last.internet === false ? '' : 'checked'}> Internet</label>
+          <label>Network<select name="network">${opt(['none', 'None'], ['internet', 'Internet'], 'none')}</select></label>
         </div>
+        <div class="hint">With <b>None</b>, the VM can't reach the internet or your Mac. Pick <b>Internet</b> if the command downloads something, such as <code>npm ci</code>.</div>
         <div class="btn-row"><button class="btn primary" type="submit" ${tpls.length ? '' : 'disabled'}>▶ Run in sandbox</button>
           ${tpls.length > 1 ? '<button class="btn small ghost" type="button" id="sbx-default">Make this template the default</button>' : ''}</div>
       </form>
@@ -389,10 +390,10 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
     e.preventDefault();
     const f = (n) => $(`[name=${n}]`, form);
     const vals = { template: f('template').value, srcType: f('srcType').value, path: f('path').value.trim(), url: f('url').value.trim(), ref: f('ref').value.trim(),
-      command: f('command').value.trim(), timeoutMin: parseInt(f('timeoutMin').value, 10) || 15, keep: f('keep').value, internet: f('internet').checked };
+      command: f('command').value.trim(), timeoutMin: parseInt(f('timeoutMin').value, 10) || 15, keep: f('keep').value };
     localStorage.setItem('vmm-sandbox-form', JSON.stringify(vals));
     const body = {
-      template: vals.template, command: vals.command, timeoutSec: vals.timeoutMin * 60, keep: vals.keep, network: vals.internet ? 'internet' : 'none',
+      template: vals.template, command: vals.command, timeoutSec: vals.timeoutMin * 60, keep: vals.keep, network: f('network').value,
       source: vals.srcType === 'git' ? { type: 'git', url: vals.url, ref: vals.ref } : { type: 'folder', path: vals.path },
     };
     const r = await act($('button[type=submit]', form), () => api('POST', '/api/sandbox/runs', body), 'Sandbox run started');
