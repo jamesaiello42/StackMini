@@ -333,6 +333,7 @@
     $('#fs').onclick = () => document.documentElement.requestFullscreen?.();
     // opened in the same tab (home-screen app): offer a way back to the dashboard
     if (!window.opener && !shareToken) $('#back').classList.remove('hidden');
+    if (check) { $('#back').href = '/#/sandbox'; $('#back').title = 'Back to the Sandbox page'; }
 
     // Layout follows the bar's height (it changes on phones) and the visible area (the iOS keyboard shrinks it)
     const setBarH = () => document.documentElement.style.setProperty('--bar-h', `${$('.bar').offsetHeight + ($('#keys').classList.contains('hidden') ? 0 : $('#keys').offsetHeight)}px`);
@@ -457,7 +458,7 @@
     setTimeout(pollSizeOwner, 1500);
     window.vmmSizeOwner = sizeOwner; // for debugging
     const sizer = initResize({
-      select: $('#vmsize'), hint: $('#vmsize-hint'), RFB, getRfb: () => rfb, screen: $('#screen'),
+      select: $('#vmsize'), hint: check ? null : $('#vmsize-hint'), RFB, getRfb: () => rfb, screen: $('#screen'),
       info: () => lastInfo, isZoomed: () => (touch?.zoom || 1) > 1.01, canSend: () => !viewOnly() && !head && sizeOwner.owner,
       key: shareToken ? `share-${shareToken.slice(0, 8)}` : `${id}-${head}`,
       onHidpi: (on) => {
