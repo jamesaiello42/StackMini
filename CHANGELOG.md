@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **Sandbox:** a new run starts with its network on **None**, every time you open the page. Pick **Internet** when the command downloads something. The API and `vmm-sandbox.mjs` still use the internet unless told not to.
+- **Sandbox:** a new run starts with its network on **None**, every time you open the page. Pick **Internet** when the command downloads something. `vmm-sandbox.mjs` and the API do the same: a script that downloads something, or uses a Git repository, needs `--internet` (API: `network: 'internet'`). Restart the runner after updating.
+- **A sandbox run with internet can't reach your Mac or home network any more.** It gets web pages and downloads only, and a VM you keep from a run has no network. Programs that ignore the usual proxy settings, such as Gradle and Maven, need them set in the command.
 - **Security: StackMini trusts less of what comes from outside it.** Machines, disk images, appliances, backups and share links are checked more strictly, and what they can send is limited. A backup that was changed after StackMini made it can be refused when you restore it. Restart the runner after updating.
 - **3D acceleration is gone.** It was experimental, needed a QEMU build kept up by one person, and made every change to starting a VM harder. A VM that had it on now starts with its normal display; nothing else about the VM changes. On a Mac where you installed that QEMU: `brew uninstall qemu-virgl`. Restart the runner after updating.
 - **App server:** search a list of 17 Docker apps, such as Jellyfin, Nextcloud and Home Assistant, pick the ones you want, and get a Linux server that installs them by itself. They open with one tap from the Machines page. Restart the runner after updating.

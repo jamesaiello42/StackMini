@@ -11,6 +11,7 @@ import dgram from 'node:dgram';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { which, run } from './util.js';
+import { webForward } from './webonly.js';
 
 const VMNET_DIRS = ['/var/run', '/opt/homebrew/var/run', '/usr/local/var/run'];
 const VMNET_CLIENTS = ['/opt/socket_vmnet/bin/socket_vmnet_client', '/opt/homebrew/opt/socket_vmnet/bin/socket_vmnet_client',
@@ -102,7 +103,8 @@ export function netdevFor(net, id, forwards = '', vmId = '') {
   }
   const mode = want === 'bridged' ? 'bridged' : 'nat';
   // restrict=on: the VM can't reach the host or the internet (sandbox runs without internet)
-  if (mode === 'nat') return { netdev: `user,id=${id}${net?.restrict ? ',restrict=on' : ''}${forwards}`, wrap: null };
+  // webSocket: ... except web pages, through the runner's proxy (sandbox runs with internet)
+  if (mode === 'nat') return { netdev: `user,id=${id}${net?.restrict ? `,restrict=on${net.webSocket ? webForward(net.webSocket) : ''}` : ''}${forwards}`, wrap: null };
   const info = bridgedInfo();
   const iface = net.iface || info.interfaces[0];
   if (!info.available || !info.interfaces.includes(iface)) {

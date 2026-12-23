@@ -11,7 +11,7 @@
 //   --dir PATH          project folder (default: the current folder)
 //   --git URL           clone this repository instead of copying a folder
 //   --ref REF           branch, tag or commit for --git
-//   --no-internet       the VM can't reach the internet or this Mac
+//   --internet          let the VM use the internet, e.g. for npm ci (off unless you ask; --git needs it)
 //   --timeout SECONDS   time limit (default 900)
 //   --keep MODE         keep the VM: never (default), on-failure, always
 //   --quiet             only print the command's output
@@ -20,12 +20,12 @@
 import path from 'node:path';
 
 const usage = () => {
-  process.stderr.write('usage: vmm-sandbox [--template NAME] [--dir PATH | --git URL [--ref REF]] [--no-internet] [--timeout SEC] [--keep never|on-failure|always] [--quiet] -- <command…>\n');
+  process.stderr.write('usage: vmm-sandbox [--template NAME] [--dir PATH | --git URL [--ref REF]] [--internet] [--timeout SEC] [--keep never|on-failure|always] [--quiet] -- <command…>\n');
   process.exit(125);
 };
 
 const argv = process.argv.slice(2);
-const opts = { dir: process.cwd(), network: 'internet', timeoutSec: 900, keep: 'never' };
+const opts = { dir: process.cwd(), network: 'none', timeoutSec: 900, keep: 'never' };
 let command = null;
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -35,7 +35,8 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--dir') opts.dir = path.resolve(val());
   else if (a === '--git') opts.git = val();
   else if (a === '--ref') opts.ref = val();
-  else if (a === '--no-internet') opts.network = 'none';
+  else if (a === '--internet') opts.network = 'internet';
+  else if (a === '--no-internet') opts.network = 'none'; // how it is anyway; older scripts still pass it
   else if (a === '--timeout') opts.timeoutSec = parseInt(val(), 10);
   else if (a === '--keep') opts.keep = val();
   else if (a === '--quiet') opts.quiet = true;
@@ -43,6 +44,10 @@ for (let i = 0; i < argv.length; i++) {
   else { command = argv.slice(i).join(' '); break; }
 }
 if (!command) usage();
+if (opts.git && opts.network === 'none') {
+  process.stderr.write('vmm-sandbox: --git needs the internet to clone the repository in the VM: add --internet\n');
+  process.exit(125);
+}
 
 const base = (process.env.VMM_URL || 'http://localhost:8080').replace(/\/$/, '');
 const token = process.env.VMM_TOKEN;
@@ -110,6 +115,7 @@ try {
     await new Promise((r) => setTimeout(r, 1000));
   }
   info(`${run.state}${run.exitCode != null ? ` (exit ${run.exitCode})` : ''} in ${run.durationSec ?? '?'} s`);
+  if (run.state === 'failed' && run.network === 'none') info('this run had no internet; if the command downloads something, add --internet');
   if (run.state === 'passed') process.exit(0);
   if (run.state === 'failed') process.exit(run.exitCode || 1);
   if (run.state === 'timeout') process.exit(124);

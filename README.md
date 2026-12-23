@@ -450,17 +450,20 @@ AI coding assistants often write code that looks right but isn't. The sandbox le
 ![The Sandbox page: a new run, the fake internet helper ready to use, two passed runs and a failed one with its log open](docs/screenshots/sandbox.png)
 
 - **Set up once:** Quick Create a Linux VM (Ubuntu or Debian), install what your projects need (`python3`, `nodejs`, `git`, compilers…) and the `qemu-guest-agent` package, shut it down and click **Make template…**. Any Linux QEMU template can be a sandbox template.
-- **Run:** on the **Sandbox** page, pick the project folder on the Mac (or a Git URL), the command (`npm test`, `pytest`, `cargo test`, `make check`…) and click **Run**. **Network** starts on **None**; pick **Internet** if the command downloads something. Each run gets a fresh linked clone of the template, then the log streams live and the run ends as **passed** or **failed** with the exit code. The VM is deleted afterwards.
-- **What's protected:** the code runs inside the VM, on a copy of your project. `rm -rf`, installed packages, background processes and runaway loops stay in the VM. The sandbox gets no shared folders, clipboard, USB or sound, and nothing is copied back. **None** as the network also blocks access to the Mac and your home network. A time limit stops hung tests.
+- **Run:** on the **Sandbox** page, pick the project folder on the Mac (or a Git URL), the command (`npm test`, `pytest`, `cargo test`, `make check`…) and click **Run**. **Network** starts on **None**; pick **Internet** if the command downloads something, and for a Git URL, which is cloned inside the VM. Each run gets a fresh linked clone of the template, then the log streams live and the run ends as **passed** or **failed** with the exit code. The VM is deleted afterwards.
+- **What's protected:** the code runs inside the VM, on a copy of your project. `rm -rf`, installed packages, background processes and runaway loops stay in the VM. The sandbox gets no shared folders, clipboard, USB or sound, and nothing is copied back. It never reaches the Mac or your home network. A time limit stops hung tests.
+- **A run with internet** gets web pages and downloads only (ports 80 and 443), through a small proxy in StackMini's runner that refuses every private address, and your home's own IPv6 addresses. What it refused is in the run's log. The code can still send out what's in the project, so pick **Internet** only for code you know. npm, pip, git, curl, cargo and apt find the proxy by themselves; a program that doesn't look at `https_proxy`, such as Gradle, Maven, or Node before version 24, has no internet unless you set it up.
 - **What's copied:** the folder, minus `node_modules`, virtual environments, caches and `target` folders (the command reinstalls them inside the VM). The folder must be on the Mac where the runner runs; from another computer use a Git URL.
-- **Keep the VM** when a run fails (or always) to log in and investigate. It appears on the Machines page tagged `sandbox`. A VM kept from a run without internet is **isolated** (below), so it stays without internet when you start it again.
+- **Keep the VM** when a run fails (or always) to log in and investigate. It appears on the Machines page tagged `sandbox`. It is **isolated** (below), so it has no network when you start it again.
 - **From your AI tool:** `scripts/vmm-sandbox.mjs` runs the current folder in the sandbox, streams the output and exits with the test's exit code (124 on timeout, 125 if the sandbox itself failed), so any tool that runs a test command can use it. Create a token under **Settings & API**, then:
 
 ```bash
 export VMM_URL=http://localhost:8080 VMM_TOKEN=vmm_xxx
 node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test
-node ~/vm-manager/scripts/vmm-sandbox.mjs --no-internet --timeout 600 -- pytest -q
+node ~/vm-manager/scripts/vmm-sandbox.mjs --internet --timeout 600 -- "npm ci && npm test"
 ```
+
+  Runs have no internet unless you add `--internet`. Commands that download packages, and `--git`, need it.
 
   For example with Aider, which runs the tests after every change and asks the model to fix failures:
 
@@ -607,7 +610,7 @@ curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/stats                     # h
 | POST | `/api/backups/restore` | Restore a backup as a new VM (`path`, `name`) |
 | GET / PUT | `/api/settings` | Backup folder, compression |
 | GET | `/api/sandbox/templates` | Linux QEMU templates usable for sandbox runs |
-| POST | `/api/sandbox/runs` | Start a run (`command`, `source{type:'folder', path}` or `source{type:'git', url, ref}`, `template`, `network: 'internet'\|'none'`, `timeoutSec`, `keep: 'never'\|'on-failure'\|'always'`) |
+| POST | `/api/sandbox/runs` | Start a run (`command`, `source{type:'folder', path}` or `source{type:'git', url, ref}`, `template`, `network: 'none'\|'internet'` (none unless you ask; a Git URL needs internet), `timeoutSec`, `keep: 'never'\|'on-failure'\|'always'`) |
 | GET | `/api/sandbox/runs`, `/api/sandbox/runs/:id`, `/api/sandbox/runs/:id/log?from=` | List runs, read one (`state`, `exitCode`), tail its log |
 | POST / DELETE | `/api/sandbox/runs/:id/cancel`, `/api/sandbox/runs/:id/rerun`, `/api/sandbox/runs/:id` | Cancel, run again, delete |
 | GET | `/api/host`, `/api/stats`, `/api/catalog` | Host info, metrics, catalogs |

@@ -449,13 +449,15 @@ check('sandbox: a new run starts without a network, also when an older version r
     const form = document.querySelector('#sbx-form');
     for (const pick of ['none', 'internet']) {
       form.querySelector('[name=network]').value = pick;
+      form.querySelector('[name=network]').dispatchEvent(new Event('change'));
+      bodies.push(!document.querySelector('#sbx-net-warn').classList.contains('hidden'));
       form.requestSubmit();
       await new Promise((r) => setTimeout(r, 200));
     }
     window.fetch = real;
     return bodies;
   });
-  assert.deepEqual(sent, ['none', 'internet']);
+  assert.deepEqual(sent, [false, 'none', true, 'internet'], 'and warns about Internet');
   await open('#/', 'Machines');
   await open('#/sandbox', 'Sandbox');
   assert.equal(await page.until('the form again', () => document.querySelector('#sbx-form [name=network]')?.value), 'none', 'the last choice is not kept');

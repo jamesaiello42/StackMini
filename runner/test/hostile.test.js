@@ -148,3 +148,51 @@ test('a serial log that grows without end is emptied', async () => {
     trimSerial('nolog001');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('sandbox run with internet: only the public web, never the Mac, the home network or another port', async () => {
+  const { isPublic, publicAddress, openWeb, webForward } = await import('../src/webonly.js');
+  const { netdevFor } = await import('../src/network.js');
+  const home = { en0: [{ family: 'IPv4', address: '81.2.69.10', cidr: '81.2.69.10/24' }, { family: 'IPv6', address: '2a00:1450:1:2::5', cidr: '2a00:1450:1:2::5/64' }] };
+  for (const a of ['127.0.0.1', '10.0.2.2', '192.168.1.111', '172.20.0.3', '100.101.1.1', '169.254.169.254', '0.0.0.0', '224.0.0.251', '255.255.255.255', '81.2.69.200',
+    '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '64:ff9b::7f00:1', '2002:7f00:1::', '2a00:1450:1:9::1', 'localhost', '127.1']) assert.equal(isPublic(a, home), false, a);
+  for (const a of ['93.184.215.14', '1.1.1.1', '2606:4700::1111']) assert.equal(isPublic(a, home), true, a);
+
+  // a name is judged by the address it leads to, and that address is what gets used
+  const names = { 'inside.example': [{ address: '192.168.1.1' }], 'both.example': [{ address: '127.0.0.1' }, { address: '1.1.1.1' }] };
+  const lookup = async (h) => names[h] || Promise.reject(new Error('ENOTFOUND'));
+  assert.equal(await publicAddress('both.example', 443, lookup), '1.1.1.1');
+  for (const [h, p] of [['inside.example', 443], ['1.1.1.1', 22], ['1.1.1.1', 25], ['[::1]', 80], ['0x7f000001', 80], ['a b', 80]]) await assert.rejects(publicAddress(h, p, lookup), undefined, `${h}:${p}`);
+
+  // through the socket, as the VM's programs use it
+  let hits = 0;
+  const service = net.createServer((c) => { hits++; c.destroy(); });
+  await new Promise((r) => service.listen(0, '127.0.0.1', r));
+  const sock = path.join(scratch(), 'web.sock');
+  const refused = [];
+  const close = await openWeb(sock, { onRefused: (t) => refused.push(t), lookup });
+  const ask = (text) => new Promise((resolve) => {
+    let got = '';
+    const c = net.connect(sock, () => c.write(text));
+    c.on('data', (d) => { got += d; });
+    c.on('error', () => {});
+    c.on('close', () => resolve(got.split('\r\n')[0]));
+  });
+  const port = service.address().port;
+  assert.match(await ask(`CONNECT 127.0.0.1:${port} HTTP/1.1\r\n\r\n`), / 403 /);
+  assert.match(await ask('CONNECT inside.example:443 HTTP/1.1\r\n\r\n'), / 403 /);
+  assert.match(await ask('CONNECT nowhere.example:443 HTTP/1.1\r\n\r\n'), / 502 /);
+  assert.match(await ask('CONNECT nonsense HTTP/1.1\r\n\r\n'), / 403 /);
+  assert.match(await ask(`GET http://127.0.0.1:${port}/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`), / 403 /);
+  assert.match(await ask('GET http://127.0.0.1/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'), / 403 /);
+  assert.match(await ask('GET /secret HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n'), / 400 /);
+  assert.equal(hits, 0, 'nothing on this computer was reached');
+  assert.ok(refused.some((t) => t.includes('inside.example:443')), 'the run log hears about it');
+  close();
+  service.close();
+  assert.ok(!fs.existsSync(sock));
+
+  // QEMU: the card stays cut off, and commas in the folder name can't add options
+  const { netdev } = netdevFor({ mode: 'nat', restrict: true, webSocket: '/data/a,hostfwd=x/web.sock' }, 'net0');
+  assert.match(netdev, /^user,id=net0,restrict=on,guestfwd=tcp:10\.0\.2\.100:3128-cmd:\S+nc -U '\/data\/a,,hostfwd=x\/web\.sock'$/);
+  assert.throws(() => webForward("/data/it's/web.sock"), /quotes/);
+});

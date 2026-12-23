@@ -14,6 +14,7 @@ import { lexists } from './storage.js';
 import * as qemu from './qemu.js';
 import { withAgent, exec } from './guestagent.js';
 import { runStore } from './runstore.js';
+import { openWeb, EXPORTS, SETUP } from './webonly.js';
 
 const LOG_LIMIT = 5 * 1024 * 1024;
 const PROJECT_LIMIT = 2 * 1024 ** 3;
@@ -67,6 +68,9 @@ export function validateRequest(b) {
   } else {
     throw err(400, 'source.type must be "folder" or "git"');
   }
+  // no internet unless the run asks for it by name
+  const network = b.network === 'internet' ? 'internet' : 'none';
+  if (source.type === 'git' && network === 'none') throw err(400, 'A Git repository is cloned inside the VM, which needs the internet. Turn it on for this run (vmm-sandbox: --internet), or use a folder on the Mac.');
   const t = b.template || {};
   if (!/^[a-z0-9]{4,32}$/.test(t.id || '') || !t.spec) throw err(400, 'template is required');
   if (t.spec.engine && t.spec.engine !== 'qemu') throw err(400, 'The sandbox template must be a QEMU VM');
@@ -75,7 +79,7 @@ export function validateRequest(b) {
   return {
     command, timeoutSec, source, user,
     template: { id: t.id, name: String(t.name || t.id).slice(0, 64), spec: t.spec },
-    network: b.network === 'none' ? 'none' : 'internet',
+    network,
     keep: ['never', 'on-failure', 'always'].includes(b.keep) ? b.keep : 'never',
     label: String(b.label || '').slice(0, 120),
   };
@@ -165,13 +169,14 @@ export function vmSpec(r) {
   // A sandbox VM gets nothing that reaches the host: no shared folders, clipboard, USB,
   // sound, Remote Desktop, port forwards or network cards besides the one set here. Cloud-init
   // only renames it and sets up its network
-  // (no package installs, so it boots without internet).
+  // (no package installs, so it boots without internet). A run with internet gets web pages and
+  // downloads only, through the runner (webonly.js): never the Mac or the home network.
   const ci = t.cloudInit ? { username: t.cloudInit.username, sshKeys: t.cloudInit.sshKeys || [] } : null;
   return {
     ...t, id: vmIdOf(r.id), name: `sandbox-${r.id.slice(3)}`, engine: 'qemu',
     iso: null, extraIso: null, bootFromCd: false, sourceImage: null, portForwards: [], shares: [], usb: [], nics: [], rdp: { enabled: false },
     audio: 'off', clipboard: false, autostart: false,
-    network: { mode: 'nat', restrict: r.network === 'none' }, cloudInit: ci,
+    network: { mode: 'nat', restrict: true }, cloudInit: ci,
   };
 }
 
@@ -180,7 +185,9 @@ const sh = (a, script, values = [], timeoutMs = 60000) => exec(a, '/bin/sh', ['-
 async function execute(r, ctl) {
   const id = vmIdOf(r.id);
   const spec = vmSpec(r);
-  const p = qemu.paths(id);
+  const web = r.network === 'internet';
+  let p = null;
+  let closeWeb = () => {};
   const started = Date.now();
   const deadline = started + r.timeoutSec * 1000;
   const checkCancel = () => { if (ctl.cancel) throw Object.assign(new Error('Cancelled'), { cancelled: true }); };
@@ -207,10 +214,16 @@ async function execute(r, ctl) {
     note(r, `Creating a throwaway copy of template "${r.template.name}"`);
     await qemu.clone(r.template.id, spec, { linked: true });
     created = true;
+    p = qemu.paths(id); // only now: a VM folder on another drive has its sockets elsewhere
     checkCancel();
 
     setState(r, 'booting');
-    note(r, `Booting (internet ${r.network === 'none' ? 'OFF' : 'on'})`);
+    note(r, web ? 'Booting (internet: web pages and downloads only, not the Mac or your network)' : 'Booting (no internet)');
+    if (web) {
+      fs.mkdirSync(p.sockDir, { recursive: true, mode: 0o700 });
+      spec.network.webSocket = path.join(p.sockDir, 'web.sock');
+      closeWeb = await openWeb(spec.network.webSocket, { onRefused: (what) => note(r, `Refused ${what}`) });
+    }
     await qemu.start(spec);
     // the guest agent answers once the VM has booted far enough
     for (;;) {
@@ -228,6 +241,7 @@ async function execute(r, ctl) {
       [r.user], Math.max(5000, Math.min(remaining(), 600e3))));
     if (ready.code === 7) throw new Error(`The template has no user "${r.user}"`);
     if (ready.code === 8) throw new Error('The template has no bash');
+    if (web) await withAgent(p.qga, (a) => sh(a, SETUP));
     checkCancel();
 
     setState(r, 'copying');
@@ -258,7 +272,7 @@ async function execute(r, ctl) {
     } else {
       note(r, `Cloning ${r.source.url}${r.source.ref ? ` (${r.source.ref})` : ''} into /work`);
       const x = await withAgent(p.qga, (a) => sh(a,
-        'command -v git >/dev/null 2>&1 || { echo "git is not installed in the template" >&2; exit 9; }; rm -rf /work && git clone --quiet -- "$1" /work 2>&1 && { [ -z "$2" ] || git -C /work checkout --quiet "$2"; } && chown -R "$3": /work',
+        EXPORTS + 'command -v git >/dev/null 2>&1 || { echo "git is not installed in the template" >&2; exit 9; }; rm -rf /work && git clone --quiet -- "$1" /work 2>&1 && { [ -z "$2" ] || git -C /work checkout --quiet "$2"; } && chown -R "$3": /work',
         [r.source.url, r.source.ref, r.user], Math.max(5000, Math.min(remaining(), 900e3))));
       if (x.code) throw new Error(`git failed: ${(x.err || x.out).trim().slice(0, 800)}`);
     }
@@ -289,6 +303,7 @@ async function execute(r, ctl) {
     }
   } finally {
     if (tgz) fs.rmSync(tgz, { force: true });
+    closeWeb();
     if (created) await finishVm(r, spec, outcome);
   }
 }
@@ -315,9 +330,9 @@ async function runCommand(r, ctl, p, remaining) {
   // the command runs in a login shell as the user; output goes to a file we tail
   const pid = await withAgent(p.qga, async (a) => {
     await sh(a, ': > "$1" && chmod 666 "$1"', [logPath]);
-    const script = r.user === 'root'
+    const script = (r.network === 'internet' ? EXPORTS : '') + (r.user === 'root'
       ? 'cd /work && exec bash -lc "$2" > "$1" 2>&1 < /dev/null'
-      : 'cd /work && exec runuser -u "$3" -- bash -lc "$2" > "$1" 2>&1 < /dev/null';
+      : 'cd /work && exec runuser -u "$3" -- bash -lc "$2" > "$1" 2>&1 < /dev/null');
     const res = await a.cmd('guest-exec', { path: '/bin/sh', arg: ['-c', script, 'sh', logPath, r.command, r.user] });
     return res.pid;
   });
