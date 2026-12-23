@@ -34,6 +34,14 @@ export function alertsCard() {
       <label><span id="al-url-label"></span><input name="al-url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="1000"></label>
       <div class="hint" id="al-how"></div>
       <div class="stack u-gap8" role="group" aria-label="Tell me when">${EVENTS.map(([k, text]) => `<label class="check"><input type="checkbox" name="al-event" value="${k}"> ${text}</label>`).join('')}</div>
+      <div class="stack u-gap8" id="al-quiet">
+        <label class="check"><input type="checkbox" name="al-quiet"> Quiet hours: hold alerts, and send them when these hours end</label>
+        <div class="grid2 hidden" id="al-quiet-when">
+          <label>From<input type="time" name="al-quiet-from" value="23:00"></label>
+          <label>Until<input type="time" name="al-quiet-to" value="07:00"></label>
+        </div>
+        <div class="hint" id="al-waiting"></div>
+      </div>
     </div>
     <div class="btn-row"><button class="btn primary">Save alerts</button><button type="button" class="btn" id="al-test">Send a test</button></div>
     <div class="hint" id="al-last"></div>
@@ -62,6 +70,13 @@ export function bindAlerts(root) {
     $('#al-url-label', form).textContent = kind === 'ntfy' ? 'ntfy address' : 'Webhook address';
     $('#al-how', form).innerHTML = HOW[kind];
     $('#al-test', form).disabled = !saved?.on;
+    const quietOn = field('al-quiet').checked;
+    $('#al-quiet-when', form).classList.toggle('hidden', !quietOn);
+    field('al-quiet-from').disabled = !quietOn;
+    field('al-quiet-to').disabled = !quietOn;
+  };
+  const showWaiting = (n, held) => {
+    $('#al-waiting', form).textContent = !n ? '' : `${n === 1 ? '1 alert is' : `${n} alerts are`} ${held ? 'held until the quiet hours end.' : 'waiting to be sent.'}`;
   };
   const show = (s) => {
     saved = s;
@@ -71,6 +86,12 @@ export function bindAlerts(root) {
     field('al-kind').value = s.kind;
     field('al-url').value = s.url;
     $$('[name=al-event]', form).forEach((b) => { b.checked = s.events.includes(b.value); });
+    field('al-quiet').checked = !!(s.quiet && s.quiet.from && s.quiet.to);
+    if (s.quiet && s.quiet.from && s.quiet.to) {
+      field('al-quiet-from').value = s.quiet.from;
+      field('al-quiet-to').value = s.quiet.to;
+    }
+    showWaiting(s.waiting, s.quietNow);
     const l = s.last;
     const when = l && new Date(l.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
     $('#al-last', form).innerHTML = !l ? '' : l.ok ? `Last sent ${esc(when)}: ${esc(l.title)}`
@@ -79,12 +100,15 @@ export function bindAlerts(root) {
   };
   field('al-on').onchange = sync;
   field('al-kind').onchange = sync;
+  field('al-quiet').onchange = sync;
   api('GET', '/api/alerts').then(show).catch((e) => { $('#al-last', form).textContent = e.message; });
   form.onsubmit = async (e) => {
     e.preventDefault();
     const on = field('al-on').checked;
+    const quietOn = field('al-quiet').checked;
     const r = await act($('button.primary', form), () => api('PUT', '/api/alerts', {
       on, kind: field('al-kind').value, url: field('al-url').value.trim(), events: $$('[name=al-event]:checked', form).map((b) => b.value),
+      quiet: quietOn ? { from: field('al-quiet-from').value, to: field('al-quiet-to').value } : null,
     }), on ? 'Alerts are on' : 'Alerts are off');
     if (r) show(r);
   };

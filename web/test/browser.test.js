@@ -1043,3 +1043,47 @@ check('console sound: remembered, woken by a tap, and back after another app', a
   ]);
   assert.deepEqual(page.problems, []);
 });
+
+check('alerts: quiet hours are saved, there after a reload, and the card says what is held', async () => {
+  await page.size(390, 844, true);
+  await open('#/settings', 'ettings');
+  await page.until('the alert settings', () => document.querySelectorAll('[name=al-event]:checked').length > 0);
+  const first = await page.run((url) => {
+    const f = (n) => document.querySelector(`[name=${n}]`);
+    if (!f('al-on').checked) f('al-on').click();
+    f('al-kind').value = 'webhook';
+    f('al-kind').dispatchEvent(new Event('change'));
+    f('al-url').value = url;
+    const when = document.querySelector('#al-quiet-when');
+    const before = when.classList.contains('hidden');
+    f('al-quiet').click();
+    f('al-quiet-from').value = '22:15';
+    f('al-quiet-to').value = '06:45';
+    const form = document.querySelector('#alerts-form');
+    const seen = { before, after: when.classList.contains('hidden'), wide: form.scrollWidth - form.clientWidth };
+    form.querySelector('.primary').click();
+    return seen;
+  }, 'http://127.0.0.1:9/hook');
+  assert.deepEqual([first.before, first.after], [true, false], 'the times show only when it is ticked');
+  assert.ok(first.wide <= 0, 'fits on a phone');
+  await page.until('quiet hours saved', async () => (await (await fetch('/api/alerts')).json()).quiet?.from === '22:15');
+  await page.run(() => location.reload());
+  await page.until('the saved times after a reload', () => document.querySelector('[name=al-quiet]')?.checked
+    && document.querySelector('[name=al-quiet-from]').value === '22:15' && document.querySelector('[name=al-quiet-to]').value === '06:45');
+  // what the card says, with made-up answers
+  for (const [waiting, quietNow, says] of [[1, true, '1 alert is held until the quiet hours end.'], [2, true, '2 alerts are held until the quiet hours end.'], [2, false, '2 alerts are waiting to be sent.'], [0, true, '']]) {
+    await page.run((w, q) => {
+      window.realFetch ||= window.fetch;
+      window.fetch = async (u, o) => {
+        const r = await window.realFetch(u, o);
+        return String(u) === '/api/alerts' ? new Response(JSON.stringify({ ...await r.json(), waiting: w, quietNow: q }), { status: r.status, headers: { 'content-type': 'application/json' } }) : r;
+      };
+      document.querySelector('#al-waiting').textContent = 'old';
+      document.querySelector('#alerts-form .primary').click();
+    }, waiting, quietNow);
+    await page.until(`the card to say: ${says}`, (t) => document.querySelector('#al-waiting').textContent === t, says);
+  }
+  await page.run(() => { window.fetch = window.realFetch; document.querySelector('[name=al-quiet]').click(); document.querySelector('[name=al-on]').click(); document.querySelector('#alerts-form .primary').click(); });
+  await page.until('alerts and quiet hours off', async () => { const s = await (await fetch('/api/alerts')).json(); return s.on === false && s.quiet === null; });
+  assert.deepEqual(page.problems, []);
+});
