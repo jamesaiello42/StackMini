@@ -214,6 +214,9 @@ export function parseFiles(out) {
 const PROGRAM = /\.(exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|jar|sh|py|elf|so)$/i;
 // where Windows and Linux keep their own programs; a program running from elsewhere was put there
 // (and Microsoft's per-user apps, which Windows starts by itself at sign-in)
+// Windows' own "Recent items" shortcuts, written whenever the signed-in user opens something
+// (the file itself included). They never start anything, so they're not "program files".
+const RECENT_LNK = /^[a-z]:\\users\\[^\\]+\\appdata\\roaming\\microsoft\\windows\\recent\\[^\\]+\.lnk$/i;
 const SYSTEM_DIR = /^([a-z]:\\windows\\|[a-z]:\\program files( \(x86\))?\\|[a-z]:\\programdata\\microsoft\\windows defender\\|[a-z]:\\users\\[^\\]+\\appdata\\local\\microsoft\\(onedrive|windowsapps|edgewebview)\\|\/(usr|bin|sbin|lib|lib64|snap|opt)\/)/i;
 
 // Defender adds a driver service of its own (MpKsl…) while it scans: not the file's doing
@@ -262,7 +265,7 @@ export function buildReport(w, { sample, files, defender, fakenet } = {}) {
   }));
   const connections = [...w.connections.values()].slice(0, 100);
   const dns = [...w.newDns].slice(0, 100);
-  const dropped = (files?.files || []).filter((f) => PROGRAM.test(f.path));
+  const dropped = (files?.files || []).filter((f) => PROGRAM.test(f.path) && !RECENT_LNK.test(f.path));
 
   for (const d of defender?.detections || []) flags.push({ level: 'malicious', text: `Microsoft Defender found ${d.name}` });
   for (const p of processes.filter((x) => x.outside)) flags.push({ level: 'suspicious', text: `A program ran from outside the system folders: ${p.path}` });
