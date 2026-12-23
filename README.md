@@ -680,6 +680,24 @@ Login uses a signed, httpOnly session cookie. Requests that change anything also
 
 PRs welcome! See [CONTRIBUTING.md](CONTRIBUTING.md). There's no build step: edit, refresh, `npm test`.
 
+## Acceptable Use Policy
+
+StackMini is an open-source virtualization and security research platform intended for legitimate system administration, malware analysis, cybersecurity education, and defensive security research.
+
+Users are responsible for ensuring that their use of StackMini complies with applicable laws and regulations.
+
+Users may not use StackMini to:
+
+- Gain unauthorized access to computer systems or networks.
+- Deploy malware against systems without authorization.
+- Steal credentials, personal information, or confidential data.
+- Conduct unauthorized denial-of-service attacks.
+- Distribute malicious software for unlawful purposes.
+
+Users are responsible for configuring appropriate network isolation and security controls when executing potentially malicious software.
+
+StackMini is provided as open-source software. Its developers do not authorize unlawful use of the platform.
+
 ## License
 
 [MIT](LICENSE)
