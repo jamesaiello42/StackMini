@@ -20,9 +20,10 @@ const STATUS = ['{g:●} nginx.service - A high performance web server', '     A
 
 const EDITOR = ['{b:import} http {b:from} {y:"node:http"};', '', '{b:const} server = http.createServer((req, res) => {', '  res.setHeader({y:"content-type"}, {y:"text/plain"});', '  res.end({y:"Hello from the demo machine"});', '});', '', 'server.listen({y:8080});'];
 const window_ = (title, x, y, w, h, body) => `<div class="win" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><div class="t"><b></b><b></b><b></b>${title}</div><pre>${colours(body.join('\n'))}</pre></div>`;
-const DESKTOP = `<style>${STYLE}body{background:linear-gradient(135deg,#1c3f5e,#24756f 60%,#4c9a6a)}
+// plain colours: a GIF has only 256, so a soft change of colour or a shadow turns into bands
+const DESKTOP = `<style>${STYLE}body{background:#1f5a66}
   .bar{height:28px;background:#11161dd9;color:#d7dde6;font:13px/28px -apple-system,"DejaVu Sans",sans-serif;padding:0 14px;display:flex;justify-content:space-between}
-  .win{position:absolute;background:#10151c;border-radius:8px;overflow:hidden;box-shadow:0 12px 34px #0008}
+  .win{position:absolute;background:#10151c;border-radius:8px;overflow:hidden;box-shadow:0 0 0 1px #0a2a31}
   .t{height:28px;background:#232a34;color:#aeb8c4;font:12px/28px -apple-system,"DejaVu Sans",sans-serif;padding-left:12px}
   .t b{display:inline-block;width:10px;height:10px;border-radius:5px;background:#566170;margin-right:6px}.t b:last-of-type{margin-right:14px}
   .win pre{padding:12px 14px;font-size:14px;line-height:20px}</style>

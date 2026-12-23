@@ -36,6 +36,31 @@ export const STEPS = {
   full: [0, 'the whole page, not one screen of it'],
 };
 
+/** Whether one half of a picture is an exact copy of the other, side by side or one above the other. */
+export function repeats({ width, height, rgb }) {
+  if (rgb.every((v, i) => v === rgb[i % 3])) return false; // one colour all over
+  const line = width * 3, half = Math.floor(width / 2) * 3, rows = Math.floor(height / 2);
+  const right = (width * 3) - half;
+  const sides = () => { for (let at = 0; at < rgb.length; at += line) if (rgb.compare(rgb, at + right, at + line, at, at + half)) return false; return true; };
+  return !rgb.compare(rgb, (height - rows) * line, height * line, 0, rows * line) || sides();
+}
+
+/** A picture of the page once it stands still. Just after its size changed, Chrome on a Mac gives
+ * one that has the page four times over. Returns { png, width, height, rgb }. */
+async function steadyPicture(page, name) {
+  let last = null;
+  for (const end = Date.now() + 10_000; Date.now() < end;) {
+    await sleep(300);
+    const png = await page.picture();
+    if (last?.equals(png)) {
+      const picture = readPng(png);
+      if (!repeats(picture)) return { png, ...picture };
+    }
+    last = png;
+  }
+  throw new Error(`Chrome didn't draw the demo screen "${name}" properly in 10 seconds. Try again.`);
+}
+
 /** Returns { picture(steps), recording(steps), close }. */
 export async function openStudio() {
   const chrome = findChrome();
@@ -67,8 +92,7 @@ export async function openStudio() {
     for (const [name, html] of Object.entries(SCREENS)) {
       await page.goto(`data:text/html;charset=utf-8,${encodeURIComponent(`<!DOCTYPE html><title>${name}</title>${html}`)}`);
       await page.until(`the screen ${name}`, (n) => document.title === n && document.readyState === 'complete', name);
-      const png = await page.picture();
-      screens[name] = { png, ...readPng(png) };
+      screens[name] = await steadyPicture(page, name);
     }
 
     const machines = demo.machines();
@@ -122,10 +146,14 @@ class Shoot {
     return this;
   }
 
-  resize(height) {
+  async resize(height) {
     // a phone's picture in a recording is as high as the recording
     const size = this.onPhone ? { ...PHONE, ...(this.film ? { height: FILM.height } : {}) } : this.film ? FILM : DESKTOP;
-    return this.page.size(size.width, Math.max(size.height, height || 0), this.onPhone, this.film ? 1 : 2);
+    const now = [size.width, Math.max(size.height, height || 0), this.onPhone, this.film ? 1 : 2];
+    if (`${now}` === this.sized) return;
+    this.sized = `${now}`;
+    await this.page.size(...now);
+    await sleep(300); // Chrome on a Mac needs a moment before its pictures are right again
   }
 
   // ---------- the steps ----------
@@ -243,6 +271,8 @@ class Shoot {
       const now = await this.page.run(() => {
         const text = document.body.innerText;
         const busy = /Loading…|Adding it up…|Working…|Looking…|Connecting…/.test(text) || [...document.images].some((i) => i.getClientRects().length && !(i.complete && i.naturalWidth));
+        // for about a second the console says that the VM's screen can't change size, until it knows better
+        if (document.querySelector('#vmsize-hint:not(.hidden)')) return null;
         // moving numbers on the cards are not a page that is still being built
         return busy || document.fonts.status !== 'loaded' ? null : `${location.href} ${text.replace(/[\d.]+/g, '')}`;
       }).catch(() => null);

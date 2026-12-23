@@ -101,18 +101,32 @@ export async function startDemoRunner({ machines, screens, token }) {
     wss.handleUpgrade(req, socket, head, (ws) => showScreen(ws, id));
   });
 
+  /** Tells the console that this display can follow the window, as the VirtIO GPU's can. */
+  function canResize({ width, height }) {
+    const b = Buffer.alloc(32); // a rectangle of the kind "ExtendedDesktopSize", with one screen
+    b.writeUInt16BE(width, 4);
+    b.writeUInt16BE(height, 6);
+    b.writeInt32BE(-308, 8);
+    b[12] = 1;
+    b.writeUInt16BE(width, 24);
+    b.writeUInt16BE(height, 26);
+    return b;
+  }
+
   function showScreen(ws, id) {
-    let held = Buffer.alloc(0), step = 'version', wanted = false, shown = null;
+    let held = Buffer.alloc(0), step = 'version', wanted = false, shown = null, shownBefore = false;
     const send = () => {
       const s = screens[machine(id).screen];
       if (!wanted || shown === s) return;
-      const h = Buffer.alloc(16); // one update with one raw rectangle: the whole screen
-      h.writeUInt16BE(1, 2);
-      h.writeUInt16BE(s.width, 8);
-      h.writeUInt16BE(s.height, 10);
+      const start = Buffer.alloc(4); // one update: the whole screen as one raw rectangle
+      start.writeUInt16BE(shownBefore ? 1 : 2, 2);
+      const h = Buffer.alloc(12);
+      h.writeUInt16BE(s.width, 4);
+      h.writeUInt16BE(s.height, 6);
       const px = Buffer.alloc(s.width * s.height * 4, 255);
       for (let i = 0, o = 0; i < s.rgb.length; i += 3, o += 4) { px[o] = s.rgb[i]; px[o + 1] = s.rgb[i + 1]; px[o + 2] = s.rgb[i + 2]; }
-      ws.send(Buffer.concat([h, px]));
+      ws.send(Buffer.concat([start, ...(shownBefore ? [] : [canResize(s)]), h, px]));
+      shownBefore = true;
       wanted = false;
       shown = s;
     };

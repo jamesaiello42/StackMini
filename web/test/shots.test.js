@@ -8,7 +8,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { findChrome } from './chrome.js';
 import { readArgs } from '../../scripts/shots.mjs';
-import { openStudio } from '../../scripts/shots/studio.mjs';
+import { openStudio, repeats } from '../../scripts/shots/studio.mjs';
 import { PICTURES, RECORDINGS } from '../../scripts/shots/scenes.mjs';
 import { privateIn } from '../../scripts/shots/private.mjs';
 import { readPng } from '../../scripts/shots/png.mjs';
@@ -46,6 +46,16 @@ function png(width, height, colourAt) {
   const raw = Buffer.concat(Array.from({ length: height }, (_, y) => Buffer.from([0, ...Array.from({ length: width }, (_x, x) => colourAt(x, y)).flat()])));
   return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
+
+test('screenshots: a picture that Chrome drew several times over is noticed', () => {
+  const letter = (x, y) => (x > 2 && x < 9 && y > 3 && y < 7 ? [215, 221, 230] : [12, 15, 20]);
+  const of = (colourAt) => repeats(readPng(png(40, 24, colourAt)));
+  assert.equal(of((x, y) => letter(x % 20, y % 12)), true, 'four times');
+  assert.equal(of((x, y) => letter(x % 20, y)), true, 'side by side');
+  assert.equal(of((x, y) => letter(x, y % 12)), true, 'one above the other');
+  assert.equal(of(letter), false);
+  assert.equal(of(() => [12, 15, 20]), false, 'an empty screen');
+});
 
 /** Plays a GIF: what is on the screen after each frame, and for how long. */
 function playGif(gif) {
