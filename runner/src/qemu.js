@@ -8,6 +8,7 @@ import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readP
 import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
 import { CAPTURE_HELPER, usbCaptureInfo, persistentUsbArgs } from './usb.js';
+import { identity } from './disguise.js';
 import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub } from './network.js';
 import { removeVmDir } from './storage.js';
 import { windowsDriversDisc, legacyWindows, LEGACY_NAME } from './windrivers.js';
@@ -127,18 +128,21 @@ export function buildArgs(spec, ctx) {
   const audio = audioDevice(spec);
   // with sound on, x86 VMs also get the PC speaker (old games and BIOS beeps)
   const board = legacy ? 'pc' : 'q35';
-  a.push('-machine', isArm ? 'virt' : audio ? `${board},pcspk-audiodev=snd0` : board);
+  // a file check's VM looks like an ordinary PC (see disguise.js); every other VM is unchanged
+  const pc = spec.disguise && !legacy ? identity(spec) : null;
+  a.push('-machine', (isArm ? 'virt' : audio ? `${board},pcspk-audiodev=snd0` : board) + (pc ? pc.machine : ''));
+  for (const s of pc?.smbios || []) a.push('-smbios', s);
   a.push('-accel', accel === 'tcg' ? 'tcg,thread=multi' : accel);
   // emulated: 'max' for current systems; a CPU of their own time for 7 (Nehalem) and XP
   // (32-bit Core Duo), whose kernels don't know today's CPU features. Same speed (TESTING.md)
   // Windows 7 and later also get Hyper-V hints (relaxed timing, virtual APIC, spinlock
   // yield), which save the emulated guest some work; XP doesn't know them
-  const hv = isWin && legacy !== 'xp' && !win9x ? ',hv-relaxed,hv-vapic,hv-spinlocks=0x1fff' : '';
+  const hv = pc ? (isArm ? '' : ',-hypervisor') : isWin && legacy !== 'xp' && !win9x ? ',hv-relaxed,hv-vapic,hv-spinlocks=0x1fff' : '';
   // 9x: a Pentium III even with a hypervisor (it can't start on today's CPUs), without an APIC:
   // it doesn't use one, and after a restart a leftover APIC setting blocks the timer interrupt,
   // which hangs Windows at its logo (TESTING.md)
   if (win9x) a.push('-cpu', 'pentium3,-apic');
-  else a.push('-cpu', accel !== 'tcg' ? 'host' : (legacy === 'xp' ? 'coreduo' : legacy ? 'Nehalem' : 'max') + hv);
+  else a.push('-cpu', accel !== 'tcg' ? (pc && !isArm ? 'host,-hypervisor' : 'host') : (legacy === 'xp' ? 'coreduo' : legacy ? 'Nehalem' : 'max') + hv);
   a.push('-smp', String(cpus), '-m', String(mem));
   a.push('-pidfile', p.pid, '-qmp', `unix:${p.qmp},server=on,wait=off`);
   // Sound goes to the "none" backend (no speakers on the host) and is captured by the VNC
@@ -175,7 +179,7 @@ export function buildArgs(spec, ctx) {
   if (display === 'vga9x') a.push('-device', 'VGA,edid=off');
   else if (display === 'cirrus') a.push('-device', 'cirrus-vga');
   else if (display === 'ramfb') a.push('-device', 'ramfb');
-  else if (display === 'std') a.push('-device', isArm ? 'bochs-display' : legacy === 'xp' ? 'cirrus-vga' : 'VGA'); // XP has a Cirrus driver, no Bochs one
+  else if (display === 'std') a.push('-device', isArm ? 'bochs-display' : legacy === 'xp' ? 'cirrus-vga' : pc ? 'VGA,edid=off' : 'VGA'); // XP has a Cirrus driver, no Bochs one
   else if (heads > 1) {
     // several monitors: one VirtIO GPU with N outputs, and a VNC server for each extra output
     a.push('-device', `${isArm ? 'virtio-gpu-pci' : 'virtio-vga'},id=video0,max_outputs=${heads}${screenProps(spec)}`);
@@ -200,7 +204,7 @@ export function buildArgs(spec, ctx) {
   if (legacy) {
     a.push('-device', `ide-hd,bus=ide.0,unit=0,drive=hd0,bootindex=${diskIdx}`);
   } else if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') {
-    a.push('-device', `nvme,drive=hd0,serial=vmm${spec.id},bootindex=${diskIdx}`);
+    a.push('-device', `nvme,drive=hd0,serial=${pc ? pc.diskSerial : `vmm${spec.id}`},bootindex=${diskIdx}`);
   } else {
     a.push('-device', `virtio-blk-pci,drive=hd0,bootindex=${diskIdx}`);
   }
@@ -210,7 +214,7 @@ export function buildArgs(spec, ctx) {
     const drive = `hd-${d.id}`;
     a.push('-drive', `if=none,id=${drive},file=${extraDiskFile(spec.id, d.id)},format=qcow2,discard=unmap,cache=writeback${enc}`);
     if (legacy) a.push('-device', `ide-hd,bus=ide.0,unit=1,drive=${drive}`);
-    else if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') a.push('-device', `nvme,drive=${drive},serial=vmm${spec.id}${d.id}`);
+    else if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') a.push('-device', `nvme,drive=${drive},serial=${pc ? pc.diskSerial : `vmm${spec.id}`}${d.id}`);
     else a.push('-device', `virtio-blk-pci,drive=${drive}`);
   }
 
@@ -223,7 +227,8 @@ export function buildArgs(spec, ctx) {
   ];
   if (fs.existsSync(p.seed)) cds.push({ file: p.seed, boot: null });
   if (ctx.driversIso) cds.push({ file: ctx.driversIso, boot: null }); // VirtIO drivers for Windows Setup
-  if (cdBus === 'scsi') a.push('-device', 'virtio-scsi-pci,id=scsi0');
+  if (pc) cds.splice(0, cds.length, ...cds.filter((cd) => cd.file)); // empty drives are called "QEMU CD-ROM"
+  if (cdBus === 'scsi' && (!pc || cds.length)) a.push('-device', 'virtio-scsi-pci,id=scsi0');
   cds.forEach((cd, i) => {
     if (cd.file && !fs.existsSync(cd.file)) throw new Error(`ISO not found: ${path.basename(cd.file)}`);
     a.push('-drive', `if=none,id=cd${i},media=cdrom,readonly=on${cd.file ? `,file=${cd.file.replace(/,/g, ',,')},format=raw` : ''}`);
@@ -244,7 +249,7 @@ export function buildArgs(spec, ctx) {
   if (netw.netdev) {
     a.push('-netdev', netw.netdev);
     const nic = NIC_MODELS.includes(spec.nic) ? spec.nic : defaultNic;
-    a.push('-device', `${nic},netdev=net0,mac=${macFor(spec.id)}`);
+    a.push('-device', `${nic},netdev=net0,mac=${pc ? pc.mac : macFor(spec.id)}`);
   } else if (!(spec.nics || []).length) {
     a.push('-nic', 'none'); // no network card at all
   }
@@ -290,7 +295,7 @@ export function buildArgs(spec, ctx) {
     a.push('-chardev', `socket,id=chrtpm,path=${p.tpmSock}`, '-tpmdev', 'emulator,id=tpm0,chardev=chrtpm');
     a.push('-device', `${ctx.tpmDevice || (isArm ? 'tpm-tis-device' : 'tpm-tis')},tpmdev=tpm0`);
   }
-  a.push('-device', isArm ? 'virtio-rng-pci' : 'virtio-rng-pci');
+  if (!pc) a.push('-device', 'virtio-rng-pci');
   return a;
 }
 

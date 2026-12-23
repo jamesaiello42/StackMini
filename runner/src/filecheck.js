@@ -19,6 +19,7 @@ import * as qemu from './qemu.js';
 import { withAgent, guestInfo, powershell, psString, exec, writeFile, safeName } from './guestagent.js';
 import { runStore } from './runstore.js';
 import * as behaviour from './behaviour.js';
+import * as disguise from './disguise.js';
 
 const FILE_LIMIT = 512 * 1024 ** 2;
 // a run whose file never arrives stops counting as using its template after this
@@ -53,10 +54,10 @@ function publicRun(r) {
 export function cleanFileName(name) {
   return safeName(String(name || 'file').split(/[\\/]/).pop()).slice(0, 120);
 }
-/** The name it gets in the VM: "sample-<first 8 of its hash>" plus its extension, if a simple one. */
-export function guestFileName(fileName, sha256) {
+/** The name it gets in the VM: its own in plain letters (or "Setup"), plus its extension, if a simple one. */
+export function guestFileName(fileName) {
   const ext = (/\.([A-Za-z0-9]{1,8})$/.exec(fileName) || [])[1];
-  return `sample-${sha256.slice(0, 8)}${ext ? `.${ext.toLowerCase()}` : ''}`;
+  return `${disguise.plainStem(ext ? fileName.slice(0, -ext.length - 1) : fileName)}${ext ? `.${ext.toLowerCase()}` : ''}`;
 }
 
 export function validateRequest(b) {
@@ -83,6 +84,7 @@ export function checkSpec(r) {
     ...t, id: r.id, name: `filecheck-${r.id.slice(3)}`, engine: 'qemu', isolated: true,
     network: r.network === 'fakenet' ? { mode: 'internal', name: 'fakenet' } : { mode: 'none' }, nics: [],
     iso: null, extraIso: null, bootFromCd: false, sourceImage: null, cloudInit: null, autostart: false,
+    disguise: true, // looks like an ordinary PC
   };
 }
 
@@ -98,9 +100,11 @@ if ($user) {
   try {
     $act = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/c start "" "' + $path + '"')
     $who = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
-    Register-ScheduledTask -TaskName 'StackMiniFileCheck' -Action $act -Principal $who -Force -ErrorAction Stop | Out-Null
-    Start-ScheduledTask -TaskName 'StackMiniFileCheck' -ErrorAction Stop
+    Register-ScheduledTask -TaskName '${disguise.TASK_NAME}' -Action $act -Principal $who -Force -ErrorAction Stop | Out-Null
+    Start-ScheduledTask -TaskName '${disguise.TASK_NAME}' -ErrorAction Stop
     $how = 'user'
+    Start-Sleep -Seconds 2
+    Unregister-ScheduledTask -TaskName '${disguise.TASK_NAME}' -Confirm:$false -ErrorAction SilentlyContinue
   } catch { $how = 'system' }
 }
 if ($how -eq 'system') { Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', 'start', '""', ('"' + $path + '"')) }
@@ -343,6 +347,14 @@ async function snapshot(qga, info) {
   }
 }
 
+async function probeLog(qga, since) {
+  try {
+    return disguise.parseProbes((await withAgent(qga, (a) => powershell(a, disguise.windowsProbesScript(since), { timeoutMs: 120000 }))).out);
+  } catch {
+    return [];
+  }
+}
+
 async function startLog(qga, since) {
   try {
     const res = await withAgent(qga, (a) => powershell(a, behaviour.windowsStartedScript(since), { timeoutMs: 120000 }));
@@ -444,13 +456,20 @@ async function execute(r, ctl) {
     if (info.os === 'windows') await waitForDefender(r, p.qga, ctl);
     // what the VM looks like before the file: the report is the difference
     if (info.os === 'windows') {
+      const clean = await withAgent(p.qga, (a) => powershell(a, disguise.WINDOWS_CLEAN_SCRIPT, { timeoutMs: 120000 })).catch(() => null);
+      const n = /cleaned (\d+)\s*$/.exec(String(clean?.out || ''))?.[1];
+      note(r, n ? `Made it look like an ordinary PC (${n} names changed inside Windows).` : "Couldn't hide the VM's names inside Windows: a program that looks for a VM may do nothing.");
+      if (info.user) await withAgent(p.qga, (a) => powershell(a, disguise.windowsDecoysScript(info.user), { timeoutMs: 60000 })).catch(() => {});
+      const reads = await withAgent(p.qga, (a) => powershell(a, disguise.WINDOWS_PROBE_AUDIT_ON, { timeoutMs: 30000 })).catch(() => null);
+      if (!/on\s*$/.test(String(reads?.out || ''))) note(r, "Couldn't turn on Windows' log of registry reads: a program that looks for a VM that way won't be flagged.");
+      checkCancel();
       const on = await withAgent(p.qga, (a) => powershell(a, behaviour.WINDOWS_AUDIT_ON, { timeoutMs: 30000 })).catch(() => null);
       if (!/on\s*$/.test(String(on?.out || ''))) note(r, "Couldn't turn on Windows' log of started programs: short-lived ones may be missed.");
     }
     const watch = behaviour.newWatch(await snapshot(p.qga, info));
     if (!watch.before) note(r, "Couldn't take the \"before\" snapshot: the report will be thin.");
     setState(r, 'copying');
-    const name = guestFileName(r.fileName, r.sha256);
+    const name = guestFileName(r.fileName);
     const dir = info.downloads || (info.os === 'windows' ? 'C:\\Users\\Public\\Downloads' : '/tmp');
     const put = await withAgent(p.qga, (a) => writeFile(a, info, dir, name, fs.createReadStream(samplePath(id))));
     // the VM has it now: the Mac's copy goes
@@ -470,6 +489,7 @@ async function execute(r, ctl) {
     save(r);
 
     const until = Date.now() + r.durationSec * 1000;
+    disguise.moveMouse(p.qmp, () => ctl.cancel || runs.isFinal(r) || Date.now() >= until || !qemu.status(id).running).catch(() => {});
     while (Date.now() < until) {
       checkCancel();
       if (!qemu.status(id).running) {
@@ -486,9 +506,10 @@ async function execute(r, ctl) {
       if (info.os === 'windows') await askDefender(r, p.qga);
       behaviour.addSample(watch, await snapshot(p.qga, info));
       if (info.os === 'windows' && watch.before?.now) behaviour.addStarted(watch, await startLog(p.qga, watch.before.now), put.path);
+      const probes = info.os === 'windows' && watch.before?.now ? await probeLog(p.qga, watch.before.now) : [];
       const files = await newFiles(p.qga, info, put.path);
       const fakenet = r.network === 'fakenet' ? await fakenetLog(r, p.qga) : undefined;
-      report(r, behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet }), !!watch.before);
+      report(r, behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet, probes }), !!watch.before);
     } else {
       report(r, behaviour.buildReport(watch, { sample: put.path, defender: r.defender }), false);
     }
