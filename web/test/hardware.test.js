@@ -279,11 +279,15 @@ test('hardware: CPU limit, priority, extra network cards and monitors are valida
 });
 
 test('"Let it reach this Mac" is off, reaches the runner when it is on, and needs the VM off', async () => {
-  const { specFor } = await import('../src/core.js');
-  let vm = await (await api('POST', '/api/vms', { name: 'reach', os: 'linux' })).json();
-  assert.equal(specFor(vm).reachMac, undefined);
-  vm = await (await api('PATCH', `/api/vms/${vm.id}`, { reachMac: true })).json();
-  assert.equal(specFor(vm).reachMac, true);
+  const vm = await (await api('POST', '/api/vms', { name: 'reach', os: 'linux' })).json();
+  const sent = async () => {
+    assert.equal((await api('POST', `/api/vms/${vm.id}/start`)).status, 200);
+    return JSON.parse(bodies[`POST /api/vms/${vm.id}/start`]).reachMac;
+  };
+  assert.equal(await sent(), undefined);
+  running.delete(vm.id);
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { reachMac: true })).status, 200);
+  assert.equal(await sent(), true);
   running.add(vm.id);
   assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { reachMac: false })).status, 409);
   running.delete(vm.id);
