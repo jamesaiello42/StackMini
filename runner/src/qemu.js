@@ -647,11 +647,14 @@ export async function remove(id, { trash = null } = {}) {
   return { ok: true };
 }
 
-/** Which sound card a VM gets: null (off), 'hda' (Intel HD Audio), 'usb' (USB audio), 'ac97' (XP) or 'sb16' (9x). */
+/** Which sound card a VM gets: null (off), 'hda' (Intel HD Audio), 'usb' (USB audio), 'ac97' (Intel AC'97) or 'sb16' (Sound Blaster 16). */
 export function audioDevice(spec) {
   const mode = spec.audio || 'off';
   if (mode === 'off') return null;
-  if (legacyWindows(spec) === '9x') return 'sb16'; // the only one 95, 98 and Me have a driver for
+  // 95 and 98 only have a driver for the Sound Blaster 16. Me also has one for the AC'97, and finds
+  // that PCI card by itself; the Sound Blaster has to be searched for in Add New Hardware.
+  if (legacyWindows(spec) === '9x') return mode === 'ac97' ? 'ac97' : 'sb16';
+  if (mode === 'ac97' && spec.arch === 'x86_64') return 'ac97';
   if (mode === 'hda' || mode === 'usb') return mode;
   // auto: HD Audio has inbox drivers on x86 Windows and Linux; Windows on ARM ships the
   // USB Audio class driver, so ARM Windows gets USB audio

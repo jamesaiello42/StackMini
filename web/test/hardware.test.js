@@ -54,6 +54,8 @@ test('Windows 95, 98 and Me: x86-64, BIOS, one CPU, at most 512 MB; an existing 
   const vm = await r.json();
   assert.equal(r.status, 200, JSON.stringify(vm));
   assert.deepEqual([vm.arch, vm.firmware, vm.tpm, vm.cpus, vm.memoryMB], ['x86_64', 'bios', false, 1, 512]);
+  r = await api('PATCH', `/api/vms/${vm.id}`, { audio: 'ac97' });
+  assert.equal((await r.json()).audio, 'ac97', 'the card Windows Me knows');
   r = await api('PATCH', `/api/vms/${vm.id}`, { usb: [{ vendorId: '2341', productId: '0043' }] });
   assert.equal(r.status, 400);
   r = await api('POST', '/api/vms', { name: 'wrong-version', os: 'windows', arch: 'x86_64', winVersion: '11', cpus: 2, memoryMB: 1024, firmware: 'uefi' });
