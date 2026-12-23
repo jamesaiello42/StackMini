@@ -28,6 +28,7 @@
 - **The times on the Schedule card are no longer cut off** in a narrow window.
 - **Network traffic** in the usage graphs, for machines with the guest agent.
 - **Power cut:** StackMini can suspend your machines when the Mac runs on a battery or UPS, and start them again when the power is back. It's on the **Host** page and off by default.
+- **Fewer "Cannot reach the VM runner" errors:** Docker now and then loses a request to the Mac. A question that gets no answer within 2.5 seconds is now asked once more.
 - **The logs say why the web app couldn't reach the runner:** the web app's log names the reason, and the runner's log says when it stood still or was slow to answer. Restart the runner after updating.
 - **Metrics** for Prometheus, Grafana and Home Assistant at `/api/metrics`.
 - **Going back to a snapshot with memory can no longer lose your current disks.** If the VM's hardware settings had changed since the snapshot, its memory couldn't be loaded, but the disks had already gone back, while StackMini said they were unchanged. On a VM that was on, it also stayed stopped without saying so. Now the disks are put back as they were just before, and the message says whether the VM was turned off. Restart the runner after updating.
