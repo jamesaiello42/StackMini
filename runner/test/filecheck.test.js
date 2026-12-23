@@ -41,6 +41,7 @@ test('file check: the VM is an isolated copy, on no network or the fake internet
   const s = fc.checkSpec(r);
   assert.equal(s.id, 'fck0123abcd');
   assert.equal(s.isolated, true);
+  assert.equal(s.disguise, true);
   assert.deepEqual(s.network, { mode: 'none' });
   assert.deepEqual(s.nics, []);
   const locked = isolation.lockDown(s); // what qemu.start really runs
@@ -54,9 +55,11 @@ test('file check: the VM is an isolated copy, on no network or the fake internet
 test('file check: names in the VM and the opening scripts never splice in raw text', async () => {
   const fc = await import('../src/filecheck.js');
   const sha = 'ab'.repeat(32);
-  assert.equal(fc.guestFileName('Setup.EXE', sha), 'sample-abababab.exe');
-  assert.equal(fc.guestFileName('notes', sha), 'sample-abababab');
-  assert.equal(fc.guestFileName('x.$(rm -rf)', sha), 'sample-abababab');
+  assert.equal(fc.guestFileName('Invoice 2026.EXE'), 'Invoice-2026.exe');
+  assert.equal(fc.guestFileName('notes'), 'notes');
+  assert.equal(fc.guestFileName('x.$(rm -rf)'), 'x-rm--rf');
+  assert.equal(fc.guestFileName('%PATH%&calc.bat'), 'PATH-calc.bat');
+  for (const lab of ['malware-sample.exe', `${sha}.exe`, '.exe', '日本.exe']) assert.equal(fc.guestFileName(lab), 'Setup.exe', 'a name that gives a lab away, or has no plain letters');
   assert.equal(fc.cleanFileName('C:\\evil\\..\\a"b.exe'), 'a_b.exe');
   const ps = fc.windowsOpenScript("C:\\Users\\o'brien\\Downloads\\sample-abababab.exe", "o'brien");
   assert.doesNotMatch(ps, /o'brien/, 'values arrive base64-encoded');

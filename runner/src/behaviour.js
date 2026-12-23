@@ -8,6 +8,7 @@
 //
 // It's a set of red flags, not proof: a quiet report means "no red flags found", never "safe".
 import { psString } from './guestagent.js';
+import { isProbe } from './disguise.js';
 
 // ---------- Windows ----------
 
@@ -35,7 +36,7 @@ foreach ($k in $keys) {
 foreach ($d in @("$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup") + @(Get-ChildItem 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup' })) {
   Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object { $a.Add('Startup folder : ' + $_.FullName) }
 }
-Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -ne 'StackMiniFileCheck' } | ForEach-Object { $a.Add('Scheduled task : ' + $_.TaskPath + $_.TaskName) }
+Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object { $a.Add('Scheduled task : ' + $_.TaskPath + $_.TaskName) }
 Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | ForEach-Object { $a.Add('Service : ' + $_.Name + ' = ' + $_.PathName) }
 $r.autoruns = @($a)
 try { $r.connections = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object { $_.RemoteAddress -notmatch '^(0\\.0\\.0\\.0|::|127\\.|::1$)' } | ForEach-Object { [ordered]@{ remote = [string]$_.RemoteAddress; port = [int]$_.RemotePort; state = [string]$_.State; pid = [int]$_.OwningProcess } }) } catch {}
@@ -252,7 +253,7 @@ export function addSample(w, snap) {
  * verdict: 'malicious' (Defender found something), 'suspicious' (a red flag) or 'clean' ("no red
  * flags found"). sample: the file's path in the VM; defender: the run's Defender answer.
  */
-export function buildReport(w, { sample, files, defender, fakenet } = {}) {
+export function buildReport(w, { sample, files, defender, fakenet, probes = [] } = {}) {
   const flags = [];
   const before = new Set(w.before?.autoruns || []);
   const autoruns = (w.last?.autoruns || []).filter((a) => !before.has(a) && !DEFENDER_OWN.test(a)).slice(0, 100);
@@ -269,6 +270,11 @@ export function buildReport(w, { sample, files, defender, fakenet } = {}) {
 
   for (const d of defender?.detections || []) flags.push({ level: 'malicious', text: `Microsoft Defender found ${d.name}` });
   for (const p of processes.filter((x) => x.outside)) flags.push({ level: 'suspicious', text: `A program ran from outside the system folders: ${p.path}` });
+  // looking for a VM: by a command, or by reading the registry (Windows' own programs do that too)
+  const asked = [...new Set(processes.filter((p) => isProbe(p.cmd, sample)).map((p) => p.cmd.slice(0, 120)))];
+  const read = [...new Set(probes.filter((p) => !SYSTEM_DIR.test(p.path)).map((p) => `${p.path.split('\\').pop()} read ${p.key.split('\\').slice(-2).join('\\')}`))];
+  const looked = [...asked, ...read];
+  if (looked.length) flags.push({ level: 'suspicious', text: `It checked what kind of PC this is, as programs do to spot a VM: ${looked.slice(0, 5).join('; ')}${looked.length > 5 ? '; …' : ''}` });
   for (const a of autoruns) flags.push({ level: 'suspicious', text: `New way to start automatically: ${a}` });
   if (dropped.length) flags.push({ level: 'suspicious', text: `It wrote ${dropped.length} program file${dropped.length === 1 ? '' : 's'}: ${dropped.slice(0, 5).map((f) => f.path).join(', ')}${dropped.length > 5 ? ', …' : ''}` });
   for (const c of connections) flags.push({ level: 'suspicious', text: `Tried to connect to ${c.remote} port ${c.port} (${c.state})` });
