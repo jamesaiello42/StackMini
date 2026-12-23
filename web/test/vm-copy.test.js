@@ -9,7 +9,7 @@ test('a copy of a VM keeps its hardware, not its jobs, schedules or state', () =
     createdAt: at, status: { running: true }, pending: { stage: 'moving' }, lastAction: { action: 'start', at }, startError: 'no',
     template: true, baseTemplate: 'tttt0001', backup: { schedule: 'daily' }, lastBackup: { at, ok: true },
     // copied while it runs, this would say "being exported" for good, and the copy could never start
-    exportJob: { state: 'running', file: 'web.ova' }, migration: { state: 'running' },
+    exportJob: { state: 'running', file: 'web.ova' },
     power: { start: '08:00' }, lastPower: { at }, timer: { action: 'stop', at }, autoSnap: { keep: 3 }, autoSnaps: ['auto-2026-01-01-03-00'], lastAutoSnap: { at },
     health: { kind: 'agent' }, favorite: true, protected: true, links: [{ name: 'x', port: 80 }], snapNotes: { a: 'b' },
   };

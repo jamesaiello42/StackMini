@@ -37,12 +37,12 @@ because containers on macOS can't use the hypervisor. The web app only talks to 
 HTTP with a token.
 
 Status: beta. Day-to-day features are tested on Apple Silicon with real Ubuntu and Windows 11
-guests (there's a TESTING.md with what was tried and what wasn't). Live migration between two Macs
-and the AI test sandbox are marked experimental.
+guests (there's a TESTING.md with what was tried and what wasn't). The AI test
+sandbox is marked experimental.
 
 Install: `git clone <repo URL> && cd vm-manager && ./setup.sh`
 
-Feedback very welcome, especially from anyone with a second Mac mini to try live migration.
+Feedback very welcome.
 
 ---
 
@@ -66,7 +66,6 @@ The homelab-relevant bits:
 - **Encrypted VMs** (the disk is encrypted with a password you type to start it).
 - REST API and tokens for scripts and CI; a sandbox page that runs a project's tests in a
   throwaway VM (experimental).
-- Live migration of a running VM to another Mac (experimental; needs a second Mac to test).
 
 On an M-series mini: ARM64 Linux and Windows 11 on ARM run with hardware virtualization; x86_64
 guests work but are fully emulated and slow.
@@ -101,5 +100,4 @@ Design notes that might be interesting:
   per VM, expire, and can be revoked live.
 - Windows 11 on ARM installs unattended, with the VirtIO drivers, Secure Boot and a software TPM.
 
-It's beta: TESTING.md lists what has been tried on real hardware and what hasn't (live migration
-between two physical Macs, for one). Feedback and bug reports are welcome.
+It's beta: TESTING.md lists what has been tried on real hardware and what hasn't. Feedback and bug reports are welcome.

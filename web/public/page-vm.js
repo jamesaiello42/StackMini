@@ -83,9 +83,7 @@ export async function viewVm(id) {
     ${vm.status?.diskError ? `<div class="warn u-mb16">${esc(diskErrorHint(vm.status))}</div>` : ''}
     ${vm.status?.noAddress ? `<div class="warn u-mb16">${esc(noAddressHint(vm))}</div>` : ''}
     ${vm.os === 'macos' && vm.status?.install === 'error' ? `<div class="warn u-mb16">Install failed: ${esc(vm.status.installError)}. Delete this VM and try again.</div>` : ''}
-    ${vm.status?.pending?.stage === 'migrating' ? `<div class="info u-mb16">This VM is arriving from another Mac. That goes by itself. Only if the other Mac says that the move was interrupted:
-      <div class="btn-row u-mt10"><button class="btn small" id="mig-arrived">It has arrived</button><button class="btn small" id="mig-stop">Stop waiting</button></div></div>` : ''}
-    ${vm.status?.pending && !['error', 'migrating'].includes(vm.status.pending.stage) ? `<div class="info u-mb16">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
+    ${vm.status?.pending && vm.status.pending.stage !== 'error' ? `<div class="info u-mb16">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
     ${vm.status?.pending?.stage === 'error' ? `<div class="warn u-mb16">Setup failed: ${esc(vm.status.pending.error)}</div>` : ''}
     ${vm.status?.startError ? `<div class="warn u-mb16">The last start failed: ${esc(vm.status.startError)}</div>` : ''}
     ${vm.rosetta ? `<div class="info u-mb16"><b>x86 apps (Rosetta).</b> This ARM64 Linux VM runs x86_64 programs and <span class="mono">linux/amd64</span> containers (for example <span class="mono">docker run --platform linux/amd64 …</span>) through Apple's Rosetta, at close to native speed.
@@ -180,16 +178,6 @@ export async function viewVm(id) {
   if ($('#copy-ssh')) $('#copy-ssh').onclick = (e) => copyText(sshCommand(vm), e.target);
   if (vm.baseTemplate) api('GET', `/api/vms/${vm.baseTemplate}`).then((t) => { state.tplName = t.name; const a = $(`a[href="#/vm/${vm.baseTemplate}"]`); if (a) a.textContent = t.name; }).catch(() => {});
   if ($('#tpl-deploy')) $('#tpl-deploy').onclick = () => deployModal(vm);
-  if ($('#mig-arrived')) $('#mig-arrived').onclick = async (e) => {
-    if (!confirm(`Use "${vm.name}" here from now on?\n\nDo this only when it's off on the other Mac. Otherwise it would run on both.`)) return;
-    const r = await act(e.target, () => api('POST', `/api/migrations/${id}/finish`, {}), 'The VM runs here now');
-    if (r) viewVm(id);
-  };
-  if ($('#mig-stop')) $('#mig-stop').onclick = async (e) => {
-    if (!confirm(`Stop waiting for "${vm.name}"?\n\nWhat was copied here so far is deleted. The VM stays on the other Mac.`)) return;
-    const r = await act(e.target, () => api('POST', `/api/migrations/${id}/abort`, { onlyWaiting: true }), 'Stopped waiting');
-    if (r) location.hash = '#/';
-  };
   if ($('#tpl-off')) $('#tpl-off').onclick = async (e) => {
     const r = await act(e.target, () => api('POST', `/api/vms/${id}/template`, { on: false }), 'Converted back to a VM');
     if (r) viewVm(id);
@@ -275,7 +263,6 @@ export async function viewVm(id) {
     const busy = !!st.running || !!st.pending || !!st.suspended;
     const ex = vm.exportJob;
     const enc = st.encryption || { encrypted: false };
-    const mig = vm.migration;
     box.innerHTML = `<h2 class="u-h2">Storage &amp; export</h2>
       <div class="drive-row"><div class="u-minw0"><b>Folder</b><div class="hint mono u-break-all">${loc ? esc(loc.path) : '…'}</div>
         ${loc && !loc.available ? '<div class="error">Not available. Is its drive connected?</div>' : ''}</div>
@@ -296,37 +283,7 @@ export async function viewVm(id) {
           : `${enc.locked ? '<button class="btn small" id="vm-unlock">Unlock…</button>' : '<button class="btn small" id="vm-lock">Lock</button>'}
              <button class="btn small" id="vm-pw" ${busy ? 'disabled' : ''}>Change password…</button>
              <button class="btn small" id="vm-decrypt" ${busy ? 'disabled' : ''}>Remove encryption…</button>`}</div></div>
-      <div class="drive-row"><div><b>Live migration</b> <span class="tag warn-tag">Experimental</span><div class="hint">Tested between two StackMinis on one Mac, not yet between two real Macs: keep a backup first. Moves the running VM to another Mac running StackMini (like vMotion), with a short pause while its memory is copied. The other Mac needs the same kind of chip and QEMU version.</div>
-        ${mig?.state === 'running' ? `<div class="hint">Migrating to ${esc(mig.to)}: ${esc(st.migration?.phase || mig.phase || 'starting')}${st.migration?.pct ? ` (${st.migration.pct}%)` : ''}…</div>` : ''}
-        ${mig?.state === 'done' ? `<div class="hint">Moved to <a href="${esc(mig.to)}" target="_blank" rel="noopener">${esc(mig.to)}</a> on ${new Date(mig.at).toLocaleString()}. This copy is out of date: don't start it, delete it when you've checked the VM there.</div>` : ''}
-        ${mig?.state === 'error' ? `<div class="error">Migration failed: ${esc(mig.error)}</div>` : ''}</div>
-        <div class="btn-row"><button class="btn small" id="vm-migrate" ${!st.running || mig?.state === 'running' ? 'disabled' : ''}>Migrate…</button></div></div>
       ${busy && !st.pending ? '<div class="hint">Shut the VM down to move, compact, export or change its encryption.</div>' : ''}`;
-    $('#vm-migrate', box).onclick = () => {
-      const m = modal(`Migrate ${vm.name} to another Mac`, `<form class="stack" id="mig-form">
-        <p class="hint u-m0">The VM keeps running while its disks and memory are copied (encrypted) to the other Mac, then continues there after a pause of well under a second. If anything fails, it keeps running here.</p>
-        <label>Other Mac's StackMini address<input name="url" placeholder="http://mac-mini.local:8080" required value="${esc(localStorage.getItem('vmm-migrate-url') || '')}"></label>
-        <label>API token made on the other Mac <span class="hint">(Settings → API tokens there)</span><input name="token" type="password" autocomplete="off" placeholder="vmm_…" required></label>
-        <label class="check"><input type="checkbox" name="deleteSource"> Delete the copy on this Mac when the move succeeds</label>
-        <div class="hint">Both Macs must reach each other on the network. If the Mac's firewall asks whether QEMU may accept incoming connections on the other Mac, allow it.</div>
-        <div class="error" id="mig-err"></div></form>`,
-        '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="mig-go">Migrate</button>');
-      $('#mig-go', $('#modal-root')).onclick = async (e) => {
-        const f = $('#mig-form', m.root);
-        const body = { url: f.url.value.trim(), token: f.token.value.trim(), deleteSource: f.deleteSource.checked };
-        e.target.disabled = true;
-        try {
-          vm = await api('POST', `/api/vms/${id}/migrate`, body);
-          localStorage.setItem('vmm-migrate-url', body.url);
-          m.close();
-          toast('Migration started', 'ok');
-          drawHead(); drawStorage();
-        } catch (err) {
-          $('#mig-err', m.root).textContent = err.message;
-          e.target.disabled = false;
-        }
-      };
-    };
     const refreshVm = async () => { vm = await api('GET', `/api/vms/${id}`); drawHead(); drawStorage(); };
     if ($('#vm-encrypt', box)) $('#vm-encrypt', box).onclick = async () => {
       if (await passwordModal(`Encrypt ${vm.name}`, 'Every disk and the TPM are encrypted with this password. <b>If you forget it, the VM can\'t be recovered.</b> Snapshots must be deleted first. This rewrites the disks, so it can take a while for big VMs.',

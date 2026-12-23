@@ -75,7 +75,7 @@ if (db.vms.map((v) => hashStoredPassword(v.cloudInit)).some(Boolean)) {
  * A JSON request that waits for its answer as long as timeoutMs says. (fetch gives up after 5
  * minutes without an answer, whatever its signal says, and copying a disk takes longer.)
  */
-export function requestJson(url, { method = 'GET', headers = {}, body, timeoutMs }) {
+function requestJson(url, { method = 'GET', headers = {}, body, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const text = body ? JSON.stringify(body) : null;
     const u = new URL(url);

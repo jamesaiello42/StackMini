@@ -11,7 +11,6 @@ const busy = new Set();
 
 /** Why a VM can't be stopped right now, or null. */
 export function stopBlocker(vm, st) {
-  if (vm.migration?.state === 'running') return 'it was being moved to another Mac';
   if (st.backup) return 'a backup was still running';
   return null;
 }

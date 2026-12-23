@@ -39,8 +39,7 @@ before(async () => {
         res.statusCode = code;
         return res.end(JSON.stringify(body));
       }
-      const out = req.url.endsWith('/migration-info') ? { disks: [] }
-        : /\/status/.test(req.url) ? vmStatus
+      const out = /\/status/.test(req.url) ? vmStatus
           : req.url === '/api/info' ? { hostArch: 'aarch64', hostname: 'here', engines: {}, dataDir: '/x' } : { ok: true };
       res.end(JSON.stringify(out));
     });
@@ -62,7 +61,7 @@ async function webWith(files) {
   for (const [n, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), typeof text === 'string' ? text : JSON.stringify(text));
   const port = await freePort();
   const child = spawn(process.execPath, ['src/server.js'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...process.env, PORT: String(port), DATA_DIR: dir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: TOKEN, ADMIN_PASSWORD: 'secret', MIGRATE_RETRY_MS: '10', BACKUP_TICK_MS: '100' } });
+    env: { ...process.env, PORT: String(port), DATA_DIR: dir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: TOKEN, ADMIN_PASSWORD: 'secret', BACKUP_TICK_MS: '100' } });
   const w = { dir, port, child, err: '', exited: null };
   child.stderr.on('data', (d) => { w.err += d; });
   child.on('exit', (code) => { w.exited = code; });
@@ -98,66 +97,6 @@ test('a restart during a move leaves a normal VM, not one to delete', async () =
   assert.equal(moving.pending, undefined);
   assert.equal(preparing.pending.stage, 'error');
   assert.ok(fs.existsSync(path.join(w.dir, 'vms.json.bak')), 'each save keeps the list from before it');
-});
-
-test('StackMini restarted while a VM moves to another Mac: the old copy never starts by itself', async () => {
-  const moving = (id) => vm(id, { autostart: true, restartOnCrash: true, timer: { action: 'start', at: '2099-01-01T00:00:00.000Z' }, autoSnap: { schedule: 'daily', time: '03:00', weekday: 0, keep: 3, savedAt: '2026-01-01T00:00:00.000Z' }, migration: { state: 'running', to: 'http://other' } });
-  const settled = async (w, id) => {
-    for (let i = 0; i < 50; i++) {
-      const v = await w.api('GET', `/api/vms/${id}`);
-      if (v.migration.state !== 'running') return v;
-      await wait(100);
-    }
-    return assert.fail('still running');
-  };
-  try {
-    vmStatus = { running: true, migration: { phase: 'moving memory' } };
-    asked.length = 0;
-    let w = await webWith({ 'vms.json': { vms: [moving('out00001'), vm('in000001', { pending: { stage: 'migrating' } })] } });
-    assert.equal((await w.api('GET', '/api/vms/out00001')).migration.state, 'running', 'the runner goes on with it');
-    assert.equal((await w.api('GET', '/api/vms/in000001')).pending.stage, 'migrating', 'one that is arriving can still be finished');
-    assert.match((await w.api('POST', '/api/vms/out00001/start')).error, /moving to another Mac/);
-    vmStatus = { running: false, migration: { phase: 'done' } };
-    const gone = await settled(w, 'out00001');
-    assert.match(gone.migration.error, /Don't start this old copy/);
-    assert.ok(!asked.some((x) => /out00001\/start$/.test(x)));
-    assert.deepEqual([gone.autostart, gone.restartOnCrash, gone.timer, gone.autoSnap], [false, false, null, null]);
-
-    vmStatus = { running: true, migration: { phase: 'failed' } };
-    w = await webWith({ 'vms.json': { vms: [moving('out00002')] } });
-    const here = await settled(w, 'out00002');
-    assert.match(here.migration.error, /goes on here/);
-    assert.equal(here.autostart, true, 'its settings stay');
-  } finally { vmStatus = { running: true }; }
-});
-
-test("a VM that has moved is never deleted on the other Mac, even when that Mac's answer is lost", async () => {
-  const seen = [];
-  const other = http.createServer((req, res) => {
-    req.resume();
-    req.on('end', () => {
-      seen.push(req.url);
-      if (req.url.endsWith('/finish')) return req.socket.destroy();
-      res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify(req.url === '/api/host' ? { connected: true, hostname: 'other' } : { nbdPort: 1, migPort: 2, key: 'k', exports: [] }));
-    });
-  });
-  await new Promise((r) => other.listen(0, '127.0.0.1', r));
-  cleanups.push(() => other.close());
-  const w = await webWith({ 'vms.json': { vms: [vm('gone0001', { autostart: true })] } });
-  await w.api('POST', '/api/vms/gone0001/migrate', { url: `http://127.0.0.1:${other.address().port}`, token: 'vmm_abc', deleteSource: true });
-  let v;
-  for (let i = 0; i < 50; i++) {
-    v = await w.api('GET', '/api/vms/gone0001');
-    if (v.migration.state !== 'running') break;
-    await wait(100);
-  }
-  assert.equal(v.migration.state, 'error');
-  assert.match(v.migration.error, /moved to .* didn't confirm/);
-  assert.equal(v.autostart, false);
-  assert.ok(seen.filter((u) => u.endsWith('/finish')).length > 1, 'it asks again');
-  assert.ok(!seen.some((u) => u.endsWith('/abort')), 'never told to delete it');
-  assert.ok(!asked.includes('DELETE /api/vms/gone0001'), 'and this copy stays too');
 });
 
 test('a broken WebSocket frame never stops the web app', async () => {

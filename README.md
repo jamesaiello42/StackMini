@@ -28,12 +28,12 @@ Most VM apps for the Mac (UTM, Parallels, VMware Fusion) are desktop apps for on
 
 - **Run it from any device.** Everything happens in the browser, with a REST API and tokens for scripts and CI. Nothing needs to be installed on the computer you manage it from.
 - **macOS, Linux and Windows guests in one place.** macOS VMs through Apple's Virtualization framework (via Tart), and Linux and Windows through QEMU with Apple's hypervisor, all in one interface.
-- **Infrastructure features.** Live migration between Macs, encrypted VMs, scheduled live backups, templates with linked clones, and a choice of which drive each VM lives on.
+- **Infrastructure features.** Encrypted VMs, scheduled live backups, templates with linked clones, and a choice of which drive each VM lives on.
 - **Built for Apple Silicon.** ARM64 guests run at near-native speed, and StackMini catches Apple Silicon mistakes such as an x64 installer disc on an ARM VM.
 
 That makes it a fit for Mac build farms, CI runners and home labs built on Mac minis.
 
-> **Status: beta.** StackMini is young, and some newer features (live migration between two real Macs, encryption, macOS-guest snapshots) have been tested on QEMU and Linux but not widely on Macs yet. Keep backups of VMs you care about, and please [report issues](../../issues).
+> **Status: beta.** StackMini is young, and some newer features (encryption, macOS-guest snapshots) have been tested on QEMU and Linux but not widely on Macs yet. Keep backups of VMs you care about, and please [report issues](../../issues).
 
 > **New name.** VM Manager is now **StackMini**. Internal names keep the old spelling so existing installs keep working: the data folder `~/VMManager`, the `VMM_*` settings, the `com.vmmanager.runner` service, the `vm-manager` folder, Docker container and log names.
 
@@ -76,7 +76,6 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 - **Scheduled backups** to an external drive or network share, while the VM runs. Old ones are pruned, and any backup restores as a new VM.
 - **Encryption:** a VM's disks and TPM, with a password (AES-256).
 - **Protect a machine:** one tick, and it can't be deleted, forced off, reset or rolled back. Deleted VMs stay in **Recently deleted** for 7 days.
-- **Live migration (experimental):** move a running VM to another Mac without shutting it down. Disks and memory travel encrypted.
 
 ### Test code and files you don't trust
 
@@ -263,16 +262,6 @@ Start-Service qemu-ga
 - Snapshots (taken while shut down), backups, full clones, extra disks, resizing and compacting all work while it's unlocked, and backups and clones stay encrypted with the same password. Exported `.ova` files are **not** encrypted.
 - Encrypted VMs can't be suspended, take live snapshots, be templates, or have linked clones, because the memory or the template's disk would be readable without the password. **Change password…** and **Remove encryption…** are on the same card. The UEFI variables (boot entries) aren't encrypted. macOS VMs can't be encrypted this way; use FileVault inside them.
 
-**Live migration** (QEMU VMs, **Storage & export → Migrate…**)
-
-> **Experimental: not yet tried between two real Macs.** It was tested between two copies of StackMini on one Mac mini (both directions, with the guest writing to its disk and memory during the move), which found and fixed two bugs. Over a real network it hasn't been tried yet: keep a backup of the VM, and please report how it goes.
-
-- On the other Mac, make an API token (**Settings → API tokens**). On this Mac, open the running VM, click **Migrate…**, enter the other Mac's StackMini address (for example `http://mac-mini-2.local:8080`) and the token.
-- The other Mac creates the VM with the same id and hardware, the disks are copied while the VM keeps running, then the VM pauses while the last disk changes and its memory follow, and continues there. The pause is about as long as copying the VM's memory takes: under a second between two StackMinis on one Mac, roughly 20 seconds for 2 GB over gigabit Ethernet. (Copying memory while the guest kept running made it arrive with stale memory on Apple's hypervisor, and its kernel crashed, so StackMini doesn't do that.) Both streams use TLS with a one-time key. If anything fails, the VM keeps running here and the half-made copy on the other Mac is removed.
-- The old copy stays on this Mac (stopped, autostart off) unless you tick **Delete the copy on this Mac**. Delete it once you've checked the VM on the other Mac; never start both.
-- Requirements: both Macs run StackMini 4.1+, the same kind of chip (Apple Silicon to Apple Silicon; the same chip generation is safest, because the VM sees the real CPU) and preferably the same QEMU version. They must reach each other on the network: the other Mac's QEMU listens on two random ports during the move, so if its firewall asks whether `qemu-system-aarch64` may accept incoming connections, allow it. Detach USB devices and shared folders first. VMs with 3D acceleration, encrypted VMs and macOS VMs can't be live-migrated; shut those down and use a backup.
-- Port forwards move with the VM; if a port is taken on the other Mac, the move fails before anything changes.
-
 **More than one network card:** under **Advanced hardware → + Add network card** (up to 3 more, so 4 in all). Each card has its own mode (NAT, Bridged or Internal network), model and MAC address. On a Mac, only one card per VM can be bridged.
 
 **Screen size:** the console's size menu (⋯ bar) can make the VM follow the window (**VM follows the window**, or the **sharp (HiDPI)** version that uses your screen's real pixels), keep a fixed size (1280 × 800 to 2560 × 1440), or keep the VM's own size. This works for QEMU VMs with the VirtIO GPU display, which Linux VMs use; a Linux text console can't grow past the size it booted with. Quick Create VMs start with **Keep the VM's size**, because a Linux text console keeps its number of lines, so a smaller screen would hide the last ones; pick another size any time and the browser remembers it. **Screen size at start** (VM settings, VM shut down) sets the size a VM boots with, and for macOS VMs it has a **Retina** option. Windows on ARM keeps its default display (ramfb), whose size is set in the VM firmware: turn on **Boot menu at start**, press Esc as the VM starts, then **Device Manager › OVMF Platform Configuration › Change Preferred Resolution** (up to 1024 × 768). Windows 11 on ARM (build 26300) didn't boot past the firmware screen with the VirtIO GPU display, so don't switch a Windows VM to it.
@@ -308,7 +297,7 @@ Start-Service qemu-ga
 **Schedule** (a VM's page, off by default): start the VM at one time and stop it at another, on the days you pick. Use either time or both.
 - **Suspend** saves the VM's memory and stops it; the next start carries on where it was. It has the limits listed above, and encrypted VMs can't be suspended: pick **Shut down** for those and for macOS VMs.
 - **Shut down** only asks the system in the VM. A VM that ignores it keeps running; nothing is ever forced off. macOS waits for a click in its console.
-- A VM is left running while it's being backed up or moved to another Mac. If that lasts more than about 10 minutes, the stop is skipped that day.
+- A VM is left running while it's being backed up. If that lasts more than about 10 minutes, the stop is skipped that day.
 - If the Mac was asleep or off at the time, or StackMini wasn't running, a start or stop up to 10 minutes late still happens. After that it's skipped until the next time.
 - A locked encrypted VM can't start by itself: unlock it first. The card shows what the last run did, and the Machines page shows a tag when it failed.
 - Times use the time zone in `.env` (`TZ`), like backups. A clone, a restored VM and a template have no schedule.
@@ -364,7 +353,7 @@ sensor:
 
 **Sleep:** StackMini keeps the Mac awake while a VM runs, with macOS's own `caffeinate`. The screen can still turn off. It has no effect on battery, or on a MacBook whose lid you close. Turn it off on the **Host** page. When no VM is on the Mac can sleep, and a scheduled start is skipped if the Mac is asleep at that time.
 
-**Start again after a crash:** tick **Start again by itself if it crashes** in a VM's settings. It's for a VM whose QEMU process died: StackMini notices within about 2 minutes and starts it, at most 3 times in an hour. It doesn't see a system that hangs inside a VM that is still on. A VM that was shut down (also from inside), suspended or forced off stays off, and an encrypted VM must still be unlocked. Moving a VM to another Mac turns it off for the old copy. macOS VMs don't have it.
+**Start again after a crash:** tick **Start again by itself if it crashes** in a VM's settings. It's for a VM whose QEMU process died: StackMini notices within about 2 minutes and starts it, at most 3 times in an hour. It doesn't see a system that hangs inside a VM that is still on. A VM that was shut down (also from inside), suspended or forced off stays off, and an encrypted VM must still be unlocked. macOS VMs don't have it.
 
 **Groups:** give machines a tag on their page, then click the tag on the Machines page. The bar that appears starts, suspends or shuts down every machine shown, one after another. Nothing is forced off, and encrypted machines are left out of Suspend. It goes on when you close the page or your phone locks. API: `POST /api/groups` with `action` (`start`, `suspend` or `stop`) and `ids`, then `GET /api/groups/latest`.
 
