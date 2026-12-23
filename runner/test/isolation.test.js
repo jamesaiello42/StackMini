@@ -15,20 +15,22 @@ test('sandbox: validateRequest checks commands, sources, refs and users', async 
   const template = { id: 'tpl1', name: 'Ubuntu', spec: { engine: 'qemu', arch: 'x86_64' } };
   const ok = validateRequest({ command: 'npm test', source: { type: 'folder', path: dir }, template });
   assert.equal(ok.user, 'root');
-  assert.equal(ok.network, 'internet');
+  assert.equal(ok.network, 'none', 'no internet unless the run asks');
+  assert.equal(validateRequest({ command: 'x', source: { type: 'folder', path: dir }, template, network: 'Internet please' }).network, 'none');
   assert.equal(ok.keep, 'never');
   assert.equal(ok.timeoutSec, 900);
   assert.deepEqual(ok.source.exclude, DEFAULT_EXCLUDES);
-  const off = validateRequest({ command: 'x', source: { type: 'git', url: 'https://github.com/a/b.git', ref: 'v1.2' }, template, network: 'none', keep: 'on-failure', user: 'dev' });
-  assert.equal(off.network, 'none');
-  assert.equal(off.keep, 'on-failure');
+  const on = validateRequest({ command: 'x', source: { type: 'git', url: 'https://github.com/a/b.git', ref: 'v1.2' }, template, network: 'internet', keep: 'on-failure', user: 'dev' });
+  assert.equal(on.network, 'internet');
+  assert.equal(on.keep, 'on-failure');
   const bad = [
     { command: '', source: { type: 'folder', path: dir }, template },
     { command: 'x', source: { type: 'folder', path: 'relative/dir' }, template },
     { command: 'x', source: { type: 'folder', path: dir + '/../etc' }, template },
     { command: 'x', source: { type: 'folder', path: dir + '/missing' }, template },
-    { command: 'x', source: { type: 'git', url: 'file:///etc' }, template },
-    { command: 'x', source: { type: 'git', url: 'https://h/x', ref: '--upload-pack=evil' }, template },
+    { command: 'x', source: { type: 'git', url: 'https://github.com/a/b.git' }, template }, // can't be cloned without internet
+    { command: 'x', source: { type: 'git', url: 'file:///etc' }, template, network: 'internet' },
+    { command: 'x', source: { type: 'git', url: 'https://h/x', ref: '--upload-pack=evil' }, template, network: 'internet' },
     { command: 'x', source: { type: 'folder', path: dir }, template, user: 'root; rm -rf /' },
     { command: 'x', source: { type: 'folder', path: dir }, template, timeoutSec: 5 },
     { command: 'x', source: { type: 'folder', path: dir }, template: { id: 'tpl1', spec: { engine: 'tart' } } },

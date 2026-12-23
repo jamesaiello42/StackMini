@@ -44,13 +44,14 @@ test('sandbox: needs a Linux template, resolves it by name, sends a locked-down 
 
 test('sandbox: a run that kept its VM puts it on the Machines page', async () => {
   const tpl = (await (await api('GET', '/api/sandbox/templates')).json())[0];
-  sandboxRuns.push({ id: 'sbxkept0001', state: 'failed', final: true, command: 'pytest', template: { id: tpl.id, name: tpl.name },
+  sandboxRuns.push({ id: 'sbxkept0001', state: 'failed', final: true, command: 'pytest', network: 'internet', template: { id: tpl.id, name: tpl.name },
     keptVm: { id: 'sbxkept0001', name: 'sandbox-kept0001', spec: { os: 'linux', arch: 'aarch64', cpus: 2, memoryMB: 2048, diskGB: 20, cloudInit: { username: 'coder' } } } });
   await api('GET', '/api/sandbox/runs');
   const vms = await (await api('GET', '/api/vms')).json();
   const kept = vms.find((v) => v.id === 'sbxkept0001');
   assert.ok(kept, 'kept VM listed');
-  assert.deepEqual(kept.tags, ['sandbox']);
+  assert.deepEqual(kept.tags, ['sandbox', 'isolated']);
+  assert.deepEqual([kept.isolated, kept.network], [true, { mode: 'none' }], 'also when its run had internet');
   assert.equal(kept.baseTemplate, tpl.id, 'linked to the template, which then stays locked');
   await api('GET', '/api/sandbox/runs');
   assert.equal((await (await api('GET', '/api/vms')).json()).filter((v) => v.id === 'sbxkept0001').length, 1, 'added once');
@@ -250,4 +251,29 @@ test('auto sign-in: a running Windows VM, with the account and its password', as
 test('virustotal: off without a key, and says how to turn it on', async () => {
   assert.deepEqual(await (await api('GET', '/api/virustotal')).json(), { configured: false });
   assert.equal((await api('POST', '/api/filechecks/zz/virustotal')).status, 400);
+});
+
+test('sandbox command line: no internet unless asked for, and --git says it needs it', async () => {
+  const { execFile } = await import('node:child_process');
+  const token = (await (await api('POST', '/api/tokens', { name: 'sandbox-cli' })).json()).token;
+  const cli = (...args) => new Promise((resolve) => {
+    const child = execFile(process.execPath, [path.join(import.meta.dirname, '../../scripts/vmm-sandbox.mjs'), ...args],
+      { env: { ...process.env, VMM_URL: BASE, VMM_TOKEN: token }, timeout: 20_000 }, (e, stdout, stderr) => resolve({ code: child.exitCode, stderr }));
+  });
+  // the run goes to the fake runner, which never ends it: cancel it as soon as it's there
+  const sentBy = async (...args) => {
+    const before = sandboxRuns.length;
+    const done = cli(...args);
+    await waitFor(() => sandboxRuns.length > before);
+    const run = sandboxRuns.at(-1);
+    await api('POST', `/api/sandbox/runs/${run.id}/cancel`);
+    await done;
+    return run.network;
+  };
+  assert.equal(await sentBy('--', 'npm', 'test'), 'none');
+  assert.equal(await sentBy('--no-internet', '--', 'npm', 'test'), 'none', 'older scripts still work');
+  assert.equal(await sentBy('--internet', '--', 'npm', 'ci'), 'internet');
+  const git = await cli('--git', 'https://github.com/a/b.git', '--', 'make', 'test');
+  assert.equal(git.code, 125);
+  assert.match(git.stderr, /add --internet/);
 });

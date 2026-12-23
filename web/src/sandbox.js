@@ -27,10 +27,10 @@ function adoptKept(run) {
     id: k.id, name: k.name, engine: 'qemu', os: k.spec.os || 'linux', arch: k.spec.arch, cpus: k.spec.cpus, memoryMB: k.spec.memoryMB,
     diskGB: k.spec.diskGB, firmware: k.spec.firmware, tpm: k.spec.tpm, nic: k.spec.nic, display: k.spec.display,
     diskBus: k.spec.diskBus, cdBus: k.spec.cdBus, disks: tpl?.disks || [], cloudInit: k.spec.cloudInit, portForwards: [], shares: [], usb: [],
-    // kept from a run without internet: it stays without any network (it held untrusted code)
+    // it held untrusted code, so it stays without any network, also when its run had internet
     clipboard: false, audio: 'off', bootFromCd: false, autostart: false,
-    ...(run.network === 'none' ? { isolated: true, network: { mode: 'none' } } : { network: { mode: 'nat' } }),
-    baseTemplate: run.template.id, template: false, tags: run.network === 'none' ? ['sandbox', 'isolated'] : ['sandbox'], backup: { schedule: 'off' },
+    isolated: true, network: { mode: 'none' },
+    baseTemplate: run.template.id, template: false, tags: ['sandbox', 'isolated'], backup: { schedule: 'off' },
     notes: `Kept from sandbox run ${run.id} (${run.state}).\nCommand: ${run.command}\nThe project is in /work.`,
     createdAt: new Date().toISOString(),
   });

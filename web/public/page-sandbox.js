@@ -292,7 +292,8 @@ export async function viewSandbox() {
           <label>Keep the VM<select name="keep">${opt(['never', 'Never'], ['on-failure', 'If it fails'], ['always', 'Always'], last.keep || 'never')}</select></label>
           <label>Network<select name="network">${opt(['none', 'None'], ['internet', 'Internet'], 'none')}</select></label>
         </div>
-        <div class="hint">With <b>None</b>, the VM can't reach the internet or your Mac. Pick <b>Internet</b> if the command downloads something, such as <code>npm ci</code>.</div>
+        <div class="hint">With <b>None</b>, the VM can't reach the internet or your Mac. Pick <b>Internet</b> if the command downloads something, such as <code>npm ci</code>, and for a git repository.</div>
+        <div class="warn hidden" id="sbx-net-warn">For this run only, the code in the VM can use the internet, so it could also send out what's in the project. It gets web pages and downloads, never your Mac or home network.</div>
         <div class="btn-row"><button class="btn primary" type="submit" ${tpls.length ? '' : 'disabled'}>▶ Run in sandbox</button>
           ${tpls.length > 1 ? '<button class="btn small ghost" type="button" id="sbx-default">Make this template the default</button>' : ''}</div>
       </form>
@@ -304,7 +305,8 @@ export VMM_TOKEN=vmm_…   # your API token
 node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
         <div class="hint"><b>Aider:</b> <code>aider --auto-test --test-cmd "node ~/vm-manager/scripts/vmm-sandbox.mjs -- pytest -q"</code><br>
           <b>Other tools</b> (Continue, Cline, Open Interpreter…): tell the assistant to run tests only through that command.<br>
-          Options: <code>--no-internet</code>, <code>--timeout 600</code>, <code>--template NAME</code>, <code>--keep on-failure</code>, <code>--git URL --ref main</code>. ${origin.startsWith('https') ? 'With a self-signed certificate add <code>VMM_INSECURE=1</code>.' : ''}</div>
+          The VM has no internet unless you add <code>--internet</code>, for example for <code>npm ci</code>.<br>
+          Options: <code>--timeout 600</code>, <code>--template NAME</code>, <code>--keep on-failure</code>, <code>--internet --git URL --ref main</code>. ${origin.startsWith('https') ? 'With a self-signed certificate add <code>VMM_INSECURE=1</code>.' : ''}</div>
       </div>
     </div>
     <div class="card stack u-mt16" id="sbx-filecheck"><h2 class="u-h2">Check a file</h2><div class="hint">Loading…</div></div>
@@ -326,6 +328,7 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
   };
   $('[name=srcType]', form).onchange = srcUi;
   srcUi();
+  $('[name=network]', form).onchange = (e) => $('#sbx-net-warn').classList.toggle('hidden', e.target.value !== 'internet');
   drawFakenet();
   drawCheckTemplates();
   drawFileCheckForm();
