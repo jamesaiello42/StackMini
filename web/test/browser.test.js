@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findChrome, launch } from './chrome.js';
 import { freePort } from './free-port.js';
+import { APPS } from '../src/app-catalog.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'test-runner-token-123456';
@@ -413,7 +414,7 @@ check('app server: search the apps, pick some, and what you picked stays while y
     await page.size(width, 844, phone);
     await open('#/', 'Machines');
     await page.run(() => document.querySelector('#app-server').click());
-    await page.until('the whole list', () => document.querySelectorAll('.app-row').length > 40);
+    await page.until('the whole list', (n) => document.querySelectorAll('.app-row').length === n, APPS.length);
     assert.ok(await page.run(() => document.querySelector('#app-create').disabled), 'nothing is picked yet');
     await page.fill('#app-search', 'jellyf');
     assert.equal(await page.run(() => document.querySelector('.app-row b').textContent), 'Jellyfin');

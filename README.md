@@ -42,7 +42,7 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 ### Create machines
 
 - **Quick create:** pick Ubuntu, Debian, Fedora or AlmaLinux and get a VM you can SSH into in about a minute. Cloud-init sets up your user, so there's no installer to click through. Type your GitHub username to add your public SSH keys.
-- **App server:** pick from 52 Docker apps, such as Jellyfin, Nextcloud, Home Assistant and Immich, and get a Linux server that installs them by itself. Each opens with one tap.
+- **App server:** pick from 17 Docker apps, such as Jellyfin, Nextcloud, Home Assistant and Immich, and get a Linux server that installs them by itself. Each opens with one tap.
 - **Install from an ISO:** a one-click catalog of popular distros, any URL, or your own upload. Windows 11 comes ready with UEFI, Secure Boot, a TPM 2.0 chip and network drivers, and can skip the Microsoft account.
 - **macOS guests** on Apple Silicon, through [Tart](https://tart.run) and Apple's Virtualization framework.
 - **Older Windows:** presets for Windows 10, 7, XP, and 95, 98 or Me, with hardware they know. They're emulated on Apple Silicon, so they're slow.
@@ -154,7 +154,7 @@ Docker on macOS runs inside a Linux VM, so containers can't use Apple's hypervis
 
 ![The App server dialog: a searchable list of Docker apps with a few picked](docs/screenshots/app-server.png)
 
-**App server** on the Machines page makes a Linux server with the Docker apps you pick. Search the list (52 apps, such as Jellyfin, Nextcloud, Home Assistant, Immich and Grafana), tick up to 15, choose a password and click **Create server**. StackMini creates an Ubuntu 26.04 VM with enough memory for them, and at its first start the VM installs Docker and the apps. That takes a few minutes, depending on your internet connection.
+**App server** on the Machines page makes a Linux server with the Docker apps you pick. Search the list (17 apps, such as Jellyfin, Nextcloud, Home Assistant, Immich and Grafana), tick up to 15, choose a password and click **Create server**. StackMini creates an Ubuntu 26.04 VM with enough memory for them, and at its first start the VM installs Docker and the apps. That takes a few minutes, depending on your internet connection.
 
 <img src="docs/screenshots/apps-card.png" alt="The Apps card of an app server: four apps running, each with its address and log" width="420">
 
