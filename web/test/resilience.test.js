@@ -16,6 +16,7 @@ const TOKEN = 'resilience-token-123456';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const cleanups = [];
 let runner;
+const lost = {}; // address -> [ms, status, body] for each time it's asked; without a status there is never an answer
 const asked = [];
 let vmStatus = { running: true };
 let backupAnswers = []; // [status, body] for each backup request and each question about it
@@ -27,6 +28,11 @@ before(async () => {
       asked.push(`${req.method} ${req.url.split('?')[0]}`);
       res.setHeader('content-type', 'application/json');
       if (req.url === '/api/storage') return req.socket.destroy(); // a lost connection
+      if (lost[req.url]?.length) {
+        const [ms, code, body] = lost[req.url].shift();
+        if (code) setTimeout(() => { res.statusCode = code; res.end(JSON.stringify(body)); }, ms);
+        return;
+      }
       if (/\/backup$|^\/api\/jobs\//.test(req.url)) {
         const [code, body] = backupAnswers.shift() || [500, { error: 'nothing left' }];
         if (!code) return req.socket.destroy();
@@ -229,4 +235,19 @@ test('when the runner gives no answer, the log says why; the page gets no more t
   const said = await w.api('GET', '/api/space');
   assert.match(said.error, /^Cannot reach the VM runner at \S+ Is it running on the host\?$/);
   assert.match(w.err, /GET \/api\/space Cannot reach the VM runner.*\(ECONNRESET after \d+ ms\)/);
+});
+
+test('a question the runner never got is asked once more; the first good answer counts, and a job is never repeated', async () => {
+  const w = await webWith({ 'vms.json': { vms: [] } });
+  const id = 'fck0000000a';
+  Object.assign(lost, {
+    '/api/filechecks': [[], [0, 200, ['the second answer']]],
+    [`/api/filechecks/${id}`]: [[3000, 200, { state: 'the first, late' }], [0, 404, { error: 'gone' }]],
+    [`/api/filechecks/${id}/cancel`]: [[3000, 200, { state: 'cancelled' }], [0, 500, { error: 'twice' }]],
+  });
+  const [list, one, job] = await Promise.all([w.api('GET', '/api/filechecks'), w.api('GET', `/api/filechecks/${id}`), w.api('POST', `/api/filechecks/${id}/cancel`)]);
+  assert.deepEqual([list, one.state, job.state], [['the second answer'], 'the first, late', 'cancelled']);
+  assert.equal(asked.filter((a) => a === `POST /api/filechecks/${id}/cancel`).length, 1);
+  assert.match(w.err, /GET \/api\/filechecks: the runner didn't answer within 2500 ms; asked again, and it did/);
+  assert.doesNotMatch(w.err, new RegExp(id));
 });

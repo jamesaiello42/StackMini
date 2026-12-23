@@ -8,7 +8,6 @@ been tested on a real Mac and its bugs are fixed, note the commit, and move it t
 - [ ] Live migration: tested and fixed between two StackMinis on one Mac (guest crash after arriving, and a VM that had arrived couldn't move on); between two real Macs still needs community testing
 - [ ] IPv4 on Tart's NAT (macOS, and Linux with Rosetta) needs IPv4 forwarding on the Mac. Confirmed on 2026-12-22 on the Mac mini: with `net.inet.ip.forwarding` = 0 a macOS VM had only IPv6 internet; after `sudo sysctl -w net.inet.ip.forwarding=1` a new one had IPv4 too. Still open: what switched it off isn't known, the setting is lost when the Mac restarts, and a Rosetta VM wasn't tested again after the fix
 - [ ] A bridged Rosetta VM stopped seconds after its first start ("The virtual machine stopped unexpectedly"), started together with a second one; the next start worked. Seen once. The log of the run before is now kept (**Run before** under Logs), so the next time it says why
-- [ ] `install-macos.sh` (locked file): running it again can stop with "Bootstrap failed: 5" when launchd is still ending the old runner, and `setup.sh` stops with it. Wait after `bootout` until `launchctl print` no longer finds the runner, or try `bootstrap` a few times. Found by a dry run with stand-ins for the Mac's tools, not seen on a Mac
 - [ ] Rosetta Quick create: cloud-init ends with `status: error`, because it starts the QEMU guest agent and these VMs have no port for it. The VM works. The fix is to skip that line for Rosetta in `cloudinit.js`, but a test in `runner.test.js` expects the line, so James decides
 - [ ] Alerts on a real phone: the test message, and one for a VM whose QEMU was killed
 - [ ] Power schedule on a real Mac: a start, a suspend and a shutdown at their set times
@@ -31,7 +30,7 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 - [x] HTTPS mode, bridged VM creation, and a live backup with just-saved files, on the Mac mini on 2026-12-22 (TESTING.md)
 - [x] Windows on ARM guest agent installed at first sign-in: fresh Windows 11 Pro ARM64 install (build 26300) with a local account; the agent answered at the first sign-in and again after a shutdown and start, file copy both ways (73b2b1c)
 - [x] Demo GIF of the main flows in the README (docs/demo.gif), launch post drafts in LAUNCH-POST.md (not posted)
-- [x] Private GitHub repository jamesaiello42/StackMini, a copy of the code off this Mac; commits show only the GitHub no-reply address
+- [x] GitHub repository jamesaiello42/StackMini (public), a copy of the code off this Mac; commits show only the GitHub no-reply address
 - [x] Dependabot updates: Express 5 (routes fixed), Node 26 LTS web image, Docker release actions (e4f6d59, 3895e17)
 - [x] Runner tests can't run against the real VM folder (1e4d4cd)
 - [x] Windows 11 ARM64 install: VirtIO network driver during Setup, Secure Boot, TPM (777c2d1, f9132b6)

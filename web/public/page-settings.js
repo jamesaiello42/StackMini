@@ -153,7 +153,12 @@ export async function viewSettings() {
       </div>
     </div>`;
   const render = async () => {
-    const list = await api('GET', '/api/tokens');
+    let list;
+    try { list = await api('GET', '/api/tokens'); } catch (e) {
+      if ($('#tok-rows')) $('#tok-rows').innerHTML = `<tr><td colspan="5" class="error">${esc(e.message)}</td></tr>`;
+      return;
+    }
+    if (!$('#tok-rows')) return; // another page by now
     $('#tok-rows').innerHTML = list.map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${esc(t.prefix)}…</td>
       <td class="hint">${new Date(t.createdAt).toLocaleDateString()}</td><td class="hint">${t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleString() : 'never'}</td>
       <td class="u-right"><button class="btn small danger" data-revoke="${t.id}">Revoke</button></td></tr>`).join('')
@@ -174,7 +179,7 @@ export async function viewSettings() {
     $('[name=dir]').value = st.backupDir || '';
     $('[name=compress]').checked = st.compress;
     $('#bk-msg').textContent = `Schedules use the ${st.timezone} time zone (set TZ in .env to change it).`;
-  });
+  }).catch((e) => { if ($('#bk-msg')) $('#bk-msg').textContent = e.message; });
   bindAlerts(v);
   loadAll();
   // storage locations

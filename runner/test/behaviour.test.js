@@ -239,3 +239,16 @@ test("behaviour report: a reused pid of the snapshot's helper doesn't hide anoth
   ], autoruns: [], connections: [], dns: [] }));
   assert.deepEqual(snap.processes.map((p) => p.pid), [1192, 1199]);
 });
+
+test('behaviour report: Windows "Recent items" shortcuts are not dropped program files', async () => {
+  const b = await import('../src/behaviour.js');
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  const files = { total: 2, files: [
+    { path: 'C:\\Users\\tester\\AppData\\Roaming\\Microsoft\\Windows\\Recent\\sample.lnk', size: 1 },
+    { path: 'C:\\Users\\tester\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\x.lnk', size: 1 },
+  ] };
+  const rep = b.buildReport(w, { sample: 'C:\\x.exe', files, defender: { checked: true, detections: [] } });
+  const flag = rep.flags.find((f) => /program file/.test(f.text));
+  assert.ok(flag, 'a real shortcut still counts');
+  assert.match(flag.text, /It wrote 1 program file: .*Startup\\x\.lnk$/);
+});
