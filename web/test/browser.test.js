@@ -447,7 +447,8 @@ check('file check: a running one offers its live screen, more time and an early 
     assert.ok(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 0, 'fits a phone');
     await page.goto(`${BASE}/console.html?check=fck0123abcd`);
     await page.until('the wait for the screen', () => /screen isn't there yet/.test(document.querySelector('#overlay').textContent));
-    assert.deepEqual(await page.run(() => ['#clip-btn', '#files-btn', '#usb-btn', '#vmsize'].filter((s) => document.querySelector(s).getClientRects().length)), []);
+    assert.deepEqual(await page.run(() => ['#clip-btn', '#files-btn', '#usb-btn', '#vmsize', '#vmsize-hint'].filter((s) => document.querySelector(s).getClientRects().length)), []);
+    assert.equal(await page.run(() => document.querySelector('#back').getAttribute('href')), '/#/sandbox');
     checks[0].final = true;
     checks[0].state = 'done';
     await page.until('the end', () => /check has ended/.test(document.querySelector('#overlay').textContent));
