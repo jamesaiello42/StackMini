@@ -613,6 +613,9 @@ check('Windows 95, 98 and Me: a choice in New machine, and in the settings of a 
   const vm = await save({ winVersion: '9x' });
   assert.deepEqual([vm.winVersion, vm.cpus, vm.memoryMB, vm.display], ['9x', 1, 512, 'std']);
   assert.deepEqual(page.problems, []);
+  await open('#/', 'Machines');
+  await open(`#/vm/${vm.id}`, vm.name);
+  assert.equal(await page.run(() => document.querySelector('#usb-card')), null, 'Windows 98 gets no USB ports');
 });
 
 check('creating a VM opens its page; a shared folder and Remote Desktop show up there at once', async () => {

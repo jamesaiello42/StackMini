@@ -9,6 +9,7 @@ import { diskSnapshots } from './qemu-disks.js';
 import { freeBytes } from './storage.js';
 import { start, stop } from './qemu.js';
 import { endAtRestart } from './freshrestart.js';
+import { unplugSound, plugSound, SOUND_BLOCKS, SOUND_BLOCKS_WHY } from './usbsound.js';
 
 // ---------- snapshots (stored inside the qcow2 disks; UEFI vars saved alongside) ----------
 // Taken while the VM is shut down, a snapshot holds the disks. Taken while it runs (a "live"
@@ -60,6 +61,7 @@ function friendlySaveError(e) {
   if (/vdagent/i.test(why)) why = "this QEMU can't save the shared clipboard channel (QEMU 10.1 or newer can). Update QEMU, or turn off Shared clipboard under Advanced hardware";
   else if (/virtfs|9p/i.test(why)) why = 'a shared folder is mounted in the VM. Unmount it in the guest first';
   else if (/usb-host|host device/i.test(why)) why = 'a USB device from the host is attached. Detach it first';
+  else if (SOUND_BLOCKS.test(why)) why = SOUND_BLOCKS_WHY;
   return why;
 }
 
@@ -83,16 +85,19 @@ export async function createSnapshot(id, name) {
     // the memory would be saved unencrypted, and QEMU can't write it into an encrypted disk
     if (crypt.isEncrypted(id)) throw err409("Encrypted VMs can't take live snapshots (their memory would be saved unencrypted). Shut it down and take the snapshot then.");
     const s = await QmpSession.open(p.qmp);
+    let sound = false;
     try {
       const nodes = await diskNodes(s, id);
       if (!nodes.length) throw new Error('no disks found');
       const mem = await s.cmd('query-memory-size-summary');
       roomForMemory(mem['base-memory'] + (mem['plugged-memory'] || 0), freeBytes(p.dir));
       await endAtRestart(s, id);
+      sound = await unplugSound(s, p);
       await runJob(s, 'snapshot-save', { tag: name, vmstate: nodes[0].node, devices: nodes.map((n) => n.node) });
     } catch (e) {
       throw err409(`Couldn't take a live snapshot: ${friendlySaveError(e)}. You can still take one while the VM is shut down.`);
     } finally {
+      if (sound) await plugSound(s);
       s.close();
     }
   } else {
@@ -177,6 +182,7 @@ const NOTHING_LOADED = /does not exist in one or more devices|disk-only snapshot
 async function loadLive(id, name) {
   const p = paths(id);
   const s = await QmpSession.open(p.qmp);
+  let sound = false;
   try {
     const nodes = [];
     for (const n of await diskNodes(s, id)) if ((await diskSnapshots(n.file)).includes(name)) nodes.push(n);
@@ -188,15 +194,18 @@ async function loadLive(id, name) {
       .catch((e) => console.error(`snapshots: ${id}: couldn't delete ${undo}: ${e.message}`));
     await s.cmd('transaction', { actions: devices.map((device) => ({ type: 'blockdev-snapshot-internal-sync', data: { device, name: undo } })) });
     try {
+      sound = await unplugSound(s, p);
       await runJob(s, 'snapshot-load', { tag: name, vmstate: devices[0], devices });
     } catch (e) {
       if (!NOTHING_LOADED.test(e.message)) throw Object.assign(e, { undo });
+      if (sound) await plugSound(s);
       if (wasRunning) await s.cmd('cont');
       await dropUndo();
       throw e;
     }
     await dropUndo();
     if ((await s.cmd('query-status')).status !== 'running') await s.cmd('cont');
+    if (sound) await plugSound(s);
   } finally {
     s.close();
   }
