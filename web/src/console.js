@@ -133,6 +133,11 @@ export function consoleUpgrade(req, socket, head, vm, kind) {
   });
 }
 
+/** A running file check's live screen (web/src/filechecks.js): its VM isn't in the VM list. */
+export function checkUpgrade(req, socket, head, id) {
+  accept(req, socket, head, (client) => relay(client, { id }, 'vnc?engine=qemu&head=0', { unavailable: 'console unavailable' }));
+}
+
 // Remote Desktop in the browser (the owner's; share links use shareRdpUpgrade): the runner's tunnel
 // talks to guacd. The ticket was made by POST /api/vms/:id/rdp/ticket a moment before.
 export function rdpUpgrade(req, socket, head, vm) {

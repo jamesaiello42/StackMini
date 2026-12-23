@@ -92,11 +92,13 @@
     // link allows. The server checks every request and console message; the page just hides what
     // the link can't do.
     const shareToken = /^\/share\/[\w-]{43}$/.test(location.pathname) ? location.pathname.slice(7) : null;
-    const id = shareToken ? null : new URLSearchParams(location.search).get('id');
+    // console.html?check=fck…: a file check's live screen (Sandbox page), with nothing shared but the picture, mouse and keys
+    const check = shareToken ? null : /^fck[a-f0-9]{8}$/.exec(new URLSearchParams(location.search).get('check') || '')?.[0] || null;
+    const id = shareToken ? null : check || new URLSearchParams(location.search).get('id');
     // extra monitors open in their own window: console.html?id=…&head=1
     const head = shareToken ? 0 : Math.max(0, Math.min(3, parseInt(new URLSearchParams(location.search).get('head'), 10) || 0));
-    const apiBase = shareToken ? `/api/share/${shareToken}` : `/api/vms/${id}`;
-    const wsPath = (kind) => (shareToken ? `/ws/share/${shareToken}${kind === 'audio' ? '/audio' : ''}` : `/ws/${kind}/${id}`);
+    const apiBase = shareToken ? `/api/share/${shareToken}` : check ? `/api/filechecks/${check}` : `/api/vms/${id}`;
+    const wsPath = (kind) => (shareToken ? `/ws/share/${shareToken}${kind === 'audio' ? '/audio' : ''}` : check ? `/ws/filecheck/${check}` : `/ws/${kind}/${id}`);
     const $ = (s) => document.querySelector(s);
     let rfb = null;
     let tools = null;
@@ -125,7 +127,7 @@
         showShare();
         return body;
       }
-      const r = await fetch(`/api/vms/${id}/console`);
+      const r = await fetch(`${apiBase}/console`);
       if (r.status === 401) { location.href = '/'; return null; }
       return r.json();
     }
@@ -210,6 +212,11 @@
         b.onclick = () => window.open(`/console.html?id=${encodeURIComponent(id)}${h ? `&head=${h}` : ''}`, `vmm-${id}-${h}`);
         $('#monitors').append(b);
       }
+      if (check && (c.over || c.error)) {
+        ended = true;
+        setConn('Ended', 'bad');
+        return overlay(c.error ? 'This check no longer exists.' : 'This check has ended and its VM is deleted. The report is on the Sandbox page.');
+      }
       if (!c.ready) {
         if (shareToken) {
           setConn(c.running ? 'Starting…' : 'Not running');
@@ -217,8 +224,8 @@
           return later(connect, 3000);
         }
         setConn('Waiting for VM…');
-        overlay('The VM is not running yet (or its display is still starting). Retrying…');
-        if (retries++ < 60) later(connect, 2000);
+        overlay(check ? "The sandbox's screen isn't there yet, or the check is finishing. Retrying…" : 'The VM is not running yet (or its display is still starting). Retrying…');
+        if (check || retries++ < 60) later(connect, 2000);
         return;
       }
       overlay('');
@@ -413,7 +420,7 @@
     // ---------- VM screen size: follow the window, a fixed size, or keep it ----------
     // (view-only links can't change it: it would change the owner's screen too)
     var lastInfo = null;
-    if (head) $('#vmsize').classList.add('hidden'); // extra monitors follow the main one
+    if (head || check) $('#vmsize').classList.add('hidden'); // extra monitors follow the main one
     // Several consoles on one VM (a phone and a Mac): only one sets the VM's size, the server
     // says which. The others scale the picture to their own window.
     var sizeClient = Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => (x % 36).toString(36)).join('');
@@ -433,7 +440,7 @@
     }
     async function pollSizeOwner() {
       clearTimeout(sizeOwner.timer);
-      if (rfb && !head) {
+      if (rfb && !head && !check) {
         try {
           const r = await fetch(`${apiBase}/console-size?client=${sizeClient}`);
           if (r.ok) showSizeOwner(await r.json());

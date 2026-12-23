@@ -15,7 +15,7 @@ import {
   DATA_DIR, RUNNER_URL, RUNNER_TOKEN, ADMIN_USER, db, saveDb, findVm, runner, specFor, parseCookies,
   sameOrigin, wrap, bad, audit, deviceLoginOn,
 } from './core.js';
-import { consoleRoutes, refuseUpgrade, consoleUpgrade, rdpUpgrade, shareUpgrade, shareRdpUpgrade } from './console.js';
+import { consoleRoutes, refuseUpgrade, consoleUpgrade, checkUpgrade, rdpUpgrade, shareUpgrade, shareRdpUpgrade } from './console.js';
 import { libraryRoutes } from './library.js';
 import { sandboxRoutes } from './sandbox.js';
 import { trashRoutes } from './trash.js';
@@ -334,6 +334,8 @@ server.on('upgrade', (req, socket, head) => {
   if (sm) return shareUpgrade(req, socket, head, sm[1], sm[2] ? 'audio' : 'vnc');
   const sr = req.url.match(/^\/ws\/share\/([\w-]{43})\/rdp(?:\?|$)/);
   if (sr) return shareRdpUpgrade(req, socket, head, sr[1]);
+  const fc = req.url.match(/^\/ws\/filecheck\/(fck[a-f0-9]{8})(?:\?|$)/);
+  if (fc) return validSession(req) && sameOrigin(req) ? checkUpgrade(req, socket, head, fc[1]) : refuseUpgrade(socket, '401 Unauthorized');
   const m = req.url.match(/^\/ws\/(console|audio|rdp)\/([a-z0-9]+)/);
   const vm = m && findVm(m[2]);
   if (!vm || !validSession(req) || !sameOrigin(req)) return refuseUpgrade(socket, '401 Unauthorized');

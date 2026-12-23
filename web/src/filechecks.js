@@ -6,6 +6,8 @@ import { checkTemplates } from './check-templates.js';
 
 export const fileCheckRoutes = express.Router();
 
+const LIVE = ['booting', 'copying', 'running']; // the check's VM has a screen
+
 const runId = (req) => {
   if (!/^fck[a-f0-9]{8}$/.test(req.params.id)) throw bad('bad run id');
   return req.params.id;
@@ -19,11 +21,29 @@ fileCheckRoutes.get('/api/filechecks/:id/shots/:n', wrap(async (req, res) => {
   await runnerStream('GET', `/api/filechecks/${runId(req)}/shots/${req.params.n}`, null, res);
 }));
 fileCheckRoutes.post('/api/filechecks/:id/cancel', wrap(async (req, res) => res.json(await runner('POST', `/api/filechecks/${runId(req)}/cancel`, {}))));
+fileCheckRoutes.post('/api/filechecks/:id/time', wrap(async (req, res) => {
+  const { addSec, finish } = req.body || {};
+  res.json(await runner('POST', `/api/filechecks/${runId(req)}/time`, finish === true ? { finish: true } : { addSec }));
+}));
+/**
+ * What console.html needs to show a check's live screen. Only the picture, the mouse and the keys:
+ * no clipboard, files, USB or sound between this computer and the file. (Its WebSocket is
+ * /ws/filecheck/:id, see checkUpgrade in console.js.)
+ */
+fileCheckRoutes.get('/api/filechecks/:id/console', wrap(async (req, res) => {
+  const run = await runner('GET', `/api/filechecks/${runId(req)}`);
+  const live = LIVE.includes(run.state);
+  const st = live ? await runner('GET', `/api/vms/${run.id}/status?engine=qemu`) : {};
+  res.json({
+    ready: !!st.consoleReady, running: !!st.running, over: !!run.final, name: `Sandbox: ${run.fileName}`, engine: 'qemu',
+    monitors: 1, audio: false, audioOff: false, clipboard: false, files: false, usb: false, resize: false, textConsole: false,
+  });
+}));
 fileCheckRoutes.delete('/api/filechecks/:id', wrap(async (req, res) => res.json(await runner('DELETE', `/api/filechecks/${runId(req)}`))));
 
 /**
- * Start a check: PUT /api/filechecks?template=ID&name=FILE&durationSec=300&network=none|fakenet
- * with the file as the body. The file goes straight through to the runner.
+ * Start a check: PUT /api/filechecks?template=ID&name=FILE&durationSec=300&network=none|fakenet&handsOn=1
+ * with the file as the body. handsOn: someone will use its live screen, so StackMini leaves the mouse and keys alone. The file goes straight through to the runner.
  */
 fileCheckRoutes.put('/api/filechecks', wrap(async (req, res) => {
   const tpls = checkTemplates();
@@ -39,7 +59,7 @@ fileCheckRoutes.put('/api/filechecks', wrap(async (req, res) => {
   const run = await runner('POST', '/api/filechecks', {
     template: { id: tpl.id, name: tpl.name, spec: specFor(tpl) },
     fileName: String(req.query.name || 'file').slice(0, 200),
-    durationSec: req.query.durationSec, network,
+    durationSec: req.query.durationSec, network, handsOn: req.query.handsOn === '1',
     fakenetHelper: helper?.id || null,
   });
   audit(req, 'filecheck', tpl, { run: run.id, network });

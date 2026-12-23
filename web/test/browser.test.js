@@ -55,6 +55,7 @@ let commandPolls = 0;
 const groupCalls = [];
 const snaps = [{ name: `before-${'x'.repeat(33)}`, created: '2026-03-01T10:00:00.000Z', live: true, memoryBytes: GB }];
 let updateScript = false; // the last command looked for updates
+const checks = []; // file checks
 function runnerAnswer(url, method, body) {
   const [, execId, pid] = url.pathname.match(/^\/api\/vms\/(\w+)\/exec(?:\/(\d+))?$/) || [];
   if (execId && !pid) { updateScript = /manager=apt/.test(body?.command); return { pid: 9 }; }
@@ -81,6 +82,8 @@ function runnerAnswer(url, method, body) {
   if (url.pathname === '/api/appliances/inspect') return { name: 'From VirtualBox', os: 'linux', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
   if (url.pathname === '/api/fs/list') return { path: dataDir, parent: '/tmp', dirs: ['vms', 'isos'], files: [], truncated: false, writable: true, missing: false, sep: '/', roots: [{ label: 'Home', path: '/Users/me' }] };
   if (url.pathname === '/api/trash') return { days: 7, items: [], totalBytes: 0 };
+  if (url.pathname === '/api/filechecks') return checks;
+  if (url.pathname.startsWith('/api/filechecks/')) return checks[0];
   if (url.pathname === '/api/sandbox/runs' || url.pathname === '/api/backups') return [];
   return { ok: true };
 }
@@ -430,6 +433,29 @@ check('app server: search the apps, pick some, and what you picked stays while y
     await page.click('#app-create');
     await page.until('what is missing', () => /Choose a password/.test(document.querySelector('#app-error').textContent));
     await page.run(() => document.querySelector('.modal [data-close]').click());
+  }
+  assert.deepEqual(page.problems, []);
+});
+
+check('file check: a running one offers its live screen, more time and an early end; the screen shares nothing', async () => {
+  checks.push({ id: 'fck0123abcd', fileName: 'a-long-installer-name-that-goes-on-and-on.exe', state: 'running', final: false, network: 'none', durationSec: 300, openedAs: 'user', endsAt: '2026-01-01T10:00:00Z', shots: 0, sha256: 'a'.repeat(64), template: { id: 't', name: 'tpl' } });
+  try {
+    await page.size(390, 844, true);
+    await open('#/sandbox', 'Sandbox');
+    await page.until('the buttons', () => document.querySelector('[data-fc-more]') && document.querySelector('[data-fc-finish]') && document.querySelector('[data-fc] a[href="/console.html?check=fck0123abcd"]'));
+    assert.match(await page.run(() => document.querySelector('[data-fc]').textContent), /ends at/);
+    assert.ok(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 0, 'fits a phone');
+    await page.goto(`${BASE}/console.html?check=fck0123abcd`);
+    await page.until('the wait for the screen', () => /screen isn't there yet/.test(document.querySelector('#overlay').textContent));
+    assert.deepEqual(await page.run(() => ['#clip-btn', '#files-btn', '#usb-btn', '#vmsize'].filter((s) => document.querySelector(s).getClientRects().length)), []);
+    checks[0].final = true;
+    checks[0].state = 'done';
+    await page.until('the end', () => /check has ended/.test(document.querySelector('#overlay').textContent));
+  } finally {
+    checks.length = 0;
+    await page.size(1280, 900);
+    await page.goto(BASE);
+    await page.until('the VM cards', () => document.querySelector('.vm-card'));
   }
   assert.deepEqual(page.problems, []);
 });

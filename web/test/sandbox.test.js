@@ -113,8 +113,15 @@ test('file checks: need a test template, refuse fake internet until it is set up
   assert.equal(created.template.id, vm.id);
   assert.equal(created.template.spec.isolated, true);
   assert.equal(created.network, 'none');
+  assert.equal(created.handsOn, false);
   assert.equal(created.fileName, 'a.exe');
   assert.ok(uploads.some((u) => String(u) === 'MZ-bytes'), 'the file went to the runner');
+  await put({ template: vm.id, name: 'a.exe', handsOn: '1' });
+  assert.equal(JSON.parse(bodies['POST /api/filechecks']).handsOn, true);
+  await api('POST', '/api/filechecks/fck00000001/time', { addSec: 300, other: 1 });
+  assert.deepEqual(JSON.parse(bodies['POST /api/filechecks/fck00000001/time']), { addSec: 300 });
+  const screen = await (await api('GET', '/api/filechecks/fck00000001/console')).json();
+  assert.deepEqual([screen.clipboard, screen.files, screen.usb, screen.audio], [false, false, false, false], 'nothing is shared with the file');
   assert.equal((await api('GET', '/api/filechecks/../x')).status, 404);
   assert.equal((await api('GET', '/api/filechecks/fckzz/log')).status, 400);
   await api('POST', `/api/vms/${vm.id}/template`, { on: false });
