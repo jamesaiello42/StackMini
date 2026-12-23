@@ -19,10 +19,11 @@ import * as isolation from './isolation.js';
 import { paths, diskErrors, DISK_ID_RE, extraDiskFile, monitorSock, status, err409 } from './qemu-paths.js';
 import { BIN, accelFor, deviceSupported, deviceHasProp, vdagentSupported } from './qemu-features.js';
 import { secureBootOf, secureFirmware, findFirmware, ensureVars, startTpm, isoEfiArch } from './qemu-firmware.js';
-import { prepare, bootGeometry } from './qemu-disks.js';
+import { prepare, oldWindowsDisk } from './qemu-disks.js';
 import { roomCheck } from './imgconvert.js';
 import { onDisk } from './durable.js';
 import * as freshrestart from './freshrestart.js';
+import { startSlow } from './slowstart.js';
 import { USB_SOUND, hasUsbSound, withoutUsbSound, unplugSound, plugSound, restoreSound, SOUND_BLOCKS, SOUND_BLOCKS_WHY } from './usbsound.js';
 import { frontedForwards, withInnerPorts, withoutFronts, openFronts, frontsReady, closeFronts } from './fronts.js';
 import { setRdpLan, pressBootKey, applyCpuLimits } from './qemu-live.js';
@@ -108,10 +109,14 @@ export function baseArgsHash(args) {
   return argsHash(keep);
 }
 
+// The music chip of a real Sound Blaster 16, which QEMU's own lacks: Windows 95 and 98 play MIDI files on it
+const FM_CHIP = ['-device', 'adlib,audiodev=snd0'];
+
 /** The same two without the forwarded ports: they can change while the VM runs (liveforwards.js), and the guest never sees them. */
 export function looseHashes(args) {
-  const plain = args.map((x, i) => (args[i - 1] === '-netdev' ? x.replace(/,hostfwd=[^,]*/g, '')
-    : x.replace(/,lcyls=\d+,lheads=\d+,lsecs=\d+$/, ''))); // only the BIOS reads these (bootGeometry), and a saved state loads with or without them
+  // a state saved before the music chip was there loads with it too
+  const plain = args.filter((x, i) => x !== FM_CHIP[1] && args[i + 1] !== FM_CHIP[1]).map((x, i, all) => (all[i - 1] === '-netdev' ? x.replace(/,hostfwd=[^,]*/g, '')
+    : x.replace(/,lcyls=\d+,lheads=\d+,lsecs=\d+$/, ''))); // only the BIOS reads these (oldWindowsDisk), and a saved state loads with or without them
   return { args: argsHash(plain), base: baseArgsHash(plain) };
 }
 
@@ -199,7 +204,7 @@ export function buildArgs(spec, ctx) {
   if (audio === 'hda') a.push('-device', 'intel-hda,id=snd', '-device', 'hda-output,bus=snd.0,audiodev=snd0');
   else if (audio === 'usb') a.push('-device', USB_SOUND);
   else if (audio === 'ac97') a.push('-device', 'AC97,audiodev=snd0');
-  else if (audio === 'sb16') a.push('-device', 'sb16,audiodev=snd0');
+  else if (audio === 'sb16') a.push('-device', 'sb16,audiodev=snd0', ...FM_CHIP);
 
   // disk
   const cdFirst = !!spec.bootFromCd && !!spec.iso && !spec.sourceImage;
@@ -350,7 +355,7 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
     }
   }
   const accel = accelFor(spec.arch);
-  const geometry = legacyWindows(spec) === '9x' ? await bootGeometry(spec.id) : '';
+  const { geometry, windows95 } = legacyWindows(spec) === '9x' ? await oldWindowsDisk(spec.id) : { geometry: '', windows95: false };
   let tpm = false;
   let tpmDevice = null;
   let tpmWarning = null;
@@ -452,6 +457,7 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
   } finally {
     if (encrypted) fs.rmSync(keyFile, { force: true });
   }
+  if (windows95 && accel === 'tcg') await startSlow(spec.id);
   if (resuming) await finishResume(p, spec.id);
   if (!resuming && !paused) pressBootKey(spec).catch(() => {});
   const cpu = applyCpuLimits(spec);

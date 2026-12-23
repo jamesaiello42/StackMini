@@ -27,6 +27,7 @@ import { guestMemory } from './guestmem.js';
 import { guestWatch } from './guestwatch.js';
 import { checkVm, resetIfFree } from './health.js';
 import { wantsStart } from './freshrestart.js';
+import * as slowstart from './slowstart.js';
 import { powerSource } from './powersource.js';
 import { forwardsLive } from './liveforwards.js';
 import * as usb from './usb.js';
@@ -666,7 +667,8 @@ server.listen(PORT, BIND, () => {
   for (const id of vmIds()) {
     withVm(id, 'being checked after a restart', () => qemu.settle(id))
       .then((r) => r && console.log(`VM ${id}: ${r} after a runner restart`))
-      .catch((e) => console.error(`VM ${id} after a runner restart:`, e.message));
+      .catch((e) => console.error(`VM ${id} after a runner restart:`, e.message))
+      .then(() => slowstart.watch(id)); // a Windows 95 that was still starting
   }
   try { for (const n of isos.cleanParts()) console.log(`image library: deleted the unfinished ${n}`); } catch (e) { console.error('image library:', e.message); }
   sandbox.recover().catch((e) => console.error('sandbox recovery:', e.message));

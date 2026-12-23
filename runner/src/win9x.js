@@ -105,6 +105,19 @@ function findEntry(dir, name) {
 }
 
 /**
+ * Is Windows 95 on this disk? Windows 98 and Me write their version in C:\MSDOS.SYS, and 95 has the
+ * same file without it.
+ */
+export async function isWindows95(read) {
+  const fat = await openFat(read);
+  if (!fat) return false;
+  const file = findEntry(await fat.load(fat.root), 'MSDOS   SYS');
+  if (!file || file.folder || !file.size || file.size > 65536) return false;
+  const text = (await fat.load(await fat.extents(file.cluster, file.size))).toString('latin1', 0, file.size);
+  return /^\[Paths\]/im.test(text) && !/^WinVer=/im.test(text);
+}
+
+/**
  * Where to write on the disk so that Windows 98 sets up its hardware by itself: [{ at, byte }].
  * Empty when this isn't a finished Windows 98 installation in C:\WINDOWS.
  */

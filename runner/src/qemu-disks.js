@@ -6,7 +6,7 @@ import { which, run, dataPath } from './util.js';
 import { buildSeed } from './cloudinit.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
 import { saveUnattend, legacyWindows } from './windrivers.js';
-import { hardwareSetupPatch, diskGeometry } from './win9x.js';
+import { hardwareSetupPatch, diskGeometry, isWindows95 } from './win9x.js';
 import { withVm } from './vmlock.js';
 import { checkImage } from './imagecheck.js';
 import { onDisk } from './durable.js';
@@ -93,13 +93,17 @@ async function prepareWindows98(src, disk, k) {
   }
 }
 
-/** How a stopped Windows 95, 98 or Me VM's disk counts its sectors (diskGeometry in win9x.js), as QEMU's disk options, or ''. */
-export async function bootGeometry(id) {
+/**
+ * What starting a stopped Windows 95, 98 or Me VM needs to know about its disk (win9x.js): how it counts
+ * its sectors, as QEMU's disk options or '', and whether it has Windows 95.
+ */
+export async function oldWindowsDisk(id) {
+  const out = { geometry: '', windows95: false };
   const io = which('qemu-io');
   const disk = paths(id).disk;
-  if (!io || !fs.existsSync(disk)) return '';
+  if (!io || !fs.existsSync(disk)) return out;
   try {
-    return await crypt.withKey(id, async (k) => {
+    await crypt.withKey(id, async (k) => {
       const target = k ? [...k.objects, ...crypt.imgArgs(k, disk)] : ['-f', 'qcow2', disk];
       const read = async (at, length) => {
         const { stdout } = await run(io, ['-r', '-c', `read -v ${at} ${length}`, ...target]);
@@ -107,14 +111,14 @@ export async function bootGeometry(id) {
         return Buffer.from(bytes.join(''), 'hex');
       };
       const g = await diskGeometry(read);
-      if (!g) return '';
-      const cylinders = Math.min(1024, Math.floor((await virtualSize(disk, false, k)) / 512 / (g.heads * g.sectors)));
-      return cylinders ? `,lcyls=${cylinders},lheads=${g.heads},lsecs=${g.sectors}` : '';
+      const cylinders = g ? Math.min(1024, Math.floor((await virtualSize(disk, false, k)) / 512 / (g.heads * g.sectors))) : 0;
+      if (cylinders) out.geometry = `,lcyls=${cylinders},lheads=${g.heads},lsecs=${g.sectors}`;
+      out.windows95 = await isWindows95(read);
     });
   } catch (e) {
-    console.error("Couldn't read how the disk counts its sectors:", e.message);
-    return '';
+    console.error("Couldn't read the old Windows disk:", e.message);
   }
+  return out;
 }
 
 async function virtualSize(file, force = false, k = null) {

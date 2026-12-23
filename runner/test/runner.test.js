@@ -336,7 +336,7 @@ test('Windows 95, 98 and Me get only hardware they know, and a CPU that survives
   assert.match(a, /ide-cd,bus=ide\.1,unit=0,drive=cd0/);
   assert.match(a, /-device cirrus-vga/);
   assert.match(a, /-device pcnet,netdev=net0/);
-  assert.match(a, /-device sb16,audiodev=snd0/);
+  assert.match(a, /-device sb16,audiodev=snd0 -device adlib,audiodev=snd0/, 'MIDI plays on the FM chip');
   assert.doesNotMatch(a, /xhci|usb-|uhci|virt|vdagent|nvme|if=pflash|hv-/, 'an unknown device would ask for the Windows CD');
   assert.match(args({ ...nine, display: 'std' }, { accel: 'tcg' }), /-device VGA,edid=off/);
   assert.doesNotMatch(args({ ...nine, usb: [{ vendorId: '2341', productId: '0043' }], shares: [{ tag: 'a', path: '/x' }] }, { accel: 'tcg' }), /usb-host|9p/);
@@ -347,6 +347,8 @@ test('Windows 95, 98 and Me get only hardware they know, and a CPU that survives
   assert.doesNotMatch(args({ ...nine, winVersion: 'xp' }, { accel: 'tcg', geometry }), /lheads/);
   const disk = (g) => ['-device', `ide-hd,drive=hd0,bootindex=0${g}`];
   assert.deepEqual(looseHashes(disk(geometry)), looseHashes(disk('')), 'a VM suspended before this still resumes');
+  const card = ['-device', 'sb16,audiodev=snd0'];
+  assert.deepEqual(looseHashes([...card, '-device', 'adlib,audiodev=snd0', ...disk('')]), looseHashes([...card, ...disk('')]), 'also one from before the FM chip');
   const me = args({ ...nine, audio: 'ac97' }, { accel: 'tcg' });
   assert.match(me, /-device AC97,audiodev=snd0/, "Windows Me has a driver for it");
   assert.doesNotMatch(me, /sb16/);

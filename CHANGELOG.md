@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **MIDI music plays in Windows 95 and 98.** Their Sound Blaster was missing its music chip, so .mid files were silent. Restart the runner after updating, then shut the machine down and start it once.
+- **Windows 95 no longer stops with a "Windows protection error"** because the processor is too fast for it. Its machine starts slow and gets full speed at the sign-in screen. Restart the runner after updating.
 - **An imported Windows 95 disk no longer hangs at "Booting from Hard Disk..."** when StackMini enlarged it. Restart the runner after updating, then shut the machine down and start it once.
 - **Sound for Windows Me:** Me doesn't notice the Sound Blaster 16 that Windows 95 and 98 use. Pick **Intel AC'97** under **Advanced hardware → Sound** instead, a card Me has a driver for. Restart the runner after updating.
 - **Deploy your own containers:** a Linux machine's page has a **Containers** card. Paste a Compose file or a Dockerfile, or start from an app such as Jellyfin; StackMini installs Docker, starts it and opens its ports while the machine runs. **App server** takes your own file too. Restart the runner after updating, then shut a machine that is on down and start it once.
