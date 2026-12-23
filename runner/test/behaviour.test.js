@@ -252,3 +252,49 @@ test('behaviour report: Windows "Recent items" shortcuts are not dropped program
   assert.ok(flag, 'a real shortcut still counts');
   assert.match(flag.text, /It wrote 1 program file: .*Startup\\x\.lnk$/);
 });
+
+const NPP = 'C:\\Users\\tester\\Downloads\\npp-Installer.exe';
+async function reportOf({ started = [], files = [], ...rest }) {
+  const b = await import('../src/behaviour.js');
+  const w = b.newWatch(b.parseSnapshot(JSON.stringify({ agent: 50, processes: [{ pid: 50, name: 'qemu-ga.exe', path: 'C:\\Program Files\\Qemu-ga\\qemu-ga.exe' }], autoruns: [] })));
+  b.addStarted(w, b.parseStarted(JSON.stringify({ ok: true, started })), NPP);
+  return b.buildReport(w, { sample: NPP, files: b.parseFiles(JSON.stringify({ total: files.length, files })), defender: { checked: true, realtime: true, detections: [] }, ...rest });
+}
+
+test("behaviour report: Windows' own programs aren't flagged when Windows writes their path with a prefix", async () => {
+  const rep = await reportOf({ started: [{ pid: 9, parent: 8, path: '\\\\?\\C:\\WINDOWS\\system32\\wbem\\WMIADAP.EXE', cmd: 'wmiadap.exe /F /T /R' }] });
+  assert.deepEqual([rep.verdict, rep.flags], ['clean', []]);
+  const bad = await reportOf({ started: [{ pid: 9, parent: 8, path: '\\\\?\\C:\\Users\\tester\\AppData\\Roaming\\x.exe', cmd: '' }, { pid: 10, parent: 8, path: 'C:\\Windows\\Temp\\y.exe', cmd: '' }] });
+  assert.equal(bad.flags.filter((f) => /ran from outside/.test(f.text)).length, 2, 'the prefix hides nothing, and Windows\\Temp is not a system folder');
+});
+
+test('behaviour report: what an ordinary installer does is a note, not a red flag', async () => {
+  const rep = await reportOf({
+    started: [{ pid: 9, parent: 8, path: NPP, cmd: `"${NPP}"`, admin: true }, { pid: 10, parent: 9, path: 'C:\\Program Files\\Notepad++\\notepad++.exe', cmd: '' }],
+    files: [
+      { path: 'C:\\Program Files\\Notepad++\\notepad++.exe', size: 1 }, { path: 'C:\\Program Files\\Notepad++\\SciLexer.dll', size: 1 },
+      { path: 'C:\\Users\\Public\\Desktop\\Notepad++.lnk', size: 1, target: 'C:\\Program Files\\Notepad++\\notepad++.exe', args: '' },
+      { path: 'C:\\Users\\tester\\AppData\\Local\\Temp\\nsa1B2.tmp\\System.dll', size: 1 },
+    ],
+  });
+  assert.deepEqual([rep.verdict, rep.flags], ['clean', []]);
+  assert.match(rep.notes.join('\n'), /administrator rights and got them\nIt installed 2 program files in C:\\Program Files\\Notepad\+\+\\\nIt made 1 shortcut .*\nIt unpacked 1 installer helper/);
+});
+
+test('behaviour report: malware that uses an installer or administrator rights is still flagged', async () => {
+  const temp = 'C:\\Users\\tester\\AppData\\Local\\Temp\\';
+  for (const file of [
+    { path: `${temp}nsa1B2.tmp\\payload.exe` },
+    { path: `${temp}System.dll` },
+    { path: 'C:\\Windows\\System32\\evil.dll' },
+    { path: 'C:\\Windows\\System32\\drivers\\evil.sys' },
+    { path: 'C:\\Program Files\\evil.exe' },
+    { path: 'C:\\Users\\Public\\Desktop\\Browser.lnk', target: 'C:\\Windows\\System32\\cmd.exe', args: '/c x' },
+    { path: 'C:\\Users\\Public\\Desktop\\Browser.lnk', target: 'C:\\Program Files\\App\\app.exe', args: '--load-extension=x' },
+    { path: 'C:\\Users\\tester\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\a.lnk', target: 'C:\\Program Files\\App\\app.exe' },
+  ]) assert.equal((await reportOf({ files: [file] })).verdict, 'suspicious', file.path);
+  for (const path of [`${temp}nsa1B2.tmp\\payload.exe`, `${temp}is-AB12C.tmp\\payload.tmp`]) assert.equal((await reportOf({ started: [{ pid: 9, parent: 8, path, cmd: '' }] })).verdict, 'suspicious', path);
+  assert.equal((await reportOf({ started: [{ pid: 9, parent: 8, path: `${temp}is-AB12C.tmp\\npp-Installer.tmp`, cmd: '' }] })).verdict, 'clean', "Inno Setup's own second program");
+  const off = await reportOf({ defenderWasOn: true, defender: { checked: true, realtime: false, detections: [] } });
+  assert.match(off.flags[0].text, /protection was turned off/);
+});

@@ -54,8 +54,17 @@ Get-ChildItem 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Obj
 $prog = '\\.(exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|jar)$'
 $skip = '\\\\(Microsoft|Packages|ConnectedDevicesPlatform|Windows Defender|USOPrivate|USOShared|SoftwareDistribution)\\\\'
 $f = @(foreach ($d in $dirs) { Get-ChildItem -LiteralPath $d -File -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { ($_.LastWriteTime -ge $since -or $_.CreationTime -ge $since) -and $_.FullName -ne $sample -and $_.FullName -ne ($sample + '.out') -and ($_.FullName -notmatch $skip -or ($_.FullName -like 'C:\\Users\\*' -and $_.Name -match $prog)) } })
+# programs put where only an administrator can: installers use Program Files, and little adds to Windows' own folders
+$f += @(Get-ChildItem -LiteralPath 'C:\\Program Files', 'C:\\Program Files (x86)', 'C:\\Windows', 'C:\\Windows\\System32', 'C:\\Windows\\SysWOW64', 'C:\\Windows\\System32\\drivers' -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -ge $since -and $_.Name -match '\\.(exe|dll|scr|com|bat|cmd|ps1|vbs|js|sys)$' })
+$f += @(Get-ChildItem -LiteralPath 'C:\\Program Files', 'C:\\Program Files (x86)' -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'WindowsApps' } | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File -Recurse -Force -ErrorAction SilentlyContinue } | Where-Object { $_.CreationTime -ge $since -and $_.Name -match $prog })
 $f = @($f | Sort-Object FullName -Unique)
-$r = [ordered]@{ total = $f.Count; files = @($f | Sort-Object LastWriteTime | Select-Object -First 200 | ForEach-Object { [ordered]@{ path = $_.FullName; size = [long]$_.Length } }) }
+$sh = New-Object -ComObject WScript.Shell -ErrorAction SilentlyContinue
+$r = [ordered]@{ total = $f.Count; files = @($f | Sort-Object @{ Expression = { $_.FullName -like 'C:\\Program Files*' } }, LastWriteTime | Select-Object -First 200 | ForEach-Object {
+  $o = [ordered]@{ path = $_.FullName; size = [long]$_.Length }
+  # what a shortcut starts
+  if ($_.Extension -eq '.lnk') { try { $l = $sh.CreateShortcut($_.FullName); $o.target = [string]$l.TargetPath; $o.args = [string]$l.Arguments } catch {} }
+  $o
+}) }
 $r | ConvertTo-Json -Compress -Depth 4`;
 }
 
@@ -79,7 +88,7 @@ try {
   $r.started = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = $since } -MaxEvents 5000 -ErrorAction Stop | Sort-Object RecordId | ForEach-Object {
     $d = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $d[$_.Name] = [string]$_.'#text' }
     $c = [string]$d.CommandLine
-    [ordered]@{ pid = [Convert]::ToInt32([string]$d.NewProcessId, 16); parent = [Convert]::ToInt32([string]$d.ProcessId, 16); path = [string]$d.NewProcessName; cmd = $c.Substring(0, [Math]::Min(400, $c.Length)) }
+    [ordered]@{ admin = ($d.TokenElevationType -eq '%%1937'); pid = [Convert]::ToInt32([string]$d.NewProcessId, 16); parent = [Convert]::ToInt32([string]$d.ProcessId, 16); path = [string]$d.NewProcessName; cmd = $c.Substring(0, [Math]::Min(400, $c.Length)) }
   })
 } catch { if ($_.FullyQualifiedErrorId -notmatch 'NoMatchingEventsFound') { $r.ok = $false } }
 $r | ConvertTo-Json -Compress -Depth 4
@@ -91,8 +100,8 @@ export function parseStarted(out) {
   const r = lastJson(out);
   if (!r || r.ok === false) return null;
   return arr(r.started).slice(0, 5000).map((x) => {
-    const p = str(x?.path);
-    return { pid: Number(x?.pid) || 0, name: str(p.split('\\').pop(), 120), path: p, parent: Number(x?.parent) || 0, cmd: str(x?.cmd) };
+    const p = plainPath(str(x?.path));
+    return { pid: Number(x?.pid) || 0, name: str(p.split('\\').pop(), 120), path: p, parent: Number(x?.parent) || 0, cmd: str(x?.cmd), ...(x?.admin === true ? { admin: true } : {}) };
   });
 }
 
@@ -120,6 +129,7 @@ export function addStarted(w, started, sample) {
   const { mine, own } = splitStarted(started, agent, sample);
   // a sample can catch one of the check's own commands whose helper had already ended
   for (const [k, p] of w.processes) if (own.some((o) => o.pid === p.pid && o.name.toLowerCase() === p.name.toLowerCase() && o.cmd === p.cmd)) w.processes.delete(k);
+  w.admin = mine.some((p) => p.admin && p.path.toLowerCase() === String(sample || '').toLowerCase());
   for (const p of mine) {
     const k = `${p.pid}:${p.name}`;
     // already running before the file, or seen by a sample (with its full details)
@@ -162,6 +172,8 @@ printf ']}\\n'
 // ---------- parsing ----------
 const lastJson = (out) => { try { return JSON.parse(String(out).trim().split('\n').pop()); } catch { return null; } };
 const str = (v, n = 400) => String(v ?? '').slice(0, n);
+// Windows writes some paths with a prefix (\\?\C:\Windows\…, \??\C:\…): the same file without it
+export const plainPath = (p) => String(p).replace(/^\\(\\\?|\?\?)\\(?=[a-z]:\\)/i, '');
 const arr = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : []);
 
 // Leaves out what the guest agent is running right now (this snapshot's own PowerShell or sh,
@@ -188,7 +200,7 @@ export function parseSnapshot(out) {
   const r = lastJson(out);
   if (!r || typeof r !== 'object') return null;
   const agent = Number(r.agent) || 0;
-  const procs = arr(r.processes).slice(0, 2000).map((x) => ({ pid: Number(x?.pid) || 0, name: str(x?.name, 120), path: str(x?.path), parent: Number(x?.parent) || 0, cmd: str(x?.cmd) }));
+  const procs = arr(r.processes).slice(0, 2000).map((x) => ({ pid: Number(x?.pid) || 0, name: str(x?.name, 120), path: plainPath(str(x?.path)), parent: Number(x?.parent) || 0, cmd: str(x?.cmd) }));
   // the snapshot's helper counts only if it has ended, or is still the agent's child: its pid
   // may already be another program's
   const sp = Number(r.selfParent) || 0;
@@ -208,17 +220,28 @@ export function parseSnapshot(out) {
 export function parseFiles(out) {
   const r = lastJson(out);
   if (!r || typeof r !== 'object') return null;
-  return { total: Number(r.total) || 0, files: arr(r.files).slice(0, 200).map((x) => ({ path: str(x?.path, 600), size: Number(x?.size) || 0 })) };
+  return { total: Number(r.total) || 0, files: arr(r.files).slice(0, 200).map((x) => ({ path: str(x?.path, 600), size: Number(x?.size) || 0, ...(x?.target ? { target: str(x.target, 600), args: str(x.args) } : {}) })) };
 }
 
 // ---------- the report ----------
-const PROGRAM = /\.(exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|jar|sh|py|elf|so)$/i;
+const PROGRAM = /\.(exe|dll|sys|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|jar|sh|py|elf|so)$/i;
 // where Windows and Linux keep their own programs; a program running from elsewhere was put there
 // (and Microsoft's per-user apps, which Windows starts by itself at sign-in)
 // Windows' own "Recent items" shortcuts, written whenever the signed-in user opens something
 // (the file itself included). They never start anything, so they're not "program files".
 const RECENT_LNK = /^[a-z]:\\users\\[^\\]+\\appdata\\roaming\\microsoft\\windows\\recent\\[^\\]+\.lnk$/i;
-const SYSTEM_DIR = /^([a-z]:\\windows\\|[a-z]:\\program files( \(x86\))?\\|[a-z]:\\programdata\\microsoft\\windows defender\\|[a-z]:\\users\\[^\\]+\\appdata\\local\\microsoft\\(onedrive|windowsapps|edgewebview)\\|\/(usr|bin|sbin|lib|lib64|snap|opt)\/)/i;
+const SYSTEM_DIR = /^([a-z]:\\windows\\(?!(temp|tasks)\\)|[a-z]:\\program files( \(x86\))?\\|[a-z]:\\programdata\\microsoft\\windows defender\\|[a-z]:\\users\\[^\\]+\\appdata\\local\\microsoft\\(onedrive|windowsapps|edgewebview)\\|\/(usr|bin|sbin|lib|lib64|snap|opt)\/)/i;
+
+// What ordinary installers do. Listed as notes, not red flags: programs in Program Files, a
+// shortcut that only starts one of them, and the unpacked helpers of the two common installer
+// makers (NSIS's plug-ins; Inno Setup's own second program, named after the file).
+const INSTALLED = /^[a-z]:\\program files( \(x86\))?\\[^\\]+\\/i;
+const NSIS_HELPER = /\\appdata\\local\\temp\\ns[a-z0-9]{1,8}\.tmp\\[^\\]+\.dll$/i;
+const INNO_DIR = /\\appdata\\local\\temp\\is-[a-z0-9]{5,12}\.tmp\\/i;
+const leafOf = (p) => String(p).split('\\').pop().toLowerCase();
+const innoSetup = (p, sample) => INNO_DIR.test(p) && !!sample && leafOf(p) === leafOf(sample).replace(/\.exe$/, '.tmp');
+const innoHelper = (p) => INNO_DIR.test(p) && /\\_isetup\\_[a-z0-9]+\.(tmp|dll)$/i.test(p);
+const plainShortcut = (f) => /\.lnk$/i.test(f.path) && !/\\startup\\[^\\]+$/i.test(f.path) && INSTALLED.test(f.target || '') && !f.args;
 
 // Defender adds a driver service of its own (MpKsl…) while it scans: not the file's doing
 // (only that service entry itself: anything else that merely names the folder still counts)
@@ -249,12 +272,13 @@ export function addSample(w, snap) {
 }
 
 /**
- * The report: { verdict, flags: [{ level, text }], processes, autoruns, connections, dns, files }.
+ * The report: { verdict, flags: [{ level, text }], notes: [text], processes, autoruns, connections, dns, files }.
  * verdict: 'malicious' (Defender found something), 'suspicious' (a red flag) or 'clean' ("no red
- * flags found"). sample: the file's path in the VM; defender: the run's Defender answer.
+ * flags found"). Notes are what an ordinary installer does too: they don't change the verdict. sample: the file's path in the VM; defender: the run's Defender answer.
  */
-export function buildReport(w, { sample, files, defender, fakenet, probes = [] } = {}) {
+export function buildReport(w, { sample, files, defender, fakenet, probes = [], defenderWasOn = false } = {}) {
   const flags = [];
+  const notes = [];
   const before = new Set(w.before?.autoruns || []);
   const autoruns = (w.last?.autoruns || []).filter((a) => !before.has(a) && !DEFENDER_OWN.test(a)).slice(0, 100);
   const sampleLc = String(sample || '').toLowerCase();
@@ -262,13 +286,26 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [] }
     ...p,
     // the file itself, or what runs it (cmd.exe for a .bat, sh for a script)
     sample: !!sampleLc && ((!!p.path && p.path.toLowerCase() === sampleLc) || String(p.cmd || '').toLowerCase().includes(sampleLc)),
-    outside: !!p.path && !SYSTEM_DIR.test(p.path) && p.path.toLowerCase() !== sampleLc,
+    outside: !!p.path && !SYSTEM_DIR.test(p.path) && p.path.toLowerCase() !== sampleLc && !innoSetup(p.path, sample) && !innoHelper(p.path),
   }));
   const connections = [...w.connections.values()].slice(0, 100);
   const dns = [...w.newDns].slice(0, 100);
-  const dropped = (files?.files || []).filter((f) => PROGRAM.test(f.path) && !RECENT_LNK.test(f.path));
+  const programs = (files?.files || []).filter((f) => PROGRAM.test(f.path) && !RECENT_LNK.test(f.path));
+  const installed = programs.filter((f) => INSTALLED.test(f.path));
+  const shortcuts = programs.filter(plainShortcut);
+  const helpers = programs.filter((f) => NSIS_HELPER.test(f.path) || innoHelper(f.path));
+  const dropped = programs.filter((f) => ![installed, shortcuts, helpers].some((l) => l.includes(f)));
+
+  if (w.admin) notes.push('It asked for administrator rights and got them');
+  for (const dir of [...new Set(installed.map((f) => INSTALLED.exec(f.path)[0]))].slice(0, 10)) {
+    const n = installed.filter((f) => f.path.startsWith(dir)).length;
+    notes.push(`It installed ${n} program file${n === 1 ? '' : 's'} in ${dir}`);
+  }
+  if (shortcuts.length) notes.push(`It made ${shortcuts.length} shortcut${shortcuts.length === 1 ? '' : 's'} to what it installed`);
+  if (helpers.length) notes.push(`It unpacked ${helpers.length} installer helper${helpers.length === 1 ? '' : 's'} into the Temp folder`);
 
   for (const d of defender?.detections || []) flags.push({ level: 'malicious', text: `Microsoft Defender found ${d.name}` });
+  if (defenderWasOn && defender?.checked && !defender.realtime) flags.push({ level: 'suspicious', text: "Microsoft Defender's real-time protection was turned off while the file ran" });
   for (const p of processes.filter((x) => x.outside)) flags.push({ level: 'suspicious', text: `A program ran from outside the system folders: ${p.path}` });
   // looking for a VM: by a command, or by reading the registry (Windows' own programs do that too)
   const asked = [...new Set(processes.filter((p) => isProbe(p.cmd, sample)).map((p) => p.cmd.slice(0, 120)))];
@@ -286,6 +323,7 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [] }
   return {
     verdict,
     flags: flags.slice(0, 100),
+    notes,
     sampleRan: processes.some((p) => p.sample),
     processes,
     autoruns,

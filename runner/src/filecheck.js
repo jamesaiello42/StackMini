@@ -110,6 +110,20 @@ if ($user) {
 if ($how -eq 'system') { Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', 'start', '""', ('"' + $path + '"')) }
 Write-Output $how`;
 }
+/**
+ * Windows asks "Do you want to allow this app to make changes?" when a program wants administrator
+ * rights, and in a check nobody is there to press Yes. In the check's throwaway copy only, an
+ * administrator's programs get those rights without the question. Prints "admin" or "standard":
+ * for a standard user Windows wants an administrator's password, and nothing can answer that.
+ */
+export function windowsAllowAdminScript(user) {
+  return `$user = ${psString(user || '')}
+$k = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System'
+Set-ItemProperty -Path $k -Name ConsentPromptBehaviorAdmin -Value 0 -Type DWord -ErrorAction Stop
+Set-ItemProperty -Path $k -Name PromptOnSecureDesktop -Value 0 -Type DWord -ErrorAction Stop
+$names = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | ForEach-Object { ([string]$_.Name).Split('\\')[-1] })
+if ($names -contains $user) { 'admin' } else { 'standard' }`;
+}
 /** Linux: make it executable and start it in the background as the user ($1 file, $2 user). */
 export const LINUX_OPEN_SCRIPT = `f="$1"; u="$2"; d=$(dirname -- "$f")
 chmod +x -- "$f"
@@ -328,11 +342,12 @@ async function waitForDefender(r, qga, ctl) {
   for (;;) {
     const res = await withAgent(qga, (a) => powershell(a, DEFENDER_READY_SCRIPT, { timeoutMs: 30000 })).catch(() => null);
     last = String(res?.out || '').trim().split('\n').pop() || '?';
-    if (last === 'True') return note(r, "Defender's real-time protection is on.");
+    if (last === 'True') { note(r, "Defender's real-time protection is on."); return true; }
     if (ctl.cancel || Date.now() > by) break;
     await sleep(5000);
   }
   note(r, `Defender's real-time protection didn't come on (${last === 'False' ? 'off' : 'no answer'}); copying the file in anyway.`);
+  return false;
 }
 
 // ---------- the behaviour report ----------
@@ -367,7 +382,7 @@ async function startLog(qga, since) {
 async function newFiles(qga, info, sample) {
   try {
     const res = await withAgent(qga, (a) => (info.os === 'windows'
-      ? powershell(a, behaviour.windowsFilesScript(sample), { timeoutMs: 120000 })
+      ? powershell(a, behaviour.windowsFilesScript(sample), { timeoutMs: 180000 })
       : exec(a, '/bin/sh', ['-c', behaviour.LINUX_FILES_SCRIPT, 'sh', sample], { timeoutMs: 120000 })));
     return behaviour.parseFiles(res.out);
   } catch {
@@ -398,6 +413,7 @@ function report(r, rep, complete) {
   note(r, `Verdict: ${behaviour.VERDICT_TEXT[rep.verdict]}${complete ? '' : ' (the VM stopped or a snapshot failed, so this saw less than usual)'}.`);
   // Defender's finds are already in the log, as RED FLAG lines
   for (const f of rep.flags.filter((x) => x.level !== 'malicious').slice(0, 30)) note(r, `Flag: ${f.text}`);
+  for (const n of rep.notes) note(r, `Normal for an installer: ${n}`);
   note(r, `It ${rep.sampleRan ? 'was seen running' : 'was not seen running (it may have ended between samples, or not started)'}; ${rep.processes.length} new program${rep.processes.length === 1 ? '' : 's'} ran; ${rep.files ? `${rep.files.total} new or changed file${rep.files.total === 1 ? '' : 's'}` : 'files not checked'}.`);
   save(r);
 }
@@ -428,6 +444,7 @@ async function execute(r, ctl) {
   const p = qemu.paths(id);
   const checkCancel = () => { if (ctl.cancel) throw Object.assign(new Error('Cancelled'), { cancelled: true }); };
   let created = false;
+  let defenderWasOn = false;
   setState(r, 'creating', { startedAt: new Date().toISOString() });
   try {
     note(r, `Making a throwaway, isolated copy of "${r.template.name}" (network: ${r.network === 'fakenet' ? 'fake internet' : 'none'})`);
@@ -453,7 +470,7 @@ async function execute(r, ctl) {
 
     if (info.os === 'windows') info = await waitForSignIn(r, p.qga, info, ctl);
     checkCancel();
-    if (info.os === 'windows') await waitForDefender(r, p.qga, ctl);
+    if (info.os === 'windows') defenderWasOn = await waitForDefender(r, p.qga, ctl);
     // what the VM looks like before the file: the report is the difference
     if (info.os === 'windows') {
       const clean = await withAgent(p.qga, (a) => powershell(a, disguise.WINDOWS_CLEAN_SCRIPT, { timeoutMs: 120000 })).catch(() => null);
@@ -465,6 +482,11 @@ async function execute(r, ctl) {
       checkCancel();
       const on = await withAgent(p.qga, (a) => powershell(a, behaviour.WINDOWS_AUDIT_ON, { timeoutMs: 30000 })).catch(() => null);
       if (!/on\s*$/.test(String(on?.out || ''))) note(r, "Couldn't turn on Windows' log of started programs: short-lived ones may be missed.");
+      if (info.user) {
+        const adm = String((await withAgent(p.qga, (a) => powershell(a, windowsAllowAdminScript(info.user), { timeoutMs: 60000 })).catch(() => null))?.out || '').trim().split('\n').pop().trim();
+        if (adm === 'standard') note(r, `${info.user} isn't an administrator: a program that asks for administrator rights will wait for a password. Use an administrator account in the template to check installers.`);
+        else if (adm !== 'admin') note(r, "Couldn't turn off Windows' administrator question: an installer may wait for an answer.");
+      }
     }
     const watch = behaviour.newWatch(await snapshot(p.qga, info));
     if (!watch.before) note(r, "Couldn't take the \"before\" snapshot: the report will be thin.");
@@ -490,6 +512,7 @@ async function execute(r, ctl) {
 
     const until = Date.now() + r.durationSec * 1000;
     disguise.moveMouse(p.qmp, () => ctl.cancel || runs.isFinal(r) || Date.now() >= until || !qemu.status(id).running).catch(() => {});
+    if (info.os === 'windows' && /\.(exe|msi)$/i.test(put.path)) disguise.pressNext(p.qmp, () => ctl.cancel || runs.isFinal(r) || Date.now() >= until || !qemu.status(id).running).catch(() => {});
     while (Date.now() < until) {
       checkCancel();
       if (!qemu.status(id).running) {
@@ -504,12 +527,14 @@ async function execute(r, ctl) {
     note(r, 'Time is up.');
     if (qemu.status(id).running) {
       if (info.os === 'windows') await askDefender(r, p.qga);
-      behaviour.addSample(watch, await snapshot(p.qga, info));
-      if (info.os === 'windows' && watch.before?.now) behaviour.addStarted(watch, await startLog(p.qga, watch.before.now), put.path);
+      const last = await snapshot(p.qga, info);
+      behaviour.addSample(watch, last);
+      const started = info.os === 'windows' && watch.before?.now ? await startLog(p.qga, watch.before.now) : null;
+      behaviour.addStarted(watch, started, put.path);
       const probes = info.os === 'windows' && watch.before?.now ? await probeLog(p.qga, watch.before.now) : [];
       const files = await newFiles(p.qga, info, put.path);
       const fakenet = r.network === 'fakenet' ? await fakenetLog(r, p.qga) : undefined;
-      report(r, behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet, probes }), !!watch.before);
+      report(r, behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet, probes, defenderWasOn }), !!watch.before && !!last && !!files && (info.os !== 'windows' || !!started));
     } else {
       report(r, behaviour.buildReport(watch, { sample: put.path, defender: r.defender }), false);
     }
