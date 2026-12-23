@@ -72,6 +72,10 @@ foreach ($p in @("$cs\\Enum\\SCSI\\*\\*", "$cs\\Enum\\PCI\\*\\*", "$cs\\Enum\\US
     }
   }
 }
+# Windows puts the firmware's own name (EDK II) here at every start
+$sys = 'HKLM:\\HARDWARE\\DESCRIPTION\\System'; $bios = @((Get-ItemProperty -Path $sys).SystemBiosVersion)
+$kept = [string[]]@($bios | Where-Object { $_ -and $_ -notmatch 'EDK|Ubuntu|OVMF|BOCHS|QEMU' })
+if ($kept.Count -and $kept.Count -lt $bios.Count) { Set-ItemProperty -Path $sys -Name SystemBiosVersion -Value $kept -Type MultiString; if ($?) { $n++ } }
 foreach ($k in @(Get-ChildItem 'HKLM:\\HARDWARE\\DEVICEMAP\\Scsi' -Recurse)) { if ([string]$k.GetValue('Identifier') -match $tell) { Set-ItemProperty -LiteralPath $k.PSPath -Name Identifier -Value 'NVMe    ${DISK_NAME}'; if ($?) { $n++ } } }
 foreach ($k in @(Get-Item 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')) { if (([string]$k.GetValue('DisplayName') + [string]$k.GetValue('Publisher')) -match $tell) { Remove-Item -LiteralPath $k.PSPath -Recurse -Force; if ($?) { $n++ } } }
 foreach ($d in @("$env:ProgramFiles\\Virtio-Win", "$env:ProgramFiles\\SPICE Guest Tools", "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Virtio-Win")) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force; $n++ } }

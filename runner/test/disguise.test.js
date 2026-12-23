@@ -33,6 +33,7 @@ test('disguise: names a lab would use become dull ones', () => {
 });
 
 test('disguise: the Windows scripts fit a command line and never splice in the user name', () => {
+  assert.match(d.WINDOWS_CLEAN_SCRIPT, /SystemBiosVersion -Value \$kept -Type MultiString/, "the firmware's own name goes");
   const user = "o'brien";
   assert.doesNotMatch(d.windowsDecoysScript(user), /o'brien/);
   for (const s of [d.WINDOWS_CLEAN_SCRIPT, d.windowsDecoysScript(user), d.WINDOWS_PROBE_AUDIT_ON, d.windowsProbesScript('2026-01-01T00:00:00Z')]) {
