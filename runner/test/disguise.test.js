@@ -6,7 +6,7 @@ import { args } from './qemu-args.js';
 import * as d from '../src/disguise.js';
 import * as b from '../src/behaviour.js';
 
-const TELLS = /serial=vmm|52:54:00|virtio-rng|media=cdrom/;
+const TELLS = /qemu-xhci|serial=vmm|52:54:00|virtio-rng|media=cdrom/;
 
 test('disguise: a check VM gets a PC maker, serials and address; every other VM is unchanged', () => {
   for (const arch of ['aarch64', 'x86_64']) {
@@ -34,6 +34,7 @@ test('disguise: names a lab would use become dull ones', () => {
 
 test('disguise: the Windows scripts fit a command line and never splice in the user name', () => {
   assert.match(d.WINDOWS_CLEAN_SCRIPT, /SystemBiosVersion -Value \$kept -Type MultiString/, "the firmware's own name goes");
+  assert.match(d.WINDOWS_CLEAN_SCRIPT, /-replace 'Prod_QEMU_NVMe_Ctrl', 'Prod_SAMSUNG_MZVL2512HCJQ'/);
   const user = "o'brien";
   assert.doesNotMatch(d.windowsDecoysScript(user), /o'brien/);
   for (const s of [d.WINDOWS_CLEAN_SCRIPT, d.windowsDecoysScript(user), d.WINDOWS_PROBE_AUDIT_ON, d.windowsProbesScript('2026-01-01T00:00:00Z')]) {

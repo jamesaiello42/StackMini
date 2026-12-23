@@ -161,7 +161,7 @@ export function buildArgs(spec, ctx) {
 
   // input: USB tablet gives an absolute pointer, which is what a web console needs
   // 15 USB2 + 15 USB3 ports (default is 4 each), so passed-through devices have room
-  if (!win9x) a.push('-device', 'qemu-xhci,id=xhci,p2=15,p3=15');
+  if (!win9x) a.push('-device', `${pc ? 'nec-usb-xhci' : 'qemu-xhci'},id=xhci,p2=15,p3=15`); // the NEC one has a real maker's ID
   // 7 and XP have no USB 3 driver: the tablet goes on a USB 1.1 controller, the keyboard is PS/2
   // 9x gets the board's PS/2 mouse and keyboard only
   if (win9x) { /* nothing to add */ }
