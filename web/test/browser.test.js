@@ -434,6 +434,34 @@ check('app server: search the apps, pick some, and what you picked stays while y
   assert.deepEqual(page.problems, []);
 });
 
+check('sandbox: a new run starts without a network, also when an older version remembered Internet, and sends what is picked', async () => {
+  await page.size(1280, 900);
+  await page.run(() => localStorage.setItem('vmm-sandbox-form', JSON.stringify({ command: 'npm test', path: '/tmp', internet: true })));
+  await open('#/sandbox', 'Sandbox');
+  assert.equal(await page.until('the form', () => document.querySelector('#sbx-form [name=network]')?.value), 'none');
+  const sent = await page.run(async () => {
+    const real = window.fetch, bodies = [];
+    window.fetch = (url, o) => {
+      if (o?.method !== 'POST' || !String(url).endsWith('/api/sandbox/runs')) return real(url, o);
+      bodies.push(JSON.parse(o.body).network);
+      return Promise.resolve(new Response('{"error":"not in this test"}', { status: 400, headers: { 'content-type': 'application/json' } }));
+    };
+    const form = document.querySelector('#sbx-form');
+    for (const pick of ['none', 'internet']) {
+      form.querySelector('[name=network]').value = pick;
+      form.requestSubmit();
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    window.fetch = real;
+    return bodies;
+  });
+  assert.deepEqual(sent, ['none', 'internet']);
+  await open('#/', 'Machines');
+  await open('#/sandbox', 'Sandbox');
+  assert.equal(await page.until('the form again', () => document.querySelector('#sbx-form [name=network]')?.value), 'none', 'the last choice is not kept');
+  assert.deepEqual(page.problems, []);
+});
+
 check('leaving a page before it has loaded: no script errors, and it never draws over the next one', async () => {
   await page.size(1280, 900);
   runnerDelay = 150;
