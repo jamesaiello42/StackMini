@@ -12,22 +12,39 @@ const fmtDur = (s) => (s == null ? '' : s < 60 ? `${s} s` : `${Math.floor(s / 60
 
 // The fake internet helper (web/src/fakenet.js): isolated VMs on the "fakenet" internal network
 // get fake DNS, web and mail answers, and every connection they try is logged.
+let fnLast = '';
 async function drawFakenet() {
   const box = $('#sbx-fakenet');
   if (!box) return;
   const f = await api('GET', '/api/fake-internet').catch((e) => ({ error: e.message }));
-  const intro = `<h2 class="u-h2">Fake internet</h2>
-    <div class="hint">For isolated VMs that run files you don't trust. A small helper VM pretends to be the internet: every name resolves, web and mail servers answer with fake replies, and every connection is logged. Nothing reaches the real internet, your Mac or your home network.</div>`;
-  const body = f.error ? `<div class="hint">${esc(f.error)}</div>`
-    : f.state === 'none' ? `<div class="btn-row"><button class="btn" id="fn-setup">Set up fake internet</button></div>
-      <div class="hint">Creates an Ubuntu VM named <b>fake-internet</b>, which needs the internet once to install its tools (a few minutes), then shuts itself down.</div>`
-    : f.state === 'setting-up' ? `<div class="hint">⏳ <b>${esc(f.vm.name)}</b> is setting itself up. It shuts down by itself when done; then come back here.</div>`
-    : f.state === 'setup-done' ? `<div class="btn-row"><button class="btn primary" id="fn-finish">Finish setup</button></div>
-      <div class="hint">Moves <b>${esc(f.vm.name)}</b> to the internal network <code>${esc(f.network)}</code> and isolates it, for good.</div>`
-    : `<div class="hint">✅ Ready. To use it: start <b>${esc(f.vm.name)}</b>, and set an isolated VM's network to the internal network <code>${esc(f.network)}</code>. The VM gets an address by DHCP; the helper is <code>${esc(f.address)}</code>.</div>`;
-  box.innerHTML = intro + body;
-  if ($('#fn-setup')) $('#fn-setup').onclick = async (e) => { if (await act(e.target, () => api('POST', '/api/fake-internet'), 'Setting up the fake internet helper')) drawFakenet(); };
+  const helper = f.vm ? `<a href="#/vm/${esc(f.vm.id)}">${esc(f.vm.name)}</a>` : '';
+  const got = f.pending?.total ? ` (${Math.round((f.pending.received / f.pending.total) * 100)}%)` : '';
+  const again = `Delete ${helper}, then set it up again here.`;
+  const body = f.state === 'none' ? `<div class="btn-row"><button class="btn" id="fn-setup">Set up fake internet</button></div>
+      <div class="hint">Creates an Ubuntu VM named <b>fake-internet</b> and does the rest by itself in a few minutes. It needs the internet once, to install its tools.</div>`
+    : f.state === 'setting-up' ? `<div class="hint">⏳ ${f.pending?.stage === 'downloading' ? `Downloading Ubuntu${got}…` : f.running ? `${helper} is installing its tools…` : `Creating ${helper}…`} This takes a few minutes and finishes by itself.</div>
+      ${f.slow ? `<div class="warn">It's taking much longer than usual, so something may not have installed. ${again}</div>` : ''}`
+    : f.state === 'failed' ? `<div class="error">${esc(f.error || 'The setup failed')}</div><div class="hint">${again}</div>`
+    : f.state === 'setup-done' ? `<div class="hint">${helper} was turned off before its setup finished. ${again}</div>
+      <div class="btn-row"><button class="btn" id="fn-finish">Use it anyway</button></div>`
+    : f.state === 'ready' ? `<div class="hint">✅ Ready${f.vm.running ? ', and on now' : ''}. Pick <b>Fake internet</b> when you check a file: the helper turns on for the check, and off again about 2 minutes after the last one.</div>
+      <div class="hint">For another isolated VM: start ${helper} yourself (then it stays on), and set the VM's network to the internal network <code>${esc(f.network)}</code>. The helper is <code>${esc(f.address)}</code>.</div>`
+    : `<div class="hint">${esc(f.error)}</div>`;
+  if (body === fnLast && box.contains($('#fn-body'))) return; // nothing new: leave the buttons alone
+  const wasReady = fnLast.includes('✅');
+  const first = !fnLast;
+  fnLast = body;
+  box.innerHTML = `<h2 class="u-h2">Fake internet</h2>
+    <div class="hint">For isolated VMs that run files you don't trust. A small helper VM pretends to be the internet: every name resolves, web and mail servers answer with fake replies, and every connection is logged. Nothing reaches the real internet, your Mac or your home network.</div>
+    <div class="stack" id="fn-body">${body}</div>`;
+  if ($('#fn-setup')) $('#fn-setup').onclick = async (e) => { if (await act(e.target, () => api('POST', '/api/fake-internet'), 'Setting up the fake internet')) drawFakenet(); };
   if ($('#fn-finish')) $('#fn-finish').onclick = async (e) => { if (await act(e.target, () => api('POST', '/api/fake-internet/finish'), 'Fake internet is ready')) drawFakenet(); };
+  // it just became ready: offer it in the form, without touching a file that was already picked
+  const net = $('#fc-form [name=network]');
+  if (!first && !wasReady && f.state === 'ready' && net) {
+    $('option[value=fakenet]', net).textContent = 'Fake internet';
+    net.value = 'fakenet';
+  }
 }
 
 // File-check templates (web/src/check-templates.js): the VMs that file checks start throwaway,
@@ -408,5 +425,5 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
   };
 
   await drawRuns();
-  poll(() => { drawRuns(); tailLog(); drawFileChecks(); }, 2000);
+  poll(() => { drawRuns(); tailLog(); drawFileChecks(); drawFakenet(); }, 2000);
 }

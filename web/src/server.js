@@ -20,7 +20,7 @@ import { libraryRoutes } from './library.js';
 import { sandboxRoutes } from './sandbox.js';
 import { trashRoutes } from './trash.js';
 import { vmsRoutes } from './vms.js';
-import { fakeInternetRoutes } from './fake-internet.js';
+import { fakeInternetRoutes, startFakenetWatch } from './fake-internet.js';
 import { checkTemplateRoutes } from './check-templates.js';
 import { fileCheckRoutes } from './filechecks.js';
 import { virusTotalRoutes } from './virustotal.js';
@@ -396,6 +396,7 @@ server.listen(PORT, LISTEN_HOST, () => {
   startAlerts();
   startHistory();
   startIdle();
+  startFakenetWatch();
   console.log(`StackMini web UI on ${TLS ? 'https' : 'http'}://${LISTEN_HOST}:${PORT}  (runner: ${RUNNER_URL})`);
   if (TLS) console.log(`HTTPS: ${TLS.source} certificate, SHA-256 fingerprint ${TLS.fingerprint}`);
   if (!RUNNER_TOKEN) console.warn('WARNING: RUNNER_TOKEN is not set; the runner will reject requests.');

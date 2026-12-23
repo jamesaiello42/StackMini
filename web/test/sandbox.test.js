@@ -182,6 +182,7 @@ test('fake internet: the helper sets itself up, then lives only on the fakenet n
   assert.match(ud, /packages: \[inetsim, dnsmasq-base, iptables, qemu-guest-agent\]/);
   assert.match(ud, /power_state:\n  mode: poweroff/, 'it shuts down when set up');
   assert.match(ud, /touch \/etc\/fakenet\/ready/);
+  assert.match(ud, /  condition: test -f \/etc\/fakenet\/ready\n/, 'but only when everything installed');
   assert.doesNotMatch(ud, /\t/, 'YAML has no tabs');
   assert.match(FAKENET_UP, /--to-destination 10\.66\.0\.1/);
   assert.match(FAKENET_UP, /ip_forward=0/, 'the helper never routes anything on');
@@ -207,8 +208,8 @@ test('fake internet: the helper sets itself up, then lives only on the fakenet n
   running.add(vm.id);
   assert.equal((await (await api('GET', '/api/fake-internet')).json()).state, 'setting-up');
   assert.equal((await api('POST', '/api/fake-internet/finish')).status, 409, 'not while it is still setting up');
-  running.delete(vm.id); // it powered itself off
-  assert.equal((await (await api('GET', '/api/fake-internet')).json()).state, 'setup-done');
+  await api('POST', `/api/vms/${vm.id}/stop`); // someone turned it off halfway: it may not have everything
+  assert.equal((await (await api('GET', '/api/fake-internet')).json()).state, 'setup-done', 'not finished by itself');
   r = await api('POST', '/api/fake-internet/finish');
   const done = await r.json();
   assert.equal(r.status, 200, JSON.stringify(done));
@@ -225,6 +226,53 @@ test('fake internet: the helper sets itself up, then lives only on the fakenet n
   await api('DELETE', `/api/vms/${plain.id}`);
   await api('DELETE', `/api/vms/${vm.id}`);
   for (const a of ['arm64', 'amd64']) fs.rmSync(path.join(dataDir, 'isos', `ubuntu-24.04-server-cloudimg-${a}.img`), { force: true });
+});
+
+test('fake internet: one click sets it up, a file check turns it on, and it goes off when no check needs it', async () => {
+  const state = async () => (await (await api('GET', '/api/fake-internet')).json()).state;
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const images = ['arm64', 'amd64'].map((a) => path.join(dataDir, 'isos', `ubuntu-24.04-server-cloudimg-${a}.img`));
+  for (const f of images) fs.writeFileSync(f, 'img');
+  const vm = await (await api('POST', '/api/fake-internet')).json();
+  assert.ok(await waitFor(async () => running.has(vm.id)), 'it starts by itself');
+  assert.equal(await state(), 'setting-up');
+  running.delete(vm.id); // everything installed, so it powered itself off
+  assert.equal(await state(), 'ready', 'no second click');
+  const saved = await (await api('GET', `/api/vms/${vm.id}`)).json();
+  assert.deepEqual([saved.isolated, saved.network.mode, saved.network.name], [true, 'internal', 'fakenet']);
+
+  // turned on by hand, it stays on
+  running.add(vm.id);
+  await pause(3500);
+  assert.ok(running.has(vm.id), 'nobody asked StackMini to turn it off');
+  running.delete(vm.id);
+
+  const tpl = await (await api('POST', '/api/vms', { name: 'fn-tpl', os: 'linux', arch: 'aarch64', network: { mode: 'nat' } })).json();
+  running.add(tpl.id);
+  answers.readiness = { os: 'linux', ready: true, items: [] };
+  await api('GET', `/api/vms/${tpl.id}/check-readiness`);
+  running.delete(tpl.id);
+  assert.equal((await api('POST', `/api/vms/${tpl.id}/check-template`)).status, 200);
+  const check = { id: 'fck0000000a', state: 'running', final: false, network: 'fakenet', template: { id: tpl.id, name: 'fn-tpl' } };
+  fileChecks.push(check);
+  const r = await fetch(`${BASE}/api/filechecks?${new URLSearchParams({ template: tpl.id, name: 'a.exe', network: 'fakenet' })}`, { method: 'PUT', headers: { cookie, 'x-vmm': '1', 'content-type': 'application/octet-stream' }, body: 'MZ' });
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.ok(running.has(vm.id), 'the check turned it on');
+  await pause(3500);
+  assert.ok(running.has(vm.id), 'on for as long as the check runs');
+  check.final = true;
+  // another running VM on its network keeps it on too
+  const other = await (await api('POST', '/api/vms', { name: 'fn-other', os: 'linux', arch: 'aarch64', network: { mode: 'internal', name: 'fakenet' } })).json();
+  running.add(other.id);
+  await pause(3500);
+  assert.ok(running.has(vm.id), 'on while another VM uses it');
+  running.delete(other.id);
+  assert.ok(await waitFor(async () => !running.has(vm.id)), 'off when nothing needs it');
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/stop`]), { force: false }, 'shut down, never forced');
+
+  fileChecks.splice(fileChecks.indexOf(check), 1);
+  for (const id of [other.id, tpl.id, vm.id]) assert.equal((await api('DELETE', `/api/vms/${id}`)).status, 200);
+  for (const f of images) fs.rmSync(f, { force: true });
 });
 
 test('auto sign-in: a running Windows VM, with the account and its password', async () => {

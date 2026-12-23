@@ -3,6 +3,7 @@
 import express from 'express';
 import { db, runner, runnerStream, wrap, bad, specFor, audit } from './core.js';
 import { checkTemplates } from './check-templates.js';
+import { startFakenetHelper } from './fake-internet.js';
 
 export const fileCheckRoutes = express.Router();
 
@@ -57,8 +58,7 @@ fileCheckRoutes.put('/api/filechecks', wrap(async (req, res) => {
   const helper = network === 'fakenet' ? db.vms.find((v) => v.fakenet) : null;
   if (network === 'fakenet') {
     if (helper?.fakenet?.stage !== 'ready') throw bad('Set up the fake internet first (Sandbox page → Fake internet)', 409);
-    const st = await runner('GET', `/api/vms/${helper.id}/status?engine=qemu`);
-    if (!st.running) await runner('POST', `/api/vms/${helper.id}/start`, specFor(helper), 120000);
+    await startFakenetHelper(helper);
   }
   const run = await runner('POST', '/api/filechecks', {
     template: { id: tpl.id, name: tpl.name, spec: specFor(tpl) },
