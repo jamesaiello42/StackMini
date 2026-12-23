@@ -680,6 +680,10 @@ Login uses a signed, httpOnly session cookie. Requests that change anything also
 
 PRs welcome! See [CONTRIBUTING.md](CONTRIBUTING.md). There's no build step: edit, refresh, `npm test`.
 
+## Responsible use
+
+StackMini is for system administration, malware analysis, security education and defensive research. Its developers do not condone using it to break into systems, spread malware, steal data or attack others. You are responsible for following the law and for isolating anything risky you run.
+
 ## License
 
 [MIT](LICENSE)
