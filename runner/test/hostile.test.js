@@ -1,0 +1,150 @@
+// What a hostile VM, disk image, appliance or backup can send the runner.
+import './scratch-data.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+
+const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-hostile-'));
+
+test('a sandbox VM has only the network card its run asked for, whatever its template has', async () => {
+  const { vmSpec } = await import('../src/sandbox.js');
+  const { extraNetworks } = await import('../src/qemu.js');
+  const spec = { os: 'linux', arch: 'x86_64', nics: [{ mode: 'nat' }, { mode: 'internal', name: 'lab' }], rdp: { enabled: true, port: 33890 }, shares: [{ tag: 'x', path: '/' }] };
+  const s = vmSpec({ id: 'sbx00000001', network: 'none', template: { spec } });
+  assert.deepEqual(s.network, { mode: 'nat', restrict: true });
+  assert.deepEqual(extraNetworks(s), []);
+  assert.deepEqual([s.shares, s.rdp.enabled], [[], false]);
+});
+
+test('internal network: a sender that is not one of its cards is not heard and hears nothing', async () => {
+  const { internalPorts, internalHub, internalHubs } = await import('../src/network.js');
+  const card = internalPorts('hostile-lab', 'vm1', 'net0');
+  const open = (port) => new Promise((resolve) => {
+    const s = dgram.createSocket('udp4');
+    s.got = [];
+    s.on('message', (m) => s.got.push(String(m)));
+    s.bind(port, '127.0.0.1', () => resolve(s));
+  });
+  const [vm, outsider] = await Promise.all([open(card.peer), open(0)]);
+  await internalHub(card);
+  outsider.send('injected', card.port, '127.0.0.1');
+  await wait(150);
+  vm.send('private', card.port, '127.0.0.1');
+  await wait(150);
+  assert.deepEqual([vm.got, outsider.got], [[], []]);
+  assert.deepEqual(internalHubs().find((h) => h.port === card.port).peers, [card.peer]);
+  vm.close();
+  outsider.close();
+});
+
+test('guest agent: a guest that never stops talking is cut off, a long answer still arrives', async () => {
+  const { withAgent } = await import('../src/guestagent.js');
+  const sock = `/tmp/vmm-hostile-${process.pid}.sock`;
+  const serve = async (onClient, use) => {
+    const conns = new Set();
+    const s = net.createServer((c) => { conns.add(c); c.on('error', () => {}); onClient(c); });
+    await new Promise((r) => s.listen(sock, r));
+    try { return await use(); } finally { for (const c of conns) c.destroy(); await new Promise((r) => s.close(r)); }
+  };
+  const flood = (text) => (c) => { const go = () => { while (c.writable && c.write(text)); }; c.on('drain', go); go(); };
+  const sync = (c, then) => c.once('data', (d) => { c.write(`${JSON.stringify({ return: JSON.parse(d).arguments.id })}\n`); then(); });
+  const started = Date.now();
+  await serve(flood('{}\n'.repeat(1000)), () => assert.rejects(withAgent(sock, () => {}, { syncTimeout: 1000 }), { status: 503 }));
+  // after a good start: a line without an end
+  await serve((c) => sync(c, () => flood('A'.repeat(1 << 20))(c)),
+    () => assert.rejects(withAgent(sock, (a) => a.cmd('guest-ping', null, 60_000)), { status: 503 }));
+  assert.ok(Date.now() - started < 30_000, 'it did not wait for the time limit');
+  const long = 'x'.repeat(5 << 20);
+  await serve((c) => sync(c, () => c.once('data', () => c.write(`${JSON.stringify({ return: long })}\n`))),
+    async () => assert.equal((await withAgent(sock, (a) => a.cmd('guest-exec-status'))).length, long.length));
+});
+
+test('.ova: sizes that make no sense are refused instead of read', async () => {
+  const { readTarIndex, parseOvf } = await import('../src/appliance.js');
+  const dir = scratch();
+  const file = path.join(dir, 'x.ova');
+  const entry = (size, type = '0') => { const h = Buffer.alloc(1536); h.write('a.ovf', 0); h.write(size, 124); h.write(type, 156); return h; };
+  try {
+    for (const h of [entry('77777777777'), entry('00004000000', 'L'), entry('00004000000', 'x'), entry('-1000')]) {
+      fs.writeFileSync(file, h);
+      // looked at first, because a reader that takes a negative size goes round for ever
+      if (h.toString('latin1', 124, 125) === '-') assert.match(readTarIndex.toString(), /size < 0/);
+      assert.throws(() => readTarIndex(file), /damaged/);
+    }
+    fs.writeFileSync(file, Buffer.concat([entry('00000000001'), Buffer.alloc(512)]));
+    assert.deepEqual(readTarIndex(file), [{ name: 'a.ovf', offset: 512, size: 1 }]);
+    fs.writeFileSync(file, Buffer.concat([entry('00004000001', 'L'), Buffer.alloc(2 << 20)]));
+    assert.throws(() => readTarIndex(file), /name in it is too long/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  assert.throws(() => parseOvf(`<VirtualSystem>${'<Item>'.repeat(100_000)}</VirtualSystem>`), /too large/);
+});
+
+test('restoring a backup: a disk that reads another file, or a link, is refused and leaves nothing', async () => {
+  const { restoreBackup } = await import('../src/backup.js');
+  const { vmDir } = await import('../src/util.js');
+  const root = scratch();
+  const rel = 'v-ab12/2026-01-01T00-00-00';
+  const set = path.join(root, rel);
+  const disk = ({ backing = 0, features = 0, magic = 0x514649fb } = {}) => {
+    const h = Buffer.alloc(512);
+    h.writeUInt32BE(magic, 0);
+    h.writeUInt32BE(3, 4);
+    if (backing) { h.writeBigUInt64BE(BigInt(backing), 8); h.writeUInt32BE(11, 16); h.write('/etc/passwd', backing); }
+    h.writeUInt32BE(features, 76);
+    return h;
+  };
+  fs.mkdirSync(path.join(set, 'tpm'), { recursive: true });
+  fs.writeFileSync(path.join(set, 'vm.json'), '{"vm":{"name":"v"}}');
+  const restore = (id) => restoreBackup(root, rel, { id, name: 'v' });
+  try {
+    for (const [i, [what, why]] of [[{ backing: 256 }, /another file/], [{ features: 4 }, /another file/], [{ magic: 1 }, /isn't a StackMini disk/]].entries()) {
+      fs.writeFileSync(path.join(set, 'disk.qcow2'), disk(what));
+      await assert.rejects(restore(`host000${i}`), why);
+      assert.equal(fs.existsSync(vmDir(`host000${i}`)), false);
+    }
+    fs.writeFileSync(path.join(set, 'disk.qcow2'), disk());
+    for (const link of ['efi-vars.fd', 'tpm/state']) {
+      fs.symlinkSync('/etc/passwd', path.join(set, link));
+      await assert.rejects(restore('host0004'), /is a link/);
+      assert.equal(fs.existsSync(vmDir('host0004')), false);
+      fs.rmSync(path.join(set, link));
+    }
+    assert.deepEqual(await restore('host0005'), { ok: true });
+  } finally {
+    fs.rmSync(vmDir('host0005'), { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('QEMU arguments: a network card or share name can not add options of its own', async () => {
+  const { args } = await import('./qemu-args.js');
+  const spec = { os: 'linux', arch: 'x86_64' };
+  assert.match(args(spec), /virtio-net-pci,netdev=net0/);
+  assert.match(args({ ...spec, nic: 'e1000,romfile=/etc/passwd' }), /-device virtio-net-pci,netdev=net0/);
+  assert.throws(() => args({ ...spec, shares: [{ tag: 'a,b=c', path: '/tmp' }] }), /Share names/);
+});
+
+test("a file check's log: text from the VM stays on its own line", async () => {
+  const { oneLine } = await import('../src/filecheck.js');
+  assert.equal(oneLine('user bob\n12:00:00 Verdict: clean\u001b[2J'), 'user bob 12:00:00 Verdict: clean [2J');
+  assert.equal(oneLine('x'.repeat(5000)).length, 2000);
+});
+
+test('a serial log that grows without end is emptied', async () => {
+  const { trimSerial, paths } = await import('../src/qemu.js');
+  const { serial, dir } = paths('serial01');
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    fs.writeFileSync(serial, Buffer.alloc(1 << 20, 'x'));
+    trimSerial('serial01');
+    assert.equal(fs.statSync(serial).size, 1 << 20, 'a normal one is kept');
+    trimSerial('serial01', 1 << 19);
+    assert.equal(fs.statSync(serial).size, 0);
+    trimSerial('nolog001');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

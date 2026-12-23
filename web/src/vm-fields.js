@@ -195,7 +195,7 @@ export function validateVm(input, existing = {}) {
     const t = input.tart || {};
     vm.tart = {
       source: t.source === 'image' ? 'image' : 'ipsw',
-      image: typeof t.image === 'string' && /^[\w.\-/:@]{1,200}$/.test(t.image) ? t.image : undefined,
+      image: typeof t.image === 'string' && /^\w[\w.\-/:@]{0,199}$/.test(t.image) ? t.image : undefined,
       ipsw: typeof t.ipsw === 'string' && /^(latest|https:\/\/[\w.\-/%]+\.ipsw)$/.test(t.ipsw) ? t.ipsw : 'latest',
     };
   }
@@ -260,6 +260,19 @@ export function validateVm(input, existing = {}) {
     if (input[k] !== undefined && vm[k] && library.known && !inLibrary(vm[k])) throw bad(`ISO not found: ${vm[k]}`);
   }
   return vm;
+}
+
+/**
+ * A VM's record out of a backup, checked like a request: the file may have been changed since
+ * StackMini wrote it. Its discs may be gone from the library by now, so only their names are checked.
+ */
+export function validateSaved(record) {
+  const { iso, extraIso, sourceImage, ...saved } = record;
+  for (const f of [iso, extraIso]) if (f && !(typeof f === 'string' && ISO_RE.test(f))) throw bad('invalid iso');
+  const disks = saved.disks || [];
+  if (!Array.isArray(disks) || disks.some((d) => !/^d[1-8]$/.test(d?.id) || !(d.sizeGB >= 1))) throw bad('invalid disks');
+  if (saved.apps !== undefined && !(Array.isArray(saved.apps) && saved.apps.every((a) => /^[a-z0-9-]{1,40}$/.test(a)))) throw bad('invalid apps');
+  return { ...validateVm(saved, saved), iso: iso || null, extraIso: extraIso || null };
 }
 
 /** The power schedule: { start, stop, how, days }, or null for none. Times are HH:MM or null. */

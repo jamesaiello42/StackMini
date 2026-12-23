@@ -66,7 +66,8 @@ consoleRoutes.get('/api/vms/:id/console', wrap(async (req, res) => {
 }));
 
 // ---------- WebSockets: browser <-> web app <-> runner <-> the VM ----------
-const wss = new WebSocketServer({ noServer: true });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 ** 2 });
+const MAX_PENDING = 1024 ** 2;
 // the runner token goes in a header, not the URL, so it can't end up in a log line
 const RUNNER_WS = { headers: { authorization: `Bearer ${RUNNER_TOKEN}` } };
 const TICKET_RE = /^[\w-]{32}$/;
@@ -94,12 +95,19 @@ export const consoleOpen = (id) => (open.get(id) || 0) > 0;
 function relay(client, vm, stream, { unavailable, text = false, fromBrowser = (d) => [d] }) {
   const upstream = new WebSocket(`${RUNNER_URL.replace(/^http/, 'ws')}/api/vms/${vm.id}/${stream}`, RUNNER_WS);
   const pending = []; // typed before the runner answered
+  let waiting = 0; // bytes in it
   const send = (d) => upstream.send(text ? d.toString() : d);
   upstream.on('open', () => { pending.forEach(send); pending.length = 0; });
   upstream.on('message', (d, isBinary) => client.readyState === 1 && (text ? client.send(d.toString()) : client.send(d, { binary: isBinary })));
   upstream.on('close', () => client.close());
   upstream.on('error', () => client.close(1011, unavailable));
-  client.on('message', (d) => { for (const m of fromBrowser(d)) (upstream.readyState === 1 ? send(m) : pending.push(m)); });
+  client.on('message', (d) => {
+    for (const m of fromBrowser(d)) {
+      if (upstream.readyState === 1) send(m);
+      else if ((waiting += m.length) > MAX_PENDING) return client.close(1009, 'too much at once');
+      else pending.push(m);
+    }
+  });
   open.set(vm.id, (open.get(vm.id) || 0) + 1);
   client.on('close', () => { open.set(vm.id, open.get(vm.id) - 1); upstream.close(); });
 }

@@ -32,3 +32,20 @@ export async function checkImage(source, { args = [], folder = null, name = path
     await checkImage(real, { folder, name, depth: depth + 1 });
   }
 }
+
+const QCOW2_MAGIC = 0x514649fb; // "QFI\xfb"
+const EXTERNAL_DATA = 4; // the bit in a version 3 header that says the data is in another file
+
+/**
+ * For a disk out of a backup: throws unless `file` is a qcow2 image that names no other file.
+ * StackMini's own backups are always complete, so one that isn't was changed by someone.
+ */
+export function checkBackupDisk(file, name = path.basename(file)) {
+  const h = Buffer.alloc(80);
+  const fd = fs.openSync(file, 'r');
+  try { fs.readSync(fd, h, 0, h.length, 0); } finally { fs.closeSync(fd); }
+  const bad = (why) => Object.assign(new Error(`${name} in this backup ${why}, so it wasn't restored`), { status: 400 });
+  if (h.readUInt32BE(0) !== QCOW2_MAGIC) throw bad("isn't a StackMini disk");
+  if (h.readBigUInt64BE(8) !== 0n || h.readUInt32BE(16) !== 0) throw bad('reads part of its data from another file');
+  if (h.readUInt32BE(4) >= 3 && h.readUInt32BE(76) & EXTERNAL_DATA) throw bad('keeps its data in another file');
+}

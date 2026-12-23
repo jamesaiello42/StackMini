@@ -14,6 +14,7 @@ import * as tart from './tart.js';
 import * as crypt from './crypt.js';
 import { flushDisks } from './guestagent.js';
 import { withVm } from './vmlock.js';
+import { checkBackupDisk } from './imagecheck.js';
 
 const jobs = new Map(); // jobId -> job
 const activeByVm = new Map(); // vmId -> jobId
@@ -242,6 +243,14 @@ export function deleteBackup(dest, rel) {
   return { ok: true };
 }
 
+/** StackMini writes plain files and folders; a link in a backup could lead to any file on the Mac. */
+function refuseLinks(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) refuseLinks(path.join(dir, e.name));
+    else if (!e.isFile()) throw Object.assign(new Error(`${e.name} in this backup is a link to something else, so it wasn't restored`), { status: 400 });
+  }
+}
+
 /** Restore a backup as a NEW VM (spec.id is the new id); the original VM is never touched. */
 export async function restoreBackup(dest, rel, spec) {
   const set = resolveSet(dest, rel);
@@ -249,6 +258,7 @@ export async function restoreBackup(dest, rel, spec) {
     ? (fs.mkdirSync(vmDir(spec.id)), vmDir(spec.id)) // macOS VMs live in Tart's own storage
     : createVmDir(spec.id, { location: spec.location || null, name: spec.name });
   try {
+    refuseLinks(set);
     const need = dirSize(set);
     const free = fs.existsSync(path.join(set, 'vm.tvm')) ? null : freeBytes(dir);
     if (free != null && free < need) {
@@ -261,7 +271,10 @@ export async function restoreBackup(dest, rel, spec) {
       return { ok: true };
     }
     for (const f of fs.readdirSync(set)) {
-      if (f === 'disk.qcow2' || /^disk-d[1-8]\.qcow2$/.test(f)) await fs.promises.copyFile(path.join(set, f), path.join(dir, f));
+      if (f === 'disk.qcow2' || /^disk-d[1-8]\.qcow2$/.test(f)) {
+        await fs.promises.copyFile(path.join(set, f), path.join(dir, f));
+        checkBackupDisk(path.join(dir, f));
+      }
     }
     if (!fs.existsSync(path.join(dir, 'disk.qcow2'))) throw new Error('This backup has no disk.qcow2');
     for (const f of ['efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json']) {

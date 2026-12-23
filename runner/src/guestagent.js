@@ -10,6 +10,11 @@ import path from 'node:path';
 
 const CHUNK = 1 << 20; // 1 MiB per guest-file-read/write
 
+// What a guest sends is held until it's a whole line. A command's output comes in one line of up to
+// 2 x 16 MB as base64; a guest that sends far more than that, or never ends its line, is cut off.
+const MAX_HELD = 64 * 1024 ** 2;
+const MAX_LINES = 10_000;
+
 const err = (status, message) => Object.assign(new Error(message), { status });
 const NO_AGENT = 'The guest agent is not answering. Install it in the VM: Windows: virtio-win guest tools; Linux: the qemu-guest-agent package';
 
@@ -62,16 +67,28 @@ class Agent {
     this.sock = sock;
     this.buf = '';
     this.lines = [];
+    this.held = 0; // characters in lines
     this.waiter = null;
     this.closed = false;
     sock.setEncoding('utf8');
     sock.on('data', (d) => {
+      if (this.closed) return;
       this.buf += d;
-      let i;
-      while ((i = this.buf.indexOf('\n')) >= 0) {
-        const line = this.buf.slice(0, i).replace(/^[\xff\s]+/, '').trim();
-        this.buf = this.buf.slice(i + 1);
-        if (line) this.lines.push(line);
+      if (d.includes('\n')) {
+        const parts = this.buf.split('\n');
+        this.buf = parts.pop();
+        for (const part of parts) {
+          const line = part.replace(/^[\xff\s]+/, '').trim();
+          if (!line) continue;
+          this.lines.push(line);
+          this.held += line.length;
+        }
+      }
+      if (this.buf.length + this.held > MAX_HELD || this.lines.length > MAX_LINES) {
+        this.closed = true;
+        this.buf = '';
+        this.lines = [];
+        sock.destroy();
       }
       this.wake();
     });
@@ -96,7 +113,9 @@ class Agent {
         this.waiter = () => { clearTimeout(t); r(); };
       });
     }
-    return this.lines.shift();
+    const line = this.lines.shift();
+    this.held -= line.length;
+    return line;
   }
 
   /** Discard anything left over from an earlier client, then confirm the agent answers. */
@@ -105,6 +124,7 @@ class Agent {
     this.sock.write(JSON.stringify({ execute: 'guest-sync', arguments: { id } }) + '\n');
     const deadline = Date.now() + timeoutMs;
     for (;;) {
+      if (Date.now() >= deadline) throw err(503, NO_AGENT); // it keeps talking, but never answers
       let line;
       try {
         line = await this.nextLine(Math.max(1, deadline - Date.now()));

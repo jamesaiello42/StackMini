@@ -10,7 +10,7 @@ import { allDisks, paths, extraDiskFile, status } from './qemu.js';
 import { ensureVmDir, removeVmDir } from './storage.js';
 import { withVm } from './vmlock.js';
 import { checkImage } from './imagecheck.js';
-import { convert } from './imgconvert.js';
+import { convert, roomCheck, roomStream } from './imgconvert.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const xmlEsc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
@@ -53,6 +53,11 @@ async function* tarParts(entries) {
 }
 const writeTar = (outFile, entries) => pipeline(tarParts(entries), fs.createWriteStream(outFile));
 
+const MAX_NAME_BYTES = 1024 ** 2; // a long name or its pax header
+const MAX_ENTRIES = 10_000;
+const MAX_OVF_BYTES = 1024 ** 2;
+const MAX_OVF_TAGS = 5000;
+
 /** List a tar file's entries: [{ name, offset, size }] (data offset in the file). */
 export function readTarIndex(file) {
   const fd = fs.openSync(file, 'r');
@@ -61,6 +66,7 @@ export function readTarIndex(file) {
     const total = fs.fstatSync(fd).size;
     let off = 0;
     let longName = null;
+    let count = 0;
     const h = Buffer.alloc(512);
     while (off + 512 <= total) {
       fs.readSync(fd, h, 0, 512, off);
@@ -72,6 +78,9 @@ export function readTarIndex(file) {
         size = Number(size);
       } else size = parseInt(h.toString('latin1', 124, 136).replace(/\0.*$/, '').trim() || '0', 8);
       const type = String.fromCharCode(h[156] || 48);
+      if (!Number.isSafeInteger(size) || size < 0 || off + 512 + size > total) throw bad('This .ova is damaged or incomplete');
+      if ((type === 'L' || type === 'x') && size > MAX_NAME_BYTES) throw bad('This .ova is damaged: a file name in it is too long');
+      if (++count > MAX_ENTRIES) throw bad('This .ova has too many files in it');
       let name = h.toString('utf8', 0, 100).replace(/\0.*$/s, '');
       const prefix = h.toString('latin1', 257, 263).startsWith('ustar') ? h.toString('utf8', 345, 500).replace(/\0.*$/s, '') : '';
       if (prefix) name = `${prefix}/${name}`;
@@ -185,6 +194,7 @@ const unitBytes = (units) => {
 
 /** Read the settings that matter out of an OVF descriptor. */
 export function parseOvf(xml) {
+  if (xml.split('<').length > MAX_OVF_TAGS) throw bad('The .ovf descriptor is too large');
   const vs = xml.match(/<(?:\w+:)?VirtualSystem\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?VirtualSystem>/);
   if (!vs) throw bad('This .ova has no virtual machine in it (or holds several; only single-VM appliances are supported)');
   const body = vs[2];
@@ -235,7 +245,7 @@ function readOva(file) {
   const index = readTarIndex(file);
   const ovfEntry = index.find((e) => /\.ovf$/i.test(e.name));
   if (!ovfEntry) throw bad("This file isn't an OVF appliance (no .ovf descriptor inside)");
-  if (ovfEntry.size > 16 * 1024 * 1024) throw bad('The .ovf descriptor is too large');
+  if (ovfEntry.size > MAX_OVF_BYTES) throw bad('The .ovf descriptor is too large');
   const buf = Buffer.alloc(ovfEntry.size);
   const fd = fs.openSync(file, 'r');
   try { fs.readSync(fd, buf, 0, ovfEntry.size, ovfEntry.offset); } finally { fs.closeSync(fd); }
@@ -290,7 +300,7 @@ export async function importDisks(id, name, { location = null, vmName = null } =
         // rare: compressed disk files must be unpacked first
         unpacked = path.join(p.dir, `import-${i}.${ext}`);
         const zlib = await import('node:zlib');
-        await pipeline(fs.createReadStream(file, { start: d.entry.offset, end: d.entry.offset + d.entry.size - 1 }), zlib.createGunzip(), fs.createWriteStream(unpacked));
+        await pipeline(fs.createReadStream(file, { start: d.entry.offset, end: d.entry.offset + d.entry.size - 1 }), zlib.createGunzip(), roomStream(roomCheck(p.dir)), fs.createWriteStream(unpacked));
         src = [ '-f', fmt, unpacked ];
       } else {
         // read the disk in place inside the .ova

@@ -146,8 +146,9 @@ export function internalHub({ port, peer }) {
     hubs.set(port, hub);
     // a frame from one card goes to every other card on the network (a hub, not a switch)
     sock.on('message', (msg, from) => {
-      if (from.address !== '127.0.0.1') return;
-      hub.peers.add(from.port);
+      // only the cards StackMini put on this network: any program on the Mac, and any VM with NAT
+      // (through 10.0.2.2), can send to this port too
+      if (from.address !== '127.0.0.1' || !hub.peers.has(from.port)) return;
       for (const p of hub.peers) if (p !== from.port) sock.send(msg, p, '127.0.0.1', () => {});
     });
     hub.ready = new Promise((resolve, reject) => {

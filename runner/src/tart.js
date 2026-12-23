@@ -211,7 +211,7 @@ export async function prepare(spec) {
         await createLinux(bin, spec, name, diskGB, p.createLog);
       } else if (spec.tart?.source === 'image') {
         const image = spec.tart.image || 'ghcr.io/cirruslabs/macos-sequoia-base:latest';
-        if (!/^[\w.\-/:@]+$/.test(image)) throw new Error('bad image name');
+        if (!/^\w[\w.\-/:@]*$/.test(image)) throw new Error('bad image name');
         await spawnLogged(bin, ['clone', image, name], p.createLog);
         await spawnLogged(bin, ['set', name, '--disk-size', diskGB], p.createLog).catch(() => {});
       } else {
