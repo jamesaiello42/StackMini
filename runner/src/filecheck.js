@@ -464,6 +464,17 @@ async function fakenetLog(r, qga, quiet = false) {
   }
 }
 
+/** Waits (up to 2 minutes) until the fake internet's helper answers, before the check's VM looks for it. */
+async function fakenetReady(r, ctl) {
+  const { qga } = qemu.paths(r.fakenetHelper);
+  for (const by = Date.now() + 120e3; Date.now() < by && !ctl.cancel;) {
+    const res = await withAgent(qga, (a) => exec(a, '/bin/sh', ['-c', behaviour.FAKENET_READY_SCRIPT], { timeoutMs: 60000 }), { syncTimeout: 2000 }).catch(() => null);
+    if (/ok\s*$/.test(String(res?.out || ''))) return;
+    await sleep(2000);
+  }
+  if (!ctl.cancel) note(r, "The fake internet didn't answer: the check goes on, but it may see no network.");
+}
+
 /**
  * While the file runs: looks at the VM again and again, and keeps the report so far in ctl.live
  * for the check's page. Only the "watch" goes into the final report, which reads the rest afresh.
@@ -482,7 +493,7 @@ async function lookAgain(r, ctl, qga, info, watch, look) {
     show();
   }
   if (r.network === 'fakenet' && due(0)) {
-    look.fakenet = await fakenetLog(r, qga, true) || look.fakenet;
+    look.fakenet = behaviour.fakenetSince(await fakenetLog(r, qga, true), look.netBefore) || look.fakenet;
     show();
   }
   if (!startsLogged || due(look.snapAt)) {
@@ -549,6 +560,8 @@ async function execute(r, ctl) {
     checkCancel();
 
     setState(r, 'booting');
+    if (r.fakenetHelper) await fakenetReady(r, ctl);
+    checkCancel();
     await qemu.start(spec);
     const bootBy = Date.now() + BOOT_LIMIT_MS;
     let info = null;
@@ -595,6 +608,8 @@ async function execute(r, ctl) {
     note(r, `Copied into the VM as ${put.path}`);
     checkCancel();
 
+    // what Windows itself already did on the fake internet
+    const netBefore = r.network === 'fakenet' ? await fakenetLog(r, p.qga, true) : undefined;
     setState(r, 'running', { guestPath: put.path, runningSince: new Date().toISOString() });
     const how = await withAgent(p.qga, async (a) => {
       const res = info.os === 'windows'
@@ -613,7 +628,7 @@ async function execute(r, ctl) {
     disguise.moveMouse(p.qmp, handsOff).catch(() => {});
     if (info.os === 'windows' && /\.(exe|msi)$/i.test(put.path)) disguise.pressNext(p.qmp, handsOff).catch(() => {});
     const shooting = shootEvery(r, ctl);
-    const look = { started: [], files: null, fakenet: undefined, snapAt: 0, filesAt: Date.now() + 5000, seen: new Map() };
+    const look = { started: [], files: null, fakenet: undefined, netBefore, snapAt: 0, filesAt: Date.now() + 5000, seen: new Map() };
     while (Date.now() < ctl.until) {
       checkCancel();
       if (!qemu.status(id).running) {
@@ -637,7 +652,7 @@ async function execute(r, ctl) {
       behaviour.addStarted(watch, started, put.path);
       const probes = info.os === 'windows' && watch.before?.now ? await probeLog(p.qga, watch.before.now) : [];
       const files = await newFiles(p.qga, info, put.path);
-      const fakenet = r.network === 'fakenet' ? await fakenetLog(r, p.qga) : undefined;
+      const fakenet = r.network === 'fakenet' ? behaviour.fakenetSince(await fakenetLog(r, p.qga), netBefore) : undefined;
       report(r, stamp(behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet, probes, defenderWasOn })), !!watch.before && !!last && !!files && (info.os !== 'windows' || !!started));
     } else {
       report(r, stamp(behaviour.buildReport(watch, { sample: put.path, defender: r.defender })), false);

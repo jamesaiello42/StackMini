@@ -96,10 +96,12 @@ export function initCheck({ id, panel, screen }) {
       const fake = rep.fakenet;
       const all = [
         ...rep.connections.map((c) => row(`${c.remote}:${c.port}`, `${c.state}${nameOf(rep, c.pid) ? ` · ${nameOf(rep, c.pid)}` : ''}`)),
-        ...(fake?.connections || []).map((c) => row(`${c.remote}:${c.port}`, `${c.proto}, answered by the fake internet${c.count > 1 ? ` ×${c.count}` : ''}`)),
+        ...(fake?.connections || []).map((c) => row(`${c.remote}:${c.port}`, `${c.proto}${c.remote === '10.66.0.1' ? ', a name below, answered by the fake internet' : ''}${c.count > 1 ? ` ×${c.count}` : ''}`)),
       ].join('');
-      const names = [...new Set([...rep.dns, ...(fake?.dns || [])])].map((n) => row(n, '')).join('');
+      const own = new Set(rep.windowsOwn || []);
+      const names = [...new Set([...rep.dns, ...(fake?.dns || [])])].filter((n) => !own.has(n)).map((n) => row(n, '')).join('');
       return `<h3>Connections</h3>${all || empty('None.')}<h3>Names looked up</h3>${names || empty('None.')}
+        ${own.size ? more('own', `Windows' own lookups (${own.size})`, [...own].map((n) => row(n, '')).join(''), 'group') : ''}
         ${view.run.network === 'fakenet' ? '' : empty('This check has no network, so a program that needs the internet may give up early. Pick Fake internet when you start a check to see more of what it tries.')}`;
     },
     files(rep) {
@@ -114,7 +116,7 @@ export function initCheck({ id, panel, screen }) {
   function draw() {
     const { run } = view;
     const rep = run.report || view.live;
-    const counts = rep ? { flags: rep.flags.length, programs: processTree(rep.processes).file.length, network: rep.connections.length + rep.dns.length + (rep.fakenet?.connections.length || 0) + (rep.fakenet?.dns.length || 0), files: rep.files?.total || 0 } : {};
+    const counts = rep ? { flags: rep.flags.length, programs: processTree(rep.processes).file.length, network: rep.connections.length + (rep.fakenet?.connections.length || 0) + new Set([...rep.dns, ...(rep.fakenet?.dns || [])]).size - (rep.windowsOwn?.length || 0), files: rep.files?.total || 0 } : {};
     for (const n of panel.querySelectorAll('[data-n]')) {
       n.textContent = counts[n.dataset.n] || '';
       n.classList.toggle('bad', n.dataset.n === 'flags' && !!counts.flags);
