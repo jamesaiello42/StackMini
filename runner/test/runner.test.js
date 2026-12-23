@@ -342,6 +342,10 @@ test('Windows 95, 98 and Me get only hardware they know, and a CPU that survives
   assert.doesNotMatch(args({ ...nine, usb: [{ vendorId: '2341', productId: '0043' }], shares: [{ tag: 'a', path: '/x' }] }, { accel: 'tcg' }), /usb-host|9p/);
   assert.match(args(nine, { accel: 'hvf' }), /-cpu pentium3,-apic /, "today's CPUs are too new for it");
   assert.equal(audioDevice({ ...nine, audio: 'hda' }), 'sb16');
+  const me = args({ ...nine, audio: 'ac97' }, { accel: 'tcg' });
+  assert.match(me, /-device AC97,audiodev=snd0/, "Windows Me has a driver for it");
+  assert.doesNotMatch(me, /sb16/);
+  assert.equal(audioDevice({ os: 'windows', arch: 'aarch64', audio: 'ac97' }), 'usb', 'only for x86');
   assert.equal(audioDevice({ ...nine, audio: 'off' }), null);
   assert.throws(() => args({ ...nine, disks: [{ id: 'd1' }, { id: 'd2' }] }), /one extra disk/);
 });

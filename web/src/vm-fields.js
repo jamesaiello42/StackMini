@@ -80,7 +80,7 @@ export function validateVm(input, existing = {}) {
   }
   oneOf('diskBus', ['virtio', 'nvme']);
   oneOf('cdBus', ['scsi', 'usb', 'ide']);
-  oneOf('audio', ['off', 'auto', 'hda', 'usb']);
+  oneOf('audio', ['off', 'auto', 'hda', 'usb', 'ac97']);
   if (input.clipboard !== undefined) vm.clipboard = !!input.clipboard;
   if (input.usb !== undefined) {
     // USB devices that attach whenever the VM starts (matched by vendor:product)
