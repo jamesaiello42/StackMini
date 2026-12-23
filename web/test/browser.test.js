@@ -54,10 +54,14 @@ let health = { ok: true };
 let commandPolls = 0;
 const groupCalls = [];
 const snaps = [{ name: `before-${'x'.repeat(33)}`, created: '2026-03-01T10:00:00.000Z', live: true, memoryBytes: GB }];
+let containersOut = null; // what the command that looks at the containers prints
+let lastCommand = '';
 let updateScript = false; // the last command looked for updates
 const checks = []; // file checks
 function runnerAnswer(url, method, body) {
   const [, execId, pid] = url.pathname.match(/^\/api\/vms\/(\w+)\/exec(?:\/(\d+))?$/) || [];
+  if (execId && !pid) lastCommand = body?.command || '';
+  if (execId && pid && containersOut) return { done: true, code: 0, output: /docker inspect/.test(lastCommand) ? containersOut : /cat code/.test(lastCommand) ? '0\nStarted.' : '', truncated: false };
   if (execId && !pid) { updateScript = /manager=apt/.test(body?.command); return { pid: 9 }; }
   if (execId && updateScript) return { done: true, code: 0, output: 'manager=apt\ncount=12\nsecurity=3', truncated: false };
   if (execId) return ++commandPolls < 4 ? { done: false } : { done: true, code: execId === 'aaaa0002' ? 1 : 0, output: `<b>hello</b> from ${execId} ${'long-line-'.repeat(60)}`, truncated: false };
@@ -78,6 +82,7 @@ function runnerAnswer(url, method, body) {
   if (url.pathname === '/api/power') return { supported: true, source: 'ups', percent: 80, present: true };
   if (url.pathname.endsWith('/health')) return health;
   if (url.pathname === '/api/usb/devices') return { available: true, devices: [] };
+  if (url.pathname === '/api/ports/busy') return { busy: [] };
   if (url.pathname === '/api/storage') return { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false } };
   if (url.pathname === '/api/appliances/inspect') return { name: 'From VirtualBox', os: 'linux', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
   if (url.pathname === '/api/fs/list') return { path: dataDir, parent: '/tmp', dirs: ['vms', 'isos'], files: [], truncated: false, writable: true, missing: false, sep: '/', roots: [{ label: 'Home', path: '/Users/me' }] };
@@ -433,6 +438,57 @@ check('app server: search the apps, pick some, and what you picked stays while y
     await page.click('#app-create');
     await page.until('what is missing', () => /Choose a password/.test(document.querySelector('#app-error').textContent));
     await page.run(() => document.querySelector('.modal [data-close]').click());
+  }
+  assert.deepEqual(page.problems, []);
+});
+
+check('containers: start from Jellyfin, and the card shows it with its address, on a phone and a desktop', async () => {
+  containersOut = `@jellyfin\n${JSON.stringify(['running', 0, 'bridge', { '8096/tcp': [{ HostIp: '', HostPort: '8096' }], '7359/udp': [{ HostIp: '', HostPort: '7359' }] }, null])}`;
+  try {
+    for (const [width, phone] of [[1280, false], [390, true]]) {
+      await page.size(width, 844, phone);
+      await open('#/', 'Machines');
+      await open('#/vm/aaaa0001', 'Small Linux');
+      await page.click('#container-new');
+      await page.click('#c-deploy');
+      assert.match(await page.run(() => document.querySelector('#c-error').textContent), /Paste a Compose file/);
+      await page.run(() => { const s = document.querySelector('[name=cFrom]'); s.value = 'jellyfin'; s.dispatchEvent(new Event('change')); });
+      await page.until('the Compose file of Jellyfin', () => /image: jellyfin/.test(document.querySelector('[name=cText]').value) && document.querySelector('[name=cName]').value === 'jellyfin');
+      await page.run(() => { const s = document.querySelector('[name=cKind]'); s.value = 'dockerfile'; s.dispatchEvent(new Event('change')); });
+      assert.equal(await page.run(() => document.querySelector('[name=cText]').value), '', 'a Dockerfile is another file');
+      assert.ok(await page.run(() => document.querySelector('[name=cPort]').getClientRects().length));
+      await page.run(() => { const s = document.querySelector('[name=cKind]'); s.value = 'compose'; s.dispatchEvent(new Event('change')); });
+      assert.match(await page.run(() => document.querySelector('[name=cText]').value), /image: jellyfin/);
+      const wide = await page.run(() => { const m = document.querySelector('.modal-body'); return m.scrollWidth - m.clientWidth; });
+      assert.ok(wide <= 0, `the dialog is ${wide} px too wide at ${width} px`);
+      if (process.env.SHOT) await page.screenshot(`${process.env.SHOT}-form-${width}.png`);
+      if (!phone) await page.click('#c-deploy');
+      else await page.run(() => document.querySelector('.modal [data-close]').click());
+      await page.until('its address', () => [...document.querySelectorAll('#containers-now a')].some((a) => a.href.endsWith(':8096/')) && /Running/.test(document.querySelector('#containers-now').textContent));
+      if (process.env.SHOT) { await page.run(() => document.querySelector('#containers-card').scrollIntoView({ block: 'center' })); await page.screenshot(`${process.env.SHOT}-card-${width}.png`); }
+      const over = await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(over <= 0, `the page is ${over} px too wide at ${width} px`);
+      assert.ok(await page.run(() => [...document.querySelectorAll('[data-pf=guest]')].some((i) => i.value === '8096') && !document.querySelector('#settings').classList.contains('changed')), 'Settings has its port, as saved');
+      await open('#/', 'Machines');
+      await page.until('its link on the machine\'s card', () => document.querySelector('.vm-card[data-id=aaaa0001] a.web-link')?.textContent.includes('jellyfin'));
+      // the same form for a new server
+      await page.run(() => document.querySelector('#app-server').click()); // behind "⋯" on a phone
+      await page.click('#app-own > summary');
+      await page.fill('#app-own [name=cText]', 'services:');
+      assert.equal(await page.run(() => document.querySelector('#app-create').textContent), 'Create server with 1 app');
+      await page.fill('.modal [name=password]', 'x');
+      await page.click('#app-create');
+      await page.until('what is missing', () => /Give your own container a name/.test(document.querySelector('#app-error').textContent));
+      if (process.env.SHOT) await page.screenshot(`${process.env.SHOT}-server-${width}.png`);
+      await page.run(() => document.querySelector('.modal [data-close]').click());
+    }
+    await open('#/vm/aaaa0001', 'Small Linux');
+    await page.click('[data-c-remove]');
+    await page.click('#c-remove');
+    await page.until('it to be gone, with its port', () => !document.querySelector('#containers-now [data-container]') && ![...document.querySelectorAll('[data-pf=guest]')].some((i) => i.value === '8096'));
+  } finally {
+    containersOut = null;
+    await page.size(1280, 900);
   }
   assert.deepEqual(page.problems, []);
 });

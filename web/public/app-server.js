@@ -3,6 +3,7 @@ import { $, $$, esc, state, api, toast, modal } from '/common.js';
 import { locationField } from '/folder-picker.js';
 import { networkFields, readNetwork, setupNetworkToggle } from '/vm-hardware.js';
 import { setupGithubImport } from '/new-vm.js';
+import { containerFields, bindContainerFields, readContainer, startingApps } from '/containers.js';
 
 const MAX_APPS = 15; // the same as web/src/app-rules.js
 const IMAGE = 'ubuntu-26.04';
@@ -35,6 +36,10 @@ export function appServerModal() {
       <div class="tag-chips" id="app-categories"></div>
       <div class="app-list" id="app-list" role="group" aria-label="Apps"></div>
       <div class="tag-chips" id="app-picked" role="status"></div>
+      <details id="app-own"><summary>Your own Compose file or Dockerfile</summary><div class="stack u-mt8">
+        <div class="hint">For anything that isn't in the list, on its own or next to the apps you picked. You can add more later on the server's page.</div>
+        ${containerFields({ apps: startingApps() })}
+      </div></details>
       <div class="grid2">
         <label>Name<input name="name" placeholder="app-server" maxlength="64"></label>
         <label>Username<input name="username" value="${esc(localStorage.getItem('vmm.username') || 'dev')}" autocomplete="off" autocapitalize="none"></label>
@@ -62,15 +67,16 @@ export function appServerModal() {
 
   const drawPicked = () => {
     const now = apps();
+    const all = now.length + (readContainer(m.root) ? 1 : 0);
     $('#app-picked', m.root).innerHTML = now.map((a) => `<button type="button" class="tag-chip on" data-drop="${a.id}" aria-label="Remove ${esc(a.name)}">${esc(a.name)} ✕</button>`).join('');
     $$('[data-drop]', m.root).forEach((b) => (b.onclick = () => { picked.delete(b.dataset.drop); draw(); }));
-    const need = hardwareFor(now);
+    const need = hardwareFor(all > now.length ? [...now, { memoryMB: 1024 }] : now); // a guess for your own
     for (const k of ['cpus', 'memoryGB', 'diskGB']) if (!own.has(k)) el(k).value = Math.min(need[k], k === 'cpus' ? host.cpus || 64 : Infinity);
     const much = host.memoryMB && Number(el('memoryGB').value) * 1024 > host.memoryMB / 2;
-    $('#app-needs', m.root).innerHTML = now.length ? `The server gets ${esc(el('memoryGB').value)} GB of memory and a disk that can grow to ${esc(el('diskGB').value)} GB.${much ? ' <span class="u-amber">That is more than half of this Mac\'s memory.</span>' : ''}` : '';
+    $('#app-needs', m.root).innerHTML = all ? `The server gets ${esc(el('memoryGB').value)} GB of memory and a disk that can grow to ${esc(el('diskGB').value)} GB.${much ? ' <span class="u-amber">That is more than half of this Mac\'s memory.</span>' : ''}` : '';
     const btn = $('#app-create', m.root);
-    btn.disabled = !now.length;
-    btn.textContent = now.length ? `Create server with ${now.length} app${now.length === 1 ? '' : 's'}` : 'Create server';
+    btn.disabled = !all;
+    btn.textContent = all ? `Create server with ${all} app${all === 1 ? '' : 's'}` : 'Create server';
   };
   const drawList = () => {
     const found = findApps(all, $('#app-search', m.root).value, category);
@@ -95,7 +101,8 @@ export function appServerModal() {
   $('#app-search', m.root).oninput = () => { drawList(); $('#app-list', m.root).scrollTop = 0; };
   for (const k of ['cpus', 'memoryGB', 'diskGB']) el(k).oninput = () => { own.add(k); drawPicked(); };
   drawCategories();
-  draw();
+  drawList();
+  bindContainerFields(m.root, { changed: drawPicked });
   setupGithubImport(m.root);
   setupNetworkToggle(m.root);
   $$('[name=netMode] option', m.root).forEach((o) => { if (['internal', 'none'].includes(o.value)) o.remove(); }); // the apps are downloaded
@@ -108,6 +115,16 @@ export function appServerModal() {
     if (!sshKeys.length && !el('password').value) {
       $('#app-error', m.root).textContent = 'Choose a password for the server, or add an SSH key, so you can sign in to it.';
       el('password').focus();
+      return;
+    }
+    const mine = readContainer(m.root);
+    // said now, not after the server is made
+    const wrong = mine && (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(mine.name) ? 'Give your own container a name: lowercase letters, digits, - and _, such as jellyfin.'
+      : picked.has(mine.name) ? `You also picked ${mine.name} from the list. Give your own container another name.` : '');
+    if (wrong) {
+      $('#app-error', m.root).textContent = wrong;
+      $('#app-own', m.root).open = true;
+      el('cName').focus();
       return;
     }
     btn.disabled = true;
@@ -123,6 +140,8 @@ export function appServerModal() {
       localStorage.setItem('vmm.username', el('username').value.trim());
       m.close();
       toast(`Creating ${vm.name}. Its page shows how far the apps are.`, 'ok');
+      // the server is there now: a mistake in the file is told on top of its page, where it can be deployed again
+      if (mine) await api('POST', `/api/vms/${vm.id}/containers`, mine).catch((err) => toast(`${mine.name} wasn't deployed: ${err.message}`, 'err'));
       location.hash = `#/vm/${vm.id}`;
     } catch (err) {
       $('#app-error', m.root).textContent = err.message;

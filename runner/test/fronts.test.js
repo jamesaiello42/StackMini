@@ -111,3 +111,64 @@ test('fronts: a taken port says so, a VM that ended gives its port back, and a r
   fs.rmSync(p.dir, { recursive: true });
   app.close();
 });
+
+test('ports of a running VM: opened and closed through the monitor, and a suspended VM still fits', async () => {
+  const { forwardsLive } = await import('../src/liveforwards.js');
+  const { closeFronts, withInnerPorts } = await import('../src/fronts.js');
+  const { paths } = await import('../src/qemu-paths.js');
+  const { argsHash, looseHashes } = await import('../src/qemu.js');
+  const id = 'live1234', p = paths(id);
+  fs.mkdirSync(p.dir, { recursive: true });
+  const lines = [];
+  let answer = '';
+  const monitor = net.createServer((c) => {
+    c.on('error', () => {});
+    c.write('{"QMP":{}}\n');
+    c.on('data', (d) => {
+      for (const line of String(d).split('\n').filter(Boolean)) {
+        const cmd = JSON.parse(line);
+        if (cmd.arguments) lines.push(cmd.arguments['command-line']);
+        c.write(`${JSON.stringify({ return: cmd.arguments && /^hostfwd_add/.test(cmd.arguments['command-line']) ? answer : '' })}\n`);
+      }
+    });
+  });
+  await new Promise((r) => monitor.listen(p.qmp, r));
+  try {
+    const web = (host) => ({ proto: 'tcp', host, guest: 8096 });
+    const [{ inner: port }, { inner: other }] = await withInnerPorts([{}, {}]);
+    await assert.rejects(forwardsLive(id, { add: [web(port)] }), /not running/);
+    fs.writeFileSync(p.pid, String(process.pid));
+    fs.writeFileSync(p.net, JSON.stringify({ mode: 'nat' }));
+    fs.writeFileSync(`${p.stateInfo}.next`, '{"argsHash":"x"}');
+    await assert.rejects(forwardsLive(id, { add: [web(port)] }), /Shut it down and start it again/, 'its saved state would no longer fit');
+    fs.writeFileSync(`${p.stateInfo}.next`, '{"loose":{}}');
+    for (const f of [{ ...web(port), host: '1-:2' }, { ...web(port), proto: 'tcp:x' }, { ...web(port), guest: 0 }]) await assert.rejects(forwardsLive(id, { add: [f] }), { status: 400 });
+    assert.deepEqual(lines, []);
+
+    await forwardsLive(id, { add: [web(port), { proto: 'udp', host: 7359, guest: 7359 }] });
+    const [front] = JSON.parse(fs.readFileSync(p.net, 'utf8')).fronts;
+    assert.deepEqual({ port: front.port, guest: front.guest }, { port, guest: 8096 }, 'a runner that restarts finds it');
+    assert.deepEqual(lines.splice(0), [`hostfwd_add net0 tcp:127.0.0.1:${front.inner}-:8096`, 'hostfwd_add net0 udp::7359-:7359']);
+    const app = net.createServer((s) => s.end('app'));
+    await new Promise((r) => app.listen(front.inner, '127.0.0.1', r));
+    assert.equal(await talk(port), 'app');
+    app.close();
+
+    answer = 'could not set up host forwarding rule';
+    await assert.rejects(forwardsLive(id, { add: [web(other)] }), /couldn't be opened/);
+    assert.equal(JSON.parse(fs.readFileSync(p.net, 'utf8')).fronts.length, 1, 'nothing is left of the one that failed');
+    lines.length = 0;
+    await forwardsLive(id, { remove: [web(port), { proto: 'tcp', host: 2222, guest: 22 }] });
+    assert.deepEqual(lines, [`hostfwd_remove net0 tcp:127.0.0.1:${front.inner}`, 'hostfwd_remove net0 tcp::2222']);
+    assert.equal(await talk(port), '');
+  } finally {
+    closeFronts(id);
+    monitor.close();
+    fs.rmSync(p.dir, { recursive: true, force: true });
+  }
+  const line = (forwards, more = '') => ['-netdev', `user,id=net0${forwards}${more}`, '-device', 'virtio-net-pci,netdev=net0'];
+  const one = line(',hostfwd=tcp::2222-:22'), two = line(',hostfwd=tcp::2222-:22,hostfwd=tcp::8096-:8096');
+  assert.notEqual(argsHash(one), argsHash(two));
+  assert.deepEqual(looseHashes(one), looseHashes(two));
+  assert.notDeepEqual(looseHashes(one), looseHashes(line('', ',restrict=on')), 'only the ports may differ');
+});

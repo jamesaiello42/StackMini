@@ -189,7 +189,7 @@ export function specFor(vm) {
   return { id, name, engine, os, arch, ...(vm.isolated ? { isolated: true } : {}), ...(vm.reachMac ? { reachMac: true } : {}), ...(winVersion ? { winVersion } : {}), cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     screen: screen || null,
     rdp: rdp?.enabled ? { enabled: true, port: rdp.port, ...(rdp.lan ? { lan: true } : {}) } : { enabled: false },
-    portForwards, ...(vm.apps?.length ? { steadyForwards: true } : {}), bootFromCd, tart, cloudInit: cloudInit && vm.apps?.length ? { ...cloudInit, ...appSetup(vm.apps) } : cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
+    portForwards, ...(vm.apps?.length || vm.containers?.length ? { steadyForwards: true } : {}), bootFromCd, tart, cloudInit: cloudInit && vm.apps?.length ? { ...cloudInit, ...appSetup(vm.apps) } : cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
     disks: (disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })),
     ...(localAccount?.name ? { localAccount: { name: localAccount.name } } : {}),
     sourceImage: sourceImage ? `isos/${sourceImage}` : null,

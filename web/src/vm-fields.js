@@ -3,6 +3,7 @@ import { sha512crypt, isSha512Crypt } from './sha512crypt.js';
 import { OLD_WINDOWS, db, runner, bad } from './core.js';
 import { NAME_RE, NAME_MSG, ISO_RE, DISK_RE } from './names.js';
 import { library, inLibrary } from './library.js';
+import { NAME_RE as NAME_OF_CONTAINER } from './container-script.js';
 import { cleanLinks } from './web-links.js';
 import { IDLE_HOURS } from './idle-watch.js';
 
@@ -273,6 +274,8 @@ export function validateSaved(record) {
   const disks = saved.disks || [];
   if (!Array.isArray(disks) || disks.some((d) => !/^d[1-8]$/.test(d?.id) || !(d.sizeGB >= 1))) throw bad('invalid disks');
   if (saved.apps !== undefined && !(Array.isArray(saved.apps) && saved.apps.every((a) => /^[a-z0-9-]{1,40}$/.test(a)))) throw bad('invalid apps');
+  const okPort = (p) => ['tcp', 'udp'].includes(p?.proto) && p.port > 0 && p.port < 65536;
+  if (saved.containers !== undefined && !(Array.isArray(saved.containers) && saved.containers.length <= 20 && saved.containers.every((c) => typeof c?.name === 'string' && NAME_OF_CONTAINER.test(c.name) && Array.isArray(c.ports) && c.ports.every(okPort)))) throw bad('invalid containers');
   // a backup made elsewhere doesn't get to open the Mac: turn it on again in Settings
   return { ...validateVm(saved, saved), reachMac: false, iso: iso || null, extraIso: extraIso || null };
 }
