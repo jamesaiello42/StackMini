@@ -247,11 +247,39 @@ const INNO_DIR = /\\appdata\\local\\temp\\is-[a-z0-9]{5,12}\.tmp\\/i;
 const leafOf = (p) => String(p).split('\\').pop().toLowerCase();
 const innoSetup = (p, sample) => INNO_DIR.test(p) && !!sample && leafOf(p) === leafOf(sample).replace(/\.exe$/, '.tmp');
 const innoHelper = (p) => INNO_DIR.test(p) && /\\_isetup\\_[a-z0-9]+\.(tmp|dll)$/i.test(p);
-const plainShortcut = (f) => /\.lnk$/i.test(f.path) && !/\\startup\\[^\\]+$/i.test(f.path) && INSTALLED.test(f.target || '') && !f.args;
+const plainShortcut = (f) => /\.lnk$/i.test(f.path) && !/\\startup\\[^\\]+$/i.test(f.path) && INSTALLED.test(f.target || '') && /^(--profile-directory=\w+)?$/.test(f.args || ''); // Edge's own, on the taskbar
 
 // Defender adds a driver service of its own (MpKsl…) while it scans: not the file's doing
 // (only that service entry itself: anything else that merely names the folder still counts)
 const DEFENDER_OWN = /^Service : MpKsl[0-9a-f]{1,16} = (\\\?\?\\)?[a-z]:\\programdata\\microsoft\\windows defender\\definition updates\\[^\\]+\\MpKslDrv\.sys$/i;
+
+// Windows looks these up by itself, with no file running: its connection test, updates, Defender,
+// Edge and the widgets. Listed apart, not as red flags. Whole names, or names only Microsoft can
+// add to: never a service where anyone can put a file.
+const WINDOWS_NAMES = ['www.msftconnecttest.com', 'ipv6.msftconnecttest.com', 'dns.msftncsi.com', 'www.msftncsi.com', 'time.windows.com', 'wpad', 'g.live.com', 'login.live.com',
+  'clients2.google.com', 'config.edge.skype.com', 'ecs.office.com', 'assets.msn.com', 'api.msn.com', 'www.msn.com', 'ntp.msn.com', 'www.bing.com', 'th.bing.com', 'r.bing.com', 'www.xboxab.com',
+  'wdcp.microsoft.com', 'wdcpalt.microsoft.com', 'edge.microsoft.com', 'fe3cr.delivery.mp.microsoft.com', 'slscr.update.microsoft.com', 'go.microsoft.com',
+  'edge-consumer-static.azureedge.net', 'searchapp.bundleassets.example', 'ocsp.digicert.com', 'crl3.digicert.com', 'crl4.digicert.com', 'oneocsp.microsoft.com', 'www.microsoft.com'];
+const WINDOWS_ZONES = ['.data.microsoft.com', '.windowsupdate.com', '.update.microsoft.com', '.delivery.mp.microsoft.com', '.cdp.microsoft.com', '.iris.microsoft.com', '.smartscreen.microsoft.com', '.nelreports.net', '.in-addr.arpa', '.ip6.arpa'];
+export const windowsOwnName = (name) => {
+  const n = String(name).toLowerCase().replace(/\.$/, '');
+  return WINDOWS_NAMES.includes(n) || WINDOWS_ZONES.some((z) => n.endsWith(z));
+};
+// The helper answers every looked-up name with its own address, so a web connection there says no
+// more than the name does (which has a flag of its own). An address the file knew by itself keeps
+// its number in the log. Broadcasts are Windows saying hello on its network.
+const HELPER = '10.66.0.1';
+const isChatter = (c) => (c.remote === HELPER && [80, 443].includes(c.port)) || c.remote === '10.66.0.255' || c.remote === '255.255.255.255' || /^(22[4-9]|23\d)\./.test(c.remote);
+
+/** What came on the fake internet since `before` (the log as it was when the file was opened). */
+export function fakenetSince(now, before) {
+  if (!now || !before) return now;
+  const had = new Map(before.connections.map((c) => [`${c.remote}:${c.proto}:${c.port}`, c.count]));
+  return {
+    connections: now.connections.map((c) => ({ ...c, count: c.count - (had.get(`${c.remote}:${c.proto}:${c.port}`) || 0) })).filter((c) => c.count > 0),
+    dns: now.dns.filter((n) => !before.dns.includes(n)),
+  };
+}
 
 /** Collects what a check saw: start with the "before" snapshot, add samples, finish with the last one. */
 export function newWatch(before) {
@@ -275,6 +303,17 @@ export function addSample(w, snap) {
   for (const c of snap.connections) w.connections.set(`${c.remote}:${c.port}`, c);
   for (const d of snap.dns) if (!w.dns.has(d)) w.newDns.add(d);
   w.last = snap;
+}
+
+/** The pids of the file's own processes and everything they started. */
+function descendants(processes) {
+  const pids = new Set(processes.filter((p) => p.sample).map((p) => p.pid));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const p of processes) if (!pids.has(p.pid) && pids.has(p.parent)) { pids.add(p.pid); grew = true; }
+  }
+  pids.delete(0);
+  return pids;
 }
 
 /**
@@ -320,10 +359,16 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
   if (looked.length) flags.push({ level: 'suspicious', text: `It checked what kind of PC this is, as programs do to spot a VM: ${looked.slice(0, 5).join('; ')}${looked.length > 5 ? '; …' : ''}` });
   for (const a of autoruns) flags.push({ level: 'suspicious', text: `New way to start automatically: ${a}` });
   if (dropped.length) flags.push({ level: 'suspicious', text: `It wrote ${dropped.length} program file${dropped.length === 1 ? '' : 's'}: ${dropped.slice(0, 5).map((f) => f.path).join(', ')}${dropped.length > 5 ? ', …' : ''}` });
-  for (const c of connections) flags.push({ level: 'suspicious', text: `Tried to connect to ${c.remote} port ${c.port} (${c.state})` });
-  for (const c of fakenet?.connections || []) flags.push({ level: 'suspicious', text: `Reached the fake internet: ${c.remote} port ${c.port} (${c.proto}${c.count > 1 ? `, ${c.count} times` : ''})` });
-  if (fakenet?.dns?.length) flags.push({ level: 'suspicious', text: `Looked up ${fakenet.dns.length} name${fakenet.dns.length === 1 ? '' : 's'} on the fake internet: ${fakenet.dns.slice(0, 5).join(', ')}${fakenet.dns.length > 5 ? ', …' : ''}` });
-  if (dns.length) flags.push({ level: 'suspicious', text: `Looked up ${dns.length} name${dns.length === 1 ? '' : 's'}: ${dns.slice(0, 5).join(', ')}${dns.length > 5 ? ', …' : ''}` });
+  // on the fake internet, what Windows itself does there is no red flag
+  const fromFile = descendants(processes);
+  for (const c of connections.filter((x) => !fakenet || !isChatter(x) || fromFile.has(x.pid))) flags.push({ level: 'suspicious', text: `Tried to connect to ${c.remote} port ${c.port} (${c.state})` });
+  for (const c of (fakenet?.connections || []).filter((x) => !isChatter(x))) flags.push({ level: 'suspicious', text: `Reached the fake internet: ${c.remote} port ${c.port} (${c.proto}${c.count > 1 ? `, ${c.count} times` : ''})` });
+  const lookedUp = (names, where) => {
+    const list = names.filter((n) => !windowsOwnName(n));
+    if (list.length) flags.push({ level: 'suspicious', text: `Looked up ${list.length} name${list.length === 1 ? '' : 's'}${where}: ${list.slice(0, 5).join(', ')}${list.length > 5 ? ', …' : ''}` });
+  };
+  lookedUp(fakenet?.dns || [], ' on the fake internet');
+  lookedUp(dns, '');
 
   const verdict = flags.some((f) => f.level === 'malicious') ? 'malicious' : flags.length ? 'suspicious' : 'clean';
   return {
@@ -337,6 +382,7 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
     dns,
     files: files ? { total: files.total, list: files.files.slice(0, 200) } : null,
     fakenet: fakenet || null,
+    windowsOwn: [...new Set([...dns, ...(fakenet?.dns || [])])].filter(windowsOwnName),
   };
 }
 
@@ -350,8 +396,10 @@ export function liveReport(w, started, opts) {
 /** Says when each red flag was first seen: { text -> seconds after the file was opened }. */
 export function stampFlags(report, seen, seconds) {
   for (const f of report.flags) {
-    if (!seen.has(f.text)) seen.set(f.text, Math.max(0, Math.round(seconds)));
-    f.at = seen.get(f.text);
+    // a flag whose count grew is still the same one
+    const k = f.text.replace(/, \d+ times\)$/, ')').replace(/^(Looked up|It wrote) \d+ .*$/, '$1');
+    if (!seen.has(k)) seen.set(k, Math.max(0, Math.round(seconds)));
+    f.at = seen.get(k);
   }
   return report;
 }
@@ -369,6 +417,19 @@ case "$ip" in ''|*[!0-9.]*) exit 2;; esac
 journalctl -k -o cat --no-pager --since "@$since" 2>/dev/null | grep -F 'fakenet ' | grep -F "SRC=$ip " | head -n 2000 | sed 's/^/K /'
 journalctl -o cat --no-pager --since "@$since" -t dnsmasq 2>/dev/null | grep -F "query[" | grep -F " from $ip" | head -n 2000 | sed 's/^/D /'
 exit 0
+`;
+
+// Windows tests its connection with a web page of its own; any other answer makes it open a browser
+// ("sign in to this network") over whatever the file shows. The helper answers it right. Prints ok.
+export const FAKENET_READY_SCRIPT = `
+c=/etc/fakenet/inetsim.conf; d=/var/lib/inetsim/http/fakefiles
+[ -f "$c" ] && [ -d "$d" ] || exit 1
+if ! grep -q '^http_static_fakefile /connecttest.txt ' "$c"; then
+  printf 'Microsoft Connect Test' > "$d/connecttest.txt" && chmod 644 "$d/connecttest.txt" || exit 1
+  echo 'http_static_fakefile /connecttest.txt connecttest.txt text/plain' >> "$c"
+  systemctl restart fakenet-inetsim.service || exit 1
+fi
+systemctl is-active --quiet fakenet-inetsim.service && echo ok
 `;
 
 /** { connections: [{ remote, port, proto, count }], dns: [names] } from FAKENET_LOG_SCRIPT's output. */

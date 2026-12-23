@@ -59,7 +59,7 @@ consoleRoutes.get('/api/vms/:id/console', wrap(async (req, res) => {
     audioOff: vm.engine === 'qemu' && (vm.audio || 'off') === 'off',
     clipboard: vm.engine === 'qemu' && vm.clipboard !== false,
     files: vm.engine === 'qemu',
-    usb: vm.engine === 'qemu' && !vm.isolated,
+    usb: vm.engine === 'qemu' && !vm.isolated && !(vm.os === 'windows' && vm.winVersion === '9x'),
     resize: canResize(vm),
     textConsole: !!vm.cloudInit,
   });
