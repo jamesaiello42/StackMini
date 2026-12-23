@@ -81,7 +81,7 @@ export function bindShares(v, vm, id, redraw) {
 const usbKey = (d) => `${d.vendorId}:${d.productId}`;
 
 export function usbCard(vm) {
-  if (vm.engine !== 'qemu' || vm.template) return '';
+  if (vm.engine !== 'qemu' || vm.template || (vm.os === 'windows' && vm.winVersion === '9x')) return ''; // 95, 98 and Me get no USB ports
   return `<div class="card stack" id="usb-card">
     <h2 class="u-h2">USB devices</h2>
     <div class="hint">Hand a USB device plugged into the host to this VM. While the VM has it, the host can't use it.

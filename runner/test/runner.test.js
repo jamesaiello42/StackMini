@@ -85,6 +85,15 @@ test('sound: auto picks a card with inbox drivers and streams through VNC', () =
   assert.match(args({ os: 'linux', arch: 'x86_64', audio: 'usb' }), /usb-audio/);
 });
 
+test('USB sound has a port of its own, and is left out when a saved state is loaded', async () => {
+  const { hasUsbSound, withoutUsbSound } = await import('../src/usbsound.js');
+  const list = ['-device', 'usb-kbd,bus=xhci.0', '-device', 'usb-audio,bus=xhci.0,audiodev=snd0,port=15,id=usbsnd', '-m', '512'];
+  assert.match(args({ os: 'windows', arch: 'aarch64', audio: 'auto' }), new RegExp(`${list[2]} ${list[3]}( |$)`));
+  assert.equal(hasUsbSound(list), true);
+  assert.deepEqual(withoutUsbSound(list), ['-device', 'usb-kbd,bus=xhci.0', '-m', '512']);
+  assert.equal(hasUsbSound(withoutUsbSound(list)), false);
+});
+
 test('clipboard channel only when QEMU supports it; shared folders as 9p', () => {
   assert.doesNotMatch(args({ os: 'linux', arch: 'x86_64' }), /vdagent/);
   const on = args({ os: 'windows', arch: 'x86_64' }, { vdagent: true });

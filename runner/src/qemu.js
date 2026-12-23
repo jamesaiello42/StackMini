@@ -23,6 +23,7 @@ import { prepare } from './qemu-disks.js';
 import { roomCheck } from './imgconvert.js';
 import { onDisk } from './durable.js';
 import * as freshrestart from './freshrestart.js';
+import { USB_SOUND, hasUsbSound, withoutUsbSound, unplugSound, plugSound, restoreSound, SOUND_BLOCKS, SOUND_BLOCKS_WHY } from './usbsound.js';
 import { frontedForwards, withInnerPorts, withoutFronts, openFronts, frontsReady, closeFronts } from './fronts.js';
 import { setRdpLan, pressBootKey, applyCpuLimits } from './qemu-live.js';
 
@@ -189,7 +190,7 @@ export function buildArgs(spec, ctx) {
 
   // sound card
   if (audio === 'hda') a.push('-device', 'intel-hda,id=snd', '-device', 'hda-output,bus=snd.0,audiodev=snd0');
-  else if (audio === 'usb') a.push('-device', 'usb-audio,bus=xhci.0,audiodev=snd0');
+  else if (audio === 'usb') a.push('-device', USB_SOUND);
   else if (audio === 'ac97') a.push('-device', 'AC97,audiodev=snd0');
   else if (audio === 'sb16') a.push('-device', 'sb16,audiodev=snd0');
 
@@ -396,6 +397,7 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
   } else if (paused) {
     args.push('-S'); // CPUs stay stopped until told to run (used to load a snapshot first)
   }
+  const launchArgs = resuming ? withoutUsbSound(args) : args; // the sound comes back once the state is loaded
   const env = { ...process.env };
   // -daemonize forks without exec. On macOS, Hypervisor.framework later sets up Objective-C
   // classes in that child (saving the GIC state when suspending), and the Objective-C runtime
@@ -415,10 +417,10 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
   }
   const block = hostBlock(spec, { hubs: [netw, ...extraNets].filter((n) => n.hub).map((n) => n.hub.port), usbCapture });
   if (block.warning && !warning) warning = block.warning;
-  const cmd = usbCapture ? ['sudo', '-n', CAPTURE_HELPER, path.resolve(p.dir), path.resolve(bin), ...args]
-    : [...(netw.wrap || []), ...block.wrap, bin, ...args];
+  const cmd = usbCapture ? ['sudo', '-n', CAPTURE_HELPER, path.resolve(p.dir), path.resolve(bin), ...launchArgs]
+    : [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), bin: path.basename(bin) }));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);
@@ -429,7 +431,7 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
     await run(cmd[0], cmd.slice(1), { cwd: p.dir, env }).catch((e) => {
       // a macOS update may break sandbox-exec: the VM still starts then, and says what it lost
       if (!block.wrap.length || !/sandbox-exec: /.test(e.stderr || '')) throw e;
-      const plain = [...(netw.wrap || []), bin, ...args];
+      const plain = [...(netw.wrap || []), bin, ...launchArgs];
       warning = `This VM can reach services on your Mac: ${e.stderr.trim().slice(0, 200)}`;
       return run(plain[0], plain.slice(1), { cwd: p.dir, env });
     });
@@ -503,7 +505,9 @@ export async function suspend(id) {
     room();
     await freshrestart.endAtRestart(s, id); // for when it can't be saved and goes on
     await s.cmd('stop');
+    let sound = false;
     try {
+      sound = await unplugSound(s, p);
       await s.cmd('migrate', { uri: `file:${tmp}` });
       for (let i = 0; ; i++) {
         const m = await s.cmd('query-migrate');
@@ -519,10 +523,12 @@ export async function suspend(id) {
       await s.cmd('migrate_cancel').catch(() => {});
       for (let i = 0; i < 100 && ['setup', 'active', 'device', 'cancelling'].includes((await s.cmd('query-migrate').catch(() => null))?.status); i++) await sleep(100);
       fs.rmSync(tmp, { force: true });
+      if (sound) await plugSound(s);
       if (!fs.existsSync(p.paused)) await s.cmd('cont').catch(() => {});
       let why = e.message;
       if (/vdagent/i.test(why)) why = "this QEMU can't save the shared clipboard channel (QEMU 10.1 or newer can). Update QEMU, or turn off Shared clipboard under Advanced hardware";
       else if (/virtfs|9p/i.test(why)) why = 'a shared folder is mounted in the VM. Unmount it in the guest first';
+      else if (SOUND_BLOCKS.test(why)) why = SOUND_BLOCKS_WHY;
       throw Object.assign(new Error(`Couldn't suspend the VM: ${why.replace(/\.$/, '')}. It's still running.`), { status: 409 });
     }
     fs.renameSync(tmp, p.state);
@@ -549,6 +555,7 @@ export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
     const st = await qmp(p.qmp, 'query-status').catch(() => null);
     if (st && st.status !== 'inmigrate') {
       discardState(p);
+      await restoreSound(p);
       if (st.status !== 'running') {
         await qmp(p.qmp, 'cont').catch((e) => {
           fs.writeFileSync(p.paused, ''); // so the page offers Resume
@@ -602,10 +609,12 @@ export async function settle(id) {
       if (!['setup', 'active', 'device', 'cancelling'].includes(m?.status)) break;
       await sleep(100);
     }
+    await restoreSound(p);
     if (!fs.existsSync(p.paused)) await qmp(p.qmp, 'cont');
     fs.rmSync(partial, { force: true });
     return 'continued';
   }
+  await restoreSound(p); // a live snapshot was being taken or loaded
   return null;
 }
 

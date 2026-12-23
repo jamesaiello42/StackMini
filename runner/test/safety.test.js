@@ -131,6 +131,37 @@ test("suspend: a drive that fills up stops it, and the VM goes on", async () => 
   assert.equal(fs.existsSync(p.state), false);
 });
 
+test("USB sound is out of the VM while its memory is saved, and back when it stays on", async () => {
+  const { suspend } = await import('../src/qemu.js');
+  let sound = true;
+  let status = 'failed';
+  const answers = {
+    'qom-list': () => (sound ? [{ name: 'type' }, { name: 'usbsnd' }] : [{ name: 'type' }]),
+    device_del: () => { sound = false; }, device_add: () => { sound = true; },
+    'query-migrate': () => ({ status, 'error-desc': 'no luck' }),
+  };
+  const { p, asked } = await fakeQemu('usbsnd01', answers);
+  const did = () => asked.splice(0).map((x) => x[0]).filter((x) => !/^(query|qom)/.test(x));
+  fs.writeFileSync(`${p.stateInfo}.next`, '{"usbSound":true}');
+  await assert.rejects(suspend('usbsnd01'), /no luck.*still running/);
+  assert.deepEqual(did(), ['stop', 'device_del', 'migrate', 'migrate_cancel', 'device_add', 'cont']);
+
+  // the state was loaded without it: it comes back before the guest goes on
+  sound = false;
+  status = 'completed';
+  fs.writeFileSync(p.state, 'memory');
+  answers['query-status'] = { status: 'paused' };
+  await finishResume(p, 'usbsnd01');
+  assert.equal(sound, true);
+  assert.deepEqual(did(), ['device_add', 'cont']);
+
+  // the runner ended while a live snapshot was being taken
+  sound = false;
+  answers['query-status'] = { status: 'running' };
+  await settle('usbsnd01');
+  assert.deepEqual(did(), ['device_add']);
+});
+
 test("live snapshot: refused when the VM's memory doesn't fit on its drive", async () => {
   const { roomForMemory } = await import('../src/qemu-snapshots.js');
   const GB = 1024 ** 3;

@@ -253,6 +253,7 @@ export function attachUsb(qmpSock, dev) {
       await s.cmd('device_add', args);
     } catch (e) {
       if (/duplicate|already/i.test(e.message)) throw err(409, 'That device is already attached to this VM');
+      if (/xhci\.0' not found/.test(e.message)) throw err(409, 'This VM has no USB ports: Windows 95, 98 and Me get none');
       throw err(400, `QEMU couldn't add the device: ${e.message}`);
     }
     // QEMU opens the device in the background; give it a moment, then check

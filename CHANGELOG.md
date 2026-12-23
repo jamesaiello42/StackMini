@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Suspend and live snapshots work for Windows on ARM with sound.** They were always refused, because QEMU can't save the USB sound card these machines have. StackMini now unplugs it for that moment and plugs it in again after, so a sound that is playing can stop. Restart the runner after updating, then shut each of these machines down and start it once.
+- **Windows 95, 98 and Me:** the page no longer offers to attach USB devices, which never worked: these machines have no USB ports. Restart the runner after updating.
 - **A file check has its own live page:** the sandbox's screen, which you can use, and beside it the programs the file starts, its network attempts, new files and warnings while it runs. Afterwards the same page has the report and the screenshots to step through. Restart the runner after updating.
 - **Quiet hours for alerts:** pick two times in **Settings → Alerts**, such as 22:00 to 07:00. What goes wrong in between is held, also when StackMini restarts, and sent when they end. Off by default.
 - **A VM on NAT can't reach services on your Mac any more.** Before, a program in the VM could use anything that listens on the Mac for the Mac itself, through the address `10.0.2.2`. Internet, port forwards and Remote Desktop work as before. If a VM needs the Mac, for example a Windows VM that opens the Mac's File Sharing at `\\10.0.2.2`, turn on **Let it reach this Mac** in its settings. Restart the runner after updating; each VM is covered from its next start.
