@@ -4,7 +4,8 @@
 // Only file checks use this (spec.disguise, set by filecheck.js): changing the hardware of a VM
 // someone uses could make Windows ask to be activated again. It hides what simple checks read:
 // the PC's maker, BIOS and serial numbers, the disk's and network card's names, the guest tools'
-// traces. It can't hide everything: QEMU's PCI devices, the disk's own model name, the guest
+// traces. It can't hide everything: QEMU's PCI devices, the disk's own model name (fixed in QEMU for
+// NVMe, and the ARM firmware can't start from SATA), the guest
 // agent (the check needs it) and timing still give a VM away to a program that looks closely.
 import crypto from 'node:crypto';
 import { sleep } from './util.js';
@@ -72,6 +73,9 @@ foreach ($p in @("$cs\\Enum\\SCSI\\*\\*", "$cs\\Enum\\PCI\\*\\*", "$cs\\Enum\\US
     }
   }
 }
+# the list of disks many programs read; Windows writes it at every start and doesn't use it itself
+$de = "$cs\\Services\\Disk\\Enum"; $k = Get-Item -Path $de
+foreach ($v in @($k.GetValueNames())) { $x = [string]$k.GetValue($v); if ($x -match $tell) { Set-ItemProperty -Path $de -Name $v -Value ($x -replace 'Prod_QEMU_NVMe_Ctrl', 'Prod_${DISK_NAME.replace(' ', '_')}'); if ($?) { $n++ } } }
 # Windows puts the firmware's own name (EDK II) here at every start
 $sys = 'HKLM:\\HARDWARE\\DESCRIPTION\\System'; $bios = @((Get-ItemProperty -Path $sys).SystemBiosVersion)
 $kept = [string[]]@($bios | Where-Object { $_ -and $_ -notmatch 'EDK|Ubuntu|OVMF|BOCHS|QEMU' })
