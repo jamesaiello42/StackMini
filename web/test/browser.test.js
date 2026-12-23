@@ -444,7 +444,17 @@ check('file check: a running one offers its live screen, more time and an early 
     await open('#/sandbox', 'Sandbox');
     await page.until('the buttons', () => document.querySelector('[data-fc-more]') && document.querySelector('[data-fc-finish]') && document.querySelector('[data-fc] a[href="/console.html?check=fck0123abcd"]'));
     assert.match(await page.run(() => document.querySelector('[data-fc]').textContent), /ends at/);
-    assert.ok(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 0, 'fits a phone');
+    const tooWide = () => page.run(() => {
+      // as it is drawn, before "⋯ More" folds the row a moment later
+      const row = document.querySelector('[data-fc] .btn-row');
+      row.removeAttribute('data-compact');
+      row.querySelector('.more-btn')?.remove();
+      row.querySelectorAll('.ovf').forEach((b) => b.classList.remove('ovf'));
+      return document.documentElement.scrollWidth - document.documentElement.clientWidth;
+    });
+    assert.ok(await tooWide() <= 0, 'fits a phone');
+    await page.size(820, 900);
+    assert.ok(await tooWide() <= 0, 'fits a tablet');
     await page.goto(`${BASE}/console.html?check=fck0123abcd`);
     await page.until('the wait for the screen', () => /screen isn't there yet/.test(document.querySelector('#overlay').textContent));
     assert.deepEqual(await page.run(() => ['#clip-btn', '#files-btn', '#usb-btn', '#vmsize', '#vmsize-hint'].filter((s) => document.querySelector(s).getClientRects().length)), []);
