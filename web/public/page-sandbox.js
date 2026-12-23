@@ -229,7 +229,7 @@ async function drawFileCheckForm() {
       <label>File<input type="file" name="file"></label>
       <div class="grid3">
         <label>Test template<select name="template">${tpls.map((t) => `<option value="${esc(t.id)}" data-os="${esc(t.os)}">${esc(t.name)} (${esc(t.os)})</option>`).join('')}</select></label>
-        <label>Network<select name="network">${opt(['none', 'None'], ['fakenet', `Fake internet${fake.state === 'ready' ? '' : ' (set it up first)'}`], 'none')}</select></label>
+        <label>Network<select name="network">${opt(['none', 'None'], ['fakenet', `Fake internet${fake.state === 'ready' ? '' : ' (set it up first)'}`], fake.state === 'ready' ? 'fakenet' : 'none')}</select></label>
         <label>Watch for (min)<input type="number" name="minutes" min="1" max="60" value="5"></label>
       </div>
       <label class="check"><input type="checkbox" name="handsOn"> I'll do all the clicking (StackMini won't move the mouse or press Next in installers, not even until I click)</label>

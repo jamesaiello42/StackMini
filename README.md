@@ -507,7 +507,7 @@ File checks run a file you don't trust in a throwaway, isolated copy of a test t
 
 ![A finished file check on a Linux template: the harmless test file is marked Suspicious, with what it changed and screenshots](docs/screenshots/file-check.png)
 
-On the **Sandbox** page, under **Check a file**, pick a file, a test template, the network (**None**, or **Fake internet** once it's set up) and how long to watch (5 minutes by default), and click **Check this file**.
+On the **Sandbox** page, under **Check a file**, pick a file, a test template, the network (**Fake internet** once it's set up, otherwise **None**) and how long to watch (5 minutes by default), and click **Check this file**.
 
 - **What happens:** StackMini makes a throwaway, isolated copy of the template, boots it, copies the file into the user's Downloads folder (under its own name in plain letters, or `Setup` when the name would give a test away, keeping a simple extension like `.exe`), opens it as the signed-in user, and takes a screenshot every 15 seconds. When the time is up it deletes the VM. The run keeps the file's name, SHA-256, the screenshots and a log.
 - **Your Mac:** the file is stored on the Mac only until it's in the VM, read-only and without its extension, so it can't be opened by a double-click by mistake. The VM has no network to the Mac, your home network or the internet.

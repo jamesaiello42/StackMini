@@ -4,7 +4,7 @@
 // Everything here comes from a VM that runs a file nobody trusts: text goes in through esc().
 import { esc, fmtBytes } from '/common.js';
 
-const STEPS = { uploading: 'Uploading', queued: 'Waiting for another check', creating: 'Making the sandbox', booting: 'Starting Windows or Linux', copying: 'Copying the file in', running: 'Running', done: 'Finished', error: 'Error', cancelled: 'Cancelled' };
+const STEPS = { uploading: 'Uploading', queued: 'Waiting for another check', creating: 'Making the sandbox', booting: 'Getting the sandbox ready', copying: 'Copying the file in', running: 'Running', done: 'Finished', error: 'Error', cancelled: 'Cancelled' };
 const VERDICT = { malicious: ['bad', 'Clearly malicious'], suspicious: ['warn', 'Suspicious'], clean: ['ok', 'No red flags found'] };
 const PROGRAM = /\.(exe|dll|sys|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|jar|sh|py|elf|so)$/i;
 const POLL_MS = 1500;
@@ -217,6 +217,8 @@ export function initCheck({ id, panel, screen }) {
   async function replay() {
     await refresh();
     const n = view?.run.shots || 0;
+    // nothing left to type into or record
+    for (const s of ['#cad', '#paste', '#rec', '#shot', '#kbd', '#keys', '#mode']) document.querySelector(s).classList.add('hidden');
     if (!n) return false;
     screen.innerHTML = `<div class="ck-replay"><img alt=""><div class="ck-row">
       <button class="btn small" data-go="-1" aria-label="Previous screenshot">◀</button>

@@ -26,7 +26,8 @@ const FILE_LIMIT = 512 * 1024 ** 2;
 const UPLOAD_LIMIT_MS = 60 * 60 * 1000;
 const SHOT_EVERY_MS = 15000;
 const SAMPLE_PAUSE_MS = 2000; // between two looks at the VM; a look itself takes a few seconds
-const FILES_EVERY_MS = 25000; // looking for new files is slower
+const SNAP_EVERY_MS = 8000; // the whole VM: running programs, autostart entries, connections
+const FILES_EVERY_MS = 25000; // looking for new files is slower still
 const MAX_SHOTS = 60;
 const BOOT_LIMIT_MS = 10 * 60e3;
 const FINAL = ['done', 'error', 'cancelled'];
@@ -468,20 +469,32 @@ async function fakenetLog(r, qga, quiet = false) {
  * for the check's page. Only the "watch" goes into the final report, which reads the rest afresh.
  */
 async function lookAgain(r, ctl, qga, info, watch, look) {
-  const snap = await snapshot(qga, info);
-  behaviour.addSample(watch, snap);
-  if (ctl.cancel) return;
-  if (info.os === 'windows' && watch.before?.now) {
+  const show = () => {
+    const rep = behaviour.liveReport(watch, look.started, { sample: r.guestPath, files: look.files, fakenet: look.fakenet });
+    ctl.live = behaviour.stampFlags(rep, look.seen, (Date.now() - Date.parse(r.runningSince)) / 1000);
+  };
+  const due = (at) => Date.now() >= at && Date.now() < ctl.until && !ctl.cancel;
+  // quick ones first: which programs started, then what they try to reach
+  const startsLogged = info.os === 'windows' && !!watch.before?.now;
+  if (startsLogged) {
     const more = await startLog(qga, watch.before.now, look.started.at(-1)?.rec);
     if (more) look.started = look.started.concat(more).slice(0, 20000);
+    show();
   }
-  if (Date.now() >= look.filesAt && Date.now() < ctl.until && !ctl.cancel) {
+  if (r.network === 'fakenet' && due(0)) {
+    look.fakenet = await fakenetLog(r, qga, true) || look.fakenet;
+    show();
+  }
+  if (!startsLogged || due(look.snapAt)) {
+    behaviour.addSample(watch, await snapshot(qga, info));
+    look.snapAt = Date.now() + SNAP_EVERY_MS;
+    show();
+  }
+  if (due(look.filesAt)) {
     look.files = await newFiles(qga, info, r.guestPath) || look.files;
     look.filesAt = Date.now() + FILES_EVERY_MS;
+    show();
   }
-  const fakenet = r.network === 'fakenet' && !ctl.cancel ? await fakenetLog(r, qga, true) : undefined;
-  const rep = behaviour.liveReport(watch, look.started, { sample: r.guestPath, files: look.files, fakenet });
-  ctl.live = behaviour.stampFlags(rep, look.seen, (Date.now() - Date.parse(r.runningSince)) / 1000);
 }
 
 async function shootEvery(r, ctl) {
@@ -600,7 +613,7 @@ async function execute(r, ctl) {
     disguise.moveMouse(p.qmp, handsOff).catch(() => {});
     if (info.os === 'windows' && /\.(exe|msi)$/i.test(put.path)) disguise.pressNext(p.qmp, handsOff).catch(() => {});
     const shooting = shootEvery(r, ctl);
-    const look = { started: [], files: null, filesAt: Date.now() + 8000, seen: new Map() };
+    const look = { started: [], files: null, fakenet: undefined, snapAt: 0, filesAt: Date.now() + 5000, seen: new Map() };
     while (Date.now() < ctl.until) {
       checkCancel();
       if (!qemu.status(id).running) {
