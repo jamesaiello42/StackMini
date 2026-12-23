@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- **App server:** search a list of 52 Docker apps, such as Jellyfin, Nextcloud and Home Assistant, pick the ones you want, and get a Linux server that installs them by itself. They open with one tap from the Machines page. Restart the runner after updating.
+- **App server:** search a list of 17 Docker apps, such as Jellyfin, Nextcloud and Home Assistant, pick the ones you want, and get a Linux server that installs them by itself. They open with one tap from the Machines page. Restart the runner after updating.
 - **The pages of an app server load every time.** On a Mac, QEMU has room for one waiting connection, and a browser opens several, so Jellyfin or Portainer often didn't load. Now StackMini's runner takes the connections and hands them on. Restart the runner after updating, then turn an app server that is on off and on again.
-- **Moving a running VM to another Mac is gone** (live migration). It was experimental and never tried between two real Macs, and starting, stopping and scheduling VMs all had to allow for it. To take a VM to another Mac, shut it down and use **Export**, or restore a backup there. Finish a move that is going on before you update. Restart the runner after updating.
+- **Moving a running VM to another Mac is gone** (live migration). It was experimental and never tried between two real Macs, and starting, stopping and scheduling VMs all had to allow for it. To take a VM to another Mac, shut it down and use **Export**, or restore a backup there. Finish a move that is going on before you update. Restart the runner after updating. The last version with it is commit d47093d.
+- **The app list is shorter:** 17 apps instead of 52, so each one can be kept working. An app server you already have keeps all its apps running; one that left the list no longer shows on its **Apps** card, but its address still works.
 - **Updates of Linux machines:** see on a machine's page how many are waiting, and install them with one tap, with a snapshot first. For systems with apt or dnf that have the guest agent. Nothing is restarted for you. A machine that is still going through its first start says so, instead of "Up to date".
 - **Installing Linux updates no longer says it failed** when a small update restarts the machine's guest agent right away. The updates themselves went on; StackMini stopped following them.
 - **Suspend a machine by itself** when it did nothing for 1 to 12 hours, under **Schedule** on its page. Off by default.
@@ -29,6 +30,7 @@
 - **The times on the Schedule card are no longer cut off** in a narrow window.
 - **Network traffic** in the usage graphs, for machines with the guest agent.
 - **Power cut:** StackMini can suspend your machines when the Mac runs on a battery or UPS, and start them again when the power is back. It's on the **Host** page and off by default.
+- **Fewer "Cannot reach the VM runner" errors:** Docker now and then loses a request to the Mac. A question that gets no answer within 2.5 seconds is now asked once more.
 - **The logs say why the web app couldn't reach the runner:** the web app's log names the reason, and the runner's log says when it stood still or was slow to answer. Restart the runner after updating.
 - **Metrics** for Prometheus, Grafana and Home Assistant at `/api/metrics`.
 - **Going back to a snapshot with memory can no longer lose your current disks.** If the VM's hardware settings had changed since the snapshot, its memory couldn't be loaded, but the disks had already gone back, while StackMini said they were unchanged. On a VM that was on, it also stayed stopped without saying so. Now the disks are put back as they were just before, and the message says whether the VM was turned off. Restart the runner after updating.

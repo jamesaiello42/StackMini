@@ -101,14 +101,37 @@ function requestJson(url, { method = 'GET', headers = {}, body, timeoutMs }) {
 /** The runner has another job for this VM (runner/src/vmlock.js): it may work in a moment. */
 export const isBusy = (e) => e.status === 409 && /^This VM is busy/.test(e.message);
 
+const ASK_AGAIN_MS = 2500;
+/**
+ * A short question to the runner. Docker now and then loses a new connection to the Mac: the runner
+ * never sees it, and nothing says so. Without an answer in ASK_AGAIN_MS it is asked once more, and
+ * the first good answer counts. Only for questions (GET): a job must never be started twice.
+ */
+async function ask(url, opts, label) {
+  const first = requestJson(url, opts);
+  let timer;
+  const soon = await Promise.race([first, new Promise((r) => { timer = setTimeout(r, ASK_AGAIN_MS); })]).finally(() => clearTimeout(timer));
+  if (soon) return soon;
+  const again = requestJson(url, { ...opts, timeoutMs: opts.timeoutMs - ASK_AGAIN_MS });
+  const good = (asked, n) => asked.then((r) => { if (!r.ok) throw Object.assign(new Error('not a good answer'), { answer: r }); return { r, n }; });
+  try {
+    const { r, n } = await Promise.any([good(first, 1), good(again, 2)]);
+    if (n === 2) console.warn(`${label}: the runner didn't answer within ${ASK_AGAIN_MS} ms; asked again, and it did`);
+    return r;
+  } catch (e) {
+    const answered = e.errors.find((x) => x.answer);
+    if (answered) return answered.answer; // it did answer: with an error
+    throw e.errors[0];
+  }
+}
+
 export async function runner(method, p, body, timeoutMs) {
   let res;
   const began = Date.now();
   try {
-    res = await requestJson(RUNNER_URL + p, {
-      method, body, headers: { authorization: `Bearer ${RUNNER_TOKEN}` },
-      timeoutMs: timeoutMs || (method === 'GET' ? 8000 : 120000),
-    });
+    const opts = { method, body, headers: { authorization: `Bearer ${RUNNER_TOKEN}` }, timeoutMs: timeoutMs || (method === 'GET' ? 8000 : 120000) };
+    // a question with its own time limit is a slow one, which a second one would only hold up
+    res = method === 'GET' && !timeoutMs ? await ask(RUNNER_URL + p, opts, `${method} ${p.split('?')[0]}`) : await requestJson(RUNNER_URL + p, opts);
   } catch (e) {
     const err = new Error(`Cannot reach the VM runner at ${RUNNER_URL}. Is it running on the host?`);
     err.status = 502;

@@ -272,12 +272,12 @@ export const WINDOWS_AUTOLOGON_SCRIPT = "(Get-ItemProperty -Path 'HKLM:\\SOFTWAR
  * Windows with auto sign-in: the guest agent answers before the user is signed in, so wait up
  * to 2 minutes for them. Then the file opens as that user, on the screen the screenshots see.
  */
-async function waitForSignIn(r, qga, info) {
+async function waitForSignIn(r, qga, info, ctl) {
   if (info.user) return info;
   const res = await withAgent(qga, (a) => powershell(a, WINDOWS_AUTOLOGON_SCRIPT, { timeoutMs: 30000 })).catch(() => null);
   if (String(res?.out || '').trim().split('\n').pop() !== '1') return info;
   const by = Date.now() + SIGNIN_WAIT_MS;
-  while (Date.now() < by) {
+  while (Date.now() < by && !ctl.cancel) {
     await sleep(3000);
     const now = await withAgent(qga, (a) => guestInfo(a), { syncTimeout: 2000 }).catch(() => null);
     if (now?.user) {
@@ -285,6 +285,7 @@ async function waitForSignIn(r, qga, info) {
       return now;
     }
   }
+  if (ctl.cancel) return info;
   note(r, "Auto sign-in is on, but nobody was signed in after 2 minutes: the file opens as SYSTEM, behind the sign-in screen.");
   return info;
 }
@@ -436,7 +437,7 @@ async function execute(r, ctl) {
     await takeShot(r);
     checkCancel();
 
-    if (info.os === 'windows') info = await waitForSignIn(r, p.qga, info);
+    if (info.os === 'windows') info = await waitForSignIn(r, p.qga, info, ctl);
     checkCancel();
     if (info.os === 'windows') await waitForDefender(r, p.qga, ctl);
     // what the VM looks like before the file: the report is the difference
