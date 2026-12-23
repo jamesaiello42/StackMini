@@ -80,6 +80,7 @@
   <textarea id="kbd-input" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Keyboard input for the VM"></textarea>
   <div id="screen"></div>
   <div id="overlay"></div>
+  <aside id="check-panel" class="hidden" aria-label="What the file does"></aside>
   <script type="module">
     import RFB from '/vendor/novnc/core/rfb.js';
     import { initConsoleTools } from '/console-tools.js';
@@ -87,6 +88,7 @@
     import { initSound } from '/console-sound.js';
     import { typeInto } from '/typekeys.js';
     import { initResize } from '/console-resize.js';
+    import { initCheck } from '/console-check.js';
 
     // The same page is a share link's page (/share/<token>): one machine, no login, only what the
     // link allows. The server checks every request and console message; the page just hides what
@@ -100,6 +102,8 @@
     const apiBase = shareToken ? `/api/share/${shareToken}` : check ? `/api/filechecks/${check}` : `/api/vms/${id}`;
     const wsPath = (kind) => (shareToken ? `/ws/share/${shareToken}${kind === 'audio' ? '/audio' : ''}` : check ? `/ws/filecheck/${check}` : `/ws/${kind}/${id}`);
     const $ = (s) => document.querySelector(s);
+    // beside the check's screen: what the file does, while it does it
+    const checkPage = check ? initCheck({ id: check, panel: $('#check-panel'), screen: $('#screen') }) : null;
     let rfb = null;
     let tools = null;
     let retries = 0;
@@ -215,7 +219,8 @@
       if (check && (c.over || c.error)) {
         ended = true;
         setConn('Ended', 'bad');
-        return overlay(c.error ? 'This check no longer exists.' : 'This check has ended and its VM is deleted. The report is on the Sandbox page.');
+        if (!c.error && await checkPage.replay()) return overlay('');
+        return overlay(c.error ? 'This check no longer exists.' : 'This check has ended and its VM is deleted.');
       }
       if (!c.ready) {
         if (shareToken) {
@@ -224,7 +229,7 @@
           return later(connect, 3000);
         }
         setConn('Waiting for VM…');
-        overlay(check ? "The sandbox's screen isn't there yet, or the check is finishing. Retrying…" : 'The VM is not running yet (or its display is still starting). Retrying…');
+        overlay(check ? 'Getting the sandbox ready. Its screen shows up here in a moment…' : 'The VM is not running yet (or its display is still starting). Retrying…');
         if (check || retries++ < 60) later(connect, 2000);
         return;
       }
@@ -333,7 +338,12 @@
     $('#fs').onclick = () => document.documentElement.requestFullscreen?.();
     // opened in the same tab (home-screen app): offer a way back to the dashboard
     if (!window.opener && !shareToken) $('#back').classList.remove('hidden');
-    if (check) { $('#back').href = '/#/sandbox'; $('#back').title = 'Back to the Sandbox page'; }
+    if (check) {
+      $('#back').href = '/#/sandbox';
+      $('#back').title = 'Back to the Sandbox page';
+      for (const s of ['#quality', '#reconnect']) $(s).classList.add('hidden');
+      $('#scale').parentElement.classList.add('hidden');
+    }
 
     // Layout follows the bar's height (it changes on phones) and the visible area (the iOS keyboard shrinks it)
     const setBarH = () => document.documentElement.style.setProperty('--bar-h', `${$('.bar').offsetHeight + ($('#keys').classList.contains('hidden') ? 0 : $('#keys').offsetHeight)}px`);

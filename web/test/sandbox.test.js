@@ -120,6 +120,10 @@ test('file checks: need a test template, refuse fake internet until it is set up
   assert.equal(JSON.parse(bodies['POST /api/filechecks']).handsOn, true);
   await api('POST', '/api/filechecks/fck00000001/time', { addSec: 300, other: 1 });
   assert.deepEqual(JSON.parse(bodies['POST /api/filechecks/fck00000001/time']), { addSec: 300 });
+  for (const [m, what] of [['GET', 'live'], ['POST', 'takeover']]) {
+    assert.equal((await api(m, `/api/filechecks/fck00000001/${what}`)).status, 200, what);
+    assert.equal((await api(m, `/api/filechecks/fckzz/${what}`)).status, 400, what);
+  }
   const screen = await (await api('GET', '/api/filechecks/fck00000001/console')).json();
   assert.deepEqual([screen.clipboard, screen.files, screen.usb, screen.audio], [false, false, false, false], 'nothing is shared with the file');
   assert.equal((await api('GET', '/api/filechecks/../x')).status, 404);

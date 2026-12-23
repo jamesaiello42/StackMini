@@ -298,3 +298,22 @@ test('behaviour report: malware that uses an installer or administrator rights i
   const off = await reportOf({ defenderWasOn: true, defender: { checked: true, realtime: false, detections: [] } });
   assert.match(off.flags[0].text, /protection was turned off/);
 });
+
+test('behaviour: the report so far leaves the watch as it was, and says when each flag was first seen', async () => {
+  const b = await import('../src/behaviour.js');
+  const sample = 'C:\\Users\\pat\\Downloads\\Setup.exe';
+  const w = b.newWatch({ agent: 5, processes: [], autoruns: [], connections: [], dns: [] });
+  const started = b.parseStarted(JSON.stringify({ ok: true, started: [
+    { rec: 71, pid: 20, parent: 4, path: sample, cmd: sample },
+    { rec: 72, pid: 21, parent: 20, path: 'C:\\Users\\Public\\x.exe', cmd: 'x' },
+  ] }));
+  assert.equal(started.at(-1).rec, 72);
+  const seen = new Map();
+  const one = b.stampFlags(b.liveReport(w, started, { sample }), seen, 12.4);
+  assert.deepEqual(one.processes.map((p) => [p.name, p.sample, 'rec' in p]), [['Setup.exe', true, false], ['x.exe', false, false]]);
+  assert.deepEqual(one.flags.map((f) => f.at), [12]);
+  assert.equal(w.processes.size, 0, 'the watch is only copied');
+  assert.equal(b.stampFlags(b.liveReport(w, started, { sample }), seen, 40).flags[0].at, 12, 'the first time counts');
+  assert.match(b.windowsStartedScript('2026-12-22T13:00:00Z', 72), /EventRecordID > 72\)/);
+  for (const bad of [undefined, 0, -1, 1.5, '1; calc']) assert.doesNotMatch(b.windowsStartedScript('2026-12-22T13:00:00Z', bad), /FilterXPath/);
+});
