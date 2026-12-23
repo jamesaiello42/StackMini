@@ -1,5 +1,8 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { copyOf } from '../src/vm-copy.js';
 
 test('a copy of a VM keeps its hardware, not its jobs, schedules or state', () => {
@@ -19,6 +22,10 @@ test('a copy of a VM keeps its hardware, not its jobs, schedules or state', () =
 });
 
 test('a record out of a backup is checked like a request', async () => {
+  // the web app's files make their data folder when they are loaded: a scratch one, never the real one
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-saved-'));
+  after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  process.env.DATA_DIR = dir;
   process.env.RUNNER_TOKEN ||= 'test-runner-token-123456';
   process.env.ADMIN_PASSWORD ||= 'test';
   const { validateSaved } = await import('../src/vm-fields.js');
