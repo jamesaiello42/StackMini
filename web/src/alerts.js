@@ -4,6 +4,7 @@ import express from 'express';
 import { db, saveDb, findVm, runner, wrap, bad, audit } from './core.js';
 import { AlertWatch, askedToStop, wantsRestart } from './alert-watch.js';
 import { restartAfterCrash } from './crash-restart.js';
+import { isQuiet, quietWindow } from './schedule.js';
 
 const TICK_MS = 30_000;
 const KEEP_MS = 3600_000; // an alert that can't be sent (no internet) is tried again for an hour
@@ -14,11 +15,29 @@ export const alertsRoutes = express.Router();
 let watch = new AlertWatch();
 let restartWatch = new AlertWatch(); // its own, because it also works with alerts off
 const restartLater = new Set(); // ids of crashed VMs that the runner was busy with
-let waiting = [];
 let sending = false;
 let last = null; // { at, ok, title, error }
 
-const settings = () => ({ on: false, kind: 'ntfy', url: '', events: ALERT_EVENTS, ...(db.settings.alerts || {}) });
+// What isn't sent yet: there is no internet, or these are the quiet hours. It is saved, so a restart
+// doesn't lose it. `since` is when the first try was: a night of holding doesn't use up its hour.
+function loadWaiting() {
+  const w = db.settings.alertWaiting;
+  return Array.isArray(w) ? w.map((a) => ({ ...a, since: null })) : [];
+}
+
+function persistWaiting() {
+  db.settings.alertWaiting = waiting.map((a) => ({ event: a.event, title: a.title, message: a.message, good: a.good, vm: a.vm, at: a.at }));
+  saveDb();
+}
+
+/** The same, where a full drive must not stop the alert itself. */
+function tryPersist() {
+  try { persistWaiting(); } catch (e) { console.error(`alerts: couldn't save what is waiting: ${e.message}`); }
+}
+
+let waiting = loadWaiting();
+
+const settings = () => ({ on: false, kind: 'ntfy', url: '', events: ALERT_EVENTS, quiet: null, ...(db.settings.alerts || {}) });
 
 /** The address alerts go to. Its text is a secret (whoever knows an ntfy topic can read it), so errors never repeat it. */
 export function cleanAlertUrl(kind, raw) {
@@ -68,13 +87,15 @@ async function flush() {
   try {
     while (waiting.length && settings().on) {
       const a = waiting[0];
+      a.since = a.since || Date.now(); // the hour of tries starts now, when it first tries; a night of holding does not count
       try {
         await send(settings(), a);
       } catch (e) {
-        if (Date.now() - Date.parse(a.at) < KEEP_MS) break;
+        if (Date.now() - a.since < KEEP_MS) break;
         console.error(`alert not sent: ${a.title}: ${e.message}`);
       }
       waiting = waiting.filter((x) => x !== a);
+      tryPersist(); // after each one: a restart now must not send it again
     }
   } finally { sending = false; }
 }
@@ -84,13 +105,15 @@ export function alertOwner(event, title, message, { vm = null, good = false } = 
   const s = settings();
   if (!s.on || !s.events.includes(event)) return;
   console.log(`alert: ${title}`);
-  waiting.push({ event, title, message, good, vm: vm && { id: vm.id, name: vm.name }, at: new Date().toISOString() });
+  waiting.push({ event, title, message, good, vm: vm && { id: vm.id, name: vm.name }, at: new Date().toISOString(), since: null });
   waiting = waiting.slice(-MAX_WAITING);
-  flush();
+  tryPersist();
+  // during quiet hours it is held; the tick sends it the moment the window is over
+  if (!isQuiet(s.quiet?.from, s.quiet?.to)) flush();
 }
 
 async function tick() {
-  const { on } = settings();
+  const { on, quiet } = settings();
   if (!on) watch = new AlertWatch();
   const w = watch;
   const watched = db.vms.filter((v) => v.engine === 'qemu' && !v.pending && (on || wantsRestart(v)));
@@ -119,7 +142,8 @@ async function tick() {
     if (r) alertOwner('crash', r.title, r.message, { vm: now.vm });
     else restartLater.add(id);
   }
-  flush();
+  // held alerts are sent the moment the quiet hours are over
+  if (!isQuiet(quiet?.from, quiet?.to)) flush();
 }
 
 /** Called once the web app is up. */
@@ -134,7 +158,10 @@ export function startAlerts() {
   setInterval(run, TICK_MS).unref();
 }
 
-const answer = () => ({ ...settings(), last, waiting: waiting.length });
+const answer = () => {
+  const s = settings();
+  return { ...s, last, waiting: waiting.length, quietNow: isQuiet(s.quiet?.from, s.quiet?.to) };
+};
 
 alertsRoutes.get('/api/alerts', (req, res) => res.json(answer()));
 
@@ -146,9 +173,15 @@ alertsRoutes.put('/api/alerts', wrap(async (req, res) => {
   if (on && !b.events.length) throw bad('Tick at least one thing to be told about');
   // off: a half-typed address is no reason to refuse
   const url = on || b.url ? cleanAlertUrl(kind, b.url) : '';
+  // quiet hours: an optional night window, its two times as HH:MM. Left out: the saved one stays.
+  let quiet;
+  if (b.quiet === undefined) quiet = settings().quiet;
+  else if (b.quiet === null) quiet = null;
+  else { try { quiet = quietWindow(b.quiet.from, b.quiet.to); } catch (e) { throw bad(e.message); } }
+  // a new destination, or alerts off, drops what was held; turning the window off lets it send at once
   if (url !== settings().url || !on) waiting = [];
-  db.settings.alerts = { on, kind, url, events: ALERT_EVENTS.filter((e) => b.events.includes(e)) };
-  saveDb();
+  db.settings.alerts = { on, kind, url, events: ALERT_EVENTS.filter((e) => b.events.includes(e)), quiet };
+  persistWaiting();
   audit(req, on ? 'alerts-on' : 'alerts-off', null, { kind });
   res.json(answer());
 }));

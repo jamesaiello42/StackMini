@@ -380,8 +380,9 @@ sensor:
 - **Privacy:** alerts, with the names of your VMs and the error, pass through ntfy.sh, a public service. Anyone who knows the topic can read them, so keep it to yourself, or enter the address of your own ntfy server.
 - **Webhook:** StackMini posts JSON with `app`, `event` (`crash`, `failed`, `disk`, `space`, `health`, `power`, `runner` or `test`), `title`, `message`, `vm` and `at`.
 - **When:** a VM's QEMU dies (not a normal shutdown, from StackMini or from inside), a scheduled backup, start or stop fails, a drive with machines or images has less than 20 GB left, or the runner doesn't answer for about 2 minutes. Each is told once. If the internet is down, StackMini keeps trying for an hour.
+- **Quiet hours** (off by default): no messages between two times, such as 22:00 and 07:00. They are held, also when StackMini restarts, and sent when the quiet hours end, oldest first. The card in Settings says how many are waiting. Only the newest 20 are kept. **Send a test** always goes out at once. Turning alerts off, or changing the address, throws away what is held.
 - **Not covered:** macOS and Rosetta VMs that crash, a guest that hangs while its VM keeps running (unless its **Health check** is on), and the Mac itself being off or asleep.
-- **API:** `GET` and `PUT /api/alerts` (`on`, `kind`, `url`, `events`), `POST /api/alerts/test`.
+- **API:** `GET` and `PUT /api/alerts` (`on`, `kind`, `url`, `events`, `quiet`), `POST /api/alerts/test`. `quiet` is `null` or `{"from": "22:00", "to": "07:00"}`; leave it out of a `PUT` to keep what is saved. `waiting` is the number of alerts not sent yet, and `quietNow` says if they are held for quiet hours.
 
 **Clipboard, files and shared folders**
 

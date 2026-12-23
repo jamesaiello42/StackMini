@@ -66,3 +66,32 @@ export function timerDue(vm, now = new Date()) {
   if (!(at <= now)) return null;
   return { action: t.action === 'start' ? 'start' : 'stop', how: t.action, at, timer: t, late: now - at >= POWER_WINDOW_MS };
 }
+
+/**
+ * Is "now" inside the quiet hours [from, to)? Both are "HH:MM". The window may run past midnight, for
+ * example 22:00 to 07:00. A window that starts and ends at the same time is off (no quiet window at
+ * all), not "quiet all day": that would hold every alert, and so never send one. The window is
+ * inclusive of its start and exclusive of its end, like a backup or start time.
+ */
+export function isQuiet(from, to, now = new Date()) {
+  if (!from || !to || from === to) return false;
+  const m = (s) => { const [h, mm] = String(s).split(':').map(Number); return h * 60 + mm; };
+  const cur = now.getHours() * 60 + now.getMinutes();
+  const f = m(from), t = m(to);
+  return f < t ? cur >= f && cur < t : cur >= f || cur < t;
+}
+
+/**
+ * A quiet window, checked: two times of the day (HH:MM), and the start must not equal the end. It
+ * returns the window as normalised "HH:MM" strings, or throws when a time is missing or malformed.
+ */
+export function quietWindow(from, to) {
+  const t = (s, what) => {
+    const m = /^(\d{1,2}):([0-5]\d)$/.exec(String(s ?? ''));
+    if (!m || +m[1] > 23) throw new Error(`Enter a ${what} time like 22:00`);
+    return `${m[1].padStart(2, '0')}:${m[2]}`;
+  };
+  const f = t(from, 'start'), e = t(to, 'end');
+  if (f === e) throw new Error('Quiet hours must not start and end at the same time');
+  return { from: f, to: e };
+}
