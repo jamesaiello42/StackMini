@@ -27,6 +27,7 @@ services:
       TLS_CERT: ${TLS_CERT:-}          # or your own certificate (paths inside the container, e.g. /data/tls/my.crt)
       TLS_KEY: ${TLS_KEY:-}
       TRUST_PROXY: ${TRUST_PROXY:-}    # set when a reverse proxy sits in front
+      VIRUSTOTAL_API_KEY: ${VIRUSTOTAL_API_KEY:-}      # optional: Ask VirusTotal on a file check (README → Sandbox)
     volumes:
       # Must be the SAME folder the runner uses (VMM_DATA_DIR in .env)
       - ${VMM_DATA_DIR:?VMM_DATA_DIR missing - run ./setup.sh}:/data
