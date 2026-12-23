@@ -426,6 +426,14 @@ async function probeLog(qga, since) {
   }
 }
 
+async function lookupLog(qga, since) {
+  try {
+    return behaviour.parseLookups((await withAgent(qga, (a) => powershell(a, behaviour.windowsLookupsScript(since), { timeoutMs: 60000 }))).out);
+  } catch {
+    return null;
+  }
+}
+
 async function startLog(qga, since, after = 0) {
   try {
     const res = await withAgent(qga, (a) => powershell(a, behaviour.windowsStartedScript(since, after), { timeoutMs: 120000 }));
@@ -481,7 +489,7 @@ async function fakenetReady(r, ctl) {
  */
 async function lookAgain(r, ctl, qga, info, watch, look) {
   const show = () => {
-    const rep = behaviour.liveReport(watch, look.started, { sample: r.guestPath, files: look.files, fakenet: look.fakenet });
+    const rep = behaviour.liveReport(watch, look.started, { sample: r.guestPath, files: look.files, fakenet: look.fakenet, lookups: look.lookups });
     ctl.live = behaviour.stampFlags(rep, look.seen, (Date.now() - Date.parse(r.runningSince)) / 1000);
   };
   const due = (at) => Date.now() >= at && Date.now() < ctl.until && !ctl.cancel;
@@ -492,6 +500,7 @@ async function lookAgain(r, ctl, qga, info, watch, look) {
     if (more) look.started = look.started.concat(more).slice(0, 20000);
     show();
   }
+  if (startsLogged && due(0)) look.lookups = await lookupLog(qga, watch.before.now) || look.lookups;
   if (r.network === 'fakenet' && due(0)) {
     look.fakenet = behaviour.fakenetSince(await fakenetLog(r, qga, true), look.netBefore) || look.fakenet;
     show();
@@ -628,7 +637,7 @@ async function execute(r, ctl) {
     disguise.moveMouse(p.qmp, handsOff).catch(() => {});
     if (info.os === 'windows' && /\.(exe|msi)$/i.test(put.path)) disguise.pressNext(p.qmp, handsOff).catch(() => {});
     const shooting = shootEvery(r, ctl);
-    const look = { started: [], files: null, fakenet: undefined, netBefore, snapAt: 0, filesAt: Date.now() + 5000, seen: new Map() };
+    const look = { started: [], files: null, fakenet: undefined, lookups: [], netBefore, snapAt: 0, filesAt: Date.now() + 5000, seen: new Map() };
     while (Date.now() < ctl.until) {
       checkCancel();
       if (!qemu.status(id).running) {
@@ -651,9 +660,10 @@ async function execute(r, ctl) {
       const started = info.os === 'windows' && watch.before?.now ? await startLog(p.qga, watch.before.now) : null;
       behaviour.addStarted(watch, started, put.path);
       const probes = info.os === 'windows' && watch.before?.now ? await probeLog(p.qga, watch.before.now) : [];
+      const lookups = info.os === 'windows' && watch.before?.now ? await lookupLog(p.qga, watch.before.now) || look.lookups : [];
       const files = await newFiles(p.qga, info, put.path);
       const fakenet = r.network === 'fakenet' ? behaviour.fakenetSince(await fakenetLog(r, p.qga), netBefore) : undefined;
-      report(r, stamp(behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet, probes, defenderWasOn })), !!watch.before && !!last && !!files && (info.os !== 'windows' || !!started));
+      report(r, stamp(behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet, probes, defenderWasOn, lookups })), !!watch.before && !!last && !!files && (info.os !== 'windows' || !!started));
     } else {
       report(r, stamp(behaviour.buildReport(watch, { sample: put.path, defender: r.defender })), false);
     }

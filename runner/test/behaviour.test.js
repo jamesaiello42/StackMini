@@ -347,3 +347,22 @@ test("behaviour: on the fake internet, Windows' own traffic is no red flag, and 
   b.stampFlags({ flags: [{ text: 'Reached the fake internet: 1.2.3.4 port 1 (TCP)' }, { text: 'Looked up 1 name: a' }] }, seen, 5);
   assert.deepEqual(b.stampFlags({ flags: [{ text: 'Reached the fake internet: 1.2.3.4 port 1 (TCP, 9 times)' }, { text: 'Looked up 2 names: a, b' }] }, seen, 50).flags.map((f) => f.at), [5, 5]);
 });
+
+test('behaviour: a name counts when the file asked for it, not when Windows did', async () => {
+  const b = await import('../src/behaviour.js');
+  const sys = 'C:\\Windows\\System32\\';
+  const w = b.newWatch({ agent: 5, autoruns: [], connections: [], dns: [], processes: [{ pid: 700, parent: 4, name: 'svchost.exe', path: `${sys}svchost.exe`, cmd: '' }] });
+  b.addSample(w, { autoruns: [], dns: [], connections: [], processes: [
+    { pid: 9, parent: 4, name: 'a.exe', path: 'C:\\a.exe', cmd: '' }, { pid: 10, parent: 9, name: 'curl.exe', path: `${sys}curl.exe`, cmd: '' },
+    { pid: 20, parent: 700, name: 'dropped.exe', path: 'C:\\Users\\Public\\dropped.exe', cmd: '' }] });
+  const lookups = b.parseLookups(JSON.stringify({ lookups: [
+    { pid: 700, name: 'store.example.' }, { pid: 700, name: 'Both.example' }, { pid: 10, name: 'both.example' }, { pid: 20, name: 'dropped.example' }, { pid: 999, name: 'unknown.example' }, { pid: 9, name: 'printer' }] }));
+  const rep = b.buildReport(w, { sample: 'C:\\a.exe', lookups, fakenet: { dns: ['store.example', 'both.example', 'raw.example'], connections: [] } });
+  const text = rep.flags.map((f) => f.text).join('\n');
+  assert.match(text, /Looked up 2 names on the fake internet: both\.example, raw\.example$/m, 'the file asked, or nobody knows who did');
+  assert.match(text, /Looked up 2 names: dropped\.example, unknown\.example$/m);
+  assert.deepEqual(rep.windowsOwn, ['store.example']);
+  assert.deepEqual(rep.lookups.find((l) => l.name === 'both.example').by, ['svchost.exe', 'curl.exe']);
+  assert.deepEqual(b.parseLookups('nothing'), []);
+  assert.doesNotMatch(b.windowsLookupsScript("2026-12-22'; calc"), /calc/, 'the time goes in encoded');
+});

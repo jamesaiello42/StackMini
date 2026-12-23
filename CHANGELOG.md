@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Sound for Windows Me:** Me doesn't notice the Sound Blaster 16 that Windows 95 and 98 use. Pick **Intel AC'97** under **Advanced hardware → Sound** instead, a card Me has a driver for. Restart the runner after updating.
+- **Deploy your own containers:** a Linux machine's page has a **Containers** card. Paste a Compose file or a Dockerfile, or start from an app such as Jellyfin; StackMini installs Docker, starts it and opens its ports while the machine runs. **App server** takes your own file too. Restart the runner after updating, then shut a machine that is on down and start it once.
 - **Suspend and live snapshots work for Windows on ARM with sound.** They were always refused, because QEMU can't save the USB sound card these machines have. StackMini now unplugs it for that moment and plugs it in again after, so a sound that is playing can stop. Restart the runner after updating, then shut each of these machines down and start it once.
 - **Windows 95, 98 and Me:** the page no longer offers to attach USB devices, which never worked: these machines have no USB ports. Restart the runner after updating.
 - **A file check has its own live page:** the sandbox's screen, which you can use, and beside it the programs the file starts, its network attempts, new files and warnings while it runs. Afterwards the same page has the report and the screenshots to step through. Restart the runner after updating.

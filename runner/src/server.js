@@ -28,6 +28,7 @@ import { guestWatch } from './guestwatch.js';
 import { checkVm, resetIfFree } from './health.js';
 import { wantsStart } from './freshrestart.js';
 import { powerSource } from './powersource.js';
+import { forwardsLive } from './liveforwards.js';
 import * as usb from './usb.js';
 import * as isolation from './isolation.js';
 import * as rdp from './rdp.js';
@@ -213,6 +214,11 @@ const routes = [
   })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/cpu-limit$/, async (m, req) => qemu.setCpuLimit(m[1], await readJson(req))],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/link$/, async (m, req) => qemu.setLink(m[1], !!(await readJson(req)).up)],
+  // open or close forwarded ports while the VM runs
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/forwards\/live$/, locked('changing its ports', async (m, req) => {
+    isolation.refuseIfIsolated(qemu.paths(m[1]).dir, 'port forwards');
+    return forwardsLive(m[1], await readJson(req));
+  }, { shared: true })],
   // ---- image library ----
   ['GET', /^\/api\/isos$/, () => isos.listLibrary()],
   ['POST', /^\/api\/isos\/download$/, async (m, req) => {

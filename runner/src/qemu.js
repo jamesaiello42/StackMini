@@ -108,6 +108,12 @@ export function baseArgsHash(args) {
   return argsHash(keep);
 }
 
+/** The same two without the forwarded ports: they can change while the VM runs (liveforwards.js), and the guest never sees them. */
+export function looseHashes(args) {
+  const plain = args.map((x, i) => (args[i - 1] === '-netdev' ? x.replace(/,hostfwd=[^,]*/g, '') : x));
+  return { args: argsHash(plain), base: baseArgsHash(plain) };
+}
+
 export function buildArgs(spec, ctx) {
   const { p, accel, fwCode, tpm } = ctx;
   const arch = spec.arch;
@@ -389,7 +395,9 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
     try { saved = JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')); } catch {}
     // a live shared-folder change (sharesLive) may differ in its shared folders only
     const now = withoutFronts(args, fronts);
-    const same = shareChange ? saved?.baseHash && saved.baseHash === baseArgsHash(now) : saved?.argsHash === argsHash(now);
+    const loose = looseHashes(now);
+    const same = shareChange ? (saved?.baseHash && saved.baseHash === baseArgsHash(now)) || (saved?.loose && saved.loose.base === loose.base)
+      : saved?.argsHash === argsHash(now) || (saved?.loose && saved.loose.args === loose.args);
     if (!saved || !same || saved.bin !== path.basename(bin)) {
       throw Object.assign(new Error("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh."), { status: 409 });
     }
@@ -420,7 +428,7 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
   const cmd = usbCapture ? ['sudo', '-n', CAPTURE_HELPER, path.resolve(p.dir), path.resolve(bin), ...launchArgs]
     : [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);

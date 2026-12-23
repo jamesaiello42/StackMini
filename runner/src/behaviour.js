@@ -76,8 +76,28 @@ auditpol /set /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /success:ena
 $k = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit'
 New-Item -Path $k -Force | Out-Null
 New-ItemProperty -Path $k -Name ProcessCreationIncludeCmdLine_Enabled -Value 1 -PropertyType DWord -Force | Out-Null
-if ($LASTEXITCODE -eq 0) { 'on' } else { 'off' }
+$ok = $LASTEXITCODE -eq 0
+# and which program looks up which name
+wevtutil sl Microsoft-Windows-DNS-Client/Operational /e:true
+if ($ok) { 'on' } else { 'off' }
 `;
+
+// One line of JSON: the names looked up since then, and by which process. Windows writes event
+// 3006 as the program that asks, so its process number is the program's own.
+export function windowsLookupsScript(since) {
+  return `$since = [datetime]::Parse(${psString(since)})
+$r = [ordered]@{ lookups = @() }
+try {
+  $r.lookups = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-DNS-Client/Operational'; Id = 3006; StartTime = $since } -MaxEvents 3000 -ErrorAction Stop |
+    ForEach-Object { [string]$_.ProcessId + ' ' + [string]$_.Properties[0].Value } | Select-Object -Unique -First 500 | ForEach-Object { $p, $n = $_ -split ' ', 2; [ordered]@{ pid = [int]$p; name = $n } })
+} catch {}
+$r | ConvertTo-Json -Compress -Depth 4
+`;
+}
+
+/** Its output as a list of { name, pid }. A name without a dot is a PC on the same network: left out. */
+export const parseLookups = (out) => arr(lastJson(out)?.lookups).slice(0, 500)
+  .map((x) => ({ name: str(x?.name, 255).toLowerCase().replace(/\.$/, ''), pid: Number(x?.pid) || 0 })).filter((x) => x.name.includes('.'));
 
 // One line of JSON: every program started since the "before" snapshot (the guest's own clock),
 // from the Security log. Only that time goes into the script, base64-encoded. after: a record's
@@ -321,7 +341,7 @@ function descendants(processes) {
  * verdict: 'malicious' (Defender found something), 'suspicious' (a red flag) or 'clean' ("no red
  * flags found"). Notes are what an ordinary installer does too: they don't change the verdict. sample: the file's path in the VM; defender: the run's Defender answer.
  */
-export function buildReport(w, { sample, files, defender, fakenet, probes = [], defenderWasOn = false } = {}) {
+export function buildReport(w, { sample, files, defender, fakenet, probes = [], defenderWasOn = false, lookups = [] } = {}) {
   const flags = [];
   const notes = [];
   const before = new Set(w.before?.autoruns || []);
@@ -334,7 +354,7 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
     outside: !!p.path && !SYSTEM_DIR.test(p.path) && p.path.toLowerCase() !== sampleLc && !innoSetup(p.path, sample) && !innoHelper(p.path),
   }));
   const connections = [...w.connections.values()].slice(0, 100);
-  const dns = [...w.newDns].slice(0, 100);
+  const dns = [...new Set([...w.newDns, ...lookups.map((l) => l.name).filter((n) => !fakenet?.dns.includes(n))])].slice(0, 100);
   const programs = (files?.files || []).filter((f) => PROGRAM.test(f.path) && !RECENT_LNK.test(f.path));
   const installed = programs.filter((f) => INSTALLED.test(f.path));
   const shortcuts = programs.filter(plainShortcut);
@@ -363,12 +383,21 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
   const fromFile = descendants(processes);
   for (const c of connections.filter((x) => !fakenet || !isChatter(x) || fromFile.has(x.pid))) flags.push({ level: 'suspicious', text: `Tried to connect to ${c.remote} port ${c.port} (${c.state})` });
   for (const c of (fakenet?.connections || []).filter((x) => !isChatter(x))) flags.push({ level: 'suspicious', text: `Reached the fake internet: ${c.remote} port ${c.port} (${c.proto}${c.count > 1 ? `, ${c.count} times` : ''})` });
+  // a name only Windows' own programs asked for, and none that the file started, is no red flag;
+  // one that nothing is known about is, unless Windows always asks for it
+  const running = new Map([...(w.before?.processes || []), ...processes].map((p) => [p.pid, p]));
+  const windowsAsked = (pid) => !fromFile.has(pid) && running.has(pid) && (SYSTEM_DIR.test(running.get(pid).path) || !running.get(pid).path);
+  const askers = (n) => [...new Set(lookups.filter((l) => l.name === n).map((l) => l.pid))];
+  const windowsOwn = [...new Set([...dns, ...(fakenet?.dns || [])])].filter((n) => windowsOwnName(n) || (askers(n).length > 0 && askers(n).every(windowsAsked)));
   const lookedUp = (names, where) => {
-    const list = names.filter((n) => !windowsOwnName(n));
+    const list = names.filter((n) => !windowsOwn.includes(n));
     if (list.length) flags.push({ level: 'suspicious', text: `Looked up ${list.length} name${list.length === 1 ? '' : 's'}${where}: ${list.slice(0, 5).join(', ')}${list.length > 5 ? ', …' : ''}` });
   };
   lookedUp(fakenet?.dns || [], ' on the fake internet');
   lookedUp(dns, '');
+
+  // the same program started twice is one flag
+  for (let i = flags.length - 1; i > 0; i--) if (flags.findIndex((f) => f.text === flags[i].text) < i) flags.splice(i, 1);
 
   const verdict = flags.some((f) => f.level === 'malicious') ? 'malicious' : flags.length ? 'suspicious' : 'clean';
   return {
@@ -382,7 +411,8 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
     dns,
     files: files ? { total: files.total, list: files.files.slice(0, 200) } : null,
     fakenet: fakenet || null,
-    windowsOwn: [...new Set([...dns, ...(fakenet?.dns || [])])].filter(windowsOwnName),
+    windowsOwn,
+    lookups: [...new Set(lookups.map((l) => l.name))].slice(0, 200).map((n) => ({ name: n, by: [...new Set(askers(n).map((pid) => running.get(pid)?.name || `process ${pid}`))].slice(0, 5) })),
   };
 }
 

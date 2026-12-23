@@ -111,6 +111,7 @@ export function hardwareFields(vm, { isNew }) {
 export function setupPortForwards(root, list) {
   const box = $('#pf-list', root);
   if (!box) return;
+  box.replaceChildren();
   const add = (f = { proto: 'tcp', host: '', guest: '' }) => {
     const row = document.createElement('div');
     row.className = 'pf-row';

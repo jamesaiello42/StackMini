@@ -171,6 +171,24 @@ export async function openFronts(id, list) {
   }
   timer ||= setInterval(sweepFronts, 2000).unref();
 }
+/** One more port of a VM that runs already. */
+export async function addFront(id, f) {
+  sweepFronts();
+  const o = open.get(id) || { list: [], fronts: [], starting: false };
+  const front = await openFront(f);
+  o.list.push(f);
+  o.fronts.push(front);
+  open.set(id, o);
+  timer ||= setInterval(sweepFronts, 2000).unref();
+}
+export function dropFront(id, port) {
+  const o = open.get(id);
+  const i = o ? o.list.findIndex((f) => f.port === port) : -1;
+  if (i < 0) return;
+  o.fronts[i].close();
+  o.fronts.splice(i, 1);
+  o.list.splice(i, 1);
+}
 export const frontsReady = (id) => { const o = open.get(id); if (o) o.starting = false; };
 
 /** Runner restarted: open the fronts of the VMs that kept running (from their net.json). */
