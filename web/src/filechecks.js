@@ -20,6 +20,10 @@ fileCheckRoutes.get('/api/filechecks/:id/shots/:n', wrap(async (req, res) => {
   if (!/^\d{1,3}$/.test(req.params.n)) throw bad('bad screenshot number');
   await runnerStream('GET', `/api/filechecks/${runId(req)}/shots/${req.params.n}`, null, res);
 }));
+// everything the check's own page shows, asked again every other second
+fileCheckRoutes.get('/api/filechecks/:id/live', wrap(async (req, res) => res.json(await runner('GET', `/api/filechecks/${runId(req)}/live`))));
+// someone clicked or typed in its screen: StackMini's own mouse and keys stop
+fileCheckRoutes.post('/api/filechecks/:id/takeover', wrap(async (req, res) => res.json(await runner('POST', `/api/filechecks/${runId(req)}/takeover`, {}))));
 fileCheckRoutes.post('/api/filechecks/:id/cancel', wrap(async (req, res) => res.json(await runner('POST', `/api/filechecks/${runId(req)}/cancel`, {}))));
 fileCheckRoutes.post('/api/filechecks/:id/time', wrap(async (req, res) => {
   const { addSec, finish } = req.body || {};

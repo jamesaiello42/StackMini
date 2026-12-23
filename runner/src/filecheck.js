@@ -25,6 +25,8 @@ const FILE_LIMIT = 512 * 1024 ** 2;
 // a run whose file never arrives stops counting as using its template after this
 const UPLOAD_LIMIT_MS = 60 * 60 * 1000;
 const SHOT_EVERY_MS = 15000;
+const SAMPLE_PAUSE_MS = 2000; // between two looks at the VM; a look itself takes a few seconds
+const FILES_EVERY_MS = 25000; // looking for new files is slower
 const MAX_SHOTS = 60;
 const BOOT_LIMIT_MS = 10 * 60e3;
 const FINAL = ['done', 'error', 'cancelled'];
@@ -34,7 +36,7 @@ const { dir: runDir, save, load, setState } = runs;
 const samplePath = (id) => path.join(runDir(id), 'sample');
 const shotsDir = (id) => path.join(runDir(id), 'shots');
 
-const active = new Map(); // run id -> { cancel, handsOn, until }
+const active = new Map(); // run id -> { cancel, handsOn, until, live }
 const queue = [];
 
 // parts of a message come from the VM (user and file names, addresses): one message stays one line
@@ -232,12 +234,28 @@ export async function cancelRun(id) {
 }
 export const deleteRun = runs.remove;
 
-/** Someone opened the check's live screen: from now on the mouse and the keys are theirs. */
+/** Someone clicked or typed in the check's live screen: from now on the mouse and the keys are theirs. */
 export function tookOver(id) {
+  const r = runs.get(id);
   const ctl = active.get(id);
-  if (!ctl || ctl.handsOn) return;
-  ctl.handsOn = true;
-  if (ctl.run) { ctl.run.handsOn = true; note(ctl.run, 'You opened the live screen: the mouse and the keys are yours now.'); save(ctl.run); }
+  if (!ctl) throw err(409, 'This check is not running');
+  if (!ctl.handsOn) {
+    ctl.handsOn = true;
+    ctl.run.handsOn = true;
+    note(ctl.run, 'You used the live screen: the mouse and the keys are yours now.');
+    save(ctl.run);
+  }
+  return publicRun(ctl.run || r);
+}
+/**
+ * What the check's own page shows: { run, now, live, reporting, log }. live: the report so far
+ * while the file runs (null before, and once run.report is there).
+ */
+export function liveView(id) {
+  const r = runs.get(id);
+  const ctl = active.get(id);
+  const over = runs.isFinal(r);
+  return { run: publicRun(r), now: new Date().toISOString(), live: over ? null : ctl?.live || null, reporting: !over && !!ctl?.reporting, log: readLog(id).text.slice(-20000) };
 }
 const WATCH_LIMIT_MS = 3600e3;
 /** When a check ends with addSec more, an hour after it began at the latest. */
@@ -407,9 +425,9 @@ async function probeLog(qga, since) {
   }
 }
 
-async function startLog(qga, since) {
+async function startLog(qga, since, after = 0) {
   try {
-    const res = await withAgent(qga, (a) => powershell(a, behaviour.windowsStartedScript(since), { timeoutMs: 120000 }));
+    const res = await withAgent(qga, (a) => powershell(a, behaviour.windowsStartedScript(since, after), { timeoutMs: 120000 }));
     return behaviour.parseStarted(res.out);
   } catch {
     return null;
@@ -428,20 +446,48 @@ async function newFiles(qga, info, sample) {
 }
 
 // What the check's VM tried to reach on the fake internet, from the helper's log.
-async function fakenetLog(r, qga) {
+async function fakenetLog(r, qga, quiet = false) {
   if (!r.fakenetHelper) return undefined;
   try {
     const ifs = await withAgent(qga, (a) => a.cmd('guest-network-get-interfaces', null, 10000));
     const ip = (Array.isArray(ifs) ? ifs : []).flatMap((i) => i['ip-addresses'] || [])
       .map((x) => x['ip-address']).find((x) => /^10\.66\.0\.\d{1,3}$/.test(x || ''));
-    if (!ip) { note(r, "The fake internet's log: the VM had no fake-internet address, so it never reached it."); return { connections: [], dns: [] }; }
+    if (!ip) { if (!quiet) note(r, "The fake internet's log: the VM had no fake-internet address, so it never reached it."); return { connections: [], dns: [] }; }
     const since = Math.floor(Date.parse(r.startedAt) / 1000) - 60;
     const helper = qemu.paths(r.fakenetHelper);
     const res = await withAgent(helper.qga, (a) => exec(a, '/bin/sh', ['-c', behaviour.FAKENET_LOG_SCRIPT, 'sh', String(since), ip], { timeoutMs: 60000 }));
     return behaviour.parseFakenet(res.out);
   } catch (e) {
-    note(r, `Couldn't read the fake internet's log: ${e.message}`);
+    if (!quiet) note(r, `Couldn't read the fake internet's log: ${e.message}`);
     return undefined;
+  }
+}
+
+/**
+ * While the file runs: looks at the VM again and again, and keeps the report so far in ctl.live
+ * for the check's page. Only the "watch" goes into the final report, which reads the rest afresh.
+ */
+async function lookAgain(r, ctl, qga, info, watch, look) {
+  const snap = await snapshot(qga, info);
+  behaviour.addSample(watch, snap);
+  if (ctl.cancel) return;
+  if (info.os === 'windows' && watch.before?.now) {
+    const more = await startLog(qga, watch.before.now, look.started.at(-1)?.rec);
+    if (more) look.started = look.started.concat(more).slice(0, 20000);
+  }
+  if (Date.now() >= look.filesAt && Date.now() < ctl.until && !ctl.cancel) {
+    look.files = await newFiles(qga, info, r.guestPath) || look.files;
+    look.filesAt = Date.now() + FILES_EVERY_MS;
+  }
+  const fakenet = r.network === 'fakenet' && !ctl.cancel ? await fakenetLog(r, qga, true) : undefined;
+  const rep = behaviour.liveReport(watch, look.started, { sample: r.guestPath, files: look.files, fakenet });
+  ctl.live = behaviour.stampFlags(rep, look.seen, (Date.now() - Date.parse(r.runningSince)) / 1000);
+}
+
+async function shootEvery(r, ctl) {
+  while (Date.now() < ctl.until && !ctl.cancel) {
+    for (const next = Date.now() + SHOT_EVERY_MS; Date.now() < Math.min(next, ctl.until) && !ctl.cancel;) await sleep(500);
+    await takeShot(r);
   }
 }
 
@@ -553,6 +599,8 @@ async function execute(r, ctl) {
     const handsOff = () => ctl.handsOn || ctl.cancel || runs.isFinal(r) || Date.now() >= ctl.until || !qemu.status(id).running;
     disguise.moveMouse(p.qmp, handsOff).catch(() => {});
     if (info.os === 'windows' && /\.(exe|msi)$/i.test(put.path)) disguise.pressNext(p.qmp, handsOff).catch(() => {});
+    const shooting = shootEvery(r, ctl);
+    const look = { started: [], files: null, filesAt: Date.now() + 8000, seen: new Map() };
     while (Date.now() < ctl.until) {
       checkCancel();
       if (!qemu.status(id).running) {
@@ -560,12 +608,14 @@ async function execute(r, ctl) {
         r.vmStopped = true;
         break;
       }
-      for (const next = Date.now() + SHOT_EVERY_MS; Date.now() < Math.min(next, ctl.until) && !ctl.cancel;) await sleep(500);
-      await takeShot(r);
-      if (qemu.status(id).running) behaviour.addSample(watch, await snapshot(p.qga, info));
+      await lookAgain(r, ctl, p.qga, info, watch, look);
+      for (const next = Date.now() + SAMPLE_PAUSE_MS; Date.now() < Math.min(next, ctl.until) && !ctl.cancel;) await sleep(250);
     }
     ctl.until = 0;
+    ctl.reporting = true;
+    await shooting;
     note(r, 'Time is up.');
+    const stamp = (rep) => behaviour.stampFlags(rep, look.seen, (Date.now() - Date.parse(r.runningSince)) / 1000);
     if (qemu.status(id).running) {
       if (info.os === 'windows') await askDefender(r, p.qga);
       const last = await snapshot(p.qga, info);
@@ -575,9 +625,9 @@ async function execute(r, ctl) {
       const probes = info.os === 'windows' && watch.before?.now ? await probeLog(p.qga, watch.before.now) : [];
       const files = await newFiles(p.qga, info, put.path);
       const fakenet = r.network === 'fakenet' ? await fakenetLog(r, p.qga) : undefined;
-      report(r, behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet, probes, defenderWasOn }), !!watch.before && !!last && !!files && (info.os !== 'windows' || !!started));
+      report(r, stamp(behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet, probes, defenderWasOn })), !!watch.before && !!last && !!files && (info.os !== 'windows' || !!started));
     } else {
-      report(r, behaviour.buildReport(watch, { sample: put.path, defender: r.defender }), false);
+      report(r, stamp(behaviour.buildReport(watch, { sample: put.path, defender: r.defender })), false);
     }
     setState(r, 'done');
   } catch (e) {
@@ -589,6 +639,7 @@ async function execute(r, ctl) {
       setState(r, 'error', { error: String(e.message).slice(0, 1000) });
     }
   } finally {
+    ctl.until = 0; // whatever still watches stops
     fs.rmSync(samplePath(id), { force: true });
     if (created) {
       await qemu.remove(id).then(() => note(r, 'Deleted the VM.'), (e) => note(r, `Couldn't delete the check's VM: ${e.message}`));

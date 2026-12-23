@@ -80,15 +80,20 @@ if ($LASTEXITCODE -eq 0) { 'on' } else { 'off' }
 `;
 
 // One line of JSON: every program started since the "before" snapshot (the guest's own clock),
-// from the Security log. Only that time goes into the script, base64-encoded.
-export function windowsStartedScript(since) {
+// from the Security log. Only that time goes into the script, base64-encoded. after: a record's
+// number, to read only what came later (the live view asks every few seconds).
+export function windowsStartedScript(since, after = 0) {
+  const n = Number.isSafeInteger(after) && after > 0 ? after : 0;
+  const query = n
+    ? `-LogName Security -FilterXPath '*[System[(EventID=4688) and (EventRecordID > ${n})]]'`
+    : "-FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = $since }";
   return `$since = [datetime]::Parse(${psString(since)})
 $r = [ordered]@{ ok = $true; started = @() }
 try {
-  $r.started = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = $since } -MaxEvents 5000 -ErrorAction Stop | Sort-Object RecordId | ForEach-Object {
+  $r.started = @(Get-WinEvent ${query} -MaxEvents 5000 -ErrorAction Stop | Sort-Object RecordId | ForEach-Object {
     $d = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $d[$_.Name] = [string]$_.'#text' }
     $c = [string]$d.CommandLine
-    [ordered]@{ admin = ($d.TokenElevationType -eq '%%1937'); pid = [Convert]::ToInt32([string]$d.NewProcessId, 16); parent = [Convert]::ToInt32([string]$d.ProcessId, 16); path = [string]$d.NewProcessName; cmd = $c.Substring(0, [Math]::Min(400, $c.Length)) }
+    [ordered]@{ rec = [long]$_.RecordId; admin = ($d.TokenElevationType -eq '%%1937'); pid = [Convert]::ToInt32([string]$d.NewProcessId, 16); parent = [Convert]::ToInt32([string]$d.ProcessId, 16); path = [string]$d.NewProcessName; cmd = $c.Substring(0, [Math]::Min(400, $c.Length)) }
   })
 } catch { if ($_.FullyQualifiedErrorId -notmatch 'NoMatchingEventsFound') { $r.ok = $false } }
 $r | ConvertTo-Json -Compress -Depth 4
@@ -101,7 +106,7 @@ export function parseStarted(out) {
   if (!r || r.ok === false) return null;
   return arr(r.started).slice(0, 5000).map((x) => {
     const p = plainPath(str(x?.path));
-    return { pid: Number(x?.pid) || 0, name: str(p.split('\\').pop(), 120), path: p, parent: Number(x?.parent) || 0, cmd: str(x?.cmd), ...(x?.admin === true ? { admin: true } : {}) };
+    return { pid: Number(x?.pid) || 0, name: str(p.split('\\').pop(), 120), path: p, parent: Number(x?.parent) || 0, cmd: str(x?.cmd), ...(x?.admin === true ? { admin: true } : {}), ...(Number(x?.rec) > 0 ? { rec: Number(x.rec) } : {}) };
   });
 }
 
@@ -136,7 +141,8 @@ export function addStarted(w, started, sample) {
     if (w.pids.has(k) || w.processes.has(k)) continue;
     if ([...w.processes.values()].some((x) => x.pid === p.pid && x.name.toLowerCase() === p.name.toLowerCase())) continue;
     if ((w.before?.processes || []).some((x) => x.pid === p.pid && x.name.toLowerCase() === p.name.toLowerCase())) continue;
-    w.processes.set(k, p);
+    const { rec, ...seen } = p; // the log's own number is no use in a report
+    w.processes.set(k, seen);
   }
   w.startLog = true;
 }
@@ -332,6 +338,22 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
     files: files ? { total: files.total, list: files.files.slice(0, 200) } : null,
     fakenet: fakenet || null,
   };
+}
+
+/** The report so far, while the file still runs: the watch itself stays as it was. */
+export function liveReport(w, started, opts) {
+  const now = { ...w, processes: new Map(w.processes) };
+  addStarted(now, started, opts?.sample);
+  return buildReport(now, opts);
+}
+
+/** Says when each red flag was first seen: { text -> seconds after the file was opened }. */
+export function stampFlags(report, seen, seconds) {
+  for (const f of report.flags) {
+    if (!seen.has(f.text)) seen.set(f.text, Math.max(0, Math.round(seconds)));
+    f.at = seen.get(f.text);
+  }
+  return report;
 }
 
 export const VERDICT_TEXT = { malicious: 'Clearly malicious', suspicious: 'Suspicious', clean: 'No red flags found' };
