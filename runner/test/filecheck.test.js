@@ -241,5 +241,6 @@ test('file check: Windows with auto sign-in waits for the user before opening th
   assert.match(fc.WINDOWS_AUTOLOGON_SCRIPT, /Winlogon'/);
   assert.match(fc.WINDOWS_AUTOLOGON_SCRIPT, /\.AutoAdminLogon$/);
   const src = fs.readFileSync(new URL('../src/filecheck.js', import.meta.url), 'utf8');
-  assert.ok(src.indexOf('waitForSignIn(r, p.qga, info)') < src.indexOf('windowsOpenScript(put.path'), 'it waits before the file opens');
+  assert.ok(src.indexOf('waitForSignIn(r, p.qga, info, ctl)') < src.indexOf('windowsOpenScript(put.path'), 'it waits before the file opens');
+  assert.match(src, /while \(Date\.now\(\) < by && !ctl\.cancel\)/, 'a cancel ends the wait');
 });
