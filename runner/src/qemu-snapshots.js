@@ -80,9 +80,6 @@ export async function createSnapshot(id, name) {
   if (st.suspended) throw err409('The VM is suspended. Start it first, then take the snapshot');
   if ((await listSnapshots(id)).some((s) => s.name === name)) throw new Error('A snapshot with that name exists');
   if (st.running) {
-    let cmd = '';
-    try { cmd = fs.readFileSync(path.join(p.dir, 'last-command.txt'), 'utf8'); } catch {}
-    if (/-display (cocoa|sdl|gtk|egl-headless)/.test(cmd)) throw err409("VMs with 3D acceleration can't take live snapshots. Shut it down and take the snapshot then.");
     // the memory would be saved unencrypted, and QEMU can't write it into an encrypted disk
     if (crypt.isEncrypted(id)) throw err409("Encrypted VMs can't take live snapshots (their memory would be saved unencrypted). Shut it down and take the snapshot then.");
     const s = await QmpSession.open(p.qmp);

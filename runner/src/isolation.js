@@ -5,7 +5,7 @@
 // - network: no card at all, or an internal network (VMs with the same network name see only
 //   each other). NAT and bridged are refused: QEMU's NAT reaches the Mac and the internet, and
 //   a bridged VM sits on the home network next to every other device there.
-// - no shared folders, USB devices, shared clipboard, sound, 3D, port forwards or Remote
+// - no shared folders, USB devices, shared clipboard, sound, port forwards or Remote
 //   Desktop forward. The browser console (VNC on a socket on the Mac) still works.
 //
 // The runner enforces this when the VM starts (lockDown + checkArgs), and refuses USB and
@@ -28,7 +28,7 @@ export function lockDown(spec) {
     isolated: true,
     network: spec.network?.mode === 'internal' ? { mode: 'internal', name: spec.network.name } : { mode: 'none' },
     nics: (spec.nics || []).filter((n) => n?.mode === 'internal').map((n) => ({ ...n, mode: 'internal' })),
-    portForwards: [], shares: [], usb: [], clipboard: false, audio: 'off', gpu3d: 'off',
+    portForwards: [], shares: [], usb: [], clipboard: false, audio: 'off',
     rdp: { enabled: false },
   };
 }

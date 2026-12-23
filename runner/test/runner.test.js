@@ -96,55 +96,6 @@ test('clipboard channel only when QEMU supports it; shared folders as 9p', () =>
   assert.match(sh, /id=fs1,path=\/x,security_model=mapped-xattr,readonly=on/);
 });
 
-test('3D: graphics device and display per mode', async () => {
-  const { gpu3dOf } = await import('../src/gpu3d.js');
-  const win = { arch: 'aarch64', os: 'windows', audio: 'auto' };
-  // browser display: off-screen GL, VNC kept, daemonized; replaces the usual display device
-  let a = args({ ...win, gpu3d: 'vulkan', gpu3dHostmemMB: 2048 }, { gpu3d: gpu3dOf({ gpu3d: 'vulkan', gpu3dHostmemMB: 2048 }), platform: 'darwin' });
-  assert.match(a, /-device virtio-gpu-gl-pci,venus=on,blob=on,hostmem=2048M/);
-  assert.match(a, /-display egl-headless,gl=es -vnc unix:/);
-  assert.match(a, /-daemonize/);
-  assert.doesNotMatch(a, /ramfb/);
-  assert.match(a, /-audiodev none,id=snd0/);
-  a = args({ ...win, gpu3d: 'neptune' }, { gpu3d: gpu3dOf({ gpu3d: 'neptune' }), platform: 'darwin' });
-  assert.match(a, /virtio-gpu-gl-pci,neptune=on,blob=on,hostmem=1024M/);
-  // window display: Cocoa GL window, no VNC, not daemonized, sound on the Mac
-  a = args({ ...win, gpu3d: 'opengl', gpu3dDisplay: 'window' }, { gpu3d: gpu3dOf({ gpu3d: 'opengl', gpu3dDisplay: 'window' }), platform: 'darwin' });
-  assert.match(a, /-display cocoa,gl=es/);
-  assert.doesNotMatch(a, /-vnc|-daemonize/);
-  assert.match(a, /-audiodev coreaudio,id=snd0/);
-  assert.match(a, /-device virtio-gpu-gl-pci /);
-  // Linux browser display uses desktop GL
-  a = args({ arch: 'x86_64', os: 'linux', gpu3d: 'opengl' }, { gpu3d: gpu3dOf({ gpu3d: 'opengl' }), platform: 'linux' });
-  assert.match(a, /-display egl-headless -vnc/);
-  assert.match(a, /-device virtio-vga-gl /, 'x86 uses the VGA-compatible 3D device');
-  // off: unchanged
-  assert.equal(gpu3dOf({ gpu3d: 'off' }), null);
-  assert.equal(gpu3dOf({ gpu3d: 'bogus' }), null);
-  assert.equal(gpu3dOf({ gpu3d: 'opengl', gpu3dHostmemMB: 99999 }).hostmemMB, 8192);
-});
-
-test('3D: Windows driver package is checked, install script is safe, status parsed', async () => {
-  const { driverPackage, installScript, parseDriverStatus } = await import('../src/gpu3d.js');
-  const zip = Buffer.from('pretend zip');
-  const sum = (await import('node:crypto')).createHash('sha256').update(zip).digest('hex');
-  const fetchFn = async (url) => (url.endsWith('.sha256') ? Buffer.from(`${sum}  viogpu3d-arm64-win11.zip\n`) : zip);
-  const pkg = await driverPackage('vulkan', { fetchFn });
-  assert.equal(pkg.sha256, sum);
-  assert.equal(fs.readFileSync(pkg.file, 'utf8'), 'pretend zip');
-  await assert.rejects(driverPackage('neptune', { fetchFn: async (url) => (url.endsWith('.sha256') ? Buffer.from(`${'0'.repeat(64)}  x\n`) : zip) }), /Checksum mismatch/);
-  await assert.rejects(driverPackage('opengl', { fetchFn }), /vulkan.*neptune/);
-  const evil = "C:\\Windows\\Temp\\a'; Remove-Item C:\\ -Recurse; '.zip";
-  const script = installScript(evil);
-  assert.ok(!script.includes('Remove-Item C:\\'), 'the path is base64-encoded, not spliced in');
-  assert.match(script, /bcdedit\.exe \/set testsigning on/);
-  assert.match(script, /pnputil\.exe \/add-driver \$inf \/install/);
-  assert.deepEqual(parseDriverStatus('{"testSigning":true,"adapter":"VirtIO GPU 3D","service":true,"running":true}'),
-    { testSigning: true, adapter: 'VirtIO GPU 3D', installed: true, active: true, rebootNeeded: false });
-  assert.equal(parseDriverStatus('{"testSigning":true,"adapter":"Microsoft Basic Display Adapter","service":true,"running":false}').rebootNeeded, true);
-  assert.equal(parseDriverStatus('garbage').installed, false);
-});
-
 test('CD drives always exist (empty if no disc), so discs can change while running', () => {
   const a = args({ os: 'linux', arch: 'aarch64' });
   assert.match(a, /-drive if=none,id=cd0,media=cdrom,readonly=on -device scsi-cd,bus=scsi0\.0,drive=cd0,bootindex=2/);
@@ -233,12 +184,11 @@ test('several monitors: one VirtIO GPU with N outputs and a VNC server for each 
   assert.ok(!args({ os: 'windows', arch: 'aarch64', monitors: 2 }).includes('max_outputs'));
 });
 
-test('monitorsOf: one by default, capped at four, VirtIO only and not while 3D is on', () => {
+test('monitorsOf: one by default, capped at four, VirtIO only', () => {
   assert.equal(monitorsOf({ os: 'linux', arch: 'aarch64' }), 1, 'a missing value gives one');
   assert.equal(monitorsOf({ os: 'linux', arch: 'aarch64', monitors: 'junk' }), 1, 'a junk value gives one');
   assert.equal(monitorsOf({ os: 'linux', arch: 'aarch64', monitors: 10 }), 4, 'more than four is capped at four');
   assert.equal(monitorsOf({ os: 'linux', arch: 'aarch64', monitors: 3, display: 'std' }), 1, 'a non-VirtIO display gives one');
-  assert.equal(monitorsOf({ os: 'linux', arch: 'aarch64', monitors: 3, gpu3d: 'opengl' }), 1, '3D on gives one');
 });
 
 test('encrypted VM: secret object and key-secret on every disk', () => {

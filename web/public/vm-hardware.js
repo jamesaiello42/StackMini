@@ -83,11 +83,10 @@ export function hardwareFields(vm, { isNew }) {
           <label>CD-ROM bus<select name="cdBus">${opt(['', 'Auto'], ['scsi', 'VirtIO SCSI'], ['usb', 'USB'], ['ide', 'IDE/SATA (x86)'], vm.cdBus || '')}</select></label>
           <label>Network card<select name="nic">${opt(['', 'Auto'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], ['pcnet', 'AMD PCnet'], ['usb-net', 'USB network'], vm.nic || '')}</select></label>
           <label>Display<select name="display">${opt(['', 'Auto'], ['virtio', 'VirtIO GPU'], ['ramfb', 'ramfb (Windows ARM)'], ['std', 'Standard VGA'], vm.display || '')}</select></label>
-          <label title="2 to 4 monitors need the VirtIO GPU display (and no 3D). Each extra monitor opens in its own console window (🖥 buttons).">Monitors<select name="monitors">${opt(['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], String(vm.monitors || 1))}</select></label>
+          <label title="2 to 4 monitors need the VirtIO GPU display. Each extra monitor opens in its own console window (🖥 buttons).">Monitors<select name="monitors">${opt(['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], String(vm.monitors || 1))}</select></label>
           <label title="Like VirtualBox's execution cap: the VM may use at most this share of each CPU. Changes apply right away, even while it runs.">CPU limit<select name="cpuCap">${opt(['100', 'No limit'], ['90', '90%'], ['75', '75%'], ['50', '50%'], ['25', '25%'], ['10', '10%'], String(vm.cpuCap || 100))}</select></label>
           <label title="Low priority lets your Mac's own apps go first when both want the CPU">CPU priority<select name="cpuPriority">${opt(['normal', 'Normal'], ['low', 'Low (background)'], vm.cpuPriority || 'normal')}</select></label>
           <label title="Sound plays in the browser console (🔊 button)">Sound<select name="audio">${opt(['off', 'Off'], ['auto', 'On (auto)'], ['hda', 'Intel HD Audio'], ['usb', 'USB audio'], vm.audio || 'off')}</select></label>
-          ${gpu3dField(vm)}
           <label class="check u-mt22"><input type="checkbox" name="tpm" ${vm.tpm ? 'checked' : ''}> TPM 2.0</label>
           ${vm.arch === 'aarch64' ? `<label class="check u-mt22" title="UEFI Secure Boot with Microsoft's keys. Windows 11 needs it; turn it off for Linux installers that aren't signed."><input type="checkbox" name="secureBoot" ${vm.secureBoot === true || (vm.secureBoot === undefined && vm.os === 'windows') ? 'checked' : ''}> Secure Boot</label>` : ''}
           <label class="check u-mt22" title="Copy and paste between your computer and the VM (needs the SPICE agent in the guest)"><input type="checkbox" name="clipboard" ${vm.clipboard !== false ? 'checked' : ''}> Shared clipboard</label>
@@ -152,70 +151,6 @@ export function setupNics(root, list) {
   $('#nic-add', root).onclick = () => add();
 }
 
-// ---------------- 3D acceleration (experimental) ----------------
-export const GPU3D_LABEL = {
-  off: 'Off',
-  opengl: 'OpenGL (VirGL)',
-  vulkan: 'Vulkan + OpenGL (Venus)',
-  neptune: 'Direct3D 11 (Neptune)',
-};
-
-function gpu3dField(vm) {
-  const host = state.host?.engines?.qemu?.gpu3d?.[vm.arch || 'aarch64'] || {};
-  const cur = vm.gpu3d || 'off';
-  const opts = [['off', GPU3D_LABEL.off], ['opengl', GPU3D_LABEL.opengl], ['vulkan', GPU3D_LABEL.vulkan], ['neptune', GPU3D_LABEL.neptune]];
-  const title = host.available
-    ? `Available here: ${host.modes.map((m) => GPU3D_LABEL[m]).join(', ')}`
-    : (host.reason || '3D acceleration is not available on this host');
-  return `<label title="${esc(title)}">3D (experimental)<select name="gpu3d">${opt(...opts, cur)}</select></label>
-    <label class="gpu3d-more" title="Browser: the usual console. Window: a window on the Mac's own screen, with the least lag (best for games); sound plays on the Mac.">3D picture in<select name="gpu3dDisplay">${opt(['browser', 'Browser console'], ['window', "Window on the Mac's screen"], vm.gpu3dDisplay || 'browser')}</select></label>
-    <label class="gpu3d-more" title="Graphics memory the VM can map (Vulkan and Direct3D modes)">3D memory (MB)<input type="number" name="gpu3dHostmemMB" min="256" max="8192" step="256" value="${vm.gpu3dHostmemMB || 1024}"></label>
-    <div class="hint gpu3d-hint u-span-all"></div>`;
-}
-
-export function bindGpu3d(root) {
-  const sel = $('[name=gpu3d]', root);
-  if (!sel) return;
-  const update = () => {
-    const os = $('[name=os]', root)?.value || root.dataset.os || 'linux';
-    const arch = $('[name=arch]', root)?.value || root.dataset.arch || 'aarch64';
-    const host = state.host?.engines?.qemu?.gpu3d?.[arch] || {};
-    const allowed = os === 'windows' ? ['off', 'vulkan', 'neptune'] : os === 'linux' || os === 'other' ? ['off', 'opengl', 'vulkan'] : ['off'];
-    const missing = (m) => m !== 'off' && host.available && !host.modes.includes(m);
-    for (const o of sel.options) {
-      // modes this host's QEMU lacks stay selectable (the VM's setting is kept), but are marked
-      o.disabled = !allowed.includes(o.value);
-      o.textContent = GPU3D_LABEL[o.value] + (missing(o.value) ? ' (not on this host)' : '');
-    }
-    if (sel.selectedOptions[0]?.disabled) sel.value = 'off';
-    const on = sel.value !== 'off';
-    $$('.gpu3d-more', root).forEach((el) => el.classList.toggle('hidden', !on));
-    const disp = $('[name=display]', root);
-    if (disp) { disp.disabled = on; disp.title = on ? 'With 3D on, the VM uses the 3D graphics device' : ''; }
-    const hint = $('.gpu3d-hint', root);
-    if (!on) { hint.innerHTML = ''; return; }
-    const notes = [];
-    if (!host.available) notes.push(`⚠️ ${esc(host.reason || 'Not available on this host yet.')}`);
-    else if (missing(sel.value)) notes.push(`⚠️ This host's 3D QEMU doesn't support ${esc(GPU3D_LABEL[sel.value])}; the VM won't start with it. Update it with <code>./runner/scripts/enable-3d-macos.sh</code>.`);
-    if (os === 'windows') {
-      notes.push(arch === 'aarch64'
-        ? 'Windows needs the test-signed <b>viogpu3d</b> driver: after installing Windows and the virtio-win guest tools, use <b>Install 3D driver</b> on the VM page.'
-        : '⚠️ 3D for Windows needs an ARM64 (Windows on ARM) VM.');
-      if (sel.value === 'neptune') notes.push('Neptune runs Direct3D 11 on the Mac\'s GPU through DXMT; it is the newest and least tested mode.');
-    } else if (sel.value === 'vulkan') {
-      notes.push('Vulkan needs a recent guest (Mesa 26.2.4+ and Linux 7.2+). OpenGL works with any current desktop distribution.');
-    } else {
-      notes.push('Works with any current Linux desktop (Mesa\'s virgl driver). Check with <code>glxinfo -B</code>: the renderer should start with <code>virgl</code>.');
-    }
-    notes.push('Experimental: guests can hang or crash. Keep backups of VMs you care about.');
-    hint.innerHTML = notes.join('<br>');
-  };
-  sel.addEventListener('change', update);
-  $('[name=os]', root)?.addEventListener('change', update);
-  $('[name=arch]', root)?.addEventListener('change', update);
-  update();
-}
-
 // The screen size a VM starts with. Linux VMs (VirtIO GPU) can also follow the console window;
 // macOS VMs only change size when they start; Windows on ARM sets it inside Windows.
 const SCREEN_SIZES = ['1024x768', '1280x800', '1440x900', '1920x1080', '2560x1440'];
@@ -253,11 +188,6 @@ export function readHardware(root) {
       const mode = $('[data-nic=mode]', r).value;
       return { mode, ...(mode === 'bridged' ? { iface: $('[data-nic=iface]', r).value || null } : {}), ...(mode === 'internal' ? { name: $('[data-nic=name]', r).value.trim() || 'intnet' } : {}), ...($('[data-nic=model]', r).value ? { model: $('[data-nic=model]', r).value } : {}) };
     });
-  }
-  if (val('gpu3d')) {
-    out.gpu3d = val('gpu3d').value;
-    out.gpu3dDisplay = val('gpu3dDisplay').value;
-    out.gpu3dHostmemMB = parseInt(val('gpu3dHostmemMB').value, 10) || 1024;
   }
   if (val('netMode')) out.network = readNetwork(root);
   out.cpus = parseInt(val('cpus').value, 10);

@@ -4,7 +4,7 @@ import { locationField } from '/folder-picker.js';
 import { openConsole } from '/vm-info.js';
 import {
   networkFields, readNetwork, setupNetworkToggle, isoOptions, hardwareFields, setupPortForwards, setupNics,
-  bindGpu3d, readHardware, WIN_LEGACY, WIN_VERSIONS, LEGACY_LABEL, LEGACY_HARDWARE,
+  readHardware, WIN_LEGACY, WIN_VERSIONS, LEGACY_LABEL, LEGACY_HARDWARE,
 } from '/vm-hardware.js';
 
 export function setupGithubImport(root) {
@@ -161,7 +161,6 @@ export async function newVmModal(presetOs = 'linux') {
     setupNics(m.root, vm.nics);
     setupNetworkToggle(m.root);
     archHint(m.root, os);
-    bindGpu3d(m.root);
     // pick a matching ISO automatically
     const isoSel = $('[name=iso]', m.root);
     if (isoSel && !isoSel.value) {
@@ -250,7 +249,7 @@ export async function quickCreateModal() {
       </div>
       ${arch === 'aarch64' && host.engines?.tart?.available ? `<label class="check" title="Runs this Linux VM with Apple's Virtualization.framework, which can give it Rosetta"><input type="checkbox" name="rosetta" ${host.engines.tart.rosetta ? '' : 'disabled'}> x86 apps (Rosetta)</label>
       <div class="hint" id="rosetta-hint">${host.engines.tart.rosetta
-        ? 'Runs x86_64 Linux programs and <span class="mono">linux/amd64</span> containers at close to native speed. The VM itself stays ARM64 and runs through Virtualization.framework, which has fewer features: no snapshots while running, USB, shared folders, port forwards, extra disks or network cards, file copy, sound or 3D. Reach it with SSH at its own address from this Mac.'
+        ? 'Runs x86_64 Linux programs and <span class="mono">linux/amd64</span> containers at close to native speed. The VM itself stays ARM64 and runs through Virtualization.framework, which has fewer features: no snapshots while running, USB, shared folders, port forwards, extra disks or network cards, file copy or sound. Reach it with SSH at its own address from this Mac.'
         : 'Rosetta isn\u2019t installed on this Mac. Install it in Terminal with <span class="mono">softwareupdate --install-rosetta</span>, then reload this page.'}</div>` : ''}
       <details><summary>Advanced</summary><div class="stack">
         ${networkFields({ os: 'linux', network: { mode: 'nat' } })}

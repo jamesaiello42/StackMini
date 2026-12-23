@@ -151,7 +151,7 @@ export async function runner(method, p, body, timeoutMs) {
 /** Can the console change this VM's screen size? Only the VirtIO GPU follows VNC SetDesktopSize
  * (QEMU's VNC server offers it for every display, but ramfb and VGA ignore it). */
 export function canResize(vm) {
-  if (vm.engine !== 'qemu' || (vm.gpu3d || 'off') !== 'off') return false;
+  if (vm.engine !== 'qemu') return false;
   return (vm.display || (vm.os === 'windows' ? 'ramfb' : 'virtio')) === 'virtio';
 }
 
@@ -170,12 +170,11 @@ export const mouseParam = (vm) => (vm.engine === 'qemu' && vm.os === 'windows' &
 
 export function specFor(vm) {
   const { id, name, engine, os, arch, cpus, memoryMB, diskGB, iso, extraIso, firmware, tpm, secureBoot, nic, display,
-    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, gpu3d, gpu3dDisplay, gpu3dHostmemMB, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta, rdp, winVersion } = vm;
+    diskBus, cdBus, portForwards, bootFromCd, tart, cloudInit, sourceImage, network, audio, shares, clipboard, usb, disks, bootMenu, nics, monitors, cpuCap, cpuPriority, localAccount, screen, rosetta, rdp, winVersion } = vm;
   return { id, name, engine, os, arch, ...(vm.isolated ? { isolated: true } : {}), ...(winVersion ? { winVersion } : {}), cpus, memoryMB, diskGB, firmware, tpm, rosetta: !!rosetta, ...(typeof secureBoot === 'boolean' ? { secureBoot } : {}), nic, display, diskBus, cdBus, bootMenu: !!bootMenu, nics: nics || [], monitors: monitors || 1, cpuCap: cpuCap || 100, cpuPriority: cpuPriority || 'normal',
     screen: screen || null,
     rdp: rdp?.enabled ? { enabled: true, port: rdp.port, ...(rdp.lan ? { lan: true } : {}) } : { enabled: false },
     portForwards, ...(vm.apps?.length ? { steadyForwards: true } : {}), bootFromCd, tart, cloudInit: cloudInit && vm.apps?.length ? { ...cloudInit, ...appSetup(vm.apps) } : cloudInit, network: network || { mode: 'nat' }, audio: audio || 'off', shares: shares || [], clipboard: clipboard !== false, usb: usb || [],
-    gpu3d: gpu3d || 'off', gpu3dDisplay: gpu3dDisplay || 'browser', gpu3dHostmemMB: gpu3dHostmemMB || 1024,
     disks: (disks || []).map((d) => ({ id: d.id, sizeGB: d.sizeGB })),
     ...(localAccount?.name ? { localAccount: { name: localAccount.name } } : {}),
     sourceImage: sourceImage ? `isos/${sourceImage}` : null,

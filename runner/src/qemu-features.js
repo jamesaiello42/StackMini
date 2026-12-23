@@ -2,7 +2,6 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { which, hostArch } from './util.js';
-import { gpu3dInfo } from './gpu3d.js';
 
 export const BIN = { aarch64: 'qemu-system-aarch64', x86_64: 'qemu-system-x86_64' };
 
@@ -19,7 +18,6 @@ export function qemuInfo() {
     swtpm: which('swtpm'),
     kvm: process.platform === 'linux' && fs.existsSync('/dev/kvm'),
     clipboard: Object.values(binaries).some((b) => vdagentSupported(b)),
-    gpu3d: { aarch64: gpu3dInfo('aarch64'), x86_64: gpu3dInfo('x86_64') },
   };
 }
 

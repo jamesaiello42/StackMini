@@ -95,7 +95,6 @@ That makes it a fit for Mac build farms, CI runners and home labs built on Mac m
 ### Hardware and network
 
 - **USB passthrough:** flash drives, Arduinos, security keys and game controllers, live or at every start.
-- **3D acceleration (experimental):** OpenGL and Vulkan for Linux, Direct3D 11 for Windows on ARM, on the Mac's GPU.
 - **Networks:** NAT with port forwards, bridged (its own address on your home network), internal networks between VMs, or none. Up to 4 network cards, and you can unplug the cable of a running VM.
 - **Disks:** up to 8 extra ones, compact them, swap discs while the VM runs, and keep or move each VM on the drive you choose.
 - **CPU limit** and low priority, so a busy VM leaves room for the rest.
@@ -232,7 +231,7 @@ Start-Service qemu-ga
 
 **macOS VM without network?** In NAT mode a macOS VM gets its address from the Mac's own DHCP server (`bootpd`). VPN apps that filter local traffic, such as NordVPN (with the VPN on or **Invisibility on LAN** on), can block it: the VM then picks a `169.254.x.x` address and has no internet, and its card shows **no network** after 3 minutes. Allow local network traffic in the VPN app or pause it; the VM asks again within a few minutes. Linux and Windows VMs on QEMU aren't affected, because QEMU hands out their addresses itself; Linux VMs with Rosetta are (see above). An address but no IPv4 internet has another cause, IPv4 forwarding switched off on the Mac: see **Linux VM with Rosetta without network?** below.
 
-**x86 apps in Linux VMs (Rosetta).** On an Apple Silicon Mac with [Tart](https://tart.run) and Rosetta (`softwareupdate --install-rosetta`), **Quick create** offers **x86 apps (Rosetta)**. The VM is an ordinary ARM64 Ubuntu, but it runs on Apple's Virtualization.framework instead of QEMU, with Apple's Rosetta shared into it: cloud-init mounts it at `/media/rosetta` and registers it for x86_64 programs, so `./some-x86-binary` and `docker run --platform linux/amd64 …` just work. On this Mac mini, x86_64 programs ran about 1.4 to 1.6 times slower than native ARM ones (sha256, gzip), and much faster than a fully emulated x86_64 VM. What these VMs don't have: port forwards (SSH to the VM's own address from the Mac, shown on its page), shared folders, extra disks or network cards, USB, file copy, sound, 3D and live snapshots. **Stop** asks Linux to shut down, so it saves its files first; **Force stop** pulls the plug. The console shows the VM's text console (`tty1`); its login screen shows the VM's IP address.
+**x86 apps in Linux VMs (Rosetta).** On an Apple Silicon Mac with [Tart](https://tart.run) and Rosetta (`softwareupdate --install-rosetta`), **Quick create** offers **x86 apps (Rosetta)**. The VM is an ordinary ARM64 Ubuntu, but it runs on Apple's Virtualization.framework instead of QEMU, with Apple's Rosetta shared into it: cloud-init mounts it at `/media/rosetta` and registers it for x86_64 programs, so `./some-x86-binary` and `docker run --platform linux/amd64 …` just work. On this Mac mini, x86_64 programs ran about 1.4 to 1.6 times slower than native ARM ones (sha256, gzip), and much faster than a fully emulated x86_64 VM. What these VMs don't have: port forwards (SSH to the VM's own address from the Mac, shown on its page), shared folders, extra disks or network cards, USB, file copy, sound and live snapshots. **Stop** asks Linux to shut down, so it saves its files first; **Force stop** pulls the plug. The console shows the VM's text console (`tty1`); its login screen shows the VM's IP address.
 
 **Linux VM with Rosetta without network?** It gets its address from the Mac's DHCP server, like a macOS VM, so the VPN problem below applies to it too: its card shows **no network** after 3 minutes. It can also have an address but no internet over IPv4 (IPv6 may still work, so some sites open and others don't). In our test the Mac had IPv4 forwarding switched off, which NAT needs: check with `sysctl net.inet.ip.forwarding` (`0` is off). `sudo sysctl -w net.inet.ip.forwarding=1` switches it on until the Mac restarts; that gave a new macOS VM its IPv4 internet back in our test. Or pick **Bridged** under **Network** when you create it (or later, while it's shut down) and it gets its address from your router instead. StackMini shows it once it finds the VM on the network or your router knows it by name; otherwise it's on the console's login screen.
 
@@ -240,7 +239,7 @@ Start-Service qemu-ga
 
 **Snapshots** are stored inside each qcow2 disk, with the UEFI variables saved next to them. A disk added after a snapshot keeps its contents when you restore it.
 - Taken while the VM is **shut down**, a snapshot holds the disks. Restore it while the VM is shut down.
-- Taken while the VM **runs** (QEMU VMs), it's a **live snapshot** that also holds the VM's memory, marked *with memory*. Restoring it on a running VM jumps back to that moment; restoring it on a shut-down VM starts the VM from that moment. Live snapshots need the same limits as Suspend: QEMU 10.1+ with the shared clipboard on, no 3D, no mounted shared folder, no USB device from the Mac attached. If the hardware settings changed since, the memory can't be loaded: the disks are put back as they were just before, and a VM that was running is turned off. On a Mac, the next restart after a live snapshot turns the VM off and on again, because QEMU can't restart it there.
+- Taken while the VM **runs** (QEMU VMs), it's a **live snapshot** that also holds the VM's memory, marked *with memory*. Restoring it on a running VM jumps back to that moment; restoring it on a shut-down VM starts the VM from that moment. Live snapshots need the same limits as Suspend: QEMU 10.1+ with the shared clipboard on, no mounted shared folder, no USB device from the Mac attached. If the hardware settings changed since, the memory can't be loaded: the disks are put back as they were just before, and a VM that was running is turned off. On a Mac, the next restart after a live snapshot turns the VM off and on again, because QEMU can't restart it there.
 - Snapshots can be deleted while the VM runs.
 
 **Storage locations** (**Settings → Storage locations**)
@@ -278,7 +277,7 @@ Start-Service qemu-ga
 
 **Screen size:** the console's size menu (⋯ bar) can make the VM follow the window (**VM follows the window**, or the **sharp (HiDPI)** version that uses your screen's real pixels), keep a fixed size (1280 × 800 to 2560 × 1440), or keep the VM's own size. This works for QEMU VMs with the VirtIO GPU display, which Linux VMs use; a Linux text console can't grow past the size it booted with. Quick Create VMs start with **Keep the VM's size**, because a Linux text console keeps its number of lines, so a smaller screen would hide the last ones; pick another size any time and the browser remembers it. **Screen size at start** (VM settings, VM shut down) sets the size a VM boots with, and for macOS VMs it has a **Retina** option. Windows on ARM keeps its default display (ramfb), whose size is set in the VM firmware: turn on **Boot menu at start**, press Esc as the VM starts, then **Device Manager › OVMF Platform Configuration › Change Preferred Resolution** (up to 1024 × 768). Windows 11 on ARM (build 26300) didn't boot past the firmware screen with the VirtIO GPU display, so don't switch a Windows VM to it.
 
-**Multiple monitors:** set **Monitors** (Advanced hardware) to 2-4. This needs the VirtIO GPU display and no 3D. Each extra monitor opens in its own console window from the monitor buttons on the console. The guest needs a VirtIO GPU driver (built into Linux; for Windows, the VirtIO drivers ISO); then arrange the monitors in the guest's display settings.
+**Multiple monitors:** set **Monitors** (Advanced hardware) to 2-4. This needs the VirtIO GPU display. Each extra monitor opens in its own console window from the monitor buttons on the console. The guest needs a VirtIO GPU driver (built into Linux; for Windows, the VirtIO drivers ISO); then arrange the monitors in the guest's display settings.
 
 **CPU limit and priority** (Advanced hardware, QEMU VMs): **CPU limit** caps how much of each CPU the VM may use (90% to 10%), like VirtualBox's execution cap; it changes right away, even while the VM runs. **Low** priority lets your Mac's own apps go first when both want the CPU (normal priority comes back at the next start). A VM using USB capture runs QEMU as root, so the limit can't be applied to it.
 
@@ -304,7 +303,7 @@ Start-Service qemu-ga
 - **Pause** freezes the VM in memory; **Resume** carries on. The Mac keeps the VM's memory in use while it's paused.
 - **Suspend** (on the VM's page) saves the VM's memory to `suspend-state.bin` in its folder and stops it. **Resume** (the Start button) loads it, and the guest carries on where it was. Autostart resumes suspended VMs too. **Discard saved state** throws it away and the next start boots fresh, like after a power cut.
 - While a VM is suspended, its hardware, discs and disks can't change, because QEMU can only load the state into the same hardware. Notes and tags can.
-- Suspend needs QEMU 10.1 or newer when the shared clipboard is on (Homebrew's QEMU is newer). It isn't available for VMs with 3D acceleration, or while a shared folder is mounted in the guest; the error says which. macOS VMs can't be paused or suspended.
+- Suspend needs QEMU 10.1 or newer when the shared clipboard is on (Homebrew's QEMU is newer). It isn't available while a shared folder is mounted in the guest; the error says which. macOS VMs can't be paused or suspended.
 
 **Schedule** (a VM's page, off by default): start the VM at one time and stop it at another, on the days you pick. Use either time or both.
 - **Suspend** saves the VM's memory and stops it; the next start carries on where it was. It has the limits listed above, and encrypted VMs can't be suspended: pick **Shut down** for those and for macOS VMs.
@@ -371,7 +370,7 @@ sensor:
 
 **Start order:** a number and a wait in a machine's settings. When several start together (with the Mac, as a tag, or after a power cut), 1 goes first, those without a number go last, and the wait counts before the next number starts. A tag's machines shut down the other way round, each after the one before is off or 2 minutes have passed.
 
-**Suspend when idle:** under **Schedule** on a machine's page. Idle means that for all of the hours you choose it used under 5% of its CPUs, had next to no network traffic (known only with the guest agent) and had no console open. Hours that StackMini didn't see, because the Mac slept, don't count. Not for macOS and encrypted machines or ones with 3D, which can't be suspended.
+**Suspend when idle:** under **Schedule** on a machine's page. Idle means that for all of the hours you choose it used under 5% of its CPUs, had next to no network traffic (known only with the guest agent) and had no console open. Hours that StackMini didn't see, because the Mac slept, don't count. Not for macOS and encrypted machines, which can't be suspended.
 
 **Linux updates:** **Look for updates** on a machine's page asks apt or dnf what is waiting, and **Install** takes a snapshot and installs it. It uses the guest agent, and runs apart from it, so an update of the agent itself is fine. Changed settings files are kept. Nothing is restarted: the page says when a restart is needed. Not with an API token. Fedora and RHEL switch commands off in their guest agent, so it doesn't work there until you allow `guest-exec`.
 
@@ -405,7 +404,7 @@ sensor:
 
 - **Clipboard:** the console's clipboard panel shows what was copied in the VM, and the console's ⌘V or Ctrl+V pastes your clipboard into the VM. The clipboard is text only. Without guest tools, switch the panel to **Paste by typing**. Over plain `http://` the browser won't let a page write to your clipboard on its own, so click **Copy to this computer**. On `localhost` or HTTPS it's automatic.
 - **Files:** dropped files go to the VM user's Downloads folder (or home on servers), or to the folder open in the files panel. Existing files are never overwritten: a copy becomes `name (1).ext`. Copies go through the guest agent in 1 MB pieces, which is much slower than a shared folder, so use a shared folder for large files. Fedora and AlmaLinux block the agent's file commands by default, so use a shared folder there.
-- **Shared folders:** add or remove them on the VM's page. A running Linux VM (QEMU) changes them on the spot: StackMini unmounts its shared folders through the guest agent, saves the VM's memory, starts QEMU again with the new folders, loads the memory and mounts them again (new ones at `/mnt/<name>`). The VM pauses for about 8 seconds and its programs carry on. If a program in the VM has a shared folder open (a terminal inside it counts), StackMini refuses and says which folder. A removed folder's device stays in the VM, pointing at an empty read-only folder, until the VM restarts. Windows, macOS/Rosetta (Tart: shares are set when the VM starts), encrypted and 3D VMs need the VM shut down. The live change needs the guest agent and a VM started by this version of StackMini. StackMini refuses `/` and any folder that contains its own data folder, because a VM could otherwise reach other VMs' disks. Files a Linux VM creates appear on the Mac owned by your user. With the Linux Docker runner, the folder must also be mounted into the runner container.
+- **Shared folders:** add or remove them on the VM's page. A running Linux VM (QEMU) changes them on the spot: StackMini unmounts its shared folders through the guest agent, saves the VM's memory, starts QEMU again with the new folders, loads the memory and mounts them again (new ones at `/mnt/<name>`). The VM pauses for about 8 seconds and its programs carry on. If a program in the VM has a shared folder open (a terminal inside it counts), StackMini refuses and says which folder. A removed folder's device stays in the VM, pointing at an empty read-only folder, until the VM restarts. Windows, macOS/Rosetta (Tart: shares are set when the VM starts), and encrypted VMs need the VM shut down. The live change needs the guest agent and a VM started by this version of StackMini. StackMini refuses `/` and any folder that contains its own data folder, because a VM could otherwise reach other VMs' disks. Files a Linux VM creates appear on the Mac owned by your user. With the Linux Docker runner, the folder must also be mounted into the runner container.
 
 **USB passthrough**
 - On the VM's page, the **USB devices** card lists what's plugged into the host. **Attach now** hands a device to the running VM; **At every start** attaches it each time the VM boots, whenever it's plugged in. The console's **USB** button does the same live. Saved devices can be changed while the VM runs.
@@ -433,36 +432,7 @@ sensor:
 - In the console, click **Sound off** to turn it on (browsers only allow audio after a click). Expect about 0.1 s of delay. This browser remembers it: open a console again and sound starts with your first tap or click (**Tap for sound**). It also comes back after you looked at another app, and on an iPhone it plays in silent mode too.
 - How it works: QEMU's VNC server captures the VM's audio, the runner pulls it over a separate audio-only VNC connection (`runner/src/audio.js`), and the console plays it with the Web Audio API. macOS guests (Tart) have no sound in the console.
 
-**3D acceleration (experimental)**
-
-Stock QEMU on macOS has no 3D. StackMini can use a community build that adds it: the [milesbuckton/qemu-virgl](https://github.com/milesbuckton/homebrew-qemu-virgl) Homebrew tap (QEMU with virglrenderer, and ANGLE translating OpenGL to Metal). It installs next to the normal QEMU and is used only for VMs with 3D turned on.
-
-1. On the Mac (Apple Silicon), install it:
-   ```bash
-   ./runner/scripts/enable-3d-macos.sh
-   ```
-   The tap has ready-made builds for macOS 27; on older macOS, Homebrew compiles it, which needs the full Xcode app and can take an hour or more.
-2. Shut the VM down, open **Advanced hardware → 3D (experimental)** and pick a mode:
-
-   | Mode | Guests | What it gives |
-   |---|---|---|
-   | OpenGL (VirGL) | Linux | OpenGL through Mesa's virgl driver; works with any current desktop distribution |
-   | Vulkan + OpenGL (Venus) | Linux, Windows on ARM | Vulkan through MoltenVK. Linux guests need Mesa 26.2.4+ and Linux 7.2+. Windows gets OpenGL, Direct3D 10/11 and Vulkan from the viogpu3d driver |
-   | Direct3D 11 (Neptune) | Windows on ARM | Direct3D 11 rendered on the Mac by DXMT; the newest and least tested mode |
-
-3. Choose **3D picture in**: the **Browser console** (rendered off-screen; console, thumbnails and console sound keep working) or a **Window on the Mac's screen** (least lag, best for games; sound plays on the Mac; no browser console).
-4. **Windows on ARM:** install Windows and the virtio-win guest tools, then click **Install 3D driver** on the VM's page. StackMini downloads the test-signed `viogpu3d` driver from [kvm-guest-drivers-windows](https://github.com/milesbuckton/kvm-guest-drivers-windows/releases/latest), checks its SHA-256, and installs it through the guest agent. That trusts the driver's test certificate, turns on Windows **test signing** (a "Test Mode" watermark appears), turns off hibernation and Fast Startup, removes the 2D `viogpudo` driver (Windows would otherwise prefer it), and restarts Windows.
-
-Check it worked: on Linux, `glxinfo -B` shows a renderer starting with `virgl`; on Windows, the card says the 3D driver is running, or `dxdiag` lists `viogpu3d.sys`.
-
-Limits:
-- **Experimental, all of it.** The tap, its QEMU and virglrenderer forks, and the Windows driver are maintained by one person and change often. Guests can hang or crash; keep backups.
-- **Windows games:** x64 games run through Windows' built-in emulation (the driver covers 64-bit apps, not 32-bit ones). Games with kernel anti-cheat won't run.
-- Apple Silicon and ARM64 guests only on the Mac. On a Linux host, stock QEMU gives OpenGL to Linux VMs when the host has a GPU render node (`/dev/dri`).
-- The 3D QEMU has no clipboard channel, so the shared clipboard is off for 3D VMs (files and shared folders still work). USB capture works with the browser display, not with the window display or bridged networking.
-- Remove it with `./runner/scripts/enable-3d-macos.sh --remove`.
-
-**Gaming without 3D:** sound and the sharp console make 2D, turn-based and older games playable in any VM. For demanding 3D games, CrossOver, Parallels or VMware Fusion on the Mac are still the more polished options.
+**Gaming:** there is no 3D acceleration. Sound and the sharp console make 2D, turn-based and older games playable in any VM. For demanding 3D games, CrossOver, Parallels or VMware Fusion on the Mac are still the more polished options.
 
 **Bridged networking (own IP on your LAN)**
 - On a Mac, run this once. It installs [socket_vmnet](https://github.com/lima-vm/socket_vmnet), the small root helper Lima and Colima use, so QEMU itself never runs as root:
@@ -516,7 +486,7 @@ aider --auto-test --test-cmd "node ~/vm-manager/scripts/vmm-sandbox.mjs --quiet 
 An isolated VM is for running files you don't trust. It can't reach the Mac, your home network or the internet, and it shares nothing with the Mac.
 
 - **Network:** "No network", or an internal network that only reaches other VMs on the same network name. NAT and bridged are refused: NAT reaches the Mac and the internet, and a bridged VM sits on your home network next to your other devices.
-- **Nothing shared:** no shared folders, USB devices, shared clipboard, sound, 3D, port forwards or Remote Desktop. Files can be copied in, but not downloaded out. Use the browser console to see the screen.
+- **Nothing shared:** no shared folders, USB devices, shared clipboard, sound, port forwards or Remote Desktop. Files can be copied in, but not downloaded out. Use the browser console to see the screen.
 - **Enforced twice:** the web app refuses these settings, and the runner locks the VM down again when it starts, checking QEMU's command line, so a changed setting can't loosen it.
 - **One way:** turning isolation on switches all of the above off. It can't be turned off again: delete the VM when you're done with it.
 - Turn it on with `PATCH /api/vms/:id` and `{"isolated": true}`. A button and the sandbox's file check come next.
@@ -690,8 +660,6 @@ launchctl kickstart -k gui/$(id -u)/com.vmmanager.runner   # after an update: re
 - **Bridged option is greyed out:** on a Mac, run `./runner/scripts/enable-bridged-macos.sh`. On Linux, create a bridge (`br0`). The hint under the Network field says what's missing.
 - **Bridged VM gets no IP:** check that the VM requests one with DHCP, and that the Mac is on Ethernet rather than Wi-Fi. Your router's client list shows the VM's MAC, which is listed on its card.
 - **Backup failed:** the VM's Backups card shows the error. Usually the drive isn't mounted or is full. Use **Test** under Settings to check the folder.
-- **3D VM won't start:** the error names what's missing. "3D acceleration isn't available" means the 3D QEMU isn't installed (run `./runner/scripts/enable-3d-macos.sh`). A missing mode means the installed tap is older; run the script again to update. Window-mode errors are in `qemu-window.log` in the VM's folder.
-- **Windows still shows "Microsoft Basic Display Adapter":** restart Windows from the Start menu (not Shut down), then click **Check again** on the 3D driver card. If it still isn't running, click **Install 3D driver** again.
 - **USB device won't attach:** on a Mac, devices macOS is using (USB drives, even ejected ones, keyboards, mice, wired Xbox controllers) need USB capture, then **At every start** and a VM restart. On Linux, check the runner's access to `/dev/bus/usb` (udev rules, or the Docker runner's device mapping). The VM's **Logs** show QEMU's own message.
 - **"Too many wrong passwords":** wait the time shown, or run `docker compose restart web` to clear it. With Docker Desktop, every device on your network can reach the container from the same address, so one device's mistakes can lock out new logins from the others too. Browsers already signed in are not affected.
 - **Can't open the UI after `HTTPS=on`:** use `https://`, not `http://`. If the address bar shows a name or IP the certificate doesn't cover, add it to `TLS_HOSTNAMES` and run `docker compose up -d`.
@@ -701,7 +669,7 @@ launchctl kickstart -k gui/$(id -u)/com.vmmanager.runner   # after an update: re
 
 ## StackMini vs. Proxmox
 
-StackMini is a lightweight manager for a Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots, encryption, live migration from one Mac to another, and an API. Proxmox still does much more: real clusters with shared storage and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough (StackMini's 3D is virtualized, not passthrough). Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps StackMini fills.
+StackMini is a lightweight manager for a Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots, encryption, and an API. Proxmox still does much more: real clusters with shared storage and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough. Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps StackMini fills.
 
 *Proxmox is a trademark of Proxmox Server Solutions GmbH. StackMini is an independent project and is not affiliated with or endorsed by Proxmox.*
 

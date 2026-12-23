@@ -60,4 +60,4 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 
 ## Dropped
 
-- Gaming in a full VM (the 3D and controller support that exists stays)
+- Gaming in a full VM (controller support stays; 3D acceleration was removed)

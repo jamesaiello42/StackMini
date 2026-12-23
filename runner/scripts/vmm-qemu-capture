@@ -8,7 +8,7 @@
 # switches to your user with -run-with user= (or -runas on older QEMU) before the VM runs.
 #
 # Installed root-owned by enable-usb-capture-macos.sh and run through a sudoers rule:
-#   sudo -n /opt/vmmanager/bin/vmm-qemu-capture [--vk-icd <icd.json>] <vm-dir> <qemu-system-binary> <qemu args…>
+#   sudo -n /opt/vmmanager/bin/vmm-qemu-capture <vm-dir> <qemu-system-binary> <qemu args…>
 set -euo pipefail
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
@@ -21,20 +21,7 @@ if [ -z "$USER_NAME" ] || [ "$USER_NAME" = root ]; then die "run this through su
 USER_ID="$(id -u "$USER_NAME")"
 GROUP_ID="$(id -g "$USER_NAME")"
 
-# Optional: the host Vulkan driver for 3D (Venus) VMs, since sudo clears the environment.
-if [ "${1:-}" = "--vk-icd" ]; then
-  ICD="${2:-}"
-  case "$ICD" in
-    /opt/homebrew/etc/vulkan/icd.d/*.json | /usr/local/etc/vulkan/icd.d/*.json) ;;
-    *) die "unexpected Vulkan driver path: $ICD" ;;
-  esac
-  case "$ICD" in *..*) die "unexpected Vulkan driver path: $ICD" ;; esac
-  [ -f "$ICD" ] || die "no such Vulkan driver: $ICD"
-  export VK_DRIVER_FILES="$ICD" VK_ICD_FILENAMES="$ICD"
-  shift 2
-fi
-
-[ $# -ge 2 ] || die "usage: vmm-qemu-capture [--vk-icd <icd.json>] <vm-dir> <qemu-system-binary> <args…>"
+[ $# -ge 2 ] || die "usage: vmm-qemu-capture <vm-dir> <qemu-system-binary> <args…>"
 VM_DIR="$1"
 BIN="$2"
 shift 2
@@ -49,7 +36,6 @@ case "$BIN" in /*) ;; *) die "QEMU must be given as an absolute path" ;; esac
 case "$(basename "$BIN")" in qemu-system-aarch64 | qemu-system-x86_64) ;; *) die "not a QEMU system emulator: $BIN" ;; esac
 case "$(dirname "$BIN")" in
   /opt/homebrew/bin | /usr/local/bin | /opt/local/bin | /usr/bin) ;;
-  /opt/homebrew/opt/qemu-virgl/bin | /usr/local/opt/qemu-virgl/bin) ;; # 3D-enabled QEMU (enable-3d-macos.sh)
   *) die "QEMU must come from Homebrew, MacPorts or the system (not $BIN)" ;;
 esac
 [ -x "$BIN" ] || die "not executable: $BIN"

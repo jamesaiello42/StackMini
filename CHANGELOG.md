@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **3D acceleration is gone.** It was experimental, needed a QEMU build kept up by one person, and made every change to starting a VM harder. A VM that had it on now starts with its normal display; nothing else about the VM changes. On a Mac where you installed that QEMU: `brew uninstall qemu-virgl`. Restart the runner after updating.
 - **App server:** search a list of 17 Docker apps, such as Jellyfin, Nextcloud and Home Assistant, pick the ones you want, and get a Linux server that installs them by itself. They open with one tap from the Machines page. Restart the runner after updating.
 - **The pages of an app server load every time.** On a Mac, QEMU has room for one waiting connection, and a browser opens several, so Jellyfin or Portainer often didn't load. Now StackMini's runner takes the connections and hands them on. Restart the runner after updating, then turn an app server that is on off and on again.
 - **The app list is shorter:** 17 apps instead of 52, so each one can be kept working. An app server you already have keeps all its apps running; one that left the list no longer shows on its **Apps** card, but its address still works.

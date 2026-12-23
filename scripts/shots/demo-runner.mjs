@@ -55,7 +55,6 @@ export async function startDemoRunner({ machines, screens, token }) {
       if (what === 'exec') return { done: true, code: 0, output: commands.get(id), truncated: false };
       if (what === 'usb' && method === 'GET') return [];
       if (what === 'health') return { ok: true };
-      if (what === 'gpu-driver') return { active: false, installed: false, testSigning: false };
       return { ok: true };
     }
     if (p === '/api/info') return info;

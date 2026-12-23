@@ -65,7 +65,6 @@ It needs Chrome (or Chromium, Edge, Brave) and the web app's packages, nothing e
 | `runner/src/sandbox.js`, `filecheck.js`, `runstore.js` | Sandbox runs, file checks, and the records both keep of their runs |
 | `web/public/console-tools.js` | Console clipboard panel, Files panel, drag and drop, paste |
 | `runner/src/usb.js` | Host USB device listing (ioreg / sysfs), controller recognition, live attach/detach over QMP, USB capture detection |
-| `runner/src/gpu3d.js` | Experimental 3D: detecting the 3D QEMU, device/display options, the Windows viogpu3d driver package and install script |
 | `runner/scripts/vmm-qemu-capture` | Root wrapper (installed by `enable-usb-capture-macos.sh`) that starts QEMU as root, then drops to the user |
 | `runner/src/audio.js` | Audio-only VNC client that streams VM sound to the console |
 | `web/src/server.js` | Starts the web app: signing in, sessions, API tokens, and the order of the routes. Everything mounted after the sign-in check needs a session |

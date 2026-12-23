@@ -44,13 +44,12 @@ test('isolated VM: locked down to no network, no shares, USB, clipboard, sound o
     id: 'abcd1234', name: 'vm', os: 'windows', arch: 'aarch64', cpus: 2, memoryMB: 2048, isolated: true,
     network: { mode: 'none' }, nics: [{ mode: 'internal', name: 'lab' }],
     shares: [{ tag: 'home', path: '/Users/x', slot: 0 }], usb: [{ vendorId: '05ac', productId: '12a8' }],
-    clipboard: true, audio: 'hda', gpu3d: 'opengl', portForwards: [{ host: 2222, guest: 22 }], rdp: { enabled: true, port: 3389, lan: true },
+    clipboard: true, audio: 'hda', portForwards: [{ host: 2222, guest: 22 }], rdp: { enabled: true, port: 3389, lan: true },
   };
   const spec = isolation.lockDown(loose);
   assert.deepEqual([spec.shares, spec.usb, spec.portForwards], [[], [], []]);
   assert.equal(spec.clipboard, false);
   assert.equal(spec.audio, 'off');
-  assert.equal(spec.gpu3d, 'off');
   assert.deepEqual(spec.rdp, { enabled: false });
   assert.deepEqual(spec.network, { mode: 'none' });
   assert.deepEqual(spec.nics, [{ mode: 'internal', name: 'lab' }]);
