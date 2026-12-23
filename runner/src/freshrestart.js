@@ -21,7 +21,8 @@ export async function endAtRestart(s, id, needed = onHvf(paths(id).dir)) {
   if (!needed) return;
   const monitor = async (line) => {
     const said = await s.cmd('human-monitor-command', { 'command-line': line });
-    if (said.trim()) throw new Error(said.trim());
+    const wrong = said.split('\n').map((x) => x.trim()).filter((x) => x && !x.startsWith('warning:')); // QEMU 11.2 warns about its own option
+    if (wrong.length) throw new Error(wrong.join(' '));
   };
   try {
     await monitor(`trace-event ${TURNED_OFF} on`);

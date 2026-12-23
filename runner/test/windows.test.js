@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { hardwareSetupPatch, diskGeometry } from '../src/win9x.js';
+import { hardwareSetupPatch, diskGeometry, isWindows95 } from '../src/win9x.js';
 import { Win9xMouse, mouseStep } from '../src/win9x-mouse.js';
 
 test('Windows drivers disc: picks each VirtIO driver for the right CPU, newest Windows first', async () => {
@@ -142,7 +142,7 @@ test('unattended Setup turns on Remote Desktop only when asked', async () => {
 
 // ---------- imported Windows 98: hardware set up without wizards (win9x.js) ----------
 /** A small FAT disk with C:\\WINDOWS\\SYSTEM.DAT in two pieces, so the wanted value isn't where a straight read puts it. */
-function win98Disk({ bits, registry, folder = 'WINDOWS    ' }) {
+function win98Disk({ bits, registry, folder = 'WINDOWS    ', msdosSys = null }) {
   const S = 512;
   const clusters = bits === 32 ? 65600 : 5000;
   const start = 63;
@@ -183,6 +183,11 @@ function win98Disk({ bits, registry, folder = 'WINDOWS    ' }) {
   link(5, 9); link(9, -1); // clusters 5 and 9
   registry.copy(disk, sector(5), 0, S);
   registry.copy(disk, sector(9), S);
+  if (msdosSys) {
+    entry(root + 64, 'MSDOS   SYS', 0x07, 11, msdosSys.length);
+    link(11, -1);
+    disk.write(msdosSys, sector(11), 'latin1');
+  }
   return { disk, second: sector(9) };
 }
 
@@ -235,6 +240,29 @@ test('Windows 95, 98 and Me: the heads and sectors a disk was made with, when it
   b.writeUInt16LE(0xffff, 26);
   assert.equal(await geometry(), null);
   assert.equal(await diskGeometry(async () => Buffer.alloc(0)), null);
+});
+
+test('Windows 95 is told from 98 and Me by its MSDOS.SYS, and full speed waits for its desktop', async () => {
+  const is95 = (msdosSys, bits = 16) => {
+    const { disk } = win98Disk({ bits, registry: registryWith([0x08, 0x05, 0, 0]), msdosSys });
+    return isWindows95(async (at, length) => Buffer.from(disk.subarray(at, at + length)));
+  };
+  const text = '[Paths]\r\nWinDir=C:\\WINDOWS\r\n[Options]\r\nBootMulti=1\r\nBootGUI=1\r\n';
+  assert.equal(await is95(text), true);
+  assert.equal(await is95(text, 32), true);
+  assert.equal(await is95(`${text}WinVer=4.10.2222\r\n`), false, 'Windows 98');
+  assert.equal(await is95(`${text}WinVer=4.90.3000\r\n`), false, 'Windows Me');
+  assert.equal(await is95('MZ, the MS-DOS 6 one'), false);
+  assert.equal(await is95(null), false);
+  assert.equal(await isWindows95(async () => Buffer.alloc(0)), false, 'an empty disk');
+
+  const { isDesktop } = await import('../src/slowstart.js');
+  const picture = (size) => isDesktop(Buffer.from(`P6\n${size}\n255\n\0\0\0`, 'latin1'));
+  assert.equal(picture('640 480'), true, 'the sign-in box');
+  assert.equal(picture('1024 768'), true);
+  assert.equal(picture('720 400'), false, 'the BIOS, MS-DOS and ScanDisk');
+  assert.equal(picture('320 400'), false, 'the logo');
+  assert.equal(isDesktop(Buffer.alloc(0)), false);
 });
 
 // ---------- the console's mouse on Windows 95, 98 and Me (win9x-mouse.js) ----------
