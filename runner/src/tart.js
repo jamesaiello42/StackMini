@@ -16,7 +16,8 @@ import { checkImage } from './imagecheck.js';
 import { vncScreenshot } from './vncshot.js';
 import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR } from './util.js';
 
-const jobs = new Map(); // id -> { state, error }
+const jobs = new Map(); // id -> the promise of its setup
+const setups = new Map(); // id -> { child, cancelled }: a setup that is going on, so deleting the VM can stop it
 const INTERRUPTED = 'the download or install stopped when the StackMini runner restarted';
 /** A 'creating' state left on disk with no create job in this runner: a restart cut it off. */
 const interrupted = (id, st) => st?.state === 'creating' && !jobs.has(id);
@@ -182,10 +183,13 @@ function readState(p) {
   }
 }
 
-function spawnLogged(bin, args, logFile) {
+function spawnLogged(bin, args, logFile, setup = null) {
   return new Promise((resolve, reject) => {
+    if (setup?.cancelled) return reject(new Error('the VM was deleted'));
     const out = fs.openSync(logFile, 'a');
     const child = spawn(bin, args, { stdio: ['ignore', out, out] });
+    fs.closeSync(out);
+    if (setup) setup.child = child;
     child.on('error', reject);
     child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`tart ${args[0]} exited with ${code}; see log`))));
   });
@@ -205,6 +209,8 @@ export async function prepare(spec) {
   // An earlier try that failed or was cut off may have left a half-made Tart VM of this name.
   if (existing) await run(bin, ['delete', name]).catch(() => {});
   const diskGB = isLinux(spec) ? String(Math.max(4, parseInt(spec.diskGB, 10) || 20)) : String(Math.max(30, parseInt(spec.diskGB, 10) || 80));
+  const setup = { child: null, cancelled: false };
+  setups.set(spec.id, setup);
   const job = (async () => {
     try {
       if (isLinux(spec)) {
@@ -212,16 +218,19 @@ export async function prepare(spec) {
       } else if (spec.tart?.source === 'image') {
         const image = spec.tart.image || 'ghcr.io/cirruslabs/macos-sequoia-base:latest';
         if (!/^\w[\w.\-/:@]*$/.test(image)) throw new Error('bad image name');
-        await spawnLogged(bin, ['clone', image, name], p.createLog);
-        await spawnLogged(bin, ['set', name, '--disk-size', diskGB], p.createLog).catch(() => {});
+        await spawnLogged(bin, ['clone', image, name], p.createLog, setup);
+        await spawnLogged(bin, ['set', name, '--disk-size', diskGB], p.createLog, setup).catch(() => {});
       } else {
         const ipsw = spec.tart?.ipsw || 'latest';
-        await spawnLogged(bin, ['create', name, '--from-ipsw', ipsw, '--disk-size', diskGB], p.createLog);
+        await spawnLogged(bin, ['create', name, '--from-ipsw', ipsw, '--disk-size', diskGB], p.createLog, setup);
       }
       await applySettings(spec);
       writeState(p, { state: 'ready' });
     } catch (e) {
-      writeState(p, { state: 'error', error: e.message });
+      // nobody waits for this job, so an error here (the VM's folder is gone) would end the runner
+      try { writeState(p, { state: 'error', error: e.message }); } catch (e2) { console.error(`VM ${spec.id}:`, e2.message); }
+    } finally {
+      setups.delete(spec.id);
     }
   })();
   jobs.set(spec.id, job);
@@ -381,10 +390,29 @@ async function deleteFromTart(name) {
   if (e && fs.existsSync(tartVmDir(name))) throw Object.assign(new Error(`Tart couldn't delete ${name}, so its disk is still there. Try again. (${e.message})`), { status: 409 });
 }
 
+/**
+ * Stops a download or install that is still going on. Tart puts the VM in its storage only at the
+ * end, so without this the disk of a VM deleted before then would appear after the delete.
+ */
+async function cancelSetup(id) {
+  const setup = setups.get(id);
+  if (!setup) return;
+  setup.cancelled = true;
+  const job = jobs.get(id);
+  // SIGINT lets Tart clear its temporary files; one that doesn't end by itself is killed
+  try { setup.child?.kill('SIGINT'); } catch {}
+  const timer = setTimeout(() => { try { setup.child?.kill('SIGKILL'); } catch {} }, 10_000);
+  await job.catch(() => {});
+  clearTimeout(timer);
+}
+
 export async function remove(id) {
+  await cancelSetup(id);
   await stop(id, { force: true }).catch(() => {});
   await sleep(500);
   const bin = which('tart');
+  // without Tart nothing can be deleted, but its files may well be there
+  if (!bin && fs.existsSync(tartVmDir(vmName(id)))) throw err("Tart isn't installed any more, so StackMini can't delete this VM's disk. Install Tart again, then delete the VM.", 409);
   if (bin) {
     // the VM's folder here goes last: without it nothing shows that Tart still has these
     for (const sn of readSnaps(id)) await deleteFromTart(snapName(id, sn.name));
