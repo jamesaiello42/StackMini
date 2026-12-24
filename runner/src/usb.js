@@ -12,7 +12,6 @@
 // devices start through a root wrapper, so QEMU can take those devices from macOS too
 // (wired Xbox controllers, for example). See scripts/vmm-qemu-capture.
 import fs from 'node:fs';
-import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { run, err } from './util.js';
 import { QmpSession } from './qmp.js';
@@ -76,31 +75,6 @@ export function devicesFromIoreg(tree) {
     for (const c of node.IORegistryEntryChildren || []) walk(c);
   };
   for (const n of Array.isArray(tree) ? tree : [tree]) walk(n);
-  return out;
-}
-
-/** Devices from sysfs (Linux). */
-export function devicesFromSysfs(root = '/sys/bus/usb/devices') {
-  let names = [];
-  try { names = fs.readdirSync(root); } catch { return []; }
-  const out = [];
-  for (const n of names) {
-    if (n.includes(':')) continue; // interfaces, not devices
-    const dir = path.join(root, n);
-    const rd = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8').trim(); } catch { return null; } };
-    const vendorId = rd('idVendor');
-    const productId = rd('idProduct');
-    if (!vendorId || !productId) continue;
-    out.push({
-      vendorId, productId,
-      name: rd('product') || 'USB device',
-      vendor: rd('manufacturer'),
-      serial: rd('serial'),
-      bus: Number(rd('busnum')) || null,
-      addr: Number(rd('devnum')) || null,
-      deviceClass: parseInt(rd('bDeviceClass') || '0', 16),
-    });
-  }
   return out;
 }
 
@@ -171,25 +145,16 @@ export function usbCaptureInfo() {
 
 /** USB devices plugged into the host that make sense to pass through (no hubs, no root hubs). */
 export async function listHostUsb() {
-  let devices = [];
-  if (process.platform === 'darwin') {
-    const { stdout } = await run('/usr/sbin/ioreg', ['-p', 'IOUSB', '-l', '-a']);
-    devices = devicesFromIoreg(parsePlist(stdout));
-    const drivers = await macosDrivers();
-    for (const d of devices) d.macosDriver = driverOf(drivers, d);
-  } else if (process.platform === 'linux') {
-    devices = devicesFromSysfs();
-  } else {
-    return { available: false, devices: [], hint: 'USB passthrough works on macOS and Linux hosts' };
-  }
+  if (process.platform !== 'darwin') return { available: false, devices: [], hint: 'USB passthrough needs a Mac' };
+  const { stdout } = await run('/usr/sbin/ioreg', ['-p', 'IOUSB', '-l', '-a']);
+  let devices = devicesFromIoreg(parsePlist(stdout));
+  const drivers = await macosDrivers();
+  for (const d of devices) d.macosDriver = driverOf(drivers, d);
   devices = devices.filter((d) => d.deviceClass !== 9 && d.vendorId !== '1d6b');
   for (const d of devices) d.kind = gamepadKind(d);
   // controllers first, then by bus and address
   devices.sort((a, b) => !!b.kind - !!a.kind || (a.bus ?? 0) - (b.bus ?? 0) || (a.addr ?? 0) - (b.addr ?? 0));
-  const hint = process.platform === 'linux' && !devices.length && !fs.existsSync('/dev/bus/usb')
-    ? 'No USB devices visible. The runner needs access to /dev/bus/usb.'
-    : null;
-  return { available: true, devices, hint, capture: usbCaptureInfo() };
+  return { available: true, devices, hint: null, capture: usbCaptureInfo() };
 }
 
 // ---------- attaching to a VM (QMP) ----------
@@ -289,7 +254,7 @@ export function detachUsb(qmpSock, id) {
 /** Why a live attach probably failed, and what to do about it. */
 export function attachFailHint(dev, platform = process.platform, capture = usbCaptureInfo()) {
   if (platform !== 'darwin') {
-    return "QEMU couldn't open the device. Check it's still plugged in and that the runner may access /dev/bus/usb (udev rules, or the Docker device mapping).";
+    return "QEMU couldn't open the device. Check it's still plugged in.";
   }
   const pad = gamepadKind(dev) === 'gamepad';
   const held = dev.macosDriver ? ` (macOS driver: ${dev.macosDriver})` : '';

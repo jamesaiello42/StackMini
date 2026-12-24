@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-test('USB: macOS ioreg plist and Linux sysfs are read the same way', async () => {
-  const { parsePlist, devicesFromIoreg, devicesFromSysfs, persistentUsbArgs, usbDeviceId } = await import('../src/usb.js');
+test('USB: devices are read from the macOS ioreg plist', async () => {
+  const { parsePlist, devicesFromIoreg, persistentUsbArgs, usbDeviceId } = await import('../src/usb.js');
   const xml = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
     <key>IORegistryEntryName</key><string>Root</string>
     <key>IORegistryEntryChildren</key><array>
@@ -22,19 +22,6 @@ test('USB: macOS ioreg plist and Linux sysfs are read the same way', async () =>
   assert.equal(devs.length, 2);
   const uno = devs.find((d) => d.vendorId === '2341');
   assert.deepEqual(uno, { vendorId: '2341', productId: '0043', name: 'Arduino Uno & Co', vendor: 'Arduino', serial: 'A1B2', bus: 2, addr: 3, deviceClass: 2, location: 0x2100000 });
-
-  const fs = await import('node:fs');
-  const os = await import('node:os');
-  const path = await import('node:path');
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sysfs-'));
-  const dev = (name, files) => { fs.mkdirSync(path.join(root, name)); for (const [k, v] of Object.entries(files)) fs.writeFileSync(path.join(root, name, k), `${v}\n`); };
-  dev('1-1', { idVendor: '0781', idProduct: '5583', product: 'Ultra Fit', manufacturer: 'SanDisk', busnum: 1, devnum: 4, bDeviceClass: '00' });
-  dev('1-1:1.0', { bInterfaceClass: '08' });
-  dev('usb1', { idVendor: '1d6b', idProduct: '0002', busnum: 1, devnum: 1, bDeviceClass: '09' });
-  const linux = devicesFromSysfs(root);
-  assert.deepEqual(linux.find((d) => d.vendorId === '0781'), { vendorId: '0781', productId: '5583', name: 'Ultra Fit', vendor: 'SanDisk', serial: null, bus: 1, addr: 4, deviceClass: 0 });
-  assert.equal(linux.length, 2, 'interfaces are skipped');
-  fs.rmSync(root, { recursive: true });
 
   assert.deepEqual(persistentUsbArgs([{ vendorId: '2341', productId: '0043' }]),
     ['-device', 'usb-host,bus=xhci.0,vendorid=0x2341,productid=0x0043,id=usbp-2341-0043-0']);
@@ -53,7 +40,7 @@ test('game controllers are recognized, with useful attach hints', async () => {
   assert.match(attachFailHint(pad, 'darwin', { supported: true, enabled: false }), /enable-usb-capture-macos\.sh.*Xbox Wireless Adapter/);
   assert.match(attachFailHint(pad, 'darwin', { supported: true, enabled: true }), /At every start.*restart/);
   assert.match(attachFailHint({ vendorId: '0781', productId: '5581' }, 'darwin', { supported: true, enabled: false }), /eject it first/);
-  assert.match(attachFailHint(pad, 'linux', { supported: false, enabled: false }), /\/dev\/bus\/usb/);
+  assert.match(attachFailHint(pad, 'linux', { supported: false, enabled: false }), /still plugged in/);
 });
 
 test('USB on macOS: a device a macOS driver holds is found, so an attach that can\'t work says why', async () => {

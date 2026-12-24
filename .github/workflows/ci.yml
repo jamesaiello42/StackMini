@@ -112,7 +112,3 @@ jobs:
         with:
           context: web
           push: false
-      - uses: docker/build-push-action@v7
-        with:
-          context: runner
-          push: false
