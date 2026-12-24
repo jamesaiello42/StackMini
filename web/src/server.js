@@ -35,6 +35,7 @@ import { updatesRoutes } from './os-updates.js';
 import { appsRoutes } from './apps.js';
 import { containersRoutes } from './containers.js';
 import { publicApps } from './app-catalog.js';
+import { MAX_APPS } from './app-rules.js';
 import { startIdle } from './idle.js';
 import { inOrder, pauseAfter } from './start-order.js';
 import { historyRoutes, startHistory } from './history.js';
@@ -246,6 +247,7 @@ app.get('/api/catalog', (req, res) => {
   res.json({
     profiles: PROFILES,
     apps: publicApps(),
+    maxApps: MAX_APPS,
     catalog: CATALOG.map(({ resolve, ...rest }) => ({ ...rest, auto: !!(resolve || rest.url) })),
     cloudImages: CLOUD_IMAGES.map(({ id, name, family, urls }) => ({ id, name, family, arches: urls ? Object.keys(urls) : ['aarch64', 'x86_64'] })),
   });
