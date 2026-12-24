@@ -79,7 +79,7 @@ It needs Chrome (or Chromium, Edge, Brave) and the web app's packages, nothing e
 | `web/public/app.js` | The page's start: signing in and the router |
 | `web/public/page-*.js` | One file per page: Machines, a VM, Image library, Sandbox, Host, Settings |
 | `web/public/new-vm.js` | The New machine, Quick create and Deploy dialogs |
-| `web/public/vm-*.js` | Parts about VMs: state and buttons, hardware fields, the cards on a VM's page |
+| `web/public/vm-*.js` | Parts about VMs: state and buttons, hardware fields, and the cards on a VM's page, one file for each big one (settings, snapshots, backups, drives, storage, danger zone). `page-vm.js` puts them in order; they share its `page` object, whose `vm` is always the newest answer |
 | `web/public/common.js` | What every page uses: DOM helpers, `api()`, shared state, dialogs, toasts |
 | `web/public/folder-picker.js`, `import-appliance.js`, `backups.js`, `shares.js` | Parts used by more than one page |
 | `web/public/console.html`, `rdp.html`, `styles.css` | The console, Remote Desktop, all styles |
