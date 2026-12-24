@@ -30,7 +30,6 @@ What it does:
   with power buttons) without giving them your login.
 - Snapshots, scheduled live backups, templates with linked clones, encrypted VMs, port forwards,
   bridged networking, a REST API with tokens.
-- Runs on Linux with KVM too (both parts in Docker).
 
 How it's built: the web app runs in Docker; a small native "runner" on the Mac starts QEMU/Tart,
 because containers on macOS can't use the hypervisor. The web app only talks to the runner over
@@ -83,7 +82,7 @@ Status: beta, MIT. `<repo URL>`. Happy to answer questions about the setup.
 **Text:**
 
 StackMini is a self-hosted web dashboard for running Linux, Windows on ARM and macOS virtual
-machines on a Mac (or a Linux box with KVM).
+machines on a Mac.
 
 Most Mac VM software assumes you're sitting at the Mac. I wanted to treat a Mac mini as a server:
 manage it from any browser, script it through an API, and share one VM's screen with someone for

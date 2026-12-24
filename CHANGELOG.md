@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **StackMini runs on Macs only.** Setup on a Linux machine is gone: it was never tested on a real one, and Proxmox does that job. `setup.sh` now says so and stops there. The runner's Docker image and the code for a Linux host's bridges and USB devices went with it. Restart the runner after updating. Linux VMs on your Mac work as before.
 - **Deleting a macOS VM while it is still downloading or installing really deletes it.** The download went on, and about 30 GB of disk appeared after the VM was gone from StackMini; the runner also crashed at that moment. The download is now stopped first. If Tart is missing, StackMini says so instead of forgetting the VM's disk. Restart the runner after updating.
 - **The fake internet is one click, and turns itself off:** **Set up fake internet** on the Sandbox page now finishes by itself, and its card shows how far it is. A file check turns the helper on, and it shuts down again when no check needs it, which frees 1 GB of memory.
 - **MIDI music plays in Windows 95 and 98.** Their Sound Blaster was missing its music chip, so .mid files were silent. Restart the runner after updating, then shut the machine down and start it once.

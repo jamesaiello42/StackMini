@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# One-command setup for VM Manager on a Mac (or a Linux box with KVM).
+# One-command setup for VM Manager on a Mac.
 #   ./setup.sh
 set -euo pipefail
 cd "$(dirname "$0")"
+
+[ "$(uname -s)" = "Darwin" ] || { echo "StackMini runs on Macs only. On Linux, try Proxmox: https://www.proxmox.com" >&2; exit 1; }
 
 # Commit checks: every commit (yours or a coding assistant's) must pass scripts/check.sh first
 if [ -d .git ] && [ "$(git config core.hooksPath 2>/dev/null)" != "scripts/git-hooks" ]; then
@@ -50,49 +52,40 @@ fi
 if ! grep -q '^TLS_HOSTNAMES=' .env; then
   names=""
   if command -v scutil >/dev/null 2>&1; then names="$(scutil --get LocalHostName 2>/dev/null || true)"; [ -n "$names" ] && names="$names.local"; fi
-  lan=$( (ipconfig getifaddr en0 || ipconfig getifaddr en1 || hostname -I | awk '{print $1}') 2>/dev/null | head -1 || true)
+  lan=$( (ipconfig getifaddr en0 || ipconfig getifaddr en1) 2>/dev/null | head -1 || true)
   [ -n "$lan" ] && names="${names:+$names,}$lan"
   echo "TLS_HOSTNAMES=$names" >> .env
   export TLS_HOSTNAMES="$names"
 fi
 
 # 2. runner + web
-case "$(uname -s)" in
-  Darwin)
-    ./runner/scripts/install-macos.sh
-    if ! command -v docker >/dev/null 2>&1; then
-      echo
-      bold "Docker is not installed. Install Docker Desktop (or OrbStack), start it, then run ./setup.sh again."
-      exit 1
-    fi
-    if docker compose version >/dev/null 2>&1; then
-      COMPOSE="docker compose"
-    elif command -v docker-compose >/dev/null 2>&1; then
-      COMPOSE="docker-compose"
-    else
-      echo
-      bold "Docker Compose is missing."
-      echo "  Your 'docker' command has no 'compose' plugin. This happens when Docker was installed"
-      echo "  with 'brew install docker' instead of Docker Desktop. Fix it with one of these:"
-      echo "    - Install Docker Desktop (https://www.docker.com/products/docker-desktop/), start it, run ./setup.sh again"
-      echo "    - Or: brew install docker-compose   then run ./setup.sh again"
-      exit 1
-    fi
-    if ! docker info >/dev/null 2>&1; then
-      echo
-      bold "Docker is installed but not running. Start Docker Desktop (or 'colima start'), wait for it, then run ./setup.sh again."
-      exit 1
-    fi
-    $COMPOSE up -d --build
-    ;;
-  Linux)
-    [ -e /dev/kvm ] || echo "Warning: /dev/kvm not found; VMs will be emulated (slow)."
-    docker compose -f docker-compose.linux.yml up -d --build
-    ;;
-  *) echo "Unsupported OS"; exit 1 ;;
-esac
+./runner/scripts/install-macos.sh
+if ! command -v docker >/dev/null 2>&1; then
+  echo
+  bold "Docker is not installed. Install Docker Desktop (or OrbStack), start it, then run ./setup.sh again."
+  exit 1
+fi
+if docker compose version >/dev/null 2>&1; then
+  COMPOSE="docker compose"
+elif command -v docker-compose >/dev/null 2>&1; then
+  COMPOSE="docker-compose"
+else
+  echo
+  bold "Docker Compose is missing."
+  echo "  Your 'docker' command has no 'compose' plugin. This happens when Docker was installed"
+  echo "  with 'brew install docker' instead of Docker Desktop. Fix it with one of these:"
+  echo "    - Install Docker Desktop (https://www.docker.com/products/docker-desktop/), start it, run ./setup.sh again"
+  echo "    - Or: brew install docker-compose   then run ./setup.sh again"
+  exit 1
+fi
+if ! docker info >/dev/null 2>&1; then
+  echo
+  bold "Docker is installed but not running. Start Docker Desktop (or 'colima start'), wait for it, then run ./setup.sh again."
+  exit 1
+fi
+$COMPOSE up -d --build
 
-ip=$( (ipconfig getifaddr en0 || ipconfig getifaddr en1 || hostname -I | awk '{print $1}') 2>/dev/null | head -1 || true)
+ip=$( (ipconfig getifaddr en0 || ipconfig getifaddr en1) 2>/dev/null | head -1 || true)
 scheme=http
 case "${HTTPS:-off}" in on | true | 1 | yes | self-signed) scheme=https ;; esac
 [ -n "${TLS_CERT:-}" ] && scheme=https

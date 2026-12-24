@@ -15,7 +15,7 @@
 #        ./runner/scripts/enable-usb-capture-macos.sh --remove   (uninstall)
 set -euo pipefail
 
-[ "$(uname -s)" = "Darwin" ] || { echo "This script is for macOS. On Linux, give the runner access to /dev/bus/usb instead."; exit 1; }
+[ "$(uname -s)" = "Darwin" ] || { echo "This script is for macOS."; exit 1; }
 
 PREFIX="/opt/vmmanager/bin"
 HELPER="$PREFIX/vmm-qemu-capture"

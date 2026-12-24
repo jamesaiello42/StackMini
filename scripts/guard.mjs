@@ -49,9 +49,7 @@ export const LOCKED = {
   'setup.sh': INSTALL,
   'runner/scripts/install-macos.sh': INSTALL,
   'docker-compose.yml': INSTALL,
-  'docker-compose.linux.yml': INSTALL,
   'web/Dockerfile': INSTALL,
-  'runner/Dockerfile': INSTALL,
   '.env.example': SECURITY,
   '.github/workflows/ci.yml': GUARD,
 };

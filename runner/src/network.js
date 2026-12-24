@@ -1,7 +1,6 @@
 // Bridged networking: VMs get their own address on the LAN.
 //  macOS: socket_vmnet (https://github.com/lima-vm/socket_vmnet) running as root, so QEMU itself
 //         stays unprivileged. Set up with runner/scripts/enable-bridged-macos.sh.
-//  Linux: an existing bridge (e.g. br0) through qemu-bridge-helper.
 // It also discovers VM IP addresses (guest agent first, then the host's ARP table).
 import fs from 'node:fs';
 import { withAgent } from './guestagent.js';
@@ -16,7 +15,6 @@ import { webForward } from './webonly.js';
 const VMNET_DIRS = ['/var/run', '/opt/homebrew/var/run', '/usr/local/var/run'];
 const VMNET_CLIENTS = ['/opt/socket_vmnet/bin/socket_vmnet_client', '/opt/homebrew/opt/socket_vmnet/bin/socket_vmnet_client',
   '/usr/local/opt/socket_vmnet/bin/socket_vmnet_client'];
-const BRIDGE_HELPERS = ['/usr/lib/qemu/qemu-bridge-helper', '/usr/libexec/qemu-bridge-helper', '/opt/homebrew/libexec/qemu-bridge-helper'];
 
 /** Stable, locally-administered MAC address per VM (QEMU's 52:54:00 prefix). */
 export function macFor(id) {
@@ -37,14 +35,6 @@ function vmnetSockets() {
   return out;
 }
 
-function linuxBridges() {
-  try {
-    return fs.readdirSync('/sys/class/net').filter((n) => fs.existsSync(`/sys/class/net/${n}/bridge`));
-  } catch {
-    return [];
-  }
-}
-
 /** Which of these TCP ports another program on this computer already has. */
 export async function busyPorts(ports) {
   const free = (port, host) => new Promise((resolve) => {
@@ -57,25 +47,16 @@ export async function busyPorts(ports) {
 }
 
 export function bridgedInfo() {
-  if (process.platform === 'darwin') {
-    const socks = vmnetSockets();
-    const client = VMNET_CLIENTS.find((p) => fs.existsSync(p));
-    const ifaces = Object.keys(socks);
-    return {
-      available: !!client && ifaces.length > 0,
-      interfaces: ifaces,
-      // Tart (macOS guests) bridges natively without socket_vmnet
-      tartInterfaces: physicalInterfaces(),
-      hint: !client || !ifaces.length ? 'Run ./runner/scripts/enable-bridged-macos.sh once (asks for your password)' : null,
-    };
-  }
-  const bridges = linuxBridges();
-  const helper = BRIDGE_HELPERS.find((p) => fs.existsSync(p));
+  if (process.platform !== 'darwin') return { available: false, interfaces: [], tartInterfaces: [], hint: 'Bridged networking needs a Mac' };
+  const socks = vmnetSockets();
+  const client = VMNET_CLIENTS.find((p) => fs.existsSync(p));
+  const ifaces = Object.keys(socks);
   return {
-    available: bridges.length > 0 && !!helper,
-    interfaces: bridges,
-    tartInterfaces: [],
-    hint: !bridges.length ? 'Create a Linux bridge (e.g. br0) that contains your LAN interface' : !helper ? 'qemu-bridge-helper not found' : null,
+    available: !!client && ifaces.length > 0,
+    interfaces: ifaces,
+    // Tart (macOS guests) bridges natively without socket_vmnet
+    tartInterfaces: physicalInterfaces(),
+    hint: !client || !ifaces.length ? 'Run ./runner/scripts/enable-bridged-macos.sh once (asks for your password)' : null,
   };
 }
 
@@ -110,12 +91,9 @@ export function netdevFor(net, id, forwards = '', vmId = '') {
   if (!info.available || !info.interfaces.includes(iface)) {
     throw new Error(`Bridged networking on "${iface || '?'}" is not set up on this host. ${info.hint || ''}`.trim());
   }
-  if (process.platform === 'darwin') {
-    // socket_vmnet hands QEMU one connected socket as fd 3, so a VM has at most one bridged card
-    const client = VMNET_CLIENTS.find((p) => fs.existsSync(p));
-    return { netdev: `socket,id=${id},fd=3`, wrap: [client, vmnetSockets()[iface]] };
-  }
-  return { netdev: `bridge,id=${id},br=${iface}`, wrap: null };
+  // socket_vmnet hands QEMU one connected socket as fd 3, so a VM has at most one bridged card
+  const client = VMNET_CLIENTS.find((p) => fs.existsSync(p));
+  return { netdev: `socket,id=${id},fd=3`, wrap: [client, vmnetSockets()[iface]] };
 }
 
 /**
@@ -193,15 +171,8 @@ async function arpTable() {
   if (Date.now() - arpCache.at < 3000) return arpCache.table;
   const table = new Map();
   try {
-    if (process.platform === 'linux') {
-      for (const line of fs.readFileSync('/proc/net/arp', 'utf8').split('\n').slice(1)) {
-        const f = line.trim().split(/\s+/);
-        if (f.length >= 4 && f[3] !== '00:00:00:00:00:00') table.set(normMac(f[3]), f[0]);
-      }
-    } else {
-      const { stdout } = await run('arp', ['-an']);
-      for (const [mac, ip] of parseArpDarwin(stdout)) table.set(mac, ip);
-    }
+    const { stdout } = await run('arp', ['-an']);
+    for (const [mac, ip] of parseArpDarwin(stdout)) table.set(mac, ip);
   } catch {}
   arpCache = { at: Date.now(), table };
   return table;

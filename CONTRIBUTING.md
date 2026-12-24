@@ -33,7 +33,7 @@ The tests are split by topic. `runner/test/runner.test.js` has QEMU's command li
 
 `node web/test/live-check.mjs` tries the features that work by the clock on a real Ubuntu VM: free space and network traffic, automatic snapshots, a restart after a live snapshot, the health check's restart, and timers. It takes about 15 minutes and downloads about 600 MB. `LIVE_ONLY=everyday` tries the ones used by hand instead: protection, web pages, notes on snapshots, saved commands, the storage page and the start order. It uses a scratch folder too, and never sees your VMs.
 
-CI also boots a real (emulated) VM through the API, restores its backup and compares the disks, builds both Docker images and runs shellcheck. Changes to documentation alone don't start it.
+CI also boots a real (emulated) VM through the API, restores its backup and compares the disks, builds the web app's Docker image and runs shellcheck. Changes to documentation alone don't start it.
 
 ## Screenshots and demo GIFs
 
@@ -64,7 +64,7 @@ It needs Chrome (or Chromium, Edge, Brave) and the web app's packages, nothing e
 | `runner/src/guestagent.js` | QEMU guest agent client: file copy, folder listing, mounting shared folders |
 | `runner/src/sandbox.js`, `filecheck.js`, `runstore.js` | Sandbox runs, file checks, and the records both keep of their runs |
 | `web/public/console-tools.js` | Console clipboard panel, Files panel, drag and drop, paste |
-| `runner/src/usb.js` | Host USB device listing (ioreg / sysfs), controller recognition, live attach/detach over QMP, USB capture detection |
+| `runner/src/usb.js` | Host USB device listing (ioreg), controller recognition, live attach/detach over QMP, USB capture detection |
 | `runner/scripts/vmm-qemu-capture` | Root wrapper (installed by `enable-usb-capture-macos.sh`) that starts QEMU as root, then drops to the user |
 | `runner/src/audio.js` | Audio-only VNC client that streams VM sound to the console |
 | `web/src/server.js` | Starts the web app: signing in, sessions, API tokens, and the order of the routes. Everything mounted after the sign-in check needs a session |
@@ -88,5 +88,5 @@ It needs Chrome (or Chromium, Edge, Brave) and the web app's packages, nothing e
 
 - Keep dependencies minimal: the web app has two (`express`, `ws`), the runner has one (`ws`).
 - Anything user-supplied that reaches a command line or the filesystem must be validated (see `validateVm`).
-- New VM features should work on both macOS (HVF) and Linux (KVM). If one can't, say so in the UI.
+- StackMini is for Macs: new VM features must work on macOS (HVF). Linux as the host isn't supported. The runner still starts there with emulated VMs, only because CI and the tests run on Linux.
 - Add or update tests for behavior changes.
