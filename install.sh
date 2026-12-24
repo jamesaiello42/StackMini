@@ -56,10 +56,10 @@ else
   DIR="${STACKMINI_DIR:-$HOME/StackMini}"
   REPO="${STACKMINI_REPO:-https://github.com/jamesaiello42/StackMini.git}"
   if [ -d "$DIR/.git" ]; then
-    bold "==> Updating $DIR…"
+    bold "==> Updating ${DIR}…"
     git -C "$DIR" pull --ff-only
   else
-    bold "==> Getting StackMini into $DIR…"
+    bold "==> Getting StackMini into ${DIR}…"
     git clone "$REPO" "$DIR" || fail "couldn't clone $REPO. If the repository is private, clone it yourself (git clone …), then run ./install.sh inside it."
   fi
 fi

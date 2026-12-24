@@ -41,7 +41,7 @@ echo "    You may be asked for your Mac password."
 sudo mkdir -p "$PREFIX/bin"
 sudo install -o root -g wheel -m 755 "$SRC/socket_vmnet" "$SRC/socket_vmnet_client" "$PREFIX/bin/"
 
-echo "==> Installing a root service bridged to $IFACE…"
+echo "==> Installing a root service bridged to ${IFACE}…"
 TMP="$(mktemp)"
 cat > "$TMP" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
