@@ -486,6 +486,38 @@ test('image library: stops before filling the drive, one upload per name, and ti
   assert.deepEqual(left().sort(), ['.safelib-notes.txt.part', 'safelib3.iso'], "only the library's own unfinished files go");
 });
 
+test('macOS VMs: deleting one that is still downloading stops the download, so its disk does not appear later', async () => {
+  const tart = await import('../src/tart.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tart-'));
+  // like Tart: the VM is only put in its storage when the download is complete
+  fs.writeFileSync(path.join(home, 'tart'), `#!/bin/sh
+case "$1" in
+  clone) trap 'exit 1' INT; touch "$TART_HOME/started"
+    i=0; while [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done
+    mkdir -p "$TART_HOME/vms/$3" ;;
+  delete) [ -d "$TART_HOME/vms/$2" ] && rm -r "$TART_HOME/vms/$2" ;;
+esac
+`, { mode: 0o755 });
+  const before = { PATH: process.env.PATH, TART_HOME: process.env.TART_HOME };
+  process.env.PATH = `${home}${path.delimiter}${before.PATH}`;
+  process.env.TART_HOME = home;
+  try {
+    await tart.prepare({ id: 'tartsafe2', os: 'macos', tart: { source: 'image' } });
+    for (let i = 0; i < 100 && !fs.existsSync(path.join(home, 'started')); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(fs.existsSync(path.join(home, 'started')), 'the download is going on');
+    assert.equal(tart.status('tartsafe2').install, 'creating');
+    await tart.remove('tartsafe2');
+    assert.ok(!fs.existsSync(vmDir('tartsafe2')));
+    await new Promise((r) => setTimeout(r, 2500)); // well after the download would have finished
+    assert.ok(!fs.existsSync(path.join(home, 'vms', 'vmm-tartsafe2')), 'nothing appears afterwards');
+    assert.ok(!fs.existsSync(vmDir('tartsafe2')));
+  } finally {
+    process.env.PATH = before.PATH;
+    if (before.TART_HOME === undefined) delete process.env.TART_HOME; else process.env.TART_HOME = before.TART_HOME;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("macOS VMs: a restore never leaves you without the VM, and a disk Tart couldn't delete isn't forgotten", async () => {
   const tart = await import('../src/tart.js');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tart-'));
