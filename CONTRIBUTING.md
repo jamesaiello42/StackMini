@@ -88,5 +88,5 @@ It needs Chrome (or Chromium, Edge, Brave) and the web app's packages, nothing e
 
 - Keep dependencies minimal: the web app has two (`express`, `ws`), the runner has one (`ws`).
 - Anything user-supplied that reaches a command line or the filesystem must be validated (see `validateVm`).
-- New VM features should work on both macOS (HVF) and Linux (KVM). If one can't, say so in the UI.
+- StackMini is for Macs: new VM features must work on macOS (HVF). Linux as the host is untested, so a feature doesn't have to work there, but don't break the Linux code: CI and the tests run on it.
 - Add or update tests for behavior changes.

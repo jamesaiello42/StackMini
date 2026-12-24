@@ -4,4 +4,4 @@
 
 - [ ] `npm test` passes in `web/` and `runner/`
 - [ ] Tried it in the browser (screenshots welcome for UI changes)
-- [ ] Tested on: <!-- e.g. Mac mini M2 / Linux + KVM -->
+- [ ] Tested on: <!-- e.g. Mac mini M2, macOS 15.2 -->

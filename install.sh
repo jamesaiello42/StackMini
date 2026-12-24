@@ -17,7 +17,7 @@ bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '\033[1mStackMini install: %s\033[0m\n' "$*" >&2; exit 1; }
 
 # ---------- the Mac ----------
-[ "$(uname -s)" = "Darwin" ] || fail "this installer is for macOS. On Linux, clone the repository and run ./setup.sh."
+[ "$(uname -s)" = "Darwin" ] || fail "this installer is for macOS. Linux as the host is untested: see the README."
 [ "$(uname -m)" = "arm64" ] || fail "StackMini needs an Apple Silicon Mac (M1 or later)."
 major="$(sw_vers -productVersion | cut -d. -f1)"
 [ "$major" -ge 14 ] || fail "StackMini needs macOS 14 (Sonoma) or later; this Mac has $(sw_vers -productVersion)."

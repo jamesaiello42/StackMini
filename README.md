@@ -4,7 +4,7 @@
 
 ### Like Proxmox, but for Mac minis
 
-**A self-hosted web dashboard for running Linux, Windows and macOS virtual machines on your Mac mini, or on any Linux box with KVM.**
+**A self-hosted web dashboard for running Linux, Windows and macOS virtual machines on your Mac mini.**
 
 Hardware-accelerated · Browser console · Ready-to-SSH Linux in one click · REST API
 
@@ -129,16 +129,10 @@ curl -fsSL https://raw.githubusercontent.com/jamesaiello42/StackMini/main/instal
 
 > **Headless Mac mini?** Turn on automatic login (System Settings → Users & Groups) and Docker's "Start when you sign in", so everything comes back after a reboot.
 
-### Linux host with KVM
-
-```bash
-./setup.sh   # on Linux it uses docker-compose.linux.yml: both parts in Docker, with /dev/kvm passed through
-```
-
 ## How it works
 
 ```
- Browser ──► Web app (Docker) ──────────► Runner (native, on the host) ──► QEMU + HVF/KVM   Linux · Windows · BSD
+ Browser ──► Web app (Docker) ──────────► Runner (native, on the host) ──► QEMU + HVF       Linux · Windows · BSD
              UI, REST API, image library    starts VMs, snapshots, stats    Tart              macOS
              console WebSocket proxy        VNC over unix socket
 ```
@@ -261,7 +255,7 @@ Start-Service qemu-ga
 - **One VM somewhere else:** open **Storage location** when creating a VM (or the field in Quick create, Clone, Deploy and Import), and type a folder.
 - **Move a VM:** on its page, **Storage & export → Move…** (shut it down first). Leave the folder empty to move it back to the default. Linked clones keep working when either they or their template move.
 - How it works: StackMini keeps an entry for every VM in `<data>/vms/<id>`. For VMs stored elsewhere it's a link to their real folder, so if a drive isn't connected the VM shows *not available* until it is. Don't rename VM folders by hand.
-- On a Mac, the runner may need permission for external drives or protected folders: System Settings → Privacy & Security → Files and Folders (or Full Disk Access) for `node`. On Linux with the Docker runner, mount the folders into the runner container as well (same path inside and out).
+- On a Mac, the runner may need permission for external drives or protected folders: System Settings → Privacy & Security → Files and Folders (or Full Disk Access) for `node`.
 - macOS guests are stored by Tart in `~/.tart` and don't use these folders.
 
 **Appliances (.ova)**
@@ -414,7 +408,6 @@ sensor:
 - On the VM's page, the **USB devices** card lists what's plugged into the host. **Attach now** hands a device to the running VM; **At every start** attaches it each time the VM boots, whenever it's plugged in. The console's **USB** button does the same live. Saved devices can be changed while the VM runs.
 - While a VM has a device, the host can't use it. Detach it (or shut the VM down) to get it back.
 - **On a Mac:** devices macOS is using can't be handed to a running VM: keyboards, mice, built-in devices, and USB drives. **Ejecting a drive isn't enough:** macOS keeps its driver on it. To use a drive in a VM, turn on USB capture (below), eject the drive in Finder but leave it plugged in, tick **At every start** and start (or restart) the VM. Devices without a macOS driver (Arduinos, many serial adapters, dongles, controllers) work best.
-- **On Linux:** the runner needs access to `/dev/bus/usb`: run it as a user with udev permission for the device, or use the Docker runner, which maps `/dev/bus/usb` in `docker-compose.linux.yml`. Devices are matched by vendor and product ID, so with two identical devices plugged in, use **Attach now**, which picks the exact one.
 - QEMU VMs only; macOS guests (Tart) don't support USB passthrough.
 
 **Game controllers and USB capture (Mac)**
@@ -444,7 +437,6 @@ sensor:
   ./runner/scripts/enable-bridged-macos.sh        # detects en0/en1; or pass the interface
   ```
   Then pick **Network → Bridged** on any VM. macOS guests (Tart) can bridge without the helper.
-- On Linux, create a bridge such as `br0` on the host. The runner lists the host's bridges, and the Linux Docker runner has the permissions it needs.
 - The VM's IP appears on its card once it has one. Detection uses the QEMU guest agent when the guest runs it (Quick Create VMs do), and otherwise the host's ARP table. Bridging works over Ethernet. Many Wi-Fi access points reject bridged traffic, so use a cable for the Mac mini.
 
 **Backups**
@@ -670,10 +662,10 @@ launchctl kickstart -k gui/$(id -u)/com.vmmanager.runner   # after an update: re
 - **"Runner offline":** check the runner log. Some Docker setups, such as Colima, can't reach services bound to the Mac's `127.0.0.1`. Set `RUNNER_BIND=0.0.0.0` in `.env` and re-run the runner installer. The token still protects the runner, but your firewall should block port 7070 from outside.
 - **A VM won't start:** the error appears as a notification. The exact QEMU command is under **Details → Logs**.
 - **Black console:** many Linux installers and cloud images write to the serial console first. Check **Logs → Serial console**.
-- **Bridged option is greyed out:** on a Mac, run `./runner/scripts/enable-bridged-macos.sh`. On Linux, create a bridge (`br0`). The hint under the Network field says what's missing.
+- **Bridged option is greyed out:** run `./runner/scripts/enable-bridged-macos.sh`. The hint under the Network field says what's missing.
 - **Bridged VM gets no IP:** check that the VM requests one with DHCP, and that the Mac is on Ethernet rather than Wi-Fi. Your router's client list shows the VM's MAC, which is listed on its card.
 - **Backup failed:** the VM's Backups card shows the error. Usually the drive isn't mounted or is full. Use **Test** under Settings to check the folder.
-- **USB device won't attach:** on a Mac, devices macOS is using (USB drives, even ejected ones, keyboards, mice, wired Xbox controllers) need USB capture, then **At every start** and a VM restart. On Linux, check the runner's access to `/dev/bus/usb` (udev rules, or the Docker runner's device mapping). The VM's **Logs** show QEMU's own message.
+- **USB device won't attach:** devices macOS is using (USB drives, even ejected ones, keyboards, mice, wired Xbox controllers) need USB capture, then **At every start** and a VM restart. The VM's **Logs** show QEMU's own message.
 - **"Too many wrong passwords":** wait the time shown, or run `docker compose restart web` to clear it. With Docker Desktop, every device on your network can reach the container from the same address, so one device's mistakes can lock out new logins from the others too. Browsers already signed in are not affected.
 - **Can't open the UI after `HTTPS=on`:** use `https://`, not `http://`. If the address bar shows a name or IP the certificate doesn't cover, add it to `TLS_HOSTNAMES` and run `docker compose up -d`.
 - **Sandbox run ends with "guest agent didn't answer":** the template needs the `qemu-guest-agent` package, enabled at boot. Install it in the template (turn the template back into a VM, start it, `sudo apt install qemu-guest-agent`, shut down, make it a template again).
@@ -682,7 +674,7 @@ launchctl kickstart -k gui/$(id -u)/com.vmmanager.runner   # after an update: re
 
 ## StackMini vs. Proxmox
 
-StackMini is a lightweight manager for a Mac (or Linux box), not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots, encryption, and an API. Proxmox still does much more: real clusters with shared storage and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough. Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps StackMini fills.
+StackMini is a lightweight manager for a Mac, not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots, encryption, and an API. Proxmox still does much more: real clusters with shared storage and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough. Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps StackMini fills.
 
 *Proxmox is a trademark of Proxmox Server Solutions GmbH. StackMini is an independent project and is not affiliated with or endorsed by Proxmox.*
 
@@ -698,6 +690,15 @@ Login uses a signed, httpOnly session cookie. Requests that change anything also
 - **Content-Security-Policy:** pages may run only StackMini's own scripts, so text that slipped into a page can't run code, and the UI can't be framed by another site.
 - **HTTPS:** set `HTTPS=on` and run `docker compose up -d`. Open `https://…:8080`; the browser warns once because the certificate is self-signed. To be sure it's yours, compare the SHA-256 fingerprint in the browser's certificate details with the one in `docker logs vm-manager`. Re-run `./setup.sh` or edit `TLS_HOSTNAMES` if you open it by another name or address.
 - **Trusted HTTPS without warnings:** with [Tailscale](https://tailscale.com) on the Mac, `tailscale serve --bg 8080` gives the UI a real certificate at `https://<mac-name>.<tailnet>.ts.net`, reachable only from your own devices. It works with `WEB_BIND=127.0.0.1` too. Leave `HTTPS=off` in that case, because Tailscale handles it.
+
+## Linux as the host (untested)
+
+StackMini is made for Macs. The code can also run on a Linux machine with KVM, but that hasn't been tested on a real one, so use it at your own risk. On Linux, [Proxmox](https://www.proxmox.com) is the proven choice. Linux VMs **on your Mac** are fully supported; this is only about the computer StackMini itself runs on.
+
+- **Setup:** `./setup.sh` uses `docker-compose.linux.yml` there, which runs both parts in Docker and passes `/dev/kvm` through.
+- **Folders on other drives:** mount them into the runner container as well, with the same path inside and out.
+- **Bridged networking:** create a bridge such as `br0` on the host.
+- **USB:** the runner needs access to `/dev/bus/usb`, which `docker-compose.linux.yml` maps. Devices are matched by vendor and product ID, so with two identical ones plugged in, use **Attach now**, which picks the exact one.
 
 ## Contributing
 
