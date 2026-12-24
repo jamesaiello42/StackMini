@@ -163,6 +163,33 @@ check('a VM frozen by a full drive says so on its card and its page, and offers 
   assert.match(await page.run(() => document.querySelector('#view').textContent), /Free some space on the drive, then click Resume/);
 });
 
+check("a bridged VM's page shows how to connect as soon as its address is known, and follows it", async () => {
+  const status = VMS.find((v) => v[0] === 'aaaa0005')[2];
+  const command = (want) => page.until(`the SSH box with ${want}`, (w) => (document.querySelector('#ssh-box')?.textContent.match(/ssh \S+@\S+?(?=Copy)/)?.[0] ?? null) === w, want);
+  assert.equal(await api('aaaa0005', { network: { mode: 'bridged' } }), 200);
+  try {
+    await page.size(1280, 900);
+    Object.assign(status, { running: true, pid: 45 });
+    await open('#/vm/aaaa0005', 'Stopped');
+    await page.until('the wait for an address', () => document.querySelector('#vm-head').textContent.includes('looking for IP'));
+    await command(null);
+    // the page stays open from here on
+    status.ip = '192.0.2.10';
+    await command('ssh user@192.0.2.10');
+    await page.run(() => { navigator.clipboard.writeText = async (x) => { window.copied = x; }; document.querySelector('#copy-ssh').click(); });
+    await page.until('the copied command', () => window.copied === 'ssh user@192.0.2.10');
+    status.ip = '192.0.2.11';
+    await command('ssh user@192.0.2.11');
+    delete status.ip;
+    await command(null);
+  } finally {
+    delete status.pid;
+    delete status.ip;
+    status.running = false;
+    await api('aaaa0005', { network: { mode: 'nat' } });
+  }
+});
+
 check('VM cards: two lines of numbers and one row of buttons, at every width', async () => {
   await open('#/', 'Machines');
   await page.until('the numbers', () => document.querySelector('.live-stats')?.textContent.includes('Disk'));
