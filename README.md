@@ -676,6 +676,8 @@ launchctl kickstart -k gui/$(id -u)/com.vmmanager.runner   # after an update: re
 
 StackMini is a lightweight manager for a Mac, not a datacenter platform. It covers the everyday home-lab basics: bridged networking, scheduled live backups, templates with linked clones, snapshots, encryption, and an API. Proxmox still does much more: real clusters with shared storage and HA, LXC containers, ZFS/Ceph, firewall and VLANs, multiple users with 2FA, and PCIe/GPU passthrough. Proxmox can't run on Apple Silicon, though, and it has no macOS guests. Those are the gaps StackMini fills.
 
+StackMini runs on Macs only. For a Linux machine, use Proxmox. Linux VMs **on your Mac** are fully supported.
+
 *Proxmox is a trademark of Proxmox Server Solutions GmbH. StackMini is an independent project and is not affiliated with or endorsed by Proxmox.*
 
 ## Security
@@ -690,15 +692,6 @@ Login uses a signed, httpOnly session cookie. Requests that change anything also
 - **Content-Security-Policy:** pages may run only StackMini's own scripts, so text that slipped into a page can't run code, and the UI can't be framed by another site.
 - **HTTPS:** set `HTTPS=on` and run `docker compose up -d`. Open `https://…:8080`; the browser warns once because the certificate is self-signed. To be sure it's yours, compare the SHA-256 fingerprint in the browser's certificate details with the one in `docker logs vm-manager`. Re-run `./setup.sh` or edit `TLS_HOSTNAMES` if you open it by another name or address.
 - **Trusted HTTPS without warnings:** with [Tailscale](https://tailscale.com) on the Mac, `tailscale serve --bg 8080` gives the UI a real certificate at `https://<mac-name>.<tailnet>.ts.net`, reachable only from your own devices. It works with `WEB_BIND=127.0.0.1` too. Leave `HTTPS=off` in that case, because Tailscale handles it.
-
-## Linux as the host (untested)
-
-StackMini is made for Macs. The code can also run on a Linux machine with KVM, but that hasn't been tested on a real one, so use it at your own risk. On Linux, [Proxmox](https://www.proxmox.com) is the proven choice. Linux VMs **on your Mac** are fully supported; this is only about the computer StackMini itself runs on.
-
-- **Setup:** `./setup.sh` uses `docker-compose.linux.yml` there, which runs both parts in Docker and passes `/dev/kvm` through.
-- **Folders on other drives:** mount them into the runner container as well, with the same path inside and out.
-- **Bridged networking:** create a bridge such as `br0` on the host.
-- **USB:** the runner needs access to `/dev/bus/usb`, which `docker-compose.linux.yml` maps. Devices are matched by vendor and product ID, so with two identical ones plugged in, use **Attach now**, which picks the exact one.
 
 ## Contributing
 

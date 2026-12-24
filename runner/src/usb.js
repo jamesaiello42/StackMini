@@ -187,7 +187,7 @@ export async function listHostUsb() {
   // controllers first, then by bus and address
   devices.sort((a, b) => !!b.kind - !!a.kind || (a.bus ?? 0) - (b.bus ?? 0) || (a.addr ?? 0) - (b.addr ?? 0));
   const hint = process.platform === 'linux' && !devices.length && !fs.existsSync('/dev/bus/usb')
-    ? 'No USB devices visible. In Docker, the runner needs /dev/bus/usb (see docker-compose.linux.yml).'
+    ? 'No USB devices visible. The runner needs access to /dev/bus/usb.'
     : null;
   return { available: true, devices, hint, capture: usbCaptureInfo() };
 }

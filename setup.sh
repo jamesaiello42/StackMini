@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# One-command setup for VM Manager on a Mac (or a Linux box with KVM).
+# One-command setup for VM Manager on a Mac.
 #   ./setup.sh
 set -euo pipefail
 cd "$(dirname "$0")"
+
+[ "$(uname -s)" = "Darwin" ] || { echo "StackMini runs on Macs only. On Linux, try Proxmox: https://www.proxmox.com" >&2; exit 1; }
 
 # Commit checks: every commit (yours or a coding assistant's) must pass scripts/check.sh first
 if [ -d .git ] && [ "$(git config core.hooksPath 2>/dev/null)" != "scripts/git-hooks" ]; then
@@ -84,10 +86,6 @@ case "$(uname -s)" in
       exit 1
     fi
     $COMPOSE up -d --build
-    ;;
-  Linux)
-    [ -e /dev/kvm ] || echo "Warning: /dev/kvm not found; VMs will be emulated (slow)."
-    docker compose -f docker-compose.linux.yml up -d --build
     ;;
   *) echo "Unsupported OS"; exit 1 ;;
 esac
