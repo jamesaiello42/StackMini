@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { findChrome, launch } from './chrome.js';
 import { freePort } from './free-port.js';
 import { APPS } from '../src/app-catalog.js';
+import { MAX_APPS } from '../src/app-rules.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'test-runner-token-123456';
@@ -443,6 +444,22 @@ check('app server: search the apps, pick some, and what you picked stays while y
     await page.until('what is missing', () => /Choose a password/.test(document.querySelector('#app-error').textContent));
     await page.run(() => document.querySelector('.modal [data-close]').click());
   }
+  assert.deepEqual(page.problems, []);
+});
+
+check('app server: the page stops at the number of apps that the server allows', async () => {
+  await page.size(1280, 844);
+  await open('#/', 'Machines');
+  await page.run(() => document.querySelector('#app-server').click());
+  await page.until('the whole list', (n) => document.querySelectorAll('.app-row').length === n, APPS.length);
+  assert.ok(APPS.length > MAX_APPS, 'the list is long enough to pick too many');
+  const ticked = await page.run((n) => {
+    for (let i = 0; i < n; i++) document.querySelectorAll('.app-row input')[i].click();
+    return document.querySelectorAll('.app-row input:checked').length;
+  }, MAX_APPS + 1);
+  assert.equal(ticked, MAX_APPS);
+  await page.until('the reason', (n) => document.body.innerText.includes(`Pick up to ${n} apps for one server`), MAX_APPS);
+  await page.run(() => document.querySelector('.modal [data-close]').click());
   assert.deepEqual(page.problems, []);
 });
 

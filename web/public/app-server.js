@@ -5,7 +5,6 @@ import { networkFields, readNetwork, setupNetworkToggle } from '/vm-hardware.js'
 import { setupGithubImport } from '/new-vm.js';
 import { containerFields, bindContainerFields, readContainer, startingApps } from '/containers.js';
 
-const MAX_APPS = 15; // the same as web/src/app-rules.js
 const IMAGE = 'ubuntu-26.04';
 
 /** The apps that have every word of the search in their name, description or category. The name counts first. */
@@ -25,7 +24,7 @@ export function hardwareFor(apps) {
 
 export function appServerModal() {
   const host = state.host || {};
-  const all = state.catalog.apps;
+  const { apps: all, maxApps } = state.catalog;
   const picked = new Set();
   let category = '';
   const own = new Set(); // hardware typed by hand stays
@@ -84,7 +83,7 @@ export function appServerModal() {
       <span class="u-minw0"><b>${esc(a.name)}</b><span class="hint">${esc(a.about)}</span>${a.note && picked.has(a.id) ? `<span class="hint app-note">${esc(a.note)}</span>` : ''}</span></label>`).join('')
       || '<div class="hint app-none">No app matches. Try another word, or another category.</div>';
     $$('input', $('#app-list', m.root)).forEach((box) => (box.onchange = () => {
-      if (box.checked && picked.size >= MAX_APPS) { box.checked = false; return toast(`Pick up to ${MAX_APPS} apps for one server`, 'err'); }
+      if (box.checked && picked.size >= maxApps) { box.checked = false; return toast(`Pick up to ${maxApps} apps for one server`, 'err'); }
       if (box.checked) picked.add(box.value); else picked.delete(box.value);
       const at = $('#app-list', m.root).scrollTop;
       draw();
