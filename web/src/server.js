@@ -12,14 +12,14 @@ import { RateLimiter } from './shares.js';
 import { DeviceCodes } from './devicelogin.js';
 import { contentSecurityPolicy } from './csp.js';
 import {
-  DATA_DIR, RUNNER_URL, RUNNER_TOKEN, ADMIN_USER, db, saveDb, findVm, runner, specFor, parseCookies,
+  DATA_DIR, RUNNER_URL, RUNNER_TOKEN, ADMIN_USER, db, saveDb, findVm, runner, isBusy, parseCookies,
   sameOrigin, wrap, bad, audit, deviceLoginOn,
 } from './core.js';
 import { consoleRoutes, refuseUpgrade, consoleUpgrade, checkUpgrade, rdpUpgrade, shareUpgrade, shareRdpUpgrade } from './console.js';
 import { libraryRoutes } from './library.js';
 import { sandboxRoutes } from './sandbox.js';
 import { trashRoutes } from './trash.js';
-import { vmsRoutes } from './vms.js';
+import { vmsRoutes, startVm } from './vms.js';
 import { fakeInternetRoutes, startFakenetWatch } from './fake-internet.js';
 import { checkTemplateRoutes } from './check-templates.js';
 import { fileCheckRoutes } from './filechecks.js';
@@ -348,10 +348,27 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 // On boot: finish interrupted provisioning and start VMs marked "autostart"
+const START_TRIES = 24;
+/** The runner can still be busy with a VM, or away, just after the Mac started. */
+async function startWhenFree(vm) {
+  for (let i = 1; ; i++) {
+    try {
+      return await startVm(vm);
+    } catch (e) {
+      if (i >= START_TRIES || !(isBusy(e) || e.status === 502)) throw e;
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+}
+
 async function onBoot() {
   for (const vm of db.vms) {
     // a move changes nothing about the VM itself, and the runner finishes it on its own
     if (vm.pending?.stage === 'moving') delete vm.pending;
+    // nobody waits for this export any more; left as it was, it would keep the VM from starting for good
+    if (vm.exportJob?.state === 'running') {
+      vm.exportJob = { state: 'error', file: vm.exportJob.file, error: `StackMini restarted during the export. Look for ${vm.exportJob.file} in the image library: if it isn't there in a while, export it again`, at: new Date().toISOString() };
+    }
   }
   for (const vm of db.vms.filter((v) => v.pending && v.pending.stage !== 'error')) {
     vm.pending = { stage: 'error', error: 'Interrupted by a restart; delete this VM and try again' };
@@ -378,7 +395,8 @@ async function onBoot() {
     try {
       const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
       if (!st.running) {
-        await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+        await startWhenFree(vm);
+        saveDb();
         console.log(`autostart: started ${vm.name}`);
         await new Promise((r) => setTimeout(r, pauseAfter(vm, auto[i + 1])));
       }

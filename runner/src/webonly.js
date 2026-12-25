@@ -77,6 +77,7 @@ export async function openWeb(file, { onRefused = () => {}, lookup } = {}) {
       const out = http.request({ host, port, method: req.method, path: url.pathname + url.search, headers: { ...headers, host: url.host, connection: 'close' } }, (answer) => {
         const { connection, 'keep-alive': keep, ...rest } = answer.headers;
         res.writeHead(answer.statusCode, rest);
+        answer.on('error', () => res.destroy()); // cut off halfway: the program has to notice
         answer.pipe(res);
       });
       out.on('socket', track);

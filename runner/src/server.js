@@ -85,7 +85,12 @@ async function readJson(req) {
     size += chunk.length;
     if (size > 1e6) throw httpError(413, 'body too large');
   }
-  return size ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; // all at once: a letter can be split over two chunks
+  if (!size) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')); // all at once: a letter can be split over two chunks
+  } catch {
+    throw httpError(400, 'the body is not JSON');
+  }
 }
 
 const awake = new Awake();
@@ -109,6 +114,11 @@ function info() {
 
 /** A route that changes VM m[1]: refused while another job has it (vmlock.js). */
 const locked = (what, handler, opts) => (m, req, url) => withVm(m[1], what, () => handler(m, req, url), opts);
+/** The same, and also refused while QEMU copies the running VM's disks for a backup. */
+const lockedAndStill = (what, handler) => locked(what, (m, req, url) => {
+  backup.refuseWhileCopying(m[1]);
+  return handler(m, req, url);
+});
 
 const routes = [
   ['GET', /^\/api\/info$/, () => info()],
@@ -131,7 +141,9 @@ const routes = [
   }, { join: true })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/stop$/, async (m, req, url) => {
     const body = await readJson(req);
-    return engineOf(url.searchParams.get('engine')).stop(m[1], { force: !!body.force });
+    const copying = backup.isCopying(m[1]);
+    const r = await engineOf(url.searchParams.get('engine')).stop(m[1], { force: !!body.force });
+    return copying ? { ...r, note: 'It was being backed up. That backup fails if the VM is off before its disks are copied.' } : r;
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/reset$/, (m, req, url) => engineOf(url.searchParams.get('engine')).reset(m[1])],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/reset-if-free$/, (m, req, url) => resetIfFree(m[1], () => engineOf(url.searchParams.get('engine')).reset(m[1]))],
@@ -149,7 +161,7 @@ const routes = [
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/pause$/, locked('being paused', (m) => qemu.pause(m[1]))],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/resume$/, locked('being resumed', (m) => qemu.resume(m[1]))],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, locked('being suspended', (m) => qemu.suspend(m[1]))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, lockedAndStill('being suspended', (m) => qemu.suspend(m[1]))],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, locked('having its saved state discarded', (m) => qemu.discardSuspend(m[1]))],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => {
     const st = engineOf(url.searchParams.get('engine')).status(m[1]);
@@ -169,16 +181,16 @@ const routes = [
   }],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/log$/, (m, req, url) => engineOf(url.searchParams.get('engine')).log(m[1])],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, (m, req, url) => engineOf(url.searchParams.get('engine')).listSnapshots(m[1])],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, locked('taking a snapshot', async (m, req, url) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots$/, lockedAndStill('taking a snapshot', async (m, req, url) => {
     const body = await readJson(req);
     return engineOf(url.searchParams.get('engine')).createSnapshot(m[1], body.name);
   })],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)\/restore$/, locked('going back to a snapshot', async (m, req, url) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)\/restore$/, lockedAndStill('going back to a snapshot', async (m, req, url) => {
     const body = await readJson(req);
     if (body.spec && body.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
     return engineOf(url.searchParams.get('engine')).restoreSnapshot(m[1], m[2], { spec: body.spec || null });
   })],
-  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)$/, locked('deleting a snapshot', (m, req, url) => engineOf(url.searchParams.get('engine')).deleteSnapshot(m[1], m[2]))],
+  ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)$/, lockedAndStill('deleting a snapshot', (m, req, url) => engineOf(url.searchParams.get('engine')).deleteSnapshot(m[1], m[2]))],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/clone$/, async (m, req, url) => {
     const spec = await readJson(req);
     if (!/^[a-z0-9]{4,32}$/.test(spec.id || '') || spec.id === m[1]) throw httpError(400, 'bad clone id');
@@ -324,7 +336,7 @@ const routes = [
   ['PUT', /^\/api\/vms\/([a-z0-9]+)\/files$/, (m, req, url) =>
     agentDo(m[1], (a, info) => ga.writeFile(a, info, url.searchParams.get('dir') || info.downloads, url.searchParams.get('name'), req))],
   // add or remove shared folders while the VM runs (see liveshares.js)
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/live$/, locked('changing its shared folders', async (m, req) => {
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/live$/, lockedAndStill('changing its shared folders', async (m, req) => {
     const body = await readJson(req);
     const spec = { ...(body.spec || {}), id: m[1] };
     isolation.refuseIfIsolated(qemu.paths(m[1]).dir, 'shared folders');

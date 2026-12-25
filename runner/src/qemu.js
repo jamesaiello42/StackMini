@@ -16,9 +16,9 @@ import { windowsDriversDisc, legacyWindows, LEGACY_NAME } from './windrivers.js'
 import { rdpForward, rdpPort } from './rdp.js';
 import { moveToTrash } from './trash.js';
 import * as isolation from './isolation.js';
-import { paths, diskErrors, DISK_ID_RE, extraDiskFile, monitorSock, status, err409 } from './qemu-paths.js';
+import { paths, diskErrors, DISK_ID_RE, extraDiskFile, monitorSock, status, err409, withMovedSockets } from './qemu-paths.js';
 import { BIN, accelFor, deviceSupported, deviceHasProp, vdagentSupported } from './qemu-features.js';
-import { secureBootOf, secureFirmware, findFirmware, ensureVars, startTpm, isoEfiArch } from './qemu-firmware.js';
+import { secureBootOf, secureFirmware, findFirmware, ensureVars, startTpm, stopTpm, isoEfiArch } from './qemu-firmware.js';
 import { prepare, oldWindowsDisk } from './qemu-disks.js';
 import { roomCheck } from './imgconvert.js';
 import { onDisk } from './durable.js';
@@ -313,7 +313,17 @@ export function buildArgs(spec, ctx) {
   return a;
 }
 
-export async function start(spec, { paused = false, shareChange = false } = {}) {
+export async function start(spec, opts) {
+  try {
+    return await launch(spec, opts);
+  } catch (e) {
+    // without a QEMU, the TPM started for it would go on for good
+    if (!status(spec.id).running) await stopTpm(paths(spec.id));
+    throw e;
+  }
+}
+
+async function launch(spec, { paused = false, shareChange = false } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
   // an isolated VM starts locked down, whatever its saved settings say (see isolation.js)
@@ -401,11 +411,14 @@ export async function start(spec, { paused = false, shareChange = false } = {}) 
     let saved = null;
     try { saved = JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')); } catch {}
     // a live shared-folder change (sharesLive) may differ in its shared folders only
+    const fits = (now) => {
+      const loose = looseHashes(now);
+      return shareChange ? (saved?.baseHash && saved.baseHash === baseArgsHash(now)) || (saved?.loose && saved.loose.base === loose.base)
+        : saved?.argsHash === argsHash(now) || (saved?.loose && saved.loose.args === loose.args);
+    };
     const now = withoutFronts(args, fronts);
-    const loose = looseHashes(now);
-    const same = shareChange ? (saved?.baseHash && saved.baseHash === baseArgsHash(now)) || (saved?.loose && saved.loose.base === loose.base)
-      : saved?.argsHash === argsHash(now) || (saved?.loose && saved.loose.args === loose.args);
-    if (!saved || !same || saved.bin !== path.basename(bin)) {
+    // moved to or from another drive since: the same hardware, with its sockets elsewhere
+    if (!saved || !(fits(now) || fits(withMovedSockets(now, spec.id))) || saved.bin !== path.basename(bin)) {
       throw Object.assign(new Error("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh."), { status: 409 });
     }
     args.push('-incoming', `file:${p.state}`);

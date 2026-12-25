@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **You can shut down, look at and use a machine while it's being backed up.** A live backup kept QEMU's control line to itself until all disks were copied, so turning the machine off, its screenshot and changing a disc waited, for hours with a big disk. If you do turn it off halfway, that backup fails and says why. Suspending it, its snapshots and its shared folders wait until the backup has finished. Restart the runner after updating.
+- **A machine whose export was cut off by a restart of StackMini can start again.** It stayed "being exported" for good, and could be neither started nor exported.
+- **Machines that start with the Mac try again** for about two minutes when the runner isn't ready yet, instead of staying off.
+- **A start that fails no longer leaves the machine's TPM running.** Encrypting the machine then said "The TPM is still running". Restart the runner after updating.
+- **Exporting two machines with the same name at once** no longer mixes them into one file: the second is asked for another name. An export with a very long name can be imported again. Restart the runner after updating.
+- **Closing the password box by clicking beside it** no longer leaves the Start button on "Working…".
+- **Settings of a machine with an unusual amount of memory,** such as 256 MB for Windows 95, can be saved again.
+- **Small fixes:** a machine that someone started through a share link counts as used, so its next automatic snapshot isn't skipped; a new machine waits when the runner is away for a moment during its download; a fake internet helper that crashed halfway its setup isn't called ready; and a page that breaks off in a web-only sandbox no longer hangs the program that asked for it. Restart the runner after updating.
 - **Bridged networking comes back by itself after the Mac restarts.** macOS can switch Wi-Fi off and on while it starts, and the bridging service could hang on that for good, so bridged machines got no network. It now waits for the connection and tries again when it doesn't start. Run `./runner/scripts/enable-bridged-macos.sh` once after updating, with your bridged machines shut down, and restart the runner.
 - **A bridged machine's page shows how to connect over SSH as soon as its address is known.** Before, the box stayed away until you opened the page again.
 - **Turning on bridged networking works again:** `enable-bridged-macos.sh` stopped with "IFACE?: unbound variable" on macOS's own bash, before it installed its service. The one-command installer had the same mistake in two messages.

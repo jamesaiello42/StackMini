@@ -278,7 +278,6 @@ export async function start(spec) {
   try { if (fs.statSync(p.runLog).size) fs.renameSync(p.runLog, p.lastRunLog); } catch {}
   fs.writeFileSync(p.runLog, '', { mode: 0o600 });
   fs.chmodSync(p.runLog, 0o600); // it holds the console's VNC password; older logs were readable by every account
-  const out = fs.openSync(p.runLog, 'a');
   const runArgs = ['run', vmName(spec.id), '--no-graphics', '--vnc-experimental'];
   // Tart bridges natively through Virtualization.framework (no socket_vmnet needed)
   if (spec.network?.mode === 'bridged') runArgs.push(`--net-bridged=${spec.network.iface || 'en0'}`);
@@ -297,10 +296,16 @@ export async function start(spec) {
   const bridged = spec.network?.mode === 'bridged';
   fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: bridged ? 'bridged' : 'nat', ...(bridged ? { iface: spec.network.iface || 'en0' } : {}) }));
   ipCache.delete(spec.id);
-  const child = spawn(which('tart'), runArgs, {
-    stdio: ['ignore', out, out],
-    detached: true,
-  });
+  const out = fs.openSync(p.runLog, 'a');
+  let child;
+  try {
+    child = spawn(which('tart'), runArgs, {
+      stdio: ['ignore', out, out],
+      detached: true,
+    });
+  } finally {
+    fs.closeSync(out); // tart has its own
+  }
   child.unref();
   fs.writeFileSync(p.pid, String(child.pid));
   // wait for the VNC endpoint to appear in the log

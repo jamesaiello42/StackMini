@@ -2,7 +2,7 @@
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, which, run, vmProcessAlive, sleep } from './util.js';
+import { DATA_DIR, which, run, vmProcessAlive, readPid, pidAlive, sleep } from './util.js';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
@@ -128,6 +128,17 @@ export async function startTpm(p, password = null) {
   }
   for (let i = 0; i < 50 && !fs.existsSync(p.tpmSock); i++) await sleep(100);
   return fs.existsSync(p.tpmSock);
+}
+
+/** Ends a TPM that no QEMU uses (it ends by itself with the QEMU it belongs to). */
+export async function stopTpm(p) {
+  const pid = readPid(p.tpmPid);
+  if (!pidAlive(pid)) return;
+  // its number may be another program's by now: only ever end this VM's own
+  const command = await run('ps', ['-ww', '-o', 'command=', '-p', String(pid)]).then((r) => r.stdout, () => '');
+  if (!command.includes('swtpm') || !command.includes(`dir=${p.tpmDir}`)) return;
+  try { process.kill(pid, 'SIGTERM'); } catch {}
+  for (let i = 0; i < 30 && pidAlive(pid); i++) await sleep(100);
 }
 
 /**

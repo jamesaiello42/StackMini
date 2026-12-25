@@ -26,6 +26,7 @@ export const answers = { readiness: { os: 'windows', ready: true, items: [{ id: 
 export const autoSignIns = [];
 export const busyPorts = []; // what other programs on the Mac have
 export const suspended = new Set();
+export const crashed = new Set();
 const paused = new Set();
 export const sandboxRuns = [];
 export const fileChecks = [];
@@ -139,7 +140,7 @@ before(async () => {
       else if (req.method === 'POST' && req.url === '/api/filechecks') out = { id: 'fck00000001', state: 'uploading' };
       else if (req.url.endsWith('/check-readiness')) out = answers.readiness;
       else if (req.url.endsWith('/auto-signin')) { const b = JSON.parse(body); autoSignIns.push(b); out = b.off ? { on: false } : { on: true, user: b.user }; }
-      else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null, paused: paused.has(m[1]), suspended: suspended.has(m[1]) };
+      else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null, paused: paused.has(m[1]), suspended: suspended.has(m[1]), ...(crashed.has(m[1]) ? { crashed: true } : {}) };
       else if (m && m[2] === 'gpu') out = req.method === 'GET' ? { active: false, installed: false, testSigning: false } : { ok: true, rebooting: true };
       else if (m && m[2] === 'usb') out = req.method === 'GET' ? [] : { ok: true, id: 'usbh-2341-0043-b2-a3' };
       else if (m && m[2] === 'snapshots') out = req.method === 'GET' ? [] : { ok: true };

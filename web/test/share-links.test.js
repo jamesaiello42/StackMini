@@ -159,6 +159,8 @@ test('share links: guest gets one VM only, view-only input never reaches the VM,
   assert.ok(!running.has(vm.id));
   assert.equal((await pg('POST', `/api/share/${pt}/start`)).status, 200);
   assert.ok(running.has(vm.id));
+  // or the next automatic snapshot would take it for a machine that stayed off
+  assert.equal((await (await api('GET', `/api/vms/${vm.id}`)).json()).lastAction.action, 'start');
   assert.equal((await pg('POST', `/api/share/${pt}/kill`)).status, 401, 'only start, stop and restart; anything else needs a login');
   assert.ok(running.has(vm.id));
   r = await api('POST', '/api/shares/revoke-all', {});

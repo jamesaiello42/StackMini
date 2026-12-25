@@ -1270,3 +1270,28 @@ check('alerts: quiet hours are saved, there after a reload, and the card says wh
   await page.until('alerts and quiet hours off', async () => { const s = await (await fetch('/api/alerts')).json(); return s.on === false && s.quiet === null; });
   assert.deepEqual(page.problems, []);
 });
+
+check('closing the password box by clicking beside it frees the button that waited for it', async () => {
+  await open('#/', 'Machines');
+  await page.run(async () => {
+    const { act, passwordModal } = await import('/common.js');
+    const b = Object.assign(document.createElement('button'), { id: 'waits', textContent: 'Start' });
+    document.querySelector('#view').append(b);
+    act(b, () => passwordModal('Unlock', '', [{ name: 'password', label: 'Password' }], 'Unlock', async () => true));
+  });
+  assert.equal(await page.run(() => document.querySelector('#waits').disabled), true);
+  await page.run(() => document.querySelector('.modal-backdrop').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  await page.until('the button to work again', () => !document.querySelector('#waits').disabled && document.querySelector('#waits').textContent === 'Start');
+  await page.run(() => document.querySelector('#waits').remove());
+});
+
+check("a machine's settings can be saved with any amount of memory it can have", async () => {
+  for (const memoryMB of [256, 1300]) {
+    assert.equal(await api('aaaa0005', { memoryMB }), 200);
+    await open('#/', 'Machines');
+    await open('#/vm/aaaa0005', 'Stopped');
+    await page.until('the form', () => document.querySelector('#settings [name=memoryGB]'));
+    assert.deepEqual(await page.run(() => [...document.querySelectorAll('#settings :invalid')].map((el) => el.name)), [], `${memoryMB} MB`);
+  }
+  assert.equal(await api('aaaa0005', { memoryMB: 4096 }), 200);
+});

@@ -14,9 +14,19 @@ function hostAddress(req) {
 }
 
 // ---------- background provisioning (image download -> disk conversion -> optional start) ----------
+const DOWNLOAD_MISSES = 60; // answers in a row
 async function waitForDownload(name, vm) {
-  for (;;) {
-    await refreshLibrary({ strict: true });
+  for (let missed = 0; ; missed = 0) {
+    for (;;) {
+      try {
+        await refreshLibrary({ strict: true });
+        break;
+      } catch (e) {
+        // the runner is away for a moment: the download may well go on
+        if (e.status !== 502 || ++missed >= DOWNLOAD_MISSES) throw e;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
     if (inLibrary(name)) return;
     const d = [...library.downloads].reverse().find((x) => x.name === name);
     if (!d) throw new Error(`Download of ${name} is not running`);
@@ -92,7 +102,7 @@ export async function quickCreate(b, req, extra = null) {
   const rosetta = !!b.rosetta;
   if (rosetta) {
     if (arch !== 'aarch64') throw bad('Rosetta runs x86 programs inside an ARM64 Linux VM; pick ARM64');
-    if (!host.engines?.tart?.available) throw bad('x86 apps (Rosetta) need Tart on an Apple Silicon Mac: brew install cirruslabs/cli/tart');
+    if (!host.engines?.tart?.available) throw bad('x86 apps (Rosetta) need Tart on an Apple Silicon Mac: brew install openai/tools/tart');
     if (!host.engines.tart.rosetta) throw bad('Rosetta is not installed on this Mac. Install it in Terminal: softwareupdate --install-rosetta');
   }
   const apps = cleanApps(b.apps, { image: entry.id, rosetta, network: b.network?.mode || 'nat', customUserData: b.cloudInit?.customUserData });
