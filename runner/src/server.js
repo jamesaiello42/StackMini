@@ -198,6 +198,7 @@ const routes = [
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/template$/, locked('changing to or from a template', async (m, req, url) => {
     const body = await readJson(req);
+    await filecheck.dropReady(m[1]); // made from the template as it was
     return engineOf(url.searchParams.get('engine')).setTemplate(m[1], !!body.on);
   })],
   // ---- storage locations, moving VMs ----
@@ -429,6 +430,7 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/usb\/detach$/, async (m, req) => usb.detachUsb(qemu.paths(m[1]).qmp, (await readJson(req)).id)],
   ['POST', /^\/api\/shares\/check$/, async (m, req) => ({ ok: true, path: qemu.checkSharePath((await readJson(req)).path) })],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)$/, locked('being deleted', async (m, req, url) => {
+    await filecheck.dropReady(m[1]);
     const r = await engineOf(url.searchParams.get('engine')).remove(m[1]);
     await keychain.forget(m[1]).catch(() => {}); // a deleted VM's saved Remote Desktop password goes too
     return r;
@@ -436,6 +438,7 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/trash$/, locked('being deleted', async (m, req) => {
     const b = await readJson(req);
     if (b.engine === 'tart') throw Object.assign(new Error('macOS VMs live in Tart\'s own storage and can\'t go to Recently deleted; delete them permanently'), { status: 400 });
+    await filecheck.dropReady(m[1]);
     return qemu.remove(m[1], { trash: { entry: b.entry || null } });
   })],
   ['GET', /^\/api\/trash$/, () => trash.listTrash()],

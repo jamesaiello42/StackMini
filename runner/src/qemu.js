@@ -120,6 +120,14 @@ export function looseHashes(args) {
   return { args: argsHash(plain), base: baseArgsHash(plain) };
 }
 
+/**
+ * The same for a file check's VM and the ready copy it wakes from (readycopy.js): two VMs with the
+ * same hardware, whose arguments differ only in their ids (in names and paths) and in the ports on
+ * this Mac that carry their network.
+ */
+export const copyHash = (args, id) => argsHash(args.map((x, i) => (args[i - 1] === '-netdev' ? x.replace(/\.port=\d+/g, '.port=') : x)
+  .replaceAll(id, 'ID').replaceAll(id.slice(3), 'ID')));
+
 export function buildArgs(spec, ctx) {
   const { p, accel, fwCode, tpm } = ctx;
   const arch = spec.arch;
@@ -414,7 +422,8 @@ async function launch(spec, { paused = false, shareChange = false } = {}) {
     const fits = (now) => {
       const loose = looseHashes(now);
       return shareChange ? (saved?.baseHash && saved.baseHash === baseArgsHash(now)) || (saved?.loose && saved.loose.base === loose.base)
-        : saved?.argsHash === argsHash(now) || (saved?.loose && saved.loose.args === loose.args);
+        : saved?.argsHash === argsHash(now) || (saved?.loose && saved.loose.args === loose.args)
+          || (!!spec.looksLike && !!saved?.copy && saved.copy === copyHash(now, spec.id));
     };
     const now = withoutFronts(args, fronts);
     // moved to or from another drive since: the same hardware, with its sockets elsewhere
@@ -448,7 +457,7 @@ async function launch(spec, { paused = false, shareChange = false } = {}) {
   const cmd = usbCapture ? ['sudo', '-n', CAPTURE_HELPER, path.resolve(p.dir), path.resolve(bin), ...launchArgs]
     : [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);

@@ -20,23 +20,27 @@ export const DISK_NAME = 'SAMSUNG MZVL2512HCJQ';
 
 const serial = (id, what, n) => crypto.createHash('sha256').update(`${what}:${id}`).digest('hex').toUpperCase().slice(0, n);
 
-/** What QEMU gives the VM instead of its own names. The same for every start of one VM. */
+/**
+ * What QEMU gives the VM instead of its own names. The same for every start of one VM, and for the
+ * copies woken from a ready one (looksLike: its id), whose Windows has already read them.
+ */
 export function identity(spec) {
+  const id = spec.looksLike || spec.id;
   const pc = PCS[spec.arch] || PCS.x86_64;
   const opt = (o) => Object.entries(o).map(([k, v]) => `${k}=${String(v).replace(/,/g, ',,')}`).join(',');
-  const sn = `PF${serial(spec.id, 'pc', 6)}`;
+  const sn = `PF${serial(id, 'pc', 6)}`;
   return {
     machine: ',x-oem-id=LENOVO,x-oem-table-id=TP-N42',
     smbios: [
       opt({ type: 0, vendor: pc.maker, version: pc.bios, date: pc.date, uefi: 'on' }),
       opt({ type: 1, manufacturer: pc.maker, product: pc.product, version: pc.family, serial: sn, sku: `LENOVO_MT_${pc.product.slice(0, 4)}`, family: pc.family }),
-      opt({ type: 2, manufacturer: pc.maker, product: pc.board, version: 'SDK0T76530 WIN', serial: `L1HF${serial(spec.id, 'board', 7)}` }),
+      opt({ type: 2, manufacturer: pc.maker, product: pc.board, version: 'SDK0T76530 WIN', serial: `L1HF${serial(id, 'board', 7)}` }),
       opt({ type: 3, manufacturer: pc.maker, version: 'None', serial: sn }),
       opt({ type: 4, sock_pfx: 'U3E1', manufacturer: pc.cpu, version: pc.cpuVersion }),
-      opt({ type: 17, loc_pfx: 'DIMM', bank: 'BANK', manufacturer: 'Samsung', serial: serial(spec.id, 'ram', 8), part: 'K3KL8L80CM-MGCT', speed: 6400 }),
+      opt({ type: 17, loc_pfx: 'DIMM', bank: 'BANK', manufacturer: 'Samsung', serial: serial(id, 'ram', 8), part: 'K3KL8L80CM-MGCT', speed: 6400 }),
     ],
-    diskSerial: `S6B${serial(spec.id, 'disk', 11)}`,
-    mac: [pc.mac, ...serial(spec.id, 'mac', 6).toLowerCase().match(/../g)].join(':'),
+    diskSerial: `S6B${serial(id, 'disk', 11)}`,
+    mac: [pc.mac, ...serial(id, 'mac', 6).toLowerCase().match(/../g)].join(':'),
   };
 }
 
