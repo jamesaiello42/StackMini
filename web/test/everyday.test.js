@@ -120,6 +120,8 @@ test('a disc whose drive is away: other settings can be saved and it stays chose
 });
 
 test('a copied port never goes past 65535', async () => {
+  // the web app's files make their data folder when they are loaded: a scratch one, never the real one
+  process.env.DATA_DIR = path.join(dataDir, 'ports-test');
   const { freePort } = await import('../src/vm-fields.js');
   assert.equal(freePort(65536, new Set(['tcp:1024'])), 1025);
   assert.equal(freePort(65535, new Set()), 65535);
