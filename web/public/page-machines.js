@@ -61,6 +61,7 @@ export async function viewMachines() {
     const list = $('#vm-list');
     if (!list) return;
     checkRunner(allVms);
+    machines = allVms.filter((v) => !v.template);
     drawTagChips(allVms);
     const filtered = vms.filter(matchesFilter);
     drawGroupBar(filtered, render);
@@ -190,6 +191,7 @@ export async function viewMachines() {
     return `<span title="Measured from outside the VM, so it can read high. Install the guest agent in the VM to see what it really uses.">RAM <b>up to ${gb(Math.min(v.rssMB, allocMB))}</b> of ${size}</span>${tooBig}`;
   };
   let lastVms = [];
+  let machines = [];
   const drawStats = (vms) => {
     if (vms) lastVms = vms;
     const s = state.lastStats;
@@ -198,11 +200,11 @@ export async function viewMachines() {
     if (strip && s.host) {
       const h = s.host;
       const memUsed = h.usedMemoryMB ?? h.memoryMB - h.freeMemoryMB;
-      const running = lastVms.filter((v) => v.status?.running).length;
+      const running = machines.filter((v) => v.status?.running).length; // all of them, also while a search hides some
       strip.innerHTML = `<div class="stat"><span>Host CPU</span><b>${h.cpuPct ?? '–'}%</b>${sparkline(state.history.host || [])}</div>
         <div class="stat"><span>Memory used${h.memoryPressure && h.memoryPressure !== 'normal' ? ` <span class="tag warn-tag">${h.memoryPressure === 'critical' ? 'pressure high' : 'pressure rising'}</span>` : ''}</span><b>${(memUsed / 1024).toFixed(1)} / ${(h.memoryMB / 1024).toFixed(0)} GB</b>${h.cachedMemoryMB != null ? `<span class="hint">+ ${(h.cachedMemoryMB / 1024).toFixed(1)} GB cached files (given back when needed)</span>` : ''}</div>
         <div class="stat stat-load"><span>Load</span><b>${h.load.join(' · ')}</b></div>
-        <div class="stat"><span>Running</span><b>${running} / ${lastVms.length}</b></div>`;
+        <div class="stat"><span>Running</span><b>${running} / ${machines.length}</b></div>`;
     }
     for (const vm of lastVms) {
       const el = $(`[data-stats="${vm.id}"]`);

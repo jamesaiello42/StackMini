@@ -14,6 +14,8 @@ export const fmtBytes = (n) => {
   const i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
   return `${(n / 1024 ** i).toFixed(i >= 3 ? 1 : 0)} ${u[i]}`;
 };
+/** The date and time here (not in UTC, where it can be tomorrow already), for a name: 2026-03-01-18-30-00 */
+export const stamp = (d = new Date()) => new Date(d - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 19).replace(/[T:]/g, '-');
 export const OS_LABEL = { linux: 'Linux', windows: 'Windows', macos: 'macOS', other: 'Other' };
 export const OS_ICON = { linux: 'L', windows: 'W', macos: '⌘', other: '?' };
 export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

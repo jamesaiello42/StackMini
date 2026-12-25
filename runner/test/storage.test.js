@@ -327,3 +327,42 @@ test('Recently deleted: a VM from before folders had a marker can be erased; a t
   fs.renameSync(`${clone.path}.away`, clone.path);
   assert.deepEqual(await purgeExpired(later), [clone.key, base.key]);
 });
+
+test('.ova from VMware: a disk whose name is written as part of an address (My%20VM) is found', async (t) => {
+  const { buildOvf, inspect } = await import('../src/appliance.js');
+  const { isoDir } = await import('../src/util.js');
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-ova-'));
+  const ova = path.join(isoDir(), 'from-vmware.ova');
+  t.after(() => { for (const f of [dir, ova]) fs.rmSync(f, { recursive: true, force: true }); });
+  fs.mkdirSync(isoDir(), { recursive: true });
+  const spec = { name: 'My VM', os: 'linux', arch: 'x86_64', cpus: 1, memoryMB: 512, firmware: 'bios' };
+  fs.writeFileSync(path.join(dir, 'My VM.ovf'), buildOvf(spec, [{ href: 'My%20VM-disk1.vmdk', size: 4, capacity: 1024 ** 3 }]));
+  fs.writeFileSync(path.join(dir, 'My VM-disk1.vmdk'), 'disk');
+  execFileSync('tar', ['-cf', ova, '-C', dir, 'My VM.ovf', 'My VM-disk1.vmdk']);
+  assert.deepEqual(inspect('from-vmware.ova').disks, [{ file: 'My%20VM-disk1.vmdk', sizeGB: 1 }]);
+});
+
+test('an extra disk that could not be made leaves nothing behind that takes its place', async (t) => {
+  const { createVmDir } = await import('../src/storage.js');
+  const { addDisk } = await import('../src/qemu-disks.js');
+  const { paths } = await import('../src/qemu.js');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-add-'));
+  const qemuImg = (last) => fs.writeFileSync(path.join(bin, 'qemu-img'), `#!/bin/sh
+if [ "$1" = info ]; then echo '{"virtual-size": 1073741824}'; exit 0; fi
+for size in "$@"; do out=$file; file=$size; done
+echo disk > "$out"
+${last}
+`, { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => {
+    process.env.PATH = before;
+    for (const d of [bin, paths('adddisk1').dir]) fs.rmSync(d, { recursive: true, force: true });
+  });
+  createVmDir('adddisk1');
+  qemuImg('echo "No space left on device" >&2; exit 1');
+  await assert.rejects(addDisk('adddisk1', { diskId: 'd1', sizeGB: 1 }), /No space left/);
+  qemuImg('exit 0');
+  assert.deepEqual(await addDisk('adddisk1', { diskId: 'd1', sizeGB: 1 }), { ok: true, sizeGB: 1 });
+});

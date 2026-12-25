@@ -19,7 +19,7 @@ function body(vm, { updates: u, job }) {
   return `<div class="hint">For systems with apt or dnf that have the guest agent, such as Ubuntu and Debian. Nothing is restarted for you.</div>
     ${found}${result}
     ${job?.log && (busy || job.state === 'failed') ? '<pre class="log" id="updates-log"></pre>' : ''}
-    ${busy ? '' : !on ? '<div class="hint">Start the machine to look for updates.</div>' : `${u?.count ? `<label class="check"><input type="checkbox" id="updates-snap" ${canSnap ? 'checked' : 'disabled'}> Take a snapshot first</label>
+    ${busy ? '' : !on ? `<div class="hint">${vm.status?.paused ? 'Resume' : 'Start'} the machine to look for updates.</div>` : `${u?.count ? `<label class="check"><input type="checkbox" id="updates-snap" ${canSnap ? 'checked' : 'disabled'}> Take a snapshot first</label>
       ${canSnap ? '' : '<div class="hint">This machine can\'t take a snapshot while it is on. Back it up first if it matters.</div>'}` : ''}
     <div class="btn-row"><button class="btn small${u?.count ? '' : ' primary'}" id="updates-check">${u ? 'Look again' : 'Look for updates'}</button>${u?.count ? `<button class="btn small primary" id="updates-install">Install ${plural(u.count, 'update')}</button>` : ''}</div>`}`;
 }

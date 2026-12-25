@@ -4,6 +4,7 @@ import { LONG, db, saveDb, findVm, runner, specFor, wrap, bad, audit, qemuVmFor 
 import { ISO_RE, cleanLocation, DISK_RE } from './names.js';
 import { refreshLibrary, inLibrary } from './library.js';
 import { withStatus } from './provision.js';
+import { stamp } from './schedule.js';
 import { refuseIfProtected } from './protect.js';
 import { noteOf, setNote } from './snap-notes.js';
 
@@ -20,7 +21,7 @@ vmDisksRoutes.get('/api/vms/:id/snapshots', wrap(async (req, res) => {
 vmDisksRoutes.post('/api/vms/:id/snapshots', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
-  const name = String(req.body?.name || '').trim() || new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+  const name = String(req.body?.name || '').trim() || stamp();
   const r = await runner('POST', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`, { name }, LONG);
   setNote(vm, name, req.body?.note);
   audit(req, 'snapshot', vm, { snapshot: name });

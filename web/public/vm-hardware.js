@@ -132,9 +132,20 @@ export function setupPortForwards(root, list) {
       <button type="button" class="btn small ghost">✕</button>`;
     $('button', row).onclick = () => row.remove();
     box.append(row);
+    return row;
   };
-  (list || []).forEach(add);
+  (list || []).forEach((f) => add(f));
   $('#pf-add', root).onclick = () => add();
+  return add;
+}
+
+/** A container's ports were opened or closed while the form has other changes in it: only their rows change. Returns the new rows. */
+export function mergePortForwards(root, add, list, before = []) {
+  const same = (a, b) => a.proto === b.proto && Number(a.host) === Number(b.host) && Number(a.guest) === Number(b.guest);
+  const read = (row) => Object.fromEntries(['proto', 'host', 'guest'].map((k) => [k, $(`[data-pf=${k}]`, row).value]));
+  const rows = () => $$('#pf-list .pf-row', root);
+  for (const f of before) if (!list.some((x) => same(x, f))) rows().filter((r) => same(read(r), f)).forEach((r) => r.remove());
+  return list.filter((f) => !before.some((x) => same(x, f)) && !rows().some((r) => same(read(r), f))).map((f) => add(f));
 }
 
 /** Network cards 2-4 in the hardware form. */

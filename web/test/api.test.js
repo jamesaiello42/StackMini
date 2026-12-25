@@ -455,3 +455,10 @@ test('the generated admin password is never printed to the log', () => {
     assert.ok(!/\$\{\s*ADMIN_PASSWORD\s*\}/.test(line), `logs the password: ${line.trim()}`);
   }
 });
+
+test('image library: a download gets the name people read in its address, and half an address is refused', async () => {
+  const r = await api('POST', '/api/isos/download', { url: 'https://example.com/files/My%20disk%20(1).iso' });
+  assert.equal((await r.json()).name, 'My_disk_1_.iso');
+  const bad = await api('POST', '/api/isos/download', { url: 'http://' });
+  assert.equal(bad.status, 400);
+});

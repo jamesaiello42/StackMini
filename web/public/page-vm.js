@@ -12,7 +12,7 @@ import { jumpBar, trackChanges } from '/jump.js';
 import {
   addressUnseenHint, noAddressHint, diskErrorHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions,
 } from '/vm-info.js';
-import { setupNetworkToggle, setupPortForwards, setupNics } from '/vm-hardware.js';
+import { setupNetworkToggle, setupPortForwards, mergePortForwards, setupNics } from '/vm-hardware.js';
 import { drawWebLinks } from '/links.js';
 import { appsCard, drawApps } from '/apps-card.js';
 import { containersCard, drawContainers } from '/containers.js';
@@ -127,11 +127,16 @@ export async function viewVm(id) {
   const redraw = () => viewVm(id);
 
   // a container's ports opened while the page was open: Settings has them too, so that saving it doesn't close them
-  const portsChanged = (list) => {
+  let addPort = null;
+  const portsChanged = (list, before) => {
     const form = $('#settings');
-    if (!form || form.classList.contains('changed')) return;
+    if (!form) return;
     page.vm.portForwards = list;
-    setupPortForwards(form, list);
+    if (form.classList.contains('changed')) { // what is typed stays
+      for (const row of mergePortForwards(form, addPort, list, before)) $$('select, input', row).forEach((field) => page.saved(field));
+      return;
+    }
+    addPort = setupPortForwards(form, list);
     page.saved();
   };
   const linksSaved = (r) => { page.vm = r; drawWebLinks($('#weblinks-card'), page.vm, linksSaved); };
@@ -139,6 +144,7 @@ export async function viewVm(id) {
   page.drawHead = () => drawHead(page);
   page.refresh = async () => {
     const before = page.vm.status;
+    const lastBackup = page.vm.lastBackup?.at, lastSnap = page.vm.lastAutoSnap?.at;
     try { page.vm = await api('GET', `/api/vms/${id}`, undefined, { timeoutMs: REFRESH_TIMEOUT }); } catch { return; } // the strip says it when the connection is gone
     const now = page.vm;
     checkRunner([now]);
@@ -150,9 +156,12 @@ export async function viewVm(id) {
     drawWebLinks($('#weblinks-card'), now, linksSaved);
     if (now.health) drawHealthNow(id);
     drawSpace(now);
-    if (before?.backup && !now.status?.backup) { loadBackups(id); drawLastBackup(now); }
+    // a short backup, or one that failed at once, was never seen going on
+    if (now.lastBackup?.at !== lastBackup || (before?.backup && !now.status?.backup)) { loadBackups(id); drawLastBackup(now); }
+    if (now.lastAutoSnap?.at !== lastSnap) loadSnaps(page);
     if ($('#vm-head')) drawHead(page);
     drawSsh(now);
+    if (!!before?.paused !== !!now.status?.paused) drawUpdates(now);
     if (!!before?.running !== !!now.status?.running) { drawApps(now); drawContainers(now, portsChanged); drawUpdates(now); loadSnaps(page); drawDrives(page); }
   };
 
@@ -188,7 +197,7 @@ export async function viewVm(id) {
     </div>`;
   drawHead(page);
   drawSsh(vm);
-  setupPortForwards(v, vm.portForwards);
+  addPort = setupPortForwards(v, vm.portForwards);
   setupNics(v, vm.nics);
   setupNetworkToggle(v);
   page.saved = trackChanges($('#settings'));

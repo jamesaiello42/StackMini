@@ -1,6 +1,7 @@
 // A Linux machine's own updates: how many are waiting, and installing them, through the guest agent.
 import express from 'express';
 import { LONG, saveDb, findVm, runner, wrap, bad, audit } from './core.js';
+import { stamp } from './schedule.js';
 import { vmForRun, runInVm } from './run-command.js';
 import { setNote } from './snap-notes.js';
 import { alertOwner } from './alerts.js';
@@ -22,7 +23,7 @@ async function look(vm) {
 async function install(vm, job, snapshot) {
   if (snapshot) {
     job.state = 'snapshot';
-    const name = `before-updates-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}`;
+    const name = `before-updates-${stamp()}`;
     await runner('POST', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`, { name }, LONG);
     setNote(vm, name, `Before ${vm.updates?.count || 'new'} update${vm.updates?.count === 1 ? '' : 's'}`);
     audit(null, 'snapshot', vm, { snapshot: name });

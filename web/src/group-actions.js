@@ -3,6 +3,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { LONG, findVm, saveDb, runner, wrap, bad, audit, ensureBackupDir, SUSPEND_MS } from './core.js';
+import { stamp } from './schedule.js';
 import { startVm } from './vms.js';
 import { queueBackup } from './backups.js';
 import { inOrder, nextWaits, pauseAfter } from './start-order.js';
@@ -87,7 +88,7 @@ groupRoutes.post('/api/groups', wrap(async (req, res) => {
   const vms = [...new Set(ids)].map(findVm);
   if (vms.some((vm) => !vm)) throw bad('One of these machines no longer exists', 404);
   if (job && !job.finished) throw bad('Wait until the last group is done', 409);
-  job = { id: crypto.randomBytes(8).toString('hex'), action, finished: false, ...(action === 'snapshot' ? { snapshot: `group-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}` } : {}), vms: inOrder(vms, action).map((vm) => ({ id: vm.id, name: vm.name, state: 'waiting' })) };
+  job = { id: crypto.randomBytes(8).toString('hex'), action, finished: false, ...(action === 'snapshot' ? { snapshot: `group-${stamp()}` } : {}), vms: inOrder(vms, action).map((vm) => ({ id: vm.id, name: vm.name, state: 'waiting' })) };
   runJob(job, req).catch((e) => { job.finished = true; console.error(`group: ${e.message}`); });
   res.json(job);
 }));
