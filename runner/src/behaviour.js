@@ -277,7 +277,7 @@ const DEFENDER_OWN = /^Service : MpKsl[0-9a-f]{1,16} = (\\\?\?\\)?[a-z]:\\progra
 // Edge and the widgets. Listed apart, not as red flags. Whole names, or names only Microsoft can
 // add to: never a service where anyone can put a file.
 const WINDOWS_NAMES = ['www.msftconnecttest.com', 'ipv6.msftconnecttest.com', 'dns.msftncsi.com', 'www.msftncsi.com', 'time.windows.com', 'wpad', 'g.live.com', 'login.live.com',
-  'clients2.google.com', 'config.edge.skype.com', 'ecs.office.com', 'assets.msn.com', 'api.msn.com', 'www.msn.com', 'ntp.msn.com', 'www.bing.com', 'th.bing.com', 'r.bing.com', 'www.xboxab.com',
+  'clients2.google.com', 'config.edge.skype.com', 'ecs.office.com', 'assets.msn.com', 'windows.msn.com', 'api.msn.com', 'www.msn.com', 'ntp.msn.com', 'www.bing.com', 'th.bing.com', 'r.bing.com', 'www.xboxab.com',
   'wdcp.microsoft.com', 'wdcpalt.microsoft.com', 'edge.microsoft.com', 'fe3cr.delivery.mp.microsoft.com', 'slscr.update.microsoft.com', 'go.microsoft.com',
   'edge-consumer-static.azureedge.net', 'searchapp.bundleassets.example', 'ocsp.digicert.com', 'crl3.digicert.com', 'crl4.digicert.com', 'oneocsp.microsoft.com', 'www.microsoft.com'];
 const WINDOWS_ZONES = ['.data.microsoft.com', '.windowsupdate.com', '.update.microsoft.com', '.mp.microsoft.com', '.cdp.microsoft.com', '.iris.microsoft.com', '.smartscreen.microsoft.com', '.nelreports.net', '.in-addr.arpa', '.ip6.arpa'];
