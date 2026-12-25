@@ -153,7 +153,7 @@ test("USB sound is out of the VM while its memory is saved, and back when it sta
   answers['query-status'] = { status: 'paused' };
   await finishResume(p, 'usbsnd01');
   assert.equal(sound, true);
-  assert.deepEqual(did(), ['device_add', 'cont']);
+  assert.deepEqual(did(), ['device_add', 'human-monitor-command', 'cont']); // the monitor command looks at the network cable
 
   // the runner ended while a live snapshot was being taken
   sound = false;
@@ -219,7 +219,7 @@ test("a live snapshot that can't be loaded: the disks go back to how they were, 
 
   const good = await go('snapload3');
   assert.deepEqual(good.r, { ok: true, live: true });
-  assert.deepEqual(good.asked, ['transaction', 'snapshot-load', 'job-dismiss', 'snapshot-delete', 'job-dismiss']);
+  assert.deepEqual(good.asked, ['transaction', 'snapshot-load', 'job-dismiss', 'snapshot-delete', 'job-dismiss', 'human-monitor-command']); // the last one looks at the network cable
   assert.deepEqual([good.did, good.on], [[], true]);
 });
 
@@ -439,6 +439,26 @@ test('sandbox runs that were waiting keep their order when the runner restarts',
   await sandbox.cancelRun(ids[2]);
   for (let i = 0; i < 100 && !ids.every((id) => sandbox.getRun(id).final); i++) await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(ids.map((id) => sandbox.getRun(id).state), ['error', 'error', 'cancelled'], 'their template is gone');
+});
+
+test('a run\'s log is never cut in the middle of a character', async () => {
+  const sandbox = await import('../src/sandbox.js');
+  const dir = path.join(process.env.VMM_DATA_DIR, 'sandbox', 'sbx0000ddd1');
+  fs.mkdirSync(dir, { recursive: true });
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const text = 'aé€😀z';
+  const all = Buffer.from(text);
+  const log = path.join(dir, 'log.txt');
+  let seen = '';
+  let from = 0;
+  for (let n = 1; n <= all.length; n++) { // it grows byte by byte
+    fs.writeFileSync(log, all.subarray(0, n));
+    const r = sandbox.readLog('sbx0000ddd1', from);
+    seen += r.text;
+    from = r.next;
+  }
+  assert.equal(seen, text);
+  assert.equal(from, all.length);
 });
 
 test("a run whose last state couldn't be saved can still be cancelled", async () => {
@@ -754,4 +774,80 @@ for i in $(seq 100); do [ -s '${p.pid}' ] && exit 0; sleep 0.1; done; exit 1`,
   await assert.rejects(sharesLive({ ...spec, shares: [...spec.shares, { tag: 'new', path: added }] }, spec.shares, agent), /carries on as it was/);
   assert.equal(status('shareback').running, true);
   assert.deepEqual(mounts, ['old\t/mnt/old\trw']);
+});
+
+test('the network cable stays as the page says it is when a saved memory comes back', async () => {
+  const { restoreCable } = await import('../src/qemu-live.js');
+  const { QmpSession } = await import('../src/qmp.js');
+  const set = [];
+  const { p } = await fakeQemu('cable001', { 'human-monitor-command': "virtio-net-pci.0: index=0,type=nic,model=virtio-net-pci\r\n \\ net0: index=0,type=user\r\n" });
+  const s = await QmpSession.open(p.qmp);
+  const { cmd } = s;
+  s.cmd = (what, args) => { if (what === 'set_link') set.push([args.name, args.up]); return cmd.call(s, what, args); };
+  fs.writeFileSync(p.linkDown, '');
+  await restoreCable(s, p);
+  fs.rmSync(p.linkDown);
+  await restoreCable(s, p);
+  s.close();
+  assert.deepEqual(set, [['virtio-net-pci.0', false], ['net0', false], ['virtio-net-pci.0', true], ['net0', true]]);
+});
+
+test('after a runner restart: half-made copies of the disks go, and the ones that are needed stay', async () => {
+  const dir = vmDir('halfcopy');
+  fs.mkdirSync(dir, { recursive: true });
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const has = () => fs.readdirSync(dir).sort();
+  const put = (...names) => names.forEach((n) => fs.writeFileSync(path.join(dir, n), 'x'));
+  put('disk.qcow2', 'disk-d1.qcow2', 'disk.qcow2.crypt', 'disk-d1.qcow2.compact', 'disk-d2.qcow2.tmp', 'notes.tmp');
+  await settle('halfcopy');
+  assert.deepEqual(has(), ['disk-d1.qcow2', 'disk.qcow2', 'notes.tmp']);
+  // the boot disk is encrypted already, so this is the only encrypted copy of the other one
+  put('disk-d1.qcow2.crypt');
+  await settle('halfcopy');
+  assert.deepEqual(has(), ['disk-d1.qcow2', 'disk-d1.qcow2.crypt', 'disk.qcow2', 'notes.tmp']);
+});
+
+test('cloning a locked VM leaves no folder behind', async () => {
+  const { clone } = await import('../src/qemu.js');
+  const { markEncrypted } = await import('../src/crypt.js');
+  fs.mkdirSync(vmDir('lockedsrc'), { recursive: true });
+  cleanups.push(() => fs.rmSync(vmDir('lockedsrc'), { recursive: true, force: true }));
+  markEncrypted('lockedsrc', true);
+  await assert.rejects(clone('lockedsrc', { id: 'lockedcpy', name: 'copy' }), (e) => e.status === 423);
+  assert.equal(fs.existsSync(vmDir('lockedcpy')), false);
+});
+
+test('image library: nothing new while it is being moved, a finished download never replaces a file, and a cut-off export goes', async (t) => {
+  const isos = await import('../src/isos.js');
+  const { setStorage } = await import('../src/storage.js');
+  fs.mkdirSync(isoDir(), { recursive: true });
+  const from = isoDir();
+  let go;
+  const web = http.createServer((req, res) => { go = () => res.end('downloaded'); }).listen(0, '127.0.0.1');
+  cleanups.push(() => web.close());
+  await new Promise((r) => web.once('listening', r));
+  const { id } = isos.startDownload(`http://127.0.0.1:${web.address().port}/x`, 'raced.iso');
+  while (!go) await wait(10);
+  fs.writeFileSync(path.join(from, 'raced.iso'), 'already here');
+  go();
+  const state = () => isos.listLibrary().downloads.find((d) => d.id === id);
+  while (state().state === 'downloading') await wait(10);
+  assert.match(state().error, /already exists/);
+  assert.equal(fs.readFileSync(path.join(from, 'raced.iso'), 'utf8'), 'already here');
+
+  fs.mkdirSync(path.join(from, '.my-vm.export'));
+  fs.writeFileSync(path.join(from, '.my-vm.export', 'big.vmdk'), 'x');
+  assert.deepEqual(isos.cleanParts(), ['.my-vm.export']);
+
+  // to "another drive", so that it is copied and takes a moment
+  const to = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-lib-'));
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (a, b) => { if (path.dirname(a) !== path.dirname(b)) throw Object.assign(new Error('other drive'), { code: 'EXDEV' }); return rename(a, b); });
+  const moving = setStorage({ isoDir: to, moveIsos: true });
+  assert.throws(() => isos.startDownload('http://127.0.0.1:1/x', 'late.iso'), /being moved/);
+  await moving;
+  assert.ok(fs.existsSync(path.join(to, 'raced.iso')));
+  await setStorage({ isoDir: null, moveIsos: true });
+  fs.rmSync(path.join(from, 'raced.iso'));
+  fs.rmSync(to, { recursive: true, force: true });
 });

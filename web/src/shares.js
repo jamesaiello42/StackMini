@@ -8,6 +8,8 @@ import crypto from 'node:crypto';
 export const PERMS = ['view', 'use', 'power']; // look only · use the console · also start/stop/restart
 export const MAX_MINUTES = 30 * 24 * 60;
 
+const MAX_VISITS = 1000; // the most opens a link can be limited to
+
 const hash = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 
 export class ShareStore {
@@ -71,6 +73,14 @@ export class ShareStore {
     return { share: s };
   }
 
+  /** Remembers a browser that opened the link, so that it still can use it after StackMini restarted. */
+  addVisit(s, visit) {
+    s.visits = [...(s.visits || []), hash(visit)].slice(-MAX_VISITS);
+    this.save();
+  }
+
+  hasVisit(s, visit) { return !!visit && (s.visits || []).includes(hash(visit)); }
+
   revoke(id) {
     const s = this.list.find((x) => x.id === id);
     if (!s || s.revokedAt) return null;
@@ -98,7 +108,7 @@ export class ShareStore {
   }
 
   public(s) {
-    const { hash: _h, expiredLogged: _e, ...rest } = s;
+    const { hash: _h, expiredLogged: _e, visits: _v, ...rest } = s;
     return rest;
   }
 }

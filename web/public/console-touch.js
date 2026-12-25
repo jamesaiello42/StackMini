@@ -217,7 +217,7 @@ export function initTouch({ screen, getRfb, onZoom = () => {}, viewOnly = false,
     clearTimeout(g.hold);
     const quick = Date.now() - g.t0 < TAP_MS * (g.fingers > 1 ? 1.6 : 1);
     if (g.kind === 'drag') { buttons = 0; send(cx, cy, 0); }
-    else if (!g.moved && !g.kind && quick) {
+    else if (!g.moved && !g.kind && quick && e.type !== 'touchcancel') { // the phone took the touch over: not a tap
       if (g.fingers === 1) {
         click(cx, cy, LEFT);
         lastTap = { t: Date.now(), x: g.start[0].x, y: g.start[0].y };

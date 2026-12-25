@@ -148,6 +148,7 @@ function defenderLine(d) {
 }
 // VirusTotal (web/src/virustotal.js): only the file's SHA-256 is sent, when you click the button.
 const vtResults = new Map(); // run id -> answer, kept while the list redraws
+const openLogs = new Map(); // the same for the logs that are open: run id -> text
 function vtLine(v) {
   if (!v) return '';
   const link = `<a href="${esc(v.link)}" target="_blank" rel="noopener noreferrer">report</a>`;
@@ -183,7 +184,7 @@ async function drawFileChecks(force = false) {
         <div class="btn-row">${r.state !== 'uploading' ? `<a class="btn small ${r.final ? '' : 'primary'}" href="/console.html?check=${id}" title="${r.final ? 'The screenshots to step through, with everything the file did' : 'Its screen, which you can use, with everything the file does beside it'}">${r.final ? '📄 Open' : '🖥 Open live'}</a>` : ''}${r.state === 'running' && r.endsAt ? '<button class="btn small ghost" data-fc-more>+5 min</button><button class="btn small ghost" data-fc-finish title="Stop watching and make the report">Finish now</button>' : ''}${r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>'}
           <button class="btn small ghost" data-fc-log>Log</button>${r.sha256 ? '<button class="btn small ghost" data-fc-vt title="Sends only the file\'s SHA-256">Ask VirusTotal</button>' : ''}</div></div>
       ${shots.length ? `<div class="btn-row">${shots.map((n) => `<a href="/api/filechecks/${id}/shots/${n}" target="_blank" rel="noopener"><img src="/api/filechecks/${id}/shots/${n}" alt="Screenshot ${n}" width="120" loading="lazy"></a>`).join('')}</div>` : ''}
-      <pre class="log hidden u-mh480" data-fc-logtext></pre></div>`;
+      <pre class="log ${openLogs.has(r.id) ? '' : 'hidden'} u-mh480" data-fc-logtext>${esc(openLogs.get(r.id) || '')}</pre></div>`;
   }).join('') : '<div class="hint">No file checks yet.</div>';
   $$('[data-fc]', list).forEach((row) => {
     const id = encodeURIComponent(row.dataset.fc);
@@ -195,12 +196,16 @@ async function drawFileChecks(force = false) {
       const v = await act(e.target, () => api('POST', `/api/filechecks/${id}/virustotal`));
       if (v) { vtResults.set(row.dataset.fc, v); drawFileChecks(true); }
     };
-    $('[data-fc-log]', row).onclick = async () => {
+    const showLog = async () => {
+      openLogs.set(row.dataset.fc, openLogs.get(row.dataset.fc) || 'Loading…'); // now, as the list can redraw while it loads
       const pre = $('[data-fc-logtext]', row);
       const r = await api('GET', `/api/filechecks/${id}/log`).catch((e) => ({ text: e.message }));
       pre.textContent = r.text || '(empty)';
       pre.classList.remove('hidden');
+      openLogs.set(row.dataset.fc, pre.textContent);
     };
+    $('[data-fc-log]', row).onclick = showLog;
+    if (openLogs.has(row.dataset.fc)) showLog(); // there may be more in it now
   });
 }
 
@@ -381,13 +386,14 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
   $('#sbx-log-close').onclick = () => { logRun = null; $('#sbx-log-card').classList.add('hidden'); };
 
   let runs = [];
+  let drawn = '';
   const drawRuns = async () => {
     runs = await api('GET', '/api/sandbox/runs').catch((e) => ({ error: e.message }));
     const box = $('#sbx-runs');
     if (!box) return;
-    if (runs.error) { box.innerHTML = `<div class="error">${esc(runs.error)}</div>`; return; }
-    if (!runs.length) { box.innerHTML = '<div class="hint">No runs yet.</div>'; return; }
-    box.innerHTML = `<table class="runs"><thead><tr><th>Result</th><th>Project and command</th><th>Template</th><th>Started</th><th>Took</th><th></th></tr></thead><tbody>${runs.map((r) => {
+    if (runs.error) { drawn = ''; box.innerHTML = `<div class="error">${esc(runs.error)}</div>`; return; }
+    if (!runs.length) { drawn = ''; box.innerHTML = '<div class="hint">No runs yet.</div>'; return; }
+    const html = `<table class="runs"><thead><tr><th>Result</th><th>Project and command</th><th>Template</th><th>Started</th><th>Took</th><th></th></tr></thead><tbody>${runs.map((r) => {
       const [cls, label] = RUN_STATE[r.state] || ['stopped', r.state];
       const src = r.source.type === 'git' ? `${r.source.url}${r.source.ref ? ` @ ${r.source.ref}` : ''}` : r.source.path;
       return `<tr data-run="${r.id}">
@@ -402,6 +408,9 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
         <td class="u-right u-nowrap"><button class="btn small" data-log>Log</button>
           ${r.final ? '<button class="btn small" data-rerun>Re-run</button><button class="btn small danger" data-del aria-label="Delete run">✕</button>' : '<button class="btn small danger" data-cancel>Cancel</button>'}</td></tr>`;
     }).join('')}</tbody></table>`;
+    if (html === drawn) return; // replacing the same rows would swallow a tap at that moment
+    drawn = html;
+    box.innerHTML = html;
     $$('tr[data-run]', box).forEach((row) => {
       const run = runs.find((x) => x.id === row.dataset.run);
       $('[data-log]', row).onclick = () => showLog(run);

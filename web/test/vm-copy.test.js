@@ -19,6 +19,8 @@ test('a copy of a VM keeps its hardware, not its jobs, schedules or state', () =
   const before = structuredClone(vm);
   assert.deepEqual(copyOf(vm), { name: 'web', os: 'linux', engine: 'qemu', cpus: 2, memoryMB: 2048, tags: ['lab'], notes: 'x', portForwards: vm.portForwards });
   assert.deepEqual(vm, before, 'the VM itself is left alone');
+  const forChecks = { name: 'tpl', tags: ['test-template', 'lab'], checkTemplate: true, checkReadiness: { ok: true }, lastMove: { at }, restoredAt: at };
+  assert.deepEqual(copyOf(forChecks), { name: 'tpl', tags: ['lab'] }, "a copy of a file check's template isn't one");
 });
 
 test('a record out of a backup is checked like a request', async () => {

@@ -65,7 +65,6 @@ export function drawDrives(page) {
   });
   if ($('#add-disk', box)) $('#add-disk', box).onclick = async (e) => {
     const source = $('[name=newDiskSource]', box).value || null;
-    e.target.textContent = source ? 'Copying…' : 'Adding…';
     update(await act(e.target, () => api('POST', `/api/vms/${id}/disks`, { sizeGB: parseInt($('[name=newDiskGB]', box).value, 10), source }), 'Disk added'));
   };
 }

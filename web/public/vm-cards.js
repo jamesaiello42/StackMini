@@ -231,7 +231,7 @@ export function bindRdp(v, vm, id, redraw) {
       if (lanInfo && s.lan) {
         lanInfo.innerHTML = s.lanAddress
           ? `Devices on your network connect to <span class="mono">${esc(s.lanAddress)}:${esc(s.forward)}</span>. If macOS asks whether QEMU may accept incoming connections, allow it.`
-          : 'Not open on your network right now (the Mac had no Wi-Fi or Ethernet address when it tried). Untick and tick again to retry.';
+          : 'Not open on your network right now (the Mac had no Wi-Fi or Ethernet address when it tried, or got another one since). Untick and tick again to retry.';
       }
       status.innerHTML = s.reachable
         ? '✅ Remote Desktop answers. Open the .rdp file and sign in with your Windows account.'

@@ -100,6 +100,16 @@ export const getRun = (id) => publicRun(runs.get(id));
 
 export const listRuns = ({ templateId } = {}) => runs.all().filter((r) => !templateId || r.template.id === templateId).map(publicRun);
 
+/** How many bytes at the end are the start of a character whose rest isn't there yet. */
+function halfCharacter(buf) {
+  for (let n = 1; n <= Math.min(3, buf.length); n++) {
+    const b = buf[buf.length - n];
+    if ((b & 0xc0) === 0x80) continue; // the middle of one
+    return b >= 0xc0 && n < (b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : 2) ? n : 0;
+  }
+  return 0;
+}
+
 /** The log from byte `from` on (for live tailing). */
 export function readLog(id, from = 0) {
   const f = path.join(runDir(id), 'log.txt');
@@ -111,7 +121,8 @@ export function readLog(id, from = 0) {
     const len = Math.min(size - start, 1024 * 1024);
     const buf = Buffer.alloc(len);
     fs.readSync(fd, buf, 0, len, start);
-    return { text: buf.toString('utf8'), next: start + len, size };
+    const whole = len - halfCharacter(buf);
+    return { text: buf.toString('utf8', 0, whole), next: start + whole, size };
   } finally {
     fs.closeSync(fd);
   }
@@ -339,7 +350,7 @@ async function runCommand(r, ctl, p, remaining) {
   let offset = 0;
   const tail = (a) => readGuest(a, logPath, offset).then(({ buf }) => {
     if (buf.length) {
-      appendLog(r, buf.toString('utf8'));
+      appendLog(r, buf); // as bytes: a character can be cut in two here
       offset += buf.length;
     }
   });

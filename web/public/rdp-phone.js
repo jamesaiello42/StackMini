@@ -168,7 +168,8 @@ export function initPhone({ Guacamole, getClient, getName, testSound, onHome, on
   const type = (text) => { for (const ch of text.replace(/\r\n?/g, '\n')) key(keysymOf(ch)); };
   function resetField() { field.value = SENTINEL; field.setSelectionRange(SENTINEL.length, SENTINEL.length); }
   field.addEventListener('beforeinput', (e) => {
-    if (e.inputType === 'insertCompositionText') { // can't be cancelled: send what changed
+    if (e.inputType === 'deleteCompositionText') return; // Safari, before it puts the finished word in
+    if (e.inputType === 'insertCompositionText' || e.inputType === 'insertFromComposition') { // has the whole word each time: send what changed
       const d = wordChange(word, e.data || '');
       for (let i = 0; i < d.back; i++) key(KEYS.back);
       type(d.type);

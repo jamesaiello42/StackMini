@@ -14,7 +14,7 @@ export function drawStorage(page) {
   const busy = !!st.running || !!st.pending || !!st.suspended;
   const ex = vm.exportJob;
   const enc = st.encryption || { encrypted: false };
-  box.innerHTML = `<h2 class="u-h2">Storage &amp; export</h2>
+  const html = `<h2 class="u-h2">Storage &amp; export</h2>
     <div class="drive-row"><div class="u-minw0"><b>Folder</b><div class="hint mono u-break-all">${loc ? esc(loc.path) : '…'}</div>
       ${loc && !loc.available ? '<div class="error">Not available. Is its drive connected?</div>' : ''}</div>
       <div class="btn-row"><button class="btn small" id="vm-move" ${busy ? 'disabled' : ''}>Move…</button></div></div>
@@ -35,6 +35,9 @@ export function drawStorage(page) {
            <button class="btn small" id="vm-pw" ${busy ? 'disabled' : ''}>Change password…</button>
            <button class="btn small" id="vm-decrypt" ${busy ? 'disabled' : ''}>Remove encryption…</button>`}</div></div>
     ${busy && !st.pending ? '<div class="hint">Shut the VM down to move, compact, export or change its encryption.</div>' : ''}`;
+  if (box.dataset.html === html) return; // the page refreshes itself: a button that is working stays as it is
+  box.dataset.html = html;
+  box.innerHTML = html;
   const refreshVm = async () => { page.vm = await api('GET', `/api/vms/${id}`); page.drawHead(); drawStorage(page); };
   if ($('#vm-encrypt', box)) $('#vm-encrypt', box).onclick = async () => {
     if (await passwordModal(`Encrypt ${page.vm.name}`, 'Every disk and the TPM are encrypted with this password. <b>If you forget it, the VM can\'t be recovered.</b> Snapshots must be deleted first. This rewrites the disks, so it can take a while for big VMs.',
@@ -65,7 +68,6 @@ export function drawStorage(page) {
     if (r) { page.vm = r; page.drawHead(); drawStorage(page); }
   };
   $('#vm-compact', box).onclick = async (e) => {
-    e.target.textContent = 'Compacting…';
     const r = await act(e.target, () => api('POST', `/api/vms/${id}/compact`));
     if (r) toast(`Compacted: ${fmtBytes(r.compact.savedBytes)} freed${r.compact.disks.some((d) => d.skipped) ? ' (disks with snapshots were skipped)' : ''}`, 'ok');
     drawStorage(page);

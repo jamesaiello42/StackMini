@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { isoDir, libraryPath, LIBRARY_RE } from './util.js';
+import { libraryMoving } from './storage.js';
 import { roomCheck, roomStream } from './imgconvert.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
@@ -40,6 +41,7 @@ const publicDownloads = () => [...downloads.values()].map(publicDownload);
 
 function checkNew(name) {
   const file = libraryPath(name);
+  if (libraryMoving()) throw bad('The image library is being moved to another folder. Try again when that is done.', 409);
   if (!fs.existsSync(isoDir())) throw bad(`The image library folder ${isoDir()} isn't available. Connect its drive, or change it in Settings.`, 409);
   if (fs.existsSync(file)) throw bad(`${name} already exists`, 409);
   if (uploads.has(name)) throw bad('Already uploading', 409);
@@ -63,6 +65,7 @@ export function startDownload(url, name, { room = roomCheck(isoDir()) } = {}) {
       const body = Readable.fromWeb(res.body);
       body.on('data', (c) => { d.received += c.length; });
       await pipeline(body, roomStream(room), fs.createWriteStream(part));
+      if (fs.existsSync(file)) throw bad(`${name} already exists`, 409); // an export, for one
       fs.renameSync(part, file);
       d.state = 'done';
     } catch (e) {
@@ -99,13 +102,13 @@ export async function upload(name, req, { room = roomCheck(isoDir()) } = {}) {
   return { ok: true, name, size: fs.statSync(file).size };
 }
 
-/** When the runner starts: delete half-downloaded files that its last stop left behind. */
+/** When the runner starts: delete half-made downloads, uploads and exports that its last stop left behind. */
 export function cleanParts() {
   const dir = isoDir();
   let names = [];
   try { names = fs.readdirSync(dir); } catch {}
-  const gone = names.filter((n) => LIBRARY_RE.test((/^\.(.+)\.(part|upload)$/.exec(n) || [])[1] || ''));
-  for (const n of gone) fs.rmSync(path.join(dir, n), { force: true });
+  const gone = names.filter((n) => LIBRARY_RE.test((/^\.(.+)\.(part|upload)$/.exec(n) || [])[1] || '') || /^\.[\w.\-]+\.export$/.test(n));
+  for (const n of gone) fs.rmSync(path.join(dir, n), { recursive: true, force: true });
   return gone;
 }
 

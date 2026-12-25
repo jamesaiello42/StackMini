@@ -75,6 +75,7 @@ export function storageInfo() {
 }
 
 let movingIsos = false;
+export const libraryMoving = () => movingIsos;
 
 /**
  * Change the default VM folder and/or the image library folder. With moveIsos, the library's
@@ -111,7 +112,8 @@ export async function setStorage({ vmsDir: newVms, isoDir: newIso, moveIsos = fa
 }
 
 async function moveLibrary(from, to) {
-  const names = fs.readdirSync(from).filter((n) => LIBRARY_RE.test(n) && !n.startsWith('.'));
+  const names = fs.readdirSync(from).filter((n) => LIBRARY_RE.test(n) && !n.startsWith('.')
+    && fs.existsSync(path.join(from, n))); // a link to a drive that isn't connected stays where it is
   for (const n of names) if (fs.existsSync(path.join(to, n))) throw bad(`${n} is already in ${to}. Move or rename it first.`, 409);
   const need = names.reduce((t, n) => t + fs.statSync(path.join(from, n)).size, 0);
   const free = freeBytes(to);
@@ -190,7 +192,7 @@ export function ensureVmDir(id, opts) {
   return createVmDir(id, opts);
 }
 
-function writeMarker(id, dir) {
+export function writeMarker(id, dir) {
   try { fs.writeFileSync(path.join(dir, MARKER), JSON.stringify({ id, note: 'This folder is a StackMini virtual machine.' }) + '\n'); } catch {}
 }
 export function markerId(dir) {

@@ -77,6 +77,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   const vm = {
     ...copyOf(src), name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
     autostart: false, sourceImage: null, pending: { stage: 'cloning' },
+    fakenet: undefined, // there is one fake internet helper: the original
     baseTemplate: null, // a full copy needs no template, even when it's a copy of a linked clone
     ...(src.rdp?.port ? { rdp: { ...src.rdp, port: freePort(33890, used) } } : {}),
     // forwarded host ports must be unique, so the copy gets the next free ones

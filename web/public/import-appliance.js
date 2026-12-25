@@ -22,9 +22,11 @@ export async function importApplianceModal(preset = '') {
   if (!ovas.length) return;
   const sel = $('[name=ova]', m.root);
   const load = async () => {
+    const name = sel.value;
     $('#ova-info', m.root).textContent = 'Reading…';
     try {
-      const i = await api('GET', `/api/appliances/inspect?name=${encodeURIComponent(sel.value)}`);
+      const i = await api('GET', `/api/appliances/inspect?name=${encodeURIComponent(name)}`);
+      if (sel.value !== name) return; // another one was picked meanwhile
       $('[name=vmName]', m.root).value = i.name;
       $('[name=cpus]', m.root).value = i.cpus;
       $('[name=memoryGB]', m.root).value = Math.max(0.5, Math.round((i.memoryMB / 1024) * 2) / 2);
@@ -32,7 +34,7 @@ export async function importApplianceModal(preset = '') {
       $('#ova-info', m.root).innerHTML = `${OS_LABEL[i.os] || 'Other'} · ${ARCH_LABEL[i.arch]} · ${i.firmware === 'uefi' ? 'UEFI' : 'BIOS'} · ${i.disks.map((d) => `${d.sizeGB} GB disk`).join(', ')}
         ${native ? '' : `<div class="warn u-mt6">This is an ${ARCH_LABEL[i.arch]} VM. Your Mac runs it with emulation, which is much slower than native.</div>`}`;
     } catch (e) {
-      $('#ova-info', m.root).innerHTML = `<span class="error">${esc(e.message)}</span>`;
+      if (sel.value === name) $('#ova-info', m.root).innerHTML = `<span class="error">${esc(e.message)}</span>`;
     }
   };
   sel.onchange = load;

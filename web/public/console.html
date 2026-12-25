@@ -86,7 +86,8 @@
     import { initConsoleTools } from '/console-tools.js';
     import { initTouch } from '/console-touch.js';
     import { initSound } from '/console-sound.js';
-    import { typeInto } from '/typekeys.js';
+    import { keyEvents, sendKeys, typeInto } from '/typekeys.js';
+    import { wordChange } from '/rdp-phone-util.js';
     import { initResize } from '/console-resize.js';
     import { initCheck } from '/console-check.js';
 
@@ -124,6 +125,7 @@
     async function info() {
       if (shareToken) {
         const r = await fetch(apiBase, { cache: 'no-store' });
+        if (r.status >= 500) throw new Error('no answer'); // StackMini is restarting: the link itself may be fine
         const body = await r.json().catch(() => ({}));
         if (!r.ok) { endShare(body.error || 'This link no longer works.'); return null; }
         skew = Date.parse(body.now) - Date.now();
@@ -185,14 +187,21 @@
       }
     }
 
+    let turn = 0; // the last connect() goes on, so that two at once don't both open the screen
     async function connect() {
+      const mine = ++turn;
       clearTimeout(retryTimer);
       if (ended) return;
       if (rfb) { rfb.disconnect(); rfb = null; }
       $('#screen').innerHTML = '';
       setConn('Connecting…');
-      const c = await info();
-      if (!c) return;
+      const c = await info().catch(() => ({ offline: true }));
+      if (!c || mine !== turn || ended) return;
+      if (c.offline) {
+        setConn('No connection', 'bad');
+        overlay("StackMini doesn't answer. Trying again…");
+        return later(connect, 3000);
+      }
       lastInfo = c;
       if (!tools) tools = initConsoleTools({ id, apiBase, getRfb: () => rfb, info: { ...c } });
       else tools.update(c);
@@ -373,29 +382,42 @@
       on ? mods.add(m) : mods.delete(m);
       document.querySelector(`#keys [data-mod="${m}"]`).classList.toggle('on', on);
     }
-    function press(keysym, code = null) {
-      if (!rfb) return;
-      for (const m of mods) rfb.sendKey(...KEYSYM[m], true);
-      rfb.sendKey(keysym, code);
-      for (const m of mods) { rfb.sendKey(...KEYSYM[m], false); setMod(m, false); }
+    let sending = Promise.resolve(); // one key after another: a whole word can come in at once
+    function press(events) {
+      const held = [...mods].map((m) => KEYSYM[m]);
+      for (const m of [...mods]) setMod(m, false);
+      const all = [...held.map((k) => [...k, true]), ...events, ...held.map((k) => [...k, false])];
+      sending = sending.then(() => rfb && sendKeys(rfb, all, { slow: !!lastInfo?.emulated })).catch(() => {});
     }
-    const charSym = (ch) => (ch === '\n' ? KEYSYM.enter[0] : ch.codePointAt(0) < 256 ? ch.codePointAt(0) : 0x01000000 + ch.codePointAt(0));
+    const pressKey = (name) => press([[...KEYSYM[name], true], [...KEYSYM[name], false]]);
+    // with the physical key and its Shift: from the character alone, QEMU types ; for : and turns Caps Lock on for A
+    const type = (text) => { for (const ch of text) press(keyEvents(ch)); };
+    let word = ''; // what a predictive keyboard has typed of the current word
     function resetKbd() { kbd.value = SENTINEL; kbd.setSelectionRange(SENTINEL.length, SENTINEL.length); }
     kbd.addEventListener('beforeinput', (e) => {
-      e.preventDefault();
       const t = e.inputType;
-      if (t === 'deleteContentBackward' || t === 'deleteWordBackward') press(...KEYSYM.back);
-      else if (t === 'deleteContentForward') press(...KEYSYM.del);
-      else if (t === 'insertLineBreak' || t === 'insertParagraph') press(...KEYSYM.enter);
-      else if (e.data) for (const ch of e.data) press(charSym(ch));
+      if (t === 'deleteCompositionText') return; // Safari, before it puts the finished word in
+      if (t === 'insertCompositionText' || t === 'insertFromComposition') { // has the whole word each time: send what changed
+        const d = wordChange(word, e.data || '');
+        for (let i = 0; i < d.back; i++) pressKey('back');
+        type(d.type);
+        word = e.data || '';
+        return;
+      }
+      e.preventDefault();
+      if (t === 'deleteContentBackward' || t === 'deleteWordBackward') pressKey('back');
+      else if (t === 'deleteContentForward') pressKey('del');
+      else if (t === 'insertLineBreak' || t === 'insertParagraph') pressKey('enter');
+      else if (e.data) type(e.data);
       resetKbd();
     });
+    kbd.addEventListener('compositionend', () => { word = ''; resetKbd(); });
     // iOS sometimes skips beforeinput for these; a hardware keyboard sends them as keydown
     kbd.addEventListener('keydown', (e) => {
       const named = { Escape: 'esc', Tab: 'tab', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key];
-      if (named) { e.preventDefault(); press(...KEYSYM[named]); }
+      if (named) { e.preventDefault(); pressKey(named); }
     });
-    kbd.addEventListener('input', resetKbd); // in case something slipped past beforeinput
+    kbd.addEventListener('input', (e) => { if (!e.isComposing) resetKbd(); }); // in case something slipped past beforeinput
     function showKeys(on) {
       $('#keys').classList.toggle('hidden', !on);
       $('#kbd').classList.toggle('primary', on);
@@ -416,7 +438,7 @@
       const b = e.target.closest('button');
       if (!b) return;
       if (b.dataset.mod) setMod(b.dataset.mod, !mods.has(b.dataset.mod));
-      else press(...KEYSYM[b.dataset.key]);
+      else pressKey(b.dataset.key);
     });
     // a touch device gets the key row up front; a mouse-and-keyboard computer doesn't need it
     if (!matchMedia('(pointer: coarse)').matches) $('#kbd').classList.add('hidden');
@@ -530,7 +552,8 @@
     });
     if (shareToken) {
       // learn what the link allows before the touch controls are set up
-      info().then((c) => { if (c) setupTouch(); connect(); });
+      const first = () => info().then((c) => { if (c) setupTouch(); connect(); }, () => { overlay("StackMini doesn't answer. Trying again…"); later(first, 3000); });
+      first();
     } else {
       setupTouch();
       connect();

@@ -295,7 +295,8 @@ export function runnerStream(method, p, req, res) {
       for (const h of ['content-type', 'content-disposition', 'cache-control']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
       r.pipe(res);
       r.on('end', resolve);
-      r.on('error', resolve);
+      // it was cut off halfway: end it here too, or the browser waits forever for the rest
+      r.on('error', () => { res.destroy(); resolve(); });
     });
     up.on('error', () => {
       if (!res.headersSent) res.status(502).json({ error: `Cannot reach the VM runner at ${RUNNER_URL}` });
@@ -303,7 +304,8 @@ export function runnerStream(method, p, req, res) {
       resolve();
     });
     res.on('close', () => up.destroy());
-    if (req) req.pipe(up);
+    if (res.destroyed) up.destroy(); // the browser left before this began
+    else if (req) req.pipe(up);
     else up.end();
   });
 }

@@ -2,6 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -241,4 +242,16 @@ test('questions share a connection, one that the runner closes is replaced, and 
   } finally {
     runner.off('request', onRequest);
   }
+});
+
+test('a share link that can be opened once still works for its guest after a restart', async () => {
+  const token = 'a'.repeat(43);
+  const sha = (x) => createHash('sha256').update(x).digest('hex');
+  const share = { id: 'aabbccddeeff', hash: sha(token), vmId: 'guest1', perm: 'use', label: '', maxOpens: 1, files: false, opens: 1,
+    visits: [sha('the-visit')], createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3600e3).toISOString(), revokedAt: null };
+  const w = await webWith({ 'vms.json': { vms: [vm('guest1')] }, 'shares.json': [share] });
+  const ask = (visit) => fetch(`http://127.0.0.1:${w.port}/api/share/${token}`, { headers: { cookie: `vmm_share_${share.id}=${visit}` } }).then((r) => r.status);
+  assert.equal(await ask('the-visit'), 200);
+  assert.equal(await ask('another'), 403);
+  assert.equal((await w.api('GET', '/api/shares'))[0].visits, undefined);
 });

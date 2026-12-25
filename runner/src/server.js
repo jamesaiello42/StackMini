@@ -356,7 +356,7 @@ const routes = [
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/rdp$/, async (m) => {
     const running = qemu.status(m[1]).running;
     const target = running ? rdp.rdpTarget(qemu.paths(m[1]).net) : null;
-    const out = { running, forward: target ? target.port : null, reachable: target ? await rdp.probe(target) : false, windows: null, lanAddress: running ? rdp.rdpLanOf(qemu.paths(m[1]).net) : null };
+    const out = { running, forward: target ? target.port : null, reachable: target ? await rdp.probe(target) : false, windows: null, lanAddress: running ? rdp.rdpLanNow(qemu.paths(m[1]).net) : null };
     if (running) {
       out.windows = await agentDo(m[1], async (a, info) => {
         if (info.os !== 'windows') return null;

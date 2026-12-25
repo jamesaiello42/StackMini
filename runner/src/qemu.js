@@ -26,7 +26,7 @@ import * as freshrestart from './freshrestart.js';
 import { startSlow } from './slowstart.js';
 import { USB_SOUND, hasUsbSound, withoutUsbSound, unplugSound, plugSound, restoreSound, SOUND_BLOCKS, SOUND_BLOCKS_WHY } from './usbsound.js';
 import { frontedForwards, withInnerPorts, withoutFronts, openFronts, frontsReady, closeFronts } from './fronts.js';
-import { setRdpLan, pressBootKey, applyCpuLimits } from './qemu-live.js';
+import { setRdpLan, pressBootKey, restoreCable, applyCpuLimits } from './qemu-live.js';
 
 export * from './qemu-paths.js';
 export * from './qemu-features.js';
@@ -381,7 +381,7 @@ async function launch(spec, { paused = false, shareChange = false } = {}) {
     if (!tpmWarning) tpm = await startTpm(p, password);
   }
 
-  for (const f of [p.vnc, p.qmp, p.pid, p.qga, p.paused, p.linkDown, monitorSock(p, 1), monitorSock(p, 2), monitorSock(p, 3)]) try { fs.unlinkSync(f); } catch {}
+  for (const f of [p.vnc, p.qmp, p.pid, p.qga, p.paused, ...(fs.existsSync(p.state) ? [] : [p.linkDown]), monitorSock(p, 1), monitorSock(p, 2), monitorSock(p, 3)]) try { fs.unlinkSync(f); } catch {}
   freshrestart.forget(spec.id); // a new QEMU restarts by itself again
   const fronts = await withInnerPorts(frontedForwards(spec));
   const netw = qemuNetwork(spec, forwardsString(spec, fronts));
@@ -587,6 +587,8 @@ export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
     if (st && st.status !== 'inmigrate') {
       discardState(p);
       await restoreSound(p);
+      const s = await QmpSession.open(p.qmp).catch((e) => console.error(`vm ${id}: couldn't look at its network cable: ${e.message}`));
+      if (s) try { await restoreCable(s, p); } finally { s.close(); }
       if (st.status !== 'running') {
         await qmp(p.qmp, 'cont').catch((e) => {
           fs.writeFileSync(p.paused, ''); // so the page offers Resume
@@ -618,6 +620,7 @@ export async function settle(id) {
   const partial = p.state + '.partial';
   if (!st.running) {
     fs.rmSync(partial, { force: true });
+    removeHalfCopies(p.dir);
     return null;
   }
   if (fs.existsSync(p.state)) {
@@ -647,6 +650,18 @@ export async function settle(id) {
   }
   await restoreSound(p); // a live snapshot was being taken or loaded
   return null;
+}
+
+/** Copies of the disks that a runner that stopped halfway left behind (compacting, encrypting, importing): each is as big as a disk. */
+function removeHalfCopies(dir) {
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch {} // its drive isn't connected
+  // once the boot disk has changed over to its encrypted copy, the other copies are needed
+  const early = names.includes('disk.qcow2.crypt');
+  for (const n of names) {
+    const kind = /^disk(-d[1-8])?\.qcow2\.(compact|crypt|tmp)$/.exec(n)?.[2];
+    if (kind && (kind !== 'crypt' || early)) fs.rmSync(path.join(dir, n), { force: true });
+  }
 }
 
 function discardState(p) {

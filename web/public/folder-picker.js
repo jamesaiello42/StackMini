@@ -73,6 +73,7 @@ export function pickPath({ start = '', mode = 'dir', ext = '', title = '', extra
     q('.pk-hidden').addEventListener('change', () => load(cur?.path || start));
     if (extra) q('[data-pk=extra]').addEventListener('click', () => done(extra.value));
     q('[data-pk=mkdir]').addEventListener('click', async () => {
+      if (!cur) return;
       const name = prompt(`New folder in ${cur.path}:`, 'New Folder');
       if (!name) return;
       try {
@@ -80,7 +81,15 @@ export function pickPath({ start = '', mode = 'dir', ext = '', title = '', extra
         await load(r.path);
       } catch (e) { q('.pk-err').textContent = e.message; }
     });
-    okBtn.addEventListener('click', () => done(mode === 'file' ? chosenFile : cur?.missing || cur?.path));
+    okBtn.addEventListener('click', async () => {
+      // a path typed without Go: that's the folder meant, not the one still listed
+      const typed = q('.pk-path').value.trim();
+      if (mode === 'dir' && typed && typed !== cur?.path) {
+        await load(typed);
+        if (q('.pk-err').textContent) return;
+      }
+      done(mode === 'file' ? chosenFile : cur?.missing || cur?.path);
+    });
     load(start);
   });
 }
