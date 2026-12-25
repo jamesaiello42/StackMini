@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BASE, running, autoSignIns, sandboxRuns, uploads, bodies, api, waitFor, dataDir, cookie, answers, fileChecks } from './web-app.js';
+import { BASE, running, crashed, autoSignIns, sandboxRuns, uploads, bodies, api, waitFor, dataDir, cookie, answers, fileChecks } from './web-app.js';
 
 test('sandbox: needs a Linux template, resolves it by name, sends a locked-down spec, protects the template', async () => {
   let r = await api('POST', '/api/sandbox/runs', { command: 'npm test', source: { type: 'folder', path: '/tmp' }, template: 'nope' });
@@ -208,6 +208,11 @@ test('fake internet: the helper sets itself up, then lives only on the fakenet n
   running.add(vm.id);
   assert.equal((await (await api('GET', '/api/fake-internet')).json()).state, 'setting-up');
   assert.equal((await api('POST', '/api/fake-internet/finish')).status, 409, 'not while it is still setting up');
+  running.delete(vm.id);
+  crashed.add(vm.id); // the Mac went off halfway
+  assert.equal((await (await api('GET', '/api/fake-internet')).json()).state, 'setup-done', 'a crash is no finished setup');
+  running.add(vm.id);
+  crashed.delete(vm.id);
   await api('POST', `/api/vms/${vm.id}/stop`); // someone turned it off halfway: it may not have everything
   assert.equal((await (await api('GET', '/api/fake-internet')).json()).state, 'setup-done', 'not finished by itself');
   r = await api('POST', '/api/fake-internet/finish');

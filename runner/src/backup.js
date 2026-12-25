@@ -60,52 +60,95 @@ const NODE_RE = /^vmmbk[0-9a-f]{6}$/;
 /** Stops the given copies in QEMU, and lets go of the files they write to. */
 async function dropCopies(s, nodes) {
   const left = async () => (await s.cmd('query-block-jobs')).filter((j) => nodes.includes(j.device));
-  for (const j of await left()) await s.cmd('block-job-cancel', { device: j.device, force: true }).catch(() => {});
-  for (let i = 0; i < 100 && (await left()).length; i++) await sleep(100);
+  for (const j of await left()) if (j.status !== 'concluded') await s.cmd('block-job-cancel', { device: j.device, force: true }).catch(() => {});
+  for (let i = 0; i < 100; i++) {
+    const jobs = await left();
+    if (!jobs.length) break;
+    for (const j of jobs) if (j.status === 'concluded') await s.cmd('block-job-dismiss', { id: j.device }).catch(() => {});
+    await sleep(100);
+  }
   for (const n of nodes) await s.cmd('blockdev-del', { 'node-name': n }).catch(() => {});
+}
+
+const copyingLive = new Set(); // ids of the VMs whose disks QEMU is copying right now
+
+/** For what can't be done to a VM while QEMU copies its disks: saving its memory, and its snapshots. */
+export const isCopying = (id) => copyingLive.has(id);
+export function refuseWhileCopying(id) {
+  if (isCopying(id)) throw Object.assign(new Error("This VM is busy: it's being backed up. Try again when that has finished."), { status: 409 });
+}
+
+const TURNED_OFF = 'The VM was turned off before its disks were copied';
+const MONITOR_WAIT_MS = 30 * 60e3;
+/** Runs fn with the VM's monitor. QEMU talks to one at a time, and a live snapshot can have it for minutes. */
+async function withMonitor(id, fn) {
+  for (const until = Date.now() + MONITOR_WAIT_MS; ;) {
+    let s;
+    try {
+      s = await QmpSession.open(qemu.paths(id).qmp);
+    } catch (e) {
+      if (!qemu.status(id).running) throw new Error(TURNED_OFF);
+      if (Date.now() > until) throw e;
+      await sleep(500);
+      continue;
+    }
+    try {
+      return await fn(s);
+    } catch (e) {
+      throw qemu.status(id).running ? e : new Error(TURNED_OFF);
+    } finally {
+      s.close();
+    }
+  }
 }
 
 /** Copies all disks of a running VM as they are at one moment. copies: [{ disk, target }] */
 export async function liveCopy(id, copies, onPct, room = () => {}) {
-  // an encrypted VM's backup is encrypted too, with the key QEMU already holds
-  const encrypted = crypt.isEncrypted(id);
-  const s = await QmpSession.open(qemu.paths(id).qmp);
+  copyingLive.add(id);
   const nodes = [];
   try {
-    // a backup that was cut off by a restart of the runner still goes on in QEMU
-    const old = (await s.cmd('query-named-block-nodes', { flat: true })).map((n) => n['node-name']).filter((n) => NODE_RE.test(n));
-    if (old.length) await dropCopies(s, old);
-    for (const { disk, target } of copies) {
-      const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', disk.file]);
-      const size = JSON.parse(stdout)['virtual-size'];
-      await crypt.withKey(id, (k) => run(which('qemu-img'), ['create', '-q', '-f', 'qcow2', ...(k ? [...k.objects, ...k.create] : []), target, String(size)]));
-      const node = `vmmbk${crypto.randomBytes(3).toString('hex')}`;
-      await s.cmd('blockdev-add', { driver: 'qcow2', 'node-name': node, discard: 'unmap', 'detect-zeroes': 'unmap',
-        ...(encrypted ? { encrypt: { format: 'luks', 'key-secret': crypt.KEY_ID } } : {}),
-        file: { driver: 'file', filename: target } });
-      nodes.push(node);
-    }
-    // together, so that disks that belong together (LVM, a database and its log) match
-    await s.cmd('transaction', {
-      actions: copies.map(({ disk }, i) => ({ type: 'blockdev-backup', data: { 'job-id': nodes[i], device: disk.drive, target: nodes[i], sync: 'full' } })),
-      ...(copies.length > 1 ? { properties: { 'completion-mode': 'grouped' } } : {}),
-    });
+    await withMonitor(id, (s) => beginCopies(s, id, copies, nodes));
+    // the monitor is let go of between two looks: turning the VM off, its picture and its discs need it too
     for (;;) {
       await sleep(1000);
-      const ends = s.events.filter((e) => ['BLOCK_JOB_COMPLETED', 'BLOCK_JOB_CANCELLED'].includes(e.event) && nodes.includes(e.data?.device));
-      const failed = ends.find((e) => e.data.error); // the others are cancelled with it
-      if (failed) throw new Error(`Backup job failed: ${failed.data.error}`);
-      if (ends.some((e) => e.event === 'BLOCK_JOB_CANCELLED')) throw new Error('Backup job was cancelled');
-      if (ends.length === nodes.length) break;
       room();
-      const jobs = (await s.cmd('query-block-jobs')).filter((j) => nodes.includes(j.device));
+      const jobs = await withMonitor(id, (s) => s.cmd('query-block-jobs')).then((all) => all.filter((j) => nodes.includes(j.device)));
+      const failed = jobs.find((j) => j.error); // the others are cancelled with it
+      if (failed) throw new Error(`Backup job failed: ${failed.error}`);
+      if (jobs.length < nodes.length) throw new Error('Backup job was cancelled');
+      if (jobs.every((j) => j.status === 'concluded')) break;
       const sum = (key) => jobs.reduce((t, j) => t + j[key], 0);
       if (sum('len')) onPct((sum('offset') / sum('len')) * 100);
     }
   } finally {
-    await dropCopies(s, nodes).catch(() => {});
-    s.close();
+    if (nodes.length) await withMonitor(id, (s) => dropCopies(s, nodes)).catch(() => {});
+    copyingLive.delete(id);
   }
+}
+
+/** Starts the copies in QEMU. nodes gets a name for each: its job's, and that of the file it writes. */
+async function beginCopies(s, id, copies, nodes) {
+  // an encrypted VM's backup is encrypted too, with the key QEMU already holds
+  const encrypted = crypt.isEncrypted(id);
+  // a backup that was cut off by a restart of the runner still goes on in QEMU
+  const old = (await s.cmd('query-named-block-nodes', { flat: true })).map((n) => n['node-name']).filter((n) => NODE_RE.test(n));
+  if (old.length) await dropCopies(s, old);
+  for (const { disk, target } of copies) {
+    const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', disk.file]);
+    const size = JSON.parse(stdout)['virtual-size'];
+    await crypt.withKey(id, (k) => run(which('qemu-img'), ['create', '-q', '-f', 'qcow2', ...(k ? [...k.objects, ...k.create] : []), target, String(size)]));
+    const node = `vmmbk${crypto.randomBytes(3).toString('hex')}`;
+    await s.cmd('blockdev-add', { driver: 'qcow2', 'node-name': node, discard: 'unmap', 'detect-zeroes': 'unmap',
+      ...(encrypted ? { encrypt: { format: 'luks', 'key-secret': crypt.KEY_ID } } : {}),
+      file: { driver: 'file', filename: target } });
+    nodes.push(node);
+  }
+  // together, so that disks that belong together (LVM, a database and its log) match.
+  // auto-dismiss off: a job that has ended stays listed, with its error, until dropCopies
+  await s.cmd('transaction', {
+    actions: copies.map(({ disk }, i) => ({ type: 'blockdev-backup', data: { 'job-id': nodes[i], device: disk.drive, target: nodes[i], sync: 'full', 'auto-dismiss': false } })),
+    ...(copies.length > 1 ? { properties: { 'completion-mode': 'grouped' } } : {}),
+  });
 }
 
 const PARTIAL_RE = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.partial$/;
@@ -178,7 +221,8 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
     job.progress = 100;
     job.phase = 'done';
     job.result = { path: path.relative(dest, final), sizeBytes: manifest.backup.sizeBytes, live };
-    prune(vmFolder, keep);
+    // this backup is good, whatever becomes of an old one
+    try { prune(vmFolder, keep); } catch (e) { console.error(`backup of ${id}: couldn't delete an old one: ${e.message}`); }
     job.state = 'done';
   };
   // a VM that's off must stay off until its disks are copied, or the backup would be a mix of old and new

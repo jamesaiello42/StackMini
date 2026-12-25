@@ -326,6 +326,7 @@ export async function importDisks(id, name, { location = null, vmName = null } =
 
 // ---------- export ----------
 const exporting = new Set();
+const writing = new Set(); // the files being made: two VMs can have the same name
 export const exportActive = (id) => exporting.has(id);
 
 /** Export a shut-down VM as "<fileName>.ova" in the image library. */
@@ -339,10 +340,13 @@ async function writeOva(id, spec, fileName) {
   const out = path.join(lib, fileName);
   if (fs.existsSync(out)) throw bad(`${fileName} already exists in the image library`, 409);
   if (exporting.has(id)) throw bad('This VM is already being exported', 409);
+  if (writing.has(fileName.toLowerCase())) throw bad(`Another VM is being exported to ${fileName} right now. Choose another file name.`, 409);
   const img = which('qemu-img');
   if (!img) throw new Error('qemu-img not found');
   exporting.add(id);
+  writing.add(fileName.toLowerCase());
   const base = fileName.replace(/\.ova$/i, '');
+  const inside = base.slice(0, 80); // a tar has room for 100 characters
   const work = path.join(lib, `.${base}.export`);
   const part = path.join(lib, `.${fileName}.part`);
   fs.rmSync(work, { recursive: true, force: true });
@@ -350,7 +354,7 @@ async function writeOva(id, spec, fileName) {
   try {
     const disks = [];
     for (const [i, d] of allDisks(id).entries()) {
-      const href = `${base}-disk${i + 1}.vmdk`;
+      const href = `${inside}-disk${i + 1}.vmdk`;
       const f = path.join(work, href);
       // an encrypted VM (unlocked) is exported decrypted: .ova files have no encryption
       await crypt.withKey(id, (k) => convert([...(k ? k.objects : []), '-O', 'vmdk', '-o', 'subformat=streamOptimized', ...crypt.imgArgs(k, d.file), f]));
@@ -358,7 +362,7 @@ async function writeOva(id, spec, fileName) {
       disks.push({ href, file: f, size: fs.statSync(f).size, capacity });
     }
     const ovf = Buffer.from(buildOvf(spec, disks));
-    await writeTar(part, [{ name: `${base}.ovf`, data: ovf }, ...disks.map((d) => ({ name: d.href, file: d.file }))]);
+    await writeTar(part, [{ name: `${inside}.ovf`, data: ovf }, ...disks.map((d) => ({ name: d.href, file: d.file }))]);
     fs.renameSync(part, out);
     return { ok: true, name: fileName, size: fs.statSync(out).size };
   } catch (e) {
@@ -367,5 +371,6 @@ async function writeOva(id, spec, fileName) {
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
     exporting.delete(id);
+    writing.delete(fileName.toLowerCase());
   }
 }

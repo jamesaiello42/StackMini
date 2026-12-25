@@ -17,7 +17,19 @@ export function sockDir(id, dir = vmDir(id)) {
   let external = false;
   try { external = fs.lstatSync(dir).isSymbolicLink(); } catch { return dir; }
   if (!external || fs.existsSync(path.join(dir, 'qmp.sock'))) return dir;
-  return path.join(DATA_DIR, 'run', id);
+  return runDir(id);
+}
+const runDir = (id) => path.join(DATA_DIR, 'run', id);
+
+const tpmSockIn = (dir, sock) => (sock === dir ? path.join(dir, 'tpm', 'swtpm.sock') : path.join(sock, 'swtpm.sock'));
+
+/** QEMU arguments with the sockets in the other place they can be: that changes when a VM moves to or from another drive. */
+export function withMovedSockets(args, id) {
+  const dir = vmDir(id);
+  const from = sockDir(id, dir);
+  const to = from === dir ? runDir(id) : dir;
+  return args.map((x) => x.replaceAll(tpmSockIn(dir, from), tpmSockIn(dir, to)).replaceAll(`${from}/qmp.sock`, `${to}/qmp.sock`)
+    .replaceAll(`${from}/qga.sock`, `${to}/qga.sock`).replaceAll(`${from}/vnc`, `${to}/vnc`));
 }
 
 export function paths(id) {
@@ -33,7 +45,7 @@ export function paths(id) {
     vnc: path.join(sock, 'vnc.sock'),
     serial: path.join(dir, 'serial.log'),
     tpmDir: path.join(dir, 'tpm'),
-    tpmSock: sock === dir ? path.join(dir, 'tpm', 'swtpm.sock') : path.join(sock, 'swtpm.sock'),
+    tpmSock: tpmSockIn(dir, sock),
     tpmPid: path.join(dir, 'tpm', 'swtpm.pid'),
     seed: path.join(dir, 'cidata.iso'),
     snapDir: path.join(dir, 'snapshots'),

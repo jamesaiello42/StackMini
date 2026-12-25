@@ -5,8 +5,9 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ShareStore, RateLimiter } from './shares.js';
 import { refuseIfProtected } from './protect.js';
+import { startVm } from './vms.js';
 import {
-  DATA_DIR, saveDb, findVm, runner, canResize, vncPassword, specFor, parseCookies, actionOf, wrap, bad, audit, clientIp,
+  DATA_DIR, saveDb, findVm, runner, canResize, vncPassword, parseCookies, actionOf, wrap, bad, audit, clientIp,
   runnerStream,
 } from './core.js';
 
@@ -127,7 +128,7 @@ shareGuestRoutes.post('/api/share/:token/:action', actionOf('start', 'stop', 're
   const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
   if (a === 'start') {
     if (st.encryption?.locked) throw bad('This machine is locked. Ask its owner to unlock it.', 423);
-    if (!st.running) await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+    if (!st.running) { await startVm(vm); saveDb(); }
   } else if (a === 'stop') {
     if (st.running) await runner('POST', `/api/vms/${vm.id}/stop?engine=${vm.engine}`, { force: false });
     vm.lastAction = { action: 'stop', at: new Date().toISOString() };

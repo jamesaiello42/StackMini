@@ -237,7 +237,7 @@ test('Recently deleted: trash, list, restore and purge, in the default folder an
 
 test('a VM on another drive keeps its sockets in the data folder (ExFAT and FAT drives can\'t hold them)', async () => {
   const { createVmDir } = await import('../src/storage.js');
-  const { paths } = await import('../src/qemu.js');
+  const { paths, buildArgs, argsHash, withMovedSockets } = await import('../src/qemu.js');
   const { vmDir, DATA_DIR } = await import('../src/util.js');
   createVmDir('sockin1');
   const inside = paths('sockin1');
@@ -251,6 +251,12 @@ test('a VM on another drive keeps its sockets in the data folder (ExFAT and FAT 
   for (const k of ['qmp', 'vnc', 'qga', 'tpmSock']) assert.ok(out[k].startsWith(`${DATA_DIR}/run/sockex2/`), k);
   assert.ok(out.disk.startsWith(vmDir('sockex2')), 'the disk stays on the drive');
   assert.ok(Buffer.byteLength(out.tpmSock) < 104, 'macOS socket paths are limited to 104 bytes');
+  // moved there while suspended: only the sockets' places differ, so its saved memory still fits
+  const argsAt = (p) => buildArgs({ id: 'sockex2', name: 'vm', arch: 'x86_64', firmware: 'bios', cpus: 1, memoryMB: 512, tpm: true }, { p, accel: 'tcg', tpm: true });
+  const dir = vmDir('sockex2');
+  const before = { ...out, sockDir: dir, qmp: `${dir}/qmp.sock`, vnc: `${dir}/vnc.sock`, qga: `${dir}/qga.sock`, tpmSock: `${dir}/tpm/swtpm.sock` };
+  assert.notEqual(argsHash(argsAt(out)), argsHash(argsAt(before)));
+  assert.deepEqual(withMovedSockets(argsAt(out), 'sockex2'), argsAt(before));
   // a VM that was already running with its sockets in its folder keeps them there
   fs.writeFileSync(`${vmDir('sockex2')}/qmp.sock`, '');
   assert.equal(paths('sockex2').qmp, `${vmDir('sockex2')}/qmp.sock`);
@@ -269,4 +275,33 @@ test('a QEMU VM with no folder reports no location (the runner marks it missing,
   assert.equal(st.running, false);
   assert.ok('location' in st);
   assert.equal(st.location, null);
+});
+
+test('exports: two VMs never write the same file, and a long file name can be imported again', async (t) => {
+  const { exportOva, inspect } = await import('../src/appliance.js');
+  const { createVmDir } = await import('../src/storage.js');
+  const { paths } = await import('../src/qemu.js');
+  const { isoDir } = await import('../src/util.js');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-exp-'));
+  // "convert … OUT" makes OUT a moment later; "info" gives a size
+  fs.writeFileSync(path.join(bin, 'qemu-img'), `#!/bin/sh
+if [ "$1" = info ]; then echo '{"virtual-size": 1073741824}'; exit 0; fi
+sleep 0.3
+for out in "$@"; do :; done
+echo disk > "$out"
+`, { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  const long = `${'n'.repeat(99)}.ova`;
+  t.after(() => {
+    process.env.PATH = before;
+    for (const d of [bin, paths('exptwin1').dir, paths('exptwin2').dir, path.join(isoDir(), long)]) fs.rmSync(d, { recursive: true, force: true });
+  });
+  fs.mkdirSync(isoDir(), { recursive: true });
+  const spec = { name: 'twin', os: 'linux', arch: 'x86_64', cpus: 1, memoryMB: 512, firmware: 'bios' };
+  for (const id of ['exptwin1', 'exptwin2']) { createVmDir(id); fs.writeFileSync(paths(id).disk, ''); }
+  const first = exportOva('exptwin1', { ...spec, id: 'exptwin1' }, long);
+  await assert.rejects(exportOva('exptwin2', { ...spec, id: 'exptwin2' }, long.toUpperCase()), /right now/);
+  assert.equal((await first).name, long);
+  assert.equal(inspect(long).disks.length, 1);
 });

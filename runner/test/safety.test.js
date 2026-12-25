@@ -617,3 +617,84 @@ test('after a live snapshot QEMU ends at a restart, and that is told from turnin
   assert.deepEqual(said, ['human-monitor-command'], 'a QEMU without the log is left as it was');
   fs.rmSync(dir, { recursive: true });
 });
+
+/** Programs that stand in for the real ones, first in the PATH until the test ends. */
+function tools(t, scripts) {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-tools-'));
+  for (const [name, script] of Object.entries(scripts)) fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${script}\n`, { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); });
+}
+
+test("a start that fails ends the TPM it started, and never another program", async (t) => {
+  const { start, stopTpm } = await import('../src/qemu.js');
+  const p = paths('tpmleft1');
+  t.after(() => fs.rmSync(p.dir, { recursive: true, force: true }));
+  fs.mkdirSync(p.tpmDir, { recursive: true });
+  fs.writeFileSync(p.disk, '');
+  tools(t, {
+    'qemu-system-x86_64': 'exit 1',
+    'qemu-img': `echo '{"virtual-size": 1073741824, "actual-size": 1, "format": "qcow2"}'`,
+    swtpm: `(exec -a "swtpm $*" sleep 60) > /dev/null 2>&1 & echo $! > '${p.tpmPid}'; touch '${p.tpmSock}'`,
+  });
+  const spec = { id: 'tpmleft1', name: 'vm', os: 'linux', arch: 'x86_64', firmware: 'bios', cpus: 1, memoryMB: 512, diskGB: 1, tpm: true, shares: [{ tag: 'gone', path: '/no/such/folder' }] };
+  await assert.rejects(start(spec), /no\/such\/folder/);
+  const pid = Number(fs.readFileSync(p.tpmPid, 'utf8'));
+  assert.ok(pid > 0, 'it had been started');
+  assert.throws(() => process.kill(pid, 0), /ESRCH/);
+
+  const other = spawn('sleep', ['60']);
+  t.after(() => other.kill());
+  fs.writeFileSync(p.tpmPid, String(other.pid));
+  await stopTpm(p);
+  assert.equal(other.exitCode ?? other.signalCode, null, 'its number belongs to another program by now');
+});
+
+test('a live backup lets go of the monitor while QEMU copies, and hears how it ended', async (t) => {
+  const { liveCopy, refuseWhileCopying } = await import('../src/backup.js');
+  const { qmp } = await import('../src/qmp.js');
+  tools(t, { 'qemu-img': `echo '{"virtual-size": 1073741824}'` });
+  let job = null; // as QEMU lists it
+  let looks = 0;
+  let error = null;
+  const { p, asked } = await fakeQemu('livecopy', {
+    'query-named-block-nodes': [],
+    transaction: () => { job = { status: 'running', len: 100, offset: 50 }; looks = 0; },
+    'query-block-jobs': () => {
+      if (job && ++looks === 2) job = { ...job, status: 'concluded', offset: 100, ...(error ? { error } : {}) };
+      return job ? [{ ...job, device: name() }] : [];
+    },
+    'block-job-dismiss': () => { job = null; },
+  });
+  let open = 0; // QEMU's monitor takes one at a time
+  const connect = net.connect;
+  const spy = mock.method(net, 'connect', (...a) => { const s = connect(...a); open++; s.on('close', () => { open--; }); return s; });
+  t.after(() => spy.mock.restore());
+  let node = '';
+  const name = () => node;
+  const write = net.Socket.prototype.write;
+  const seen = mock.method(net.Socket.prototype, 'write', function w(d, ...rest) {
+    node = /"node-name":"(vmmbk\w{6})"/.exec(String(d))?.[1] || node;
+    return write.call(this, d, ...rest);
+  });
+  t.after(() => seen.mock.restore());
+
+  const copies = [{ disk: { drive: 'hd0', file: p.disk }, target: path.join(p.dir, 'copy') }];
+  const pct = [];
+  const copying = liveCopy('livecopy', copies, (x) => pct.push(x));
+  assert.throws(() => refuseWhileCopying('livecopy'), (e) => e.status === 409 && /^This VM is busy/.test(e.message));
+  for (let i = 0; i < 100 && !job; i++) await wait(10);
+  for (let i = 0; i < 100 && open; i++) await wait(10);
+  assert.equal(open, 0, 'nobody holds the monitor');
+  await qmp(p.qmp, 'system_powerdown');
+  await copying;
+  assert.deepEqual(pct, [50]);
+  assert.deepEqual(asked.map((x) => x[0]).slice(-3), ['block-job-dismiss', 'query-block-jobs', 'blockdev-del']);
+  refuseWhileCopying('livecopy');
+
+  error = 'No space left on device';
+  await assert.rejects(liveCopy('livecopy', copies, () => {}), /No space left on device/);
+  assert.equal(job, null, 'nothing of it is left in QEMU');
+  refuseWhileCopying('livecopy');
+});

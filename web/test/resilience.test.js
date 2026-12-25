@@ -99,6 +99,31 @@ test('a restart during a move leaves a normal VM, not one to delete', async () =
   assert.ok(fs.existsSync(path.join(w.dir, 'vms.json.bak')), 'each save keeps the list from before it');
 });
 
+test('a restart during an export: the machine can start again, and be exported again', async () => {
+  const w = await webWith({ 'vms.json': { vms: [vm('expo0001', { exportJob: { state: 'running', file: 'one.ova' } })] } });
+  const [v] = await w.api('GET', '/api/vms');
+  assert.equal(v.exportJob.state, 'error');
+  assert.match(v.exportJob.error, /restarted during the export.*one\.ova/);
+  vmStatus = { running: false };
+  try {
+    assert.equal((await w.api('POST', '/api/vms/expo0001/start')).error, undefined);
+  } finally { vmStatus = { running: true }; }
+});
+
+test('started with StackMini: a machine that the runner is still busy with is tried again', async () => {
+  const url = '/api/vms/auto0001/start';
+  lost[url] = [[0, 409, { error: "This VM is busy: it's being checked after a restart. Try again when that has finished." }]];
+  vmStatus = { running: false };
+  try {
+    const w = await webWith({ 'vms.json': { vms: [vm('auto0001', { autostart: true })] } });
+    const saved = () => JSON.parse(fs.readFileSync(path.join(w.dir, 'vms.json'), 'utf8')).vms[0];
+    for (let i = 0; i < 100 && !saved().lastAction; i++) await wait(100);
+    assert.equal(saved().lastAction?.action, 'start');
+    assert.equal(saved().startError, undefined);
+    assert.equal(asked.filter((a) => a === `POST ${url}`).length, 2);
+  } finally { vmStatus = { running: true }; }
+});
+
 test('a broken WebSocket frame never stops the web app', async () => {
   const w = await webWith({ 'vms.json': { vms: [vm('sock0001')] } });
   await new Promise((resolve) => {

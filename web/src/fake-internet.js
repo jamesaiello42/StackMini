@@ -42,7 +42,8 @@ async function setupState(vm) {
   }
   if (vm.startError) return { state: 'failed', error: vm.startError };
   // it only powers itself off when everything installed; turned off by someone, it may be half done
-  const byHand = vm.lastAction && vm.lastAction.action !== 'start';
+  // (nor when it crashed, or the Mac went off)
+  const byHand = st.crashed || (vm.lastAction && vm.lastAction.action !== 'start');
   if (vm.fakenet.startedAt && !byHand) {
     finish(vm);
     return { state: 'ready' };

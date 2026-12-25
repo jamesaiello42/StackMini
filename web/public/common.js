@@ -100,17 +100,27 @@ export function passwordModal(title, intro, fields, submitLabel, onSubmit) {
       `<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="pw-ok">${esc(submitLabel)}</button>`);
     let done = false;
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
-    $$('[data-close]', $('#modal-root')).forEach((b) => b.addEventListener('click', () => finish(null)));
+    let sending = false;
+    // however it is closed (a button, a click beside it, another page), whoever waits gets an answer
+    const closed = new MutationObserver(() => {
+      if (m.root.isConnected) return;
+      closed.disconnect();
+      if (!sending) finish(null);
+    });
+    closed.observe($('#modal-root'), { childList: true });
     const go = async (e) => {
       e?.preventDefault();
       const vals = Object.fromEntries(fields.map((f) => [f.name, $(`[name=${f.name}]`, m.root).value]));
       const btn = $('#pw-ok', $('#modal-root'));
       btn.disabled = true;
+      sending = true;
       try {
         const r = await onSubmit(vals);
-        m.close();
+        if (m.root.isConnected) m.close();
         finish(r || true);
       } catch (err) {
+        sending = false;
+        if (!m.root.isConnected) { toast(err.message, 'err'); finish(null); return; }
         $('#pw-err', m.root).textContent = err.message;
         btn.disabled = false;
       }
