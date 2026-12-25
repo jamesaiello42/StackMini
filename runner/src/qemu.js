@@ -537,12 +537,14 @@ export async function suspend(id) {
     let sound = false;
     try {
       sound = await unplugSound(s, p);
+      // QEMU saves at most 128 MB a second otherwise, however fast the drive is
+      await s.cmd('migrate-set-parameters', { 'max-bandwidth': 0 }).catch(() => {});
       await s.cmd('migrate', { uri: `file:${tmp}` });
       for (let i = 0; ; i++) {
         const m = await s.cmd('query-migrate');
         if (m.status === 'completed') break;
         if (m.status === 'failed' || m.status === 'cancelled') throw new Error(m['error-desc'] || `saving failed (${m.status})`);
-        if (i > 3000) throw new Error('saving the VM took longer than 5 minutes');
+        if (i > 18000) throw new Error('saving the VM took longer than 30 minutes');
         if (i % 10 === 9) room();
         await sleep(100);
       }

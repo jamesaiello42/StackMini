@@ -62,6 +62,12 @@ test('virustotal: clear errors, and nothing sent without a key or with a bad has
   await assert.rejects(lookup(sha('e'), { key: 'k', fetchFn: f(429) }), (e) => e.status === 429);
   await assert.rejects(lookup(sha('f'), { key: 'k', fetchFn: f(500) }), (e) => e.status === 502);
   await assert.rejects(lookup(sha('1'), { key: 'k', fetchFn: async () => { throw new Error('offline'); } }), (e) => e.status === 502 && /offline/.test(e.message));
+  await assert.rejects(lookup(sha('3'), { key: 'k', fetchFn: f(200) }), (e) => e.status === 502 && /couldn't be read/.test(e.message), 'an answer without a report is no clean file');
+  let checked = 0;
+  const report = async () => answer(200, { data: { attributes: { last_analysis_stats: { undetected: checked } } } });
+  assert.equal((await lookup(sha('4'), { key: 'k', fetchFn: report })).engines, 0);
+  checked = 60;
+  assert.equal((await lookup(sha('4'), { key: 'k', fetchFn: report })).engines, 60, 'not remembered before an engine has checked it');
   assert.equal(isSha256(sha('0')), true);
   assert.deepEqual(summarize(sha('2'), null).engines, 0, 'an empty answer is no crash');
 });

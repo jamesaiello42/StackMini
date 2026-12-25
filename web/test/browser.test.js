@@ -720,16 +720,19 @@ check('Windows 95, 98 and Me: a choice in New machine, and in the settings of a 
   await open('#/', 'Machines');
   await page.run(() => document.querySelector('#new-vm').click());
   await page.until('the New machine dialog', () => !!document.querySelector('[data-os=windows]'));
-  await page.run(() => document.querySelector('[data-os=windows]').click());
+  await page.run(() => {
+    document.querySelector('#wizard [name=name]').value = 'Old games';
+    document.querySelector('[data-os=windows]').click();
+  });
   const picked = await page.run(() => {
     const pick = document.querySelector('#wizard [name=winVersion]');
     pick.value = '9x';
     pick.dispatchEvent(new Event('change'));
     const val = (n) => document.querySelector(`#wizard [name=${n}]`).value;
     const box = document.querySelector('#wizard');
-    return { version: val('winVersion'), arch: val('arch'), firmware: val('firmware'), cpus: val('cpus'), memoryGB: val('memoryGB'), wide: box.scrollWidth - box.clientWidth };
+    return { name: val('name'), version: val('winVersion'), arch: val('arch'), firmware: val('firmware'), cpus: val('cpus'), memoryGB: val('memoryGB'), wide: box.scrollWidth - box.clientWidth };
   });
-  assert.deepEqual(picked, { version: '9x', arch: 'x86_64', firmware: 'bios', cpus: '1', memoryGB: '0.5', wide: 0 });
+  assert.deepEqual(picked, { name: 'Old games', version: '9x', arch: 'x86_64', firmware: 'bios', cpus: '1', memoryGB: '0.5', wide: 0 });
   await page.run(() => { document.querySelector('#modal-root').innerHTML = ''; });
 
   await open('#/vm/aaaa0007', 'Imported');

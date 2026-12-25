@@ -110,6 +110,7 @@ export async function newVmModal(presetOs = 'linux') {
       ['macos', 'macOS', 'Apple Silicon only', tartOk],
       ['other', 'Other', 'BSD, any ISO', qemuOk],
     ];
+    const typed = $('[name=name]', m.root)?.value || ''; // stays when another system is picked
     $('#wizard').innerHTML = `<div class="stack">
       <div class="os-picker">${options.map(([k, l, s, ok]) => `<div class="os-option ${k === os ? 'selected' : ''} ${ok ? '' : 'disabled'}" data-os="${k}" tabindex="0">
         <div class="os-badge os-${k}">${OS_ICON[k]}</div>${l}<small>${s}</small></div>`).join('')}</div>
@@ -141,6 +142,7 @@ export async function newVmModal(presetOs = 'linux') {
       ${!state.isos.length && os !== 'macos' ? `<div class="hint">No ISOs yet. <a href="#/isos" data-close-link>Get one from the ISO library</a> (you can also create the VM now and attach one later).</div>` : ''}
       <div class="error" id="create-error"></div>
     </div>`;
+    $('[name=name]', m.root).value = typed;
     $$('.os-option', m.root).forEach((el) => {
       el.onclick = () => { if (!el.classList.contains('disabled')) { os = el.dataset.os; draw(); } };
     });

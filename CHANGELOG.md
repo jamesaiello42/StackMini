@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Suspending is much faster, and works for machines with a lot of memory.** QEMU saved at most 128 MB a second, however fast the drive is, and StackMini gave up after 5 minutes, so a machine with about 40 GB in use couldn't be suspended at all. Now it goes as fast as the drive, with up to 30 minutes. Changing shared folders while a machine runs is faster too. Restart the runner after updating.
+- **Shared folders come back when changing them fails.** If a machine couldn't go on with its new shared folders, StackMini put the old ones back but left them unmounted inside the machine. Restart the runner after updating.
+- **VirusTotal: "no engine flags it" is only said when engines looked.** A file that no engine has checked yet, or an answer that couldn't be read, looked like a clean one.
+- **New machine keeps the name you typed** when you pick another system or Windows version.
 - **You can shut down, look at and use a machine while it's being backed up.** A live backup kept QEMU's control line to itself until all disks were copied, so turning the machine off, its screenshot and changing a disc waited, for hours with a big disk. If you do turn it off halfway, that backup fails and says why. Suspending it, its snapshots and its shared folders wait until the backup has finished. Restart the runner after updating.
 - **A machine whose export was cut off by a restart of StackMini can start again.** It stayed "being exported" for good, and could be neither started nor exported.
 - **Machines that start with the Mac try again** for about two minutes when the runner isn't ready yet, instead of staying off.

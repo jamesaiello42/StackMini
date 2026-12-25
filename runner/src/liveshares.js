@@ -138,11 +138,17 @@ export async function sharesLive(spec, oldShares, agentDo) {
   const ghostsBefore = qemu.removedShares(spec.id);
   const { shares, ghosts } = planSlots(spec.shares, oldShares, ghostsBefore);
   spec = { ...spec, shares };
+  const untilAgent = async () => {
+    for (let i = 0; i < 40; i++) {
+      if (await agentDo(spec.id, () => true, { fresh: true }).catch(() => false)) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  };
+  const mountAsBefore = () => agentDo(spec.id, (a) => sh(a, FINISH, [mounted.map((x) => x.join('\t')).join('\n')], { timeoutMs: 60000 })).catch(() => {});
   try {
     await qemu.suspend(spec.id);
   } catch (e) {
-    // still running as it was: mount the folders again
-    await agentDo(spec.id, (a) => sh(a, FINISH, [mounted.map((x) => x.join('\t')).join('\n')], { timeoutMs: 60000 })).catch(() => {});
+    await mountAsBefore(); // still running as it was
     throw e;
   }
   qemu.setRemovedShares(spec.id, ghosts);
@@ -152,6 +158,7 @@ export async function sharesLive(spec, oldShares, agentDo) {
     // couldn't come back with the new folders: come back as it was
     qemu.setRemovedShares(spec.id, ghostsBefore);
     const back = await qemu.start({ ...spec, shares: oldShares }, { shareChange: true }).then(() => true, () => false);
+    if (back) { await untilAgent(); await mountAsBefore(); }
     throw bad(500, `Couldn't change the shared folders: ${e.message}. ${back ? 'The VM carries on as it was.' : 'Its memory is saved: start it to carry on.'}`);
   }
 
@@ -159,11 +166,7 @@ export async function sharesLive(spec, oldShares, agentDo) {
   let mountedNew = [];
   let warning = null;
   try {
-    for (let i = 0; i < 40; i++) {
-      const ok = await agentDo(spec.id, () => true, { fresh: true }).catch(() => false);
-      if (ok) break;
-      await new Promise((r) => setTimeout(r, 250));
-    }
+    await untilAgent();
     await agentDo(spec.id, (a) => sh(a, FINISH, [keep.map((x) => x.join('\t')).join('\n')], { timeoutMs: 60000 }));
     for (const s of added) {
       const r = await agentDo(spec.id, (a, info) => ga.mountShare(a, info, { tag: s.tag, mountpoint: `/mnt/${s.tag}`, readonly: !!s.readonly })).catch((e) => ({ error: e.message }));

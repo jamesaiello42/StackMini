@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { PROFILES } from './catalog.js';
 import {
   RUNNER_URL, RUNNER_TOKEN, LONG, OLD_WINDOWS, db, saveDb, findVm, runner, specFor, actionOf, wrap, bad,
-  audit, qemuVmFor, isBusy,
+  audit, qemuVmFor, isBusy, SUSPEND_MS,
 } from './core.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { library, refreshLibrary, inLibrary, ensureVirtioDrivers, VIRTIO_WAIT } from './library.js';
@@ -200,7 +200,7 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   if (sharesChanged && st.status.running) {
     if (vm.engine !== 'qemu') throw bad("macOS and Rosetta VMs (Tart) get their shared folders when they start. Shut the VM down to change them.", 409);
     if (vm.os === 'windows') throw bad('Windows has no driver for this kind of shared folder. Shut the VM down to change them.', 409);
-    live = await runner('POST', `/api/vms/${vm.id}/shares/live`, { spec: specFor({ ...vm, ...next }), oldShares: specFor(vm).shares }, 6 * 60e3);
+    live = await runner('POST', `/api/vms/${vm.id}/shares/live`, { spec: specFor({ ...vm, ...next }), oldShares: specFor(vm).shares }, SUSPEND_MS);
     audit(req, 'shares-live', vm, { added: (live.added || []).map((a) => a.tag), removed: live.removed || [] });
     // the runner may move a new folder to another slot (a removed one's stays taken until restart)
     for (const sh of next.shares || []) if (Number.isInteger(live.slots?.[sh.tag])) sh.slot = live.slots[sh.tag];
@@ -234,7 +234,7 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
 vmsRoutes.post('/api/vms/:id/:action', actionOf('pause', 'resume', 'suspend'), wrap(async (req, res) => {
   const vm = qemuVmFor(req);
   const a = req.params.action;
-  const r = await runner('POST', `/api/vms/${vm.id}/${a}`, {}, a === 'suspend' ? 6 * 60e3 : undefined);
+  const r = await runner('POST', `/api/vms/${vm.id}/${a}`, {}, a === 'suspend' ? SUSPEND_MS : undefined);
   vm.lastAction = { action: a, at: new Date().toISOString() };
   saveDb();
   audit(req, a, vm);

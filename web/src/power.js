@@ -1,6 +1,6 @@
 // The power schedule and the timer: start VMs, and suspend or shut them down, at the times chosen on their page.
 import express from 'express';
-import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit } from './core.js';
+import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit, SUSPEND_MS } from './core.js';
 import { powerDue, timerDue, POWER_WINDOW_MS } from './schedule.js';
 import { alertOwner } from './alerts.js';
 import { startVm } from './vms.js';
@@ -57,7 +57,7 @@ async function runDue(vm, { action, at, how = vm.power?.how, timer = null, late 
   if (blocker) return later(`Left running, because ${blocker}`);
   try {
     if (how === 'suspend') {
-      await runner('POST', `/api/vms/${vm.id}/suspend`, {}, 6 * 60e3);
+      await runner('POST', `/api/vms/${vm.id}/suspend`, {}, SUSPEND_MS);
       vm.lastAction = { action: 'suspend', at: new Date().toISOString() };
       return done({ ok: true, did: 'suspended' });
     }

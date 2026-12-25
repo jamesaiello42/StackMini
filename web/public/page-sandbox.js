@@ -152,6 +152,7 @@ function vtLine(v) {
   if (!v) return '';
   const link = `<a href="${esc(v.link)}" target="_blank" rel="noopener noreferrer">report</a>`;
   if (!v.found) return `<div class="hint">VirusTotal has never seen this file (${link}). A new file proves nothing either way.</div>`;
+  if (!v.engines) return `<div class="hint">VirusTotal knows this file, but no engine has checked it yet (${link}). That proves nothing either way.</div>`;
   const bad = v.malicious + v.suspicious;
   const what = `${v.malicious} of ${v.engines} engines say malicious${v.suspicious ? `, ${v.suspicious} suspicious` : ''}`;
   const names = v.label || v.names?.length ? ` (${esc(v.label || v.names.join(', '))})` : '';
