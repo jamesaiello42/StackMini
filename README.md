@@ -436,7 +436,7 @@ sensor:
   ```bash
   ./runner/scripts/enable-bridged-macos.sh        # detects en0/en1; or pass the interface
   ```
-  Then pick **Network → Bridged** on any VM. macOS guests (Tart) can bridge without the helper.
+  The service waits until the Mac is connected and starts again by itself when macOS doesn't answer it, for example after a restart. Run the script again when the Mac moves from Wi-Fi to a cable or back, because it bridges to one connection. Then pick **Network → Bridged** on any VM. macOS guests (Tart) can bridge without the helper.
 - The VM's IP appears on its card once it has one. Detection uses the QEMU guest agent when the guest runs it (Quick Create VMs do), and otherwise the host's ARP table. Bridging works over Ethernet. Many Wi-Fi access points reject bridged traffic, so use a cable for the Mac mini.
 
 **Backups**
