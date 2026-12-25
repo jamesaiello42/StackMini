@@ -1,5 +1,5 @@
 // Suspends a machine that did nothing for the hours chosen on its page. Off until it's chosen.
-import { db, saveDb, findVm, runner, isBusy, audit } from './core.js';
+import { db, saveDb, findVm, runner, isBusy, audit, SUSPEND_MS } from './core.js';
 import { historyOf } from './history.js';
 import { consoleOpen } from './console.js';
 import { alertOwner } from './alerts.js';
@@ -16,7 +16,7 @@ async function check(vm) {
   if (!findVm(vm.id) || !isIdle(vm, historyOf(vm.id)) || consoleOpen(vm.id)) return;
   const at = () => new Date().toISOString();
   try {
-    await runner('POST', `/api/vms/${vm.id}/suspend`, {}, 6 * 60e3);
+    await runner('POST', `/api/vms/${vm.id}/suspend`, {}, SUSPEND_MS);
     vm.lastAction = { action: 'suspend', at: at() };
     vm.lastIdle = { ok: true, at: at() };
     audit(null, 'idle-suspend', vm);

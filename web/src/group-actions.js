@@ -2,7 +2,7 @@
 // goes on when a phone locks or the page is closed. Nothing is ever forced off.
 import express from 'express';
 import crypto from 'node:crypto';
-import { LONG, findVm, saveDb, runner, wrap, bad, audit, ensureBackupDir } from './core.js';
+import { LONG, findVm, saveDb, runner, wrap, bad, audit, ensureBackupDir, SUSPEND_MS } from './core.js';
 import { startVm } from './vms.js';
 import { queueBackup } from './backups.js';
 import { inOrder, nextWaits, pauseAfter } from './start-order.js';
@@ -44,7 +44,7 @@ export async function runOne(action, vm, { snapshot } = {}) {
   let note = null;
   if (action === 'suspend') {
     if (vm.engine !== 'qemu') throw bad("macOS VMs can't be suspended");
-    await runner('POST', `/api/vms/${vm.id}/suspend`, {}, 6 * 60e3);
+    await runner('POST', `/api/vms/${vm.id}/suspend`, {}, SUSPEND_MS);
   } else {
     note = (await runner('POST', `/api/vms/${vm.id}/stop?engine=${vm.engine}`, { force: false }))?.note || null;
   }

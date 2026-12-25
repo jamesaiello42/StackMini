@@ -52,8 +52,12 @@ export async function lookup(sha256, { key = virusTotalKey(), fetchFn = fetch, n
   else if (r.status === 401 || r.status === 403) throw bad('VirusTotal did not accept the API key in .env', 502);
   else if (r.status === 429) throw bad("VirusTotal's limit for your key was reached (4 lookups a minute, 500 a day): try again later", 429);
   else if (!r.ok) throw bad(`VirusTotal answered ${r.status}`, 502);
-  else result = summarize(sha256, await r.json().catch(() => null));
-  cache.set(sha256, { at: now, result });
+  else {
+    const json = await r.json().catch(() => null);
+    if (!json?.data) throw bad("VirusTotal's answer couldn't be read: try again", 502);
+    result = summarize(sha256, json);
+  }
+  if (!result.found || result.engines) cache.set(sha256, { at: now, result }); // still being checked: ask again next time
   return result;
 }
 

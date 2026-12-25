@@ -127,7 +127,7 @@ test("suspend: a drive that fills up stops it, and the VM goes on", async () => 
     await assert.rejects(suspend('susproom'), /filled the drive.*still running/);
   } finally { stat.mock.restore(); }
   const did = asked.map((x) => x[0]).filter((x) => x !== 'query-migrate');
-  assert.deepEqual(did, ['stop', 'migrate', 'migrate_cancel', 'cont']);
+  assert.deepEqual(did, ['stop', 'migrate-set-parameters', 'migrate', 'migrate_cancel', 'cont']);
   assert.equal(fs.existsSync(p.state), false);
 });
 
@@ -144,7 +144,7 @@ test("USB sound is out of the VM while its memory is saved, and back when it sta
   const did = () => asked.splice(0).map((x) => x[0]).filter((x) => !/^(query|qom)/.test(x));
   fs.writeFileSync(`${p.stateInfo}.next`, '{"usbSound":true}');
   await assert.rejects(suspend('usbsnd01'), /no luck.*still running/);
-  assert.deepEqual(did(), ['stop', 'device_del', 'migrate', 'migrate_cancel', 'device_add', 'cont']);
+  assert.deepEqual(did(), ['stop', 'device_del', 'migrate-set-parameters', 'migrate', 'migrate_cancel', 'device_add', 'cont']);
 
   // the state was loaded without it: it comes back before the guest goes on
   sound = false;
@@ -697,4 +697,61 @@ test('a live backup lets go of the monitor while QEMU copies, and hears how it e
   await assert.rejects(liveCopy('livecopy', copies, () => {}), /No space left on device/);
   assert.equal(job, null, 'nothing of it is left in QEMU');
   refuseWhileCopying('livecopy');
+});
+
+test("shared folders, live: when the new ones can't be used, the old ones are mounted again", async (t) => {
+  const { start } = await import('../src/qemu.js');
+  const { sharesLive } = await import('../src/liveshares.js');
+  const p = paths('shareback');
+  const old = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-share-old-'));
+  const added = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-share-new-'));
+  // a QEMU that only has a control line: it "saves" the memory and quits when it's told to
+  const fake = path.join(old, 'qemu.mjs');
+  fs.writeFileSync(fake, `import fs from 'node:fs';
+import net from 'node:net';
+const after = (flag) => process.argv[process.argv.indexOf(flag) + 1];
+net.createServer((c) => {
+  c.on('error', () => {});
+  c.write('{"QMP":{}}\\n');
+  c.on('data', (d) => {
+    for (const line of d.toString().split('\\n').filter(Boolean)) {
+      const { execute, arguments: a } = JSON.parse(line);
+      if (execute === 'migrate') fs.writeFileSync(a.uri.slice(5), 'memory');
+      const said = { 'query-migrate': { status: 'completed' }, 'query-status': { status: 'running' }, 'qom-list': [] }[execute] ?? {};
+      c.write(JSON.stringify({ return: said }) + '\\n', () => { if (execute === 'quit') process.exit(); });
+    }
+  });
+}).listen(after('-qmp').slice(5).split(',')[0], () => fs.writeFileSync(after('-pidfile'), String(process.pid)));
+`);
+  t.after(() => {
+    try { process.kill(Number(fs.readFileSync(p.pid, 'utf8')), 'SIGKILL'); } catch {}
+    for (const dir of [p.dir, old, added]) fs.rmSync(dir, { recursive: true, force: true });
+  });
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.disk, '');
+  tools(t, {
+    'qemu-system-x86_64': `case "$*" in *-pidfile*) ;; *) exit 0;; esac
+'${process.execPath}' '${fake}' "$@" > /dev/null 2>&1 &
+for i in $(seq 100); do [ -s '${p.pid}' ] && exit 0; sleep 0.1; done; exit 1`,
+    'qemu-img': `echo '{"virtual-size": 1073741824, "actual-size": 1, "format": "qcow2"}'`,
+  });
+  const spec = { id: 'shareback', name: 'vm', os: 'linux', arch: 'x86_64', firmware: 'bios', cpus: 1, memoryMB: 512, diskGB: 1, shares: [{ tag: 'old', path: old }] };
+  await start(spec);
+
+  const mounts = [];
+  const agent = async (id, fn) => fn({
+    cmd: async (name, args) => {
+      if (name === 'guest-exec-status') return { exited: true, exitcode: 0, 'out-data': Buffer.from('old\t/mnt/old\trw\n').toString('base64') };
+      if (name === 'guest-exec') {
+        const [, script, , ...values] = args.arg;
+        if (/pci\/rescan/.test(script)) mounts.push(values[0]);
+        else fs.rmSync(added, { recursive: true }); // the new folder's drive goes away meanwhile
+        return { pid: 1 };
+      }
+      return {};
+    },
+  }, { os: 'linux' });
+  await assert.rejects(sharesLive({ ...spec, shares: [...spec.shares, { tag: 'new', path: added }] }, spec.shares, agent), /carries on as it was/);
+  assert.equal(status('shareback').running, true);
+  assert.deepEqual(mounts, ['old\t/mnt/old\trw']);
 });

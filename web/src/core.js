@@ -13,6 +13,7 @@ export const RUNNER_TOKEN = process.env.RUNNER_TOKEN || '';
 export const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const DB_FILE = path.join(DATA_DIR, 'vms.json');
 export const LONG = 12 * 3600 * 1000; // disk conversions can take a while
+export const SUSPEND_MS = 40 * 60e3; // the runner gives saving a VM's memory 30 minutes
 export const OLD_WINDOWS = ['7', 'xp', '9x']; // x86 only, on an older emulated PC; 9x = 95, 98 and Me
 
 fs.mkdirSync(path.join(DATA_DIR, 'vms'), { recursive: true });
