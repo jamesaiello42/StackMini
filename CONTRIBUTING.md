@@ -63,6 +63,7 @@ It needs Chrome (or Chromium, Edge, Brave) and the web app's packages, nothing e
 | `runner/src/backup.js` | Live/offline backups, retention, restore |
 | `runner/src/guestagent.js` | QEMU guest agent client: file copy, folder listing, mounting shared folders |
 | `runner/src/sandbox.js`, `filecheck.js`, `runstore.js` | Sandbox runs, file checks, and the records both keep of their runs |
+| `runner/src/readycopy.js` | The saved, prepared copy of a test template that file checks wake from |
 | `web/public/console-tools.js` | Console clipboard panel, Files panel, drag and drop, paste |
 | `runner/src/usb.js` | Host USB device listing (ioreg), controller recognition, live attach/detach over QMP, USB capture detection |
 | `runner/scripts/vmm-qemu-capture` | Root wrapper (installed by `enable-usb-capture-macos.sh`) that starts QEMU as root, then drops to the user |

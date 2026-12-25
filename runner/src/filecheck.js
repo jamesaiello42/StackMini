@@ -7,6 +7,9 @@
 // it has been copied into the VM: stored under its run folder as "sample" with no extension and
 // read-only, so it can't be opened by a double-click by mistake. Its SHA-256 stays in the run.
 //
+// Starting and preparing the VM takes about a minute. So after a check a ready copy is made, and
+// the next check wakes a copy of that instead (readycopy.js).
+//
 // Runs live in <data>/filecheck/<run id>/ (run.json, log.txt, shots/NNN.png).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +23,7 @@ import { withAgent, guestInfo, powershell, psString, exec, writeFile, safeName }
 import { runStore } from './runstore.js';
 import * as behaviour from './behaviour.js';
 import * as disguise from './disguise.js';
+import * as readycopy from './readycopy.js';
 
 const FILE_LIMIT = 512 * 1024 ** 2;
 // a run whose file never arrives stops counting as using its template after this
@@ -30,6 +34,8 @@ const SNAP_EVERY_MS = 8000; // the whole VM: running programs, autostart entries
 const FILES_EVERY_MS = 25000; // looking for new files is slower still
 const MAX_SHOTS = 60;
 const BOOT_LIMIT_MS = 10 * 60e3;
+const WAKE_LIMIT_MS = 30e3; // a woken VM's guest agent answers at once, or something is wrong
+const QUIET_MS = 10e3; // a VM that has just started calms down before it's saved
 const FINAL = ['done', 'error', 'cancelled'];
 
 const runs = runStore({ folder: 'filecheck', idRe: /^fck[a-f0-9]{8}$/, final: FINAL, keep: 30 });
@@ -88,6 +94,7 @@ export function checkSpec(r) {
     network: r.network === 'fakenet' ? { mode: 'internal', name: 'fakenet' } : { mode: 'none' }, nics: [],
     iso: null, extraIso: null, bootFromCd: false, sourceImage: null, cloudInit: null, autostart: false,
     disguise: true, // looks like an ordinary PC
+    looksLike: null, // the ready copy it wakes from, if any (set in readycopy.js)
     clipboard: false, // the live screen must not share this computer's clipboard with the file
   };
 }
@@ -295,13 +302,91 @@ function pump() {
   const r = load(id);
   if (!r || r.state !== 'queued') return pump();
   busy = true;
+  toPrepare = null;
   const ctl = { cancel: false, handsOn: r.handsOn === true, until: 0, run: r };
   active.set(id, ctl);
   execute(r, ctl).catch((e) => console.error(`file check ${id}:`, e.message)).finally(() => {
     active.delete(id);
     busy = false;
+    if (!queue.length && load(id)?.state === 'done') toPrepare = r;
     pump();
+    if (!busy) prepareNext().catch((e) => console.error('ready copy for file checks:', e.message));
   });
+}
+
+// ---------- the ready copy for the next check ----------
+let toPrepare = null; // the check whose template and network the next ready copy is for
+let making = null; // { template, id, ctl, saving, done } while one is being made
+const READY_SCRIPTS = [disguise.WINDOWS_CLEAN_SCRIPT, disguise.windowsDecoysScript('user'), disguise.WINDOWS_PROBE_AUDIT_ON, behaviour.WINDOWS_AUDIT_ON, windowsAllowAdminScript('user')];
+const cancelled = () => Object.assign(new Error('Cancelled'), { cancelled: true });
+const readyKey = (r) => readycopy.keyOf(checkSpec(r), r.template.id, READY_SCRIPTS);
+
+/** After a check, with none waiting: makes the ready copy that the next one wakes, unless there is one. */
+async function prepareNext() {
+  const r = toPrepare;
+  toPrepare = null;
+  if (!r || busy || making) return;
+  const job = { template: r.template.id, id: null, ctl: { cancel: false }, saving: false };
+  making = job;
+  job.done = makeReady(r, job).finally(() => { making = null; });
+  await job.done;
+}
+
+async function makeReady(r, job) {
+  const { ctl } = job;
+  const key = readyKey(r);
+  if (!readycopy.wanted(r.template.id, r.network, key, r.template.spec)) return;
+  const rec = await readycopy.begin(r.template.id, r.network, key);
+  job.id = rec.id;
+  const stopIfCancelled = () => { if (ctl.cancel) throw cancelled(); };
+  const notes = [];
+  const say = (msg) => notes.push(oneLine(msg));
+  try {
+    const spec = checkSpec({ ...r, id: rec.id });
+    stopIfCancelled();
+    await qemu.clone(r.template.id, spec, { linked: true });
+    // without its network now, every check that wakes from it would start without one
+    if (r.network === 'fakenet' && !(r.fakenetHelper && await fakenetReady(say, r.fakenetHelper, ctl))) {
+      stopIfCancelled();
+      throw new Error("the fake internet didn't answer");
+    }
+    stopIfCancelled();
+    await qemu.start(spec);
+    const { qga } = qemu.paths(rec.id);
+    const booted = await waitForAgent(rec.id, stopIfCancelled, BOOT_LIMIT_MS);
+    const { ok } = await prepareInside(say, qga, booted, ctl);
+    stopIfCancelled();
+    // what went wrong once may go right in the next check: never keep a half-prepared one
+    if (!ok) throw new Error(`it wasn't fully prepared: ${notes.join(' ')}`);
+    for (const by = Date.now() + QUIET_MS; Date.now() < by && !ctl.cancel;) await sleep(250);
+    stopIfCancelled();
+    job.saving = true;
+    await readycopy.finish(rec, notes);
+  } catch (e) {
+    if (ctl.cancel) await readycopy.forget(rec);
+    else {
+      await readycopy.failed(rec, e.message);
+      console.error(`ready copy for file checks with "${r.template.name}":`, e.message);
+    }
+  }
+}
+
+/** A check starts, or the template changes: a ready copy that is still starting makes way; one that is being saved is finished first. */
+async function stopMaking() {
+  const job = making;
+  if (!job) return;
+  if (!job.saving) {
+    job.ctl.cancel = true;
+    if (job.id) await qemu.stop(job.id, { force: true }).catch(() => {});
+  }
+  await job.done.catch(() => {});
+}
+
+/** The template is about to change or go: its ready copies go first. */
+export async function dropReady(templateId) {
+  if (toPrepare?.template.id === templateId) toPrepare = null;
+  if (making?.template === templateId) await stopMaking();
+  await readycopy.drop(templateId);
 }
 
 // ---------- what Defender found ----------
@@ -348,7 +433,7 @@ export const WINDOWS_AUTOLOGON_SCRIPT = "(Get-ItemProperty -Path 'HKLM:\\SOFTWAR
  * Windows with auto sign-in: the guest agent answers before the user is signed in, so wait up
  * to 2 minutes for them. Then the file opens as that user, on the screen the screenshots see.
  */
-async function waitForSignIn(r, qga, info, ctl) {
+async function waitForSignIn(say, qga, info, ctl) {
   if (info.user) return info;
   const res = await withAgent(qga, (a) => powershell(a, WINDOWS_AUTOLOGON_SCRIPT, { timeoutMs: 30000 })).catch(() => null);
   if (String(res?.out || '').trim().split('\n').pop() !== '1') return info;
@@ -357,12 +442,12 @@ async function waitForSignIn(r, qga, info, ctl) {
     await sleep(3000);
     const now = await withAgent(qga, (a) => guestInfo(a), { syncTimeout: 2000 }).catch(() => null);
     if (now?.user) {
-      note(r, `Signed in by itself as ${now.user}.`);
+      say(`Signed in by itself as ${now.user}.`);
       return now;
     }
   }
   if (ctl.cancel) return info;
-  note(r, "Auto sign-in is on, but nobody was signed in after 2 minutes: the file opens as SYSTEM, behind the sign-in screen.");
+  say("Auto sign-in is on, but nobody was signed in after 2 minutes: the file opens as SYSTEM, behind the sign-in screen.");
   return info;
 }
 const SEVERITY = { 1: 'low', 2: 'moderate', 4: 'high', 5: 'severe' };
@@ -392,17 +477,17 @@ export function parseDefender(out) {
 
 // Up to 3 minutes for real-time protection to come on; the check goes ahead either way, and
 // the report says whether Defender was looking.
-async function waitForDefender(r, qga, ctl) {
+async function waitForDefender(say, qga, ctl) {
   const by = Date.now() + DEFENDER_WAIT_MS;
   let last = '?';
   for (;;) {
     const res = await withAgent(qga, (a) => powershell(a, DEFENDER_READY_SCRIPT, { timeoutMs: 30000 })).catch(() => null);
     last = String(res?.out || '').trim().split('\n').pop() || '?';
-    if (last === 'True') { note(r, "Defender's real-time protection is on."); return true; }
+    if (last === 'True') { say("Defender's real-time protection is on."); return true; }
     if (ctl.cancel || Date.now() > by) break;
     await sleep(5000);
   }
-  note(r, `Defender's real-time protection didn't come on (${last === 'False' ? 'off' : 'no answer'}); copying the file in anyway.`);
+  say(`Defender's real-time protection didn't come on (${last === 'False' ? 'off' : 'no answer'}); copying the file in anyway.`);
   return false;
 }
 
@@ -472,15 +557,16 @@ async function fakenetLog(r, qga, quiet = false) {
   }
 }
 
-/** Waits (up to 2 minutes) until the fake internet's helper answers, before the check's VM looks for it. */
-async function fakenetReady(r, ctl) {
-  const { qga } = qemu.paths(r.fakenetHelper);
+/** Waits (up to 2 minutes) until the fake internet's helper answers, before the check's VM looks for it. Did it? */
+async function fakenetReady(say, helper, ctl) {
+  const { qga } = qemu.paths(helper);
   for (const by = Date.now() + 120e3; Date.now() < by && !ctl.cancel;) {
     const res = await withAgent(qga, (a) => exec(a, '/bin/sh', ['-c', behaviour.FAKENET_READY_SCRIPT], { timeoutMs: 60000 }), { syncTimeout: 2000 }).catch(() => null);
-    if (/ok\s*$/.test(String(res?.out || ''))) return;
+    if (/ok\s*$/.test(String(res?.out || ''))) return true;
     await sleep(2000);
   }
-  if (!ctl.cancel) note(r, "The fake internet didn't answer: the check goes on, but it may see no network.");
+  if (!ctl.cancel) say("The fake internet didn't answer: the check goes on, but it may see no network.");
+  return false;
 }
 
 /**
@@ -553,59 +639,134 @@ async function askDefender(r, qga) {
   save(r);
 }
 
+// ---------- starting and preparing the VM ----------
+/** Waits until the guest agent answers; the VM's guestInfo. */
+async function waitForAgent(id, checkCancel, limitMs) {
+  const { qga } = qemu.paths(id);
+  const by = Date.now() + limitMs;
+  for (;;) {
+    checkCancel();
+    if (Date.now() > by) throw new Error(`The guest agent did not answer within ${limitMs >= 60e3 ? `${limitMs / 60e3} minutes` : `${limitMs / 1000} seconds`}`);
+    if (!qemu.status(id).running) throw new Error('The VM stopped while booting');
+    const info = await withAgent(qga, (a) => guestInfo(a), { syncTimeout: 2000 }).catch(() => null);
+    if (info) return info;
+    await sleep(2000);
+  }
+}
+
+/**
+ * Everything between booting and the file: signing in, Defender, looking like an ordinary PC and
+ * Windows' logs. say: where its messages go. ok: every step worked, so a ready copy can be made of it.
+ */
+async function prepareInside(say, qga, booted, ctl) {
+  const checkCancel = () => { if (ctl.cancel) throw cancelled(); };
+  if (booted.os !== 'windows') return { info: booted, defenderWasOn: false, ok: true };
+  const info = await waitForSignIn(say, qga, booted, ctl);
+  checkCancel();
+  const defenderWasOn = await waitForDefender(say, qga, ctl);
+  let ok = !!info.user && defenderWasOn;
+  const failed = (msg) => { ok = false; say(msg); };
+  const clean = await withAgent(qga, (a) => powershell(a, disguise.WINDOWS_CLEAN_SCRIPT, { timeoutMs: 120000 })).catch(() => null);
+  const n = /cleaned (\d+)\s*$/.exec(String(clean?.out || ''))?.[1];
+  if (n) say(`Made it look like an ordinary PC (${n} names changed inside Windows).`);
+  else failed("Couldn't hide the VM's names inside Windows: a program that looks for a VM may do nothing.");
+  if (info.user) await withAgent(qga, (a) => powershell(a, disguise.windowsDecoysScript(info.user), { timeoutMs: 60000 })).catch(() => {});
+  const reads = await withAgent(qga, (a) => powershell(a, disguise.WINDOWS_PROBE_AUDIT_ON, { timeoutMs: 30000 })).catch(() => null);
+  if (!/on\s*$/.test(String(reads?.out || ''))) failed("Couldn't turn on Windows' log of registry reads: a program that looks for a VM that way won't be flagged.");
+  checkCancel();
+  const on = await withAgent(qga, (a) => powershell(a, behaviour.WINDOWS_AUDIT_ON, { timeoutMs: 30000 })).catch(() => null);
+  if (!/on\s*$/.test(String(on?.out || ''))) failed("Couldn't turn on Windows' log of started programs: short-lived ones may be missed.");
+  if (info.user) {
+    const adm = String((await withAgent(qga, (a) => powershell(a, windowsAllowAdminScript(info.user), { timeoutMs: 60000 })).catch(() => null))?.out || '').trim().split('\n').pop().trim();
+    if (adm === 'standard') say(`${info.user} isn't an administrator: a program that asks for administrator rights will wait for a password. Use an administrator account in the template to check installers.`);
+    else if (adm !== 'admin') failed("Couldn't turn off Windows' administrator question: an installer may wait for an answer.");
+  }
+  return { info, defenderWasOn, ok };
+}
+
+// In a VM that has just woken: get a fresh address (its lease may have run out while it was
+// saved), and see that Defender is still on. Prints True or False.
+export const wokenScript = (network) => `${network === 'fakenet' ? `try { $p = Start-Process -FilePath ipconfig.exe -ArgumentList '/renew' -WindowStyle Hidden -PassThru; [void]$p.WaitForExit(15000) } catch {}
+` : ''}${DEFENDER_READY_SCRIPT}`;
+
+/** Sets the VM's clock to this Mac's. Linux: with date, because the agent's own command needs hwclock, which small systems don't have. */
+async function setClock(a, os) {
+  if (os === 'windows') await a.cmd('guest-set-time', { time: Date.now() * 1e6 }, 20000);
+  else {
+    const res = await exec(a, '/bin/sh', ['-c', 'date -u -s "@$1"', 'sh', String(Math.round(Date.now() / 1000))], { timeoutMs: 20000 });
+    if (res.code) throw new Error(`its clock couldn't be set: ${String(res.err || res.out).trim().slice(0, 200)}`);
+  }
+}
+
+/** Wakes a copy of the ready one and sets its clock, which stood still. Its guestInfo, with defenderOn; throws when anything is off. */
+async function wakeReady(r, spec, ready, ctl, checkCancel) {
+  const { qga } = qemu.paths(r.id);
+  setState(r, 'booting');
+  if (r.fakenetHelper) await fakenetReady((msg) => note(r, msg), r.fakenetHelper, ctl);
+  checkCancel();
+  await readycopy.wake(ready, spec);
+  const info = await waitForAgent(r.id, checkCancel, WAKE_LIMIT_MS);
+  await withAgent(qga, (a) => setClock(a, info.os));
+  await takeShot(r);
+  checkCancel();
+  info.defenderOn = false;
+  if (info.os === 'windows') {
+    const res = await withAgent(qga, (a) => powershell(a, wokenScript(r.network), { timeoutMs: 60000 }));
+    info.defenderOn = String(res.out || '').trim().split('\n').pop().trim() === 'True';
+    if (!info.user) throw new Error('nobody was signed in');
+    if (!info.defenderOn) throw new Error("Defender's real-time protection wasn't on");
+  }
+  for (const msg of ready.notes || []) note(r, msg);
+  note(r, `Awake: ${info.osName || info.os}${info.user ? `, user ${info.user}` : ''}`);
+  return info;
+}
+
 // ---------- one run ----------
 async function execute(r, ctl) {
   const id = r.id;
   const spec = checkSpec(r);
   const p = qemu.paths(id);
-  const checkCancel = () => { if (ctl.cancel) throw Object.assign(new Error('Cancelled'), { cancelled: true }); };
-  let created = false;
+  const checkCancel = () => { if (ctl.cancel) throw cancelled(); };
+  const say = (msg) => note(r, msg);
+  let info = null;
   let defenderWasOn = false;
   setState(r, 'creating', { startedAt: new Date().toISOString() });
   try {
-    note(r, `Making a throwaway, isolated copy of "${r.template.name}" (network: ${r.network === 'fakenet' ? 'fake internet' : 'none'})`);
-    await qemu.clone(r.template.id, spec, { linked: true });
-    created = true;
+    await stopMaking();
     checkCancel();
-
-    setState(r, 'booting');
-    if (r.fakenetHelper) await fakenetReady(r, ctl);
-    checkCancel();
-    await qemu.start(spec);
-    const bootBy = Date.now() + BOOT_LIMIT_MS;
-    let info = null;
-    for (;;) {
-      checkCancel();
-      if (Date.now() > bootBy) throw new Error('The guest agent did not answer within 10 minutes');
-      if (!qemu.status(id).running) throw new Error('The VM stopped while booting');
-      info = await withAgent(p.qga, (a) => guestInfo(a), { syncTimeout: 2000 }).catch(() => null);
-      if (info) break;
-      await sleep(2000);
-    }
-    note(r, `Booted: ${info.osName || info.os}${info.user ? `, user ${info.user}` : ''}`);
-    await takeShot(r);
-    checkCancel();
-
-    if (info.os === 'windows') info = await waitForSignIn(r, p.qga, info, ctl);
-    checkCancel();
-    if (info.os === 'windows') defenderWasOn = await waitForDefender(r, p.qga, ctl);
-    // what the VM looks like before the file: the report is the difference
-    if (info.os === 'windows') {
-      const clean = await withAgent(p.qga, (a) => powershell(a, disguise.WINDOWS_CLEAN_SCRIPT, { timeoutMs: 120000 })).catch(() => null);
-      const n = /cleaned (\d+)\s*$/.exec(String(clean?.out || ''))?.[1];
-      note(r, n ? `Made it look like an ordinary PC (${n} names changed inside Windows).` : "Couldn't hide the VM's names inside Windows: a program that looks for a VM may do nothing.");
-      if (info.user) await withAgent(p.qga, (a) => powershell(a, disguise.windowsDecoysScript(info.user), { timeoutMs: 60000 })).catch(() => {});
-      const reads = await withAgent(p.qga, (a) => powershell(a, disguise.WINDOWS_PROBE_AUDIT_ON, { timeoutMs: 30000 })).catch(() => null);
-      if (!/on\s*$/.test(String(reads?.out || ''))) note(r, "Couldn't turn on Windows' log of registry reads: a program that looks for a VM that way won't be flagged.");
-      checkCancel();
-      const on = await withAgent(p.qga, (a) => powershell(a, behaviour.WINDOWS_AUDIT_ON, { timeoutMs: 30000 })).catch(() => null);
-      if (!/on\s*$/.test(String(on?.out || ''))) note(r, "Couldn't turn on Windows' log of started programs: short-lived ones may be missed.");
-      if (info.user) {
-        const adm = String((await withAgent(p.qga, (a) => powershell(a, windowsAllowAdminScript(info.user), { timeoutMs: 60000 })).catch(() => null))?.out || '').trim().split('\n').pop().trim();
-        if (adm === 'standard') note(r, `${info.user} isn't an administrator: a program that asks for administrator rights will wait for a password. Use an administrator account in the template to check installers.`);
-        else if (adm !== 'admin') note(r, "Couldn't turn off Windows' administrator question: an installer may wait for an answer.");
+    const net = r.network === 'fakenet' ? 'fake internet' : 'none';
+    const ready = readycopy.find(r.template.id, r.network, readyKey(r));
+    if (ready) {
+      try {
+        note(r, `Waking a throwaway, isolated copy of "${r.template.name}" that is ready to use (network: ${net})`);
+        info = await wakeReady(r, spec, ready, ctl, checkCancel);
+        defenderWasOn = info.defenderOn;
+      } catch (e) {
+        checkCancel();
+        // a VM's own saved state is kept for another try; this one isn't
+        const why = String(e.message).replace(/ It's kept, so nothing is lost\.$/, '').replace(/\.$/, '');
+        note(r, `It didn't wake (${why}), so the check starts the normal way.`);
+        await qemu.remove(id);
+        await readycopy.failed(ready, e.message);
       }
     }
+    if (!info) {
+      note(r, `Making a throwaway, isolated copy of "${r.template.name}" (network: ${net})`);
+      await qemu.clone(r.template.id, spec, { linked: true });
+      checkCancel();
+      setState(r, 'booting');
+      if (r.fakenetHelper) await fakenetReady(say, r.fakenetHelper, ctl);
+      checkCancel();
+      await qemu.start(spec);
+      const booted = await waitForAgent(id, checkCancel, BOOT_LIMIT_MS);
+      note(r, `Booted: ${booted.osName || booted.os}${booted.user ? `, user ${booted.user}` : ''}`);
+      await takeShot(r);
+      checkCancel();
+      ({ info, defenderWasOn } = await prepareInside(say, p.qga, booted, ctl));
+    }
+    checkCancel();
+    // what the VM looks like before the file: the report is the difference
+
     const watch = behaviour.newWatch(await snapshot(p.qga, info));
     if (!watch.before) note(r, "Couldn't take the \"before\" snapshot: the report will be thin.");
     setState(r, 'copying');
@@ -679,7 +840,7 @@ async function execute(r, ctl) {
   } finally {
     ctl.until = 0; // whatever still watches stops
     fs.rmSync(samplePath(id), { force: true });
-    if (created) {
+    if (lexists(vmDir(id))) {
       await qemu.remove(id).then(() => note(r, 'Deleted the VM.'), (e) => note(r, `Couldn't delete the check's VM: ${e.message}`));
     }
   }
@@ -712,5 +873,6 @@ export async function recover() {
     setState(r, 'error', { error: 'The runner restarted during this check' });
     await qemu.remove(id).catch(() => {});
   }
+  await readycopy.tidy();
   pump();
 }
