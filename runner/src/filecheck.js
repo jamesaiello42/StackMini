@@ -743,7 +743,9 @@ async function execute(r, ctl) {
         defenderWasOn = info.defenderOn;
       } catch (e) {
         checkCancel();
-        note(r, `It didn't wake (${e.message}), so the check starts Windows or Linux the normal way.`);
+        // a VM's own saved state is kept for another try; this one isn't
+        const why = String(e.message).replace(/ It's kept, so nothing is lost\.$/, '').replace(/\.$/, '');
+        note(r, `It didn't wake (${why}), so the check starts the normal way.`);
         await qemu.remove(id);
         await readycopy.failed(ready, e.message);
       }
