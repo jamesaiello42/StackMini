@@ -56,7 +56,8 @@ export function bridgedInfo() {
     interfaces: ifaces,
     // Tart (macOS guests) bridges natively without socket_vmnet
     tartInterfaces: physicalInterfaces(),
-    hint: !client || !ifaces.length ? 'Run ./runner/scripts/enable-bridged-macos.sh once (asks for your password)' : null,
+    hint: !client ? 'Run ./runner/scripts/enable-bridged-macos.sh once (asks for your password)'
+      : !ifaces.length ? "The bridging service isn't ready. Check that the Mac is connected to your network and wait a minute; if that doesn't help, run ./runner/scripts/enable-bridged-macos.sh again" : null,
   };
 }
 

@@ -22,6 +22,8 @@ LABEL="com.vmmanager.socket_vmnet.$IFACE"
 PLIST="/Library/LaunchDaemons/$LABEL.plist"
 PREFIX="/opt/socket_vmnet"
 SOCK="/var/run/socket_vmnet.bridged.$IFACE"
+LOG="/var/log/socket_vmnet.$IFACE.log"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
 if [ "$REMOVE" = 1 ]; then
   sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
@@ -39,7 +41,7 @@ SRC="$(brew --prefix socket_vmnet)/bin"
 echo "==> Copying it to $PREFIX (root-owned, so the root service can't be swapped by a user process)…"
 echo "    You may be asked for your Mac password."
 sudo mkdir -p "$PREFIX/bin"
-sudo install -o root -g wheel -m 755 "$SRC/socket_vmnet" "$SRC/socket_vmnet_client" "$PREFIX/bin/"
+sudo install -o root -g wheel -m 755 "$SRC/socket_vmnet" "$SRC/socket_vmnet_client" "$HERE/bridge-service.sh" "$PREFIX/bin/"
 
 echo "==> Installing a root service bridged to ${IFACE}…"
 TMP="$(mktemp)"
@@ -51,28 +53,31 @@ cat > "$TMP" <<EOF
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$PREFIX/bin/socket_vmnet</string>
-    <string>--vmnet-mode=bridged</string>
-    <string>--vmnet-interface=$IFACE</string>
-    <string>--socket-group=staff</string>
+    <string>$PREFIX/bin/bridge-service.sh</string>
+    <string>$IFACE</string>
     <string>$SOCK</string>
+    <string>$LOG</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>UserName</key><string>root</string>
-  <key>StandardErrorPath</key><string>/var/log/socket_vmnet.$IFACE.log</string>
+  <key>StandardErrorPath</key><string>$LOG</string>
 </dict>
 </plist>
 EOF
 sudo install -o root -g wheel -m 644 "$TMP" "$PLIST"
 rm -f "$TMP"
 sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
+# a service that hangs takes a while to stop, and can't be started again before that
+for _ in $(seq 1 60); do launchctl print "system/$LABEL" >/dev/null 2>&1 || break; sleep 0.5; done
+sudo rm -f "$LOG"
 sudo launchctl bootstrap system "$PLIST"
 
-for _ in $(seq 1 20); do [ -S "$SOCK" ] && break; sleep 0.5; done
-if [ -S "$SOCK" ]; then
+ready() { [ -S "$SOCK" ] && grep -q "is ready" "$LOG" 2>/dev/null; }
+for _ in $(seq 1 100); do ready && break; sleep 0.5; done
+if ready; then
   echo "==> Done. In StackMini, pick Network → Bridged ($IFACE) for any VM."
 else
-  echo "!!  The service didn't create $SOCK yet. Check /var/log/socket_vmnet.$IFACE.log"
+  echo "!!  Bridged networking on $IFACE isn't ready yet. Is the Mac connected through it? The service keeps trying; its log is $LOG"
   exit 1
 fi
