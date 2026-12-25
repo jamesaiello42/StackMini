@@ -1,5 +1,5 @@
 // The Snapshots card on a VM's page, and its Clone button.
-import { $, $$, esc, fmtBytes, api, toast, act, modal } from '/common.js';
+import { $, $$, esc, fmtBytes, api, toast, act, modal, stamp } from '/common.js';
 import { autoSnapForm } from '/auto-snap.js';
 import { locationField } from '/folder-picker.js';
 import { openConsole } from '/vm-info.js';
@@ -21,6 +21,7 @@ export async function loadSnaps(page) {
   if (!box) return;
   const snaps = await api('GET', `/api/vms/${id}/snapshots`).catch((e) => ({ error: e.message }));
   if (snaps.error) { box.innerHTML = `<div class="error">${esc(snaps.error)}</div>`; return; }
+  page.snapNames = snaps.map((s) => s.name);
   const { vm } = page;
   const running = !!vm.status?.running;
   const live = vm.engine === 'qemu';
@@ -58,11 +59,20 @@ export async function loadSnaps(page) {
   $('#clone').disabled = running || !!vm.status?.pending;
 }
 
+/** A name that isn't taken yet: before-2026-03-01, and before-2026-03-01-2 for the second one that day. */
+function freeSnapName(taken, day = stamp().slice(0, 10)) {
+  const name = `before-${day}`;
+  if (!taken.includes(name)) return name;
+  let n = 2;
+  while (taken.includes(`${name}-${n}`)) n++;
+  return `${name}-${n}`;
+}
+
 function takeSnapshot(page) {
   const { id, vm } = page;
   const running = !!vm.status?.running;
   const sm = modal(`Snapshot of ${vm.name}`, `<form class="stack" id="snap-form">
-      <label>Name<input name="snapName" value="before-${new Date().toISOString().slice(0, 10)}" maxlength="40" pattern="[A-Za-z0-9_.\\-]+" title="Letters, numbers, . _ and -" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+      <label>Name<input name="snapName" value="${freeSnapName(page.snapNames || [])}" maxlength="40" pattern="[A-Za-z0-9_.\\-]+" title="Letters, numbers, . _ and -" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
       <label>Note <span class="hint">(optional)</span><input name="snapNote" maxlength="300" placeholder="e.g. before the big update" autocomplete="off"></label>
       ${running ? '<div class="hint">The VM is on, so its memory is saved too. That can take a moment.</div>' : ''}</form>`,
     '<button class="btn" data-close>Cancel</button><button class="btn primary" id="snap-go" type="submit" form="snap-form">Take snapshot</button>');

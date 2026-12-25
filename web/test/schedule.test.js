@@ -2,7 +2,7 @@
 // are checked. Pure: a wall-clock time, no server and no VM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isQuiet, quietWindow } from '../src/schedule.js';
+import { isQuiet, quietWindow, stamp } from '../src/schedule.js';
 
 const at = (s) => new Date(s);
 const quiet = (from, to, now) => isQuiet(from, to, at(now));
@@ -44,5 +44,15 @@ test('a window is checked: two times of the day, and start not equal to end', ()
   // a time that is not a time of the day is refused
   for (const bad of [['25:00', '08:00'], ['08:00', '25:00'], ['08:60', '12:00'], [undefined, '08:00'], ['08:00', undefined], ['08:00', ''], ['', '08:00'], ['0800', '12:00']]) {
     assert.throws(() => quietWindow(bad[0], bad[1]), JSON.stringify(bad));
+  }
+});
+
+test("a snapshot's name has the day it is here, not the one in UTC", () => {
+  const before = process.env.TZ;
+  try {
+    process.env.TZ = 'America/Chicago';
+    assert.equal(stamp(new Date('2026-12-26T01:30:05Z')), '2026-12-25-19-30-05');
+  } finally {
+    if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
   }
 });

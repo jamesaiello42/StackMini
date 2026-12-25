@@ -153,7 +153,7 @@ function row(vm, c, { job, answers }) {
     ${doing || !answers ? '' : `<div class="btn-row"><button type="button" class="btn small" data-c-log>Log</button><button type="button" class="btn small" data-c-edit>Edit…</button><button type="button" class="btn small danger" data-c-remove>Remove…</button></div>`}</div>`;
 }
 
-/** ports(list): called when the machine's forwarded ports changed. */
+/** ports(list, before): called when the machine's forwarded ports changed. */
 export async function drawContainers(vm, ports = () => {}) {
   const box = $('#containers-now');
   if (!box) return;
@@ -165,8 +165,9 @@ export async function drawContainers(vm, ports = () => {}) {
     const on = !!vm.status?.running;
     $('#container-new').disabled = !on || !!DOING[now?.job?.state];
     if (now?.portForwards && JSON.stringify(now.portForwards) !== JSON.stringify(vm.portForwards || [])) { // opened or closed a moment ago
+      const before = vm.portForwards;
       vm.portForwards = now.portForwards;
-      ports(vm.portForwards);
+      ports(vm.portForwards, before);
     }
     const list = now?.containers || [];
     box.innerHTML = `${list.length ? '' : `<div class="hint">Your own Docker containers, such as Jellyfin, from a Compose file or a Dockerfile.${on ? '' : ' Start the machine to deploy one.'}</div>`}

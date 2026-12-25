@@ -54,6 +54,13 @@ libraryRoutes.get('/api/isos', wrap(async (req, res) => {
   res.json(lib);
 }));
 
+/** The file's name at the end of an address, as people read it: My%20disk.iso is "My disk.iso" */
+export function nameInUrl(url) {
+  if (!URL.canParse(url)) throw bad("That address isn't complete");
+  const last = new URL(url).pathname.split('/').pop();
+  try { return decodeURIComponent(last); } catch { return last; }
+}
+
 libraryRoutes.post('/api/isos/download', wrap(async (req, res) => {
   const { url, filename, catalogId } = req.body || {};
   let target = { url, filename };
@@ -63,7 +70,7 @@ libraryRoutes.post('/api/isos/download', wrap(async (req, res) => {
     target = await resolveEntry(entry);
   }
   if (!/^https?:\/\//i.test(String(target.url || ''))) throw bad('Only http(s) URLs are supported');
-  const name = cleanName(target.filename || new URL(target.url).pathname.split('/').pop());
+  const name = cleanName(target.filename || nameInUrl(target.url));
   res.json(await runner('POST', '/api/isos/download', { url: target.url, name }));
 }));
 

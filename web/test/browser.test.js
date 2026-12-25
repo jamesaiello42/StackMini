@@ -490,6 +490,42 @@ check('app server: the page stops at the number of apps that the server allows',
   assert.deepEqual(page.problems, []);
 });
 
+check('Machines: how many are on counts all of them, also while a search hides some', async () => {
+  await page.size(1280, 900);
+  await open('#/', 'Machines');
+  await page.fill('#vm-search', 'Small');
+  await page.until('the search', () => document.querySelectorAll('.vm-card').length === 1);
+  await page.run(() => { document.querySelector('#host-strip').textContent = ''; });
+  await page.until('the numbers, drawn again', () => /Running/.test(document.querySelector('#host-strip').textContent));
+  assert.match(await page.run(() => document.querySelector('#host-strip').textContent), new RegExp(`Running${VMS.filter((v) => v[2].running).length} / ${VMS.length}`));
+  await page.fill('#vm-search', '');
+  assert.deepEqual(page.problems, []);
+});
+
+check('a machine\'s page: a backup that fails at once is told, and a snapshot gets a name that is free', async () => {
+  await page.size(1280, 900);
+  await open('#/vm/aaaa0001', 'Small Linux');
+  await page.click('#backup-now');
+  await page.until('why it failed', () => /Last backup failed: backup failed/.test(document.querySelector('#backup-last').textContent));
+  const d = new Date();
+  const today = `before-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const name = async () => {
+    await page.click('#snap-take');
+    const value = await page.run(() => document.querySelector('[name=snapName]').value);
+    await page.run(() => document.querySelector('.modal [data-close]').click());
+    return value;
+  };
+  assert.equal(await name(), today);
+  snaps.push({ name: today, created: d.toISOString() });
+  try {
+    await open('#/', 'Machines');
+    await open('#/vm/aaaa0001', 'Small Linux');
+    await page.until('the snapshots', (n) => [...document.querySelectorAll('[data-dsnap]')].some((b) => b.dataset.dsnap === n), today);
+    assert.equal(await name(), `${today}-2`);
+  } finally { snaps.pop(); }
+  assert.deepEqual(page.problems, []);
+});
+
 check('containers: start from Jellyfin, and the card shows it with its address, on a phone and a desktop', async () => {
   containersOut = `@jellyfin\n${JSON.stringify(['running', 0, 'bridge', { '8096/tcp': [{ HostIp: '', HostPort: '8096' }], '7359/udp': [{ HostIp: '', HostPort: '7359' }] }, null])}`;
   try {
@@ -534,6 +570,20 @@ check('containers: start from Jellyfin, and the card shows it with its address, 
     await page.click('[data-c-remove]');
     await page.click('#c-remove');
     await page.until('it to be gone, with its port', () => !document.querySelector('#containers-now [data-container]') && ![...document.querySelectorAll('[data-pf=guest]')].some((i) => i.value === '8096'));
+    // Settings with something typed in it that isn't saved yet: it stays, and saving it doesn't close the new port
+    const typed = () => page.run(() => [document.querySelector('#settings [name=notes]').value, document.querySelector('#settings').classList.contains('changed')]);
+    await page.fill('#settings [name=notes]', 'half a note');
+    await page.click('#container-new');
+    await page.fill('[name=cName]', 'jellyfin');
+    await page.fill('[name=cText]', 'services:');
+    await page.click('#c-deploy');
+    await page.until('its port in Settings', () => [...document.querySelectorAll('[data-pf=guest]')].some((i) => i.value === '8096'));
+    assert.deepEqual(await typed(), ['half a note', true]);
+    await page.until('its buttons', () => document.querySelector('[data-c-remove]'));
+    await page.click('[data-c-remove]');
+    await page.click('#c-remove');
+    await page.until('its port to be gone from Settings', () => ![...document.querySelectorAll('[data-pf=guest]')].some((i) => i.value === '8096'));
+    assert.deepEqual(await typed(), ['half a note', true]);
   } finally {
     containersOut = null;
     await page.size(1280, 900);

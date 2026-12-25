@@ -252,8 +252,11 @@ function readOva(file) {
   const ovf = parseOvf(buf.toString('utf8'));
   const dir = path.posix.dirname(ovfEntry.name);
   for (const d of ovf.disks) {
-    const want = dir === '.' ? d.href : `${dir}/${d.href}`;
-    const e = index.find((x) => x.name === want || x.name === d.href || path.posix.basename(x.name) === path.posix.basename(d.href));
+    // VMware writes the name as part of an address: My%20VM-disk1.vmdk is the file "My VM-disk1.vmdk"
+    let plain = d.href;
+    try { plain = decodeURIComponent(d.href); } catch { /* a % of its own */ }
+    const find = (href) => index.find((x) => x.name === (dir === '.' ? href : `${dir}/${href}`) || x.name === href) || index.find((x) => path.posix.basename(x.name) === path.posix.basename(href));
+    const e = find(d.href) || find(plain);
     if (!e) throw bad(`The appliance names a disk (${d.href}) that isn't inside the .ova`);
     d.entry = e;
   }

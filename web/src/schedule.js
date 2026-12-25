@@ -13,6 +13,9 @@ export function backupDue(vm, now = new Date()) {
   return !last || last < at;
 }
 
+/** The date and time in StackMini's time zone, for a snapshot's name: 2026-03-01-18-30-00 */
+export const stamp = (d = new Date()) => new Date(d - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 19).replace(/[T:]/g, '-');
+
 /** How late an automatic snapshot may still be taken: it stops a running VM for a moment, so never in the middle of the day after a night asleep. */
 export const SNAP_WINDOW_MS = 3600e3;
 

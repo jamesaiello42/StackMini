@@ -154,7 +154,8 @@ export async function addDisk(id, { diskId, sizeGB, source } = {}) {
       if (!fs.existsSync(src)) throw Object.assign(new Error(`Image not found: ${path.basename(src)}`), { status: 404 });
       await diskFromImage(k, src, file, size);
     } else {
-      await run(img, ['create', '-f', 'qcow2', ...ko, ...kc, file, `${size}G`]);
+      // half a disk would keep this place taken for good
+      await run(img, ['create', '-f', 'qcow2', ...ko, ...kc, file, `${size}G`]).catch((e) => { fs.rmSync(file, { force: true }); throw e; });
     }
   });
   return { ok: true, sizeGB: Math.ceil((await virtualSize(file)) / 1024 ** 3) };
