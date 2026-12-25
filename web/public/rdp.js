@@ -187,6 +187,8 @@ keyboard.onkeydown = (k) => {
   return false;
 };
 keyboard.onkeyup = (k) => { if (keysOn()) client.sendKeyEvent(0, k); };
+// another window gets the release of a key that is down now (Alt+Tab, ⌘Tab): let go of it here, or Windows keeps holding it
+window.addEventListener('blur', () => keyboard.reset());
 
 // guacd reconnects at the new size, so ask once the window has stopped changing
 let resizeTimer = null;

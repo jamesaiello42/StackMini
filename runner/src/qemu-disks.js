@@ -212,13 +212,13 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
   requireStopped(id, 'clone it', { allowSuspended: true });
   const src = paths(id);
   const dst = paths(spec.id);
+  const encrypted = crypt.isEncrypted(id);
+  if (encrypted && linked) throw err409("Encrypted VMs can't have linked clones. Make a full clone instead.");
+  const password = encrypted ? crypt.passwordFor(id) : null; // 423 when locked, before anything is made
   createVmDir(spec.id, { location: spec.location || null, name: spec.name });
   // The template's disk, as the clone's disk names it: relative while both are in the data
   // folder (so the whole data folder can move), absolute through <data>/vms otherwise.
   const plain = !vmLocation(id).external && !vmLocation(spec.id).external;
-  const encrypted = crypt.isEncrypted(id);
-  if (encrypted && linked) { removeVmDir(spec.id); throw err409("Encrypted VMs can't have linked clones. Make a full clone instead."); }
-  const password = encrypted ? crypt.passwordFor(id) : null;
   const base = (f) => (plain ? `../${id}/${f}` : path.join(src.dir, f));
   try {
     if (linked) {

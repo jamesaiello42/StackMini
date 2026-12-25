@@ -1,6 +1,14 @@
 // The hardware and network fields of a VM: in New machine, Quick create and Settings.
 import { $, $$, esc, fmtBytes, ARCH_LABEL, state, opt } from '/common.js';
 
+/** The LAN interfaces to choose from. The saved one stays, also when this Mac doesn't offer it now. */
+function ifaceOptions(ifaces, net, none) {
+  const saved = net?.mode === 'bridged' && net.iface;
+  const auto = net?.mode === 'bridged' && !saved && ifaces.length ? '<option value="" selected>Automatic</option>' : '';
+  const gone = saved && !ifaces.includes(saved) ? `<option value="${esc(saved)}" selected>${esc(saved)} (not available now)</option>` : '';
+  return auto + gone + ifaces.map((i) => `<option ${net?.iface === i ? 'selected' : ''}>${esc(i)}</option>`).join('') || `<option value="">${none}</option>`;
+}
+
 export function networkFields(vm) {
   const br = state.host?.network?.bridged || {};
   const isMac = vm.os === 'macos' || vm.engine === 'tart'; // Virtualization.framework's networking
@@ -14,7 +22,7 @@ export function networkFields(vm) {
         ${isMac ? '' : `<option value="internal" ${mode === 'internal' ? 'selected' : ''}>Internal network: only VMs on the same network</option>
         <option value="none" ${mode === 'none' ? 'selected' : ''}>Not connected (no network card)</option>`}
       </select></label>
-      <label class="net-iface">LAN interface<select name="netIface">${ifaces.map((i) => `<option ${vm.network?.iface === i ? 'selected' : ''}>${esc(i)}</option>`).join('') || '<option value="">none</option>'}</select></label>
+      <label class="net-iface">LAN interface<select name="netIface">${ifaceOptions(ifaces, vm.network, 'none')}</select></label>
       <label class="net-name" title="VMs with the same internal network name can reach each other, and nothing else">Internal network name<input name="netName" value="${esc(vm.network?.name || 'intnet')}" maxlength="32" autocomplete="off"></label>
     </div>
     <div class="hint net-name">Like VirtualBox's internal network: no internet and no DHCP. Give each VM a fixed address, e.g. 10.10.0.1/24 and 10.10.0.2/24.</div>
@@ -44,7 +52,9 @@ export function setupNetworkToggle(root) {
 
 export function isoOptions(selected, { none = 'None', kind = 'iso' } = {}) {
   const list = state.isos.filter((i) => (kind === 'disk' ? i.kind === 'disk' : i.kind !== 'disk' || /\.img$/i.test(i.name)));
-  return `<option value="">${esc(none)}</option>` + list.map((i) =>
+  // one that isn't there (its drive isn't connected) stays chosen, or saving another setting would take it out
+  const gone = selected && !list.some((i) => i.name === selected) ? `<option value="${esc(selected)}" selected>${esc(selected)} (not in the library now)</option>` : '';
+  return `<option value="">${esc(none)}</option>${gone}` + list.map((i) =>
     `<option value="${esc(i.name)}" ${i.name === selected ? 'selected' : ''}>${esc(i.name)} (${fmtBytes(i.size)})</option>`).join('');
 }
 
@@ -136,9 +146,9 @@ export function setupNics(root, list) {
     const row = document.createElement('div');
     row.className = 'nic-row';
     row.innerHTML = `<select data-nic="mode">${opt(['nat', 'NAT'], ['bridged', 'Bridged'], ['internal', 'Internal network'], n.mode)}</select>
-      <select data-nic="iface" title="LAN interface">${ifaces.map((i) => `<option ${n.iface === i ? 'selected' : ''}>${esc(i)}</option>`).join('') || '<option value="">no bridge set up</option>'}</select>
+      <select data-nic="iface" title="LAN interface">${ifaceOptions(ifaces, n, 'no bridge set up')}</select>
       <input data-nic="name" placeholder="network name" value="${esc(n.name || 'intnet')}" maxlength="32">
-      <select data-nic="model" title="Card model">${opt(['', 'Same as card 1'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], ['pcnet', 'AMD PCnet'], n.model || '')}</select>
+      <select data-nic="model" title="Card model">${opt(['', 'Same as card 1'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], ['pcnet', 'AMD PCnet'], ['usb-net', 'USB network'], n.model || '')}</select>
       <button type="button" class="btn small ghost">✕</button>`;
     const sync = () => {
       const m = $('[data-nic=mode]', row).value;

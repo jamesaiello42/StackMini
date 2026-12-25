@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, vmDir } from './util.js';
-import { vmLocation, markerId, lexists } from './storage.js';
+import { vmLocation, markerId, writeMarker, lexists } from './storage.js';
 
 export const TRASH_DAYS = 7;
 export const TRASH_DIR = path.join(DATA_DIR, '.trash');
@@ -70,6 +70,8 @@ export function moveToTrash(id, { entry = null, now = Date.now() } = {}) {
     throw e;
   }
   if (loc.external) fs.unlinkSync(link);
+  // VMs from before StackMini 4.0 have none, and purge() only erases a folder that says whose it is
+  else if (!markerId(dest)) writeMarker(id, dest);
   return rec;
 }
 
@@ -126,8 +128,11 @@ export async function purge(key) {
 /** Erases everything older than TRASH_DAYS (skipping folders on drives that aren't connected). */
 export async function purgeExpired({ now = Date.now() } = {}) {
   const gone = [];
-  for (const it of listTrash({ now }).items) {
+  const { items } = listTrash({ now });
+  for (const it of items.reverse()) { // oldest first: a clone was deleted before its template
     if (!it.expired || !it.available) continue;
+    // a linked clone that is still here (its drive isn't connected) can't be restored without its template
+    if (items.some((x) => x.entry?.baseTemplate === it.id && !gone.includes(x.key))) continue;
     try {
       await purge(it.key);
       audit('delete-permanent', { vmId: it.id, vmName: it.name, reason: `${TRASH_DAYS} days in Recently deleted`, source: 'runner (automatic)' });

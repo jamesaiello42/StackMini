@@ -69,13 +69,18 @@ export async function viewIsos() {
       box.classList.add('hidden');
       if (xhr.status === 200) toast(`Uploaded ${file.name}`, 'ok');
       else if (xhr.status === 401) showLogin();
-      else toast(JSON.parse(xhr.responseText || '{}').error || 'Upload failed', 'err');
+      else {
+        let why = '';
+        try { why = JSON.parse(xhr.responseText).error; } catch { /* something in between answered, such as a proxy */ }
+        toast(why || 'Upload failed', 'err');
+      }
       render();
     };
     xhr.onerror = () => { box.classList.add('hidden'); toast('Upload failed', 'err'); };
     xhr.send(file);
   };
 
+  let drawn = '';
   const render = async () => {
     const data = await api('GET', '/api/isos').catch(() => null);
     if (!data || !$('#iso-rows')) return;
@@ -92,8 +97,11 @@ export async function viewIsos() {
       <td>${i.usedBy.length ? esc(i.usedBy.join(', ')) : '<span class="hint">—</span>'}</td>
       <td class="u-right u-nowrap">${i.kind === 'appliance' ? `<button class="btn small primary" data-import="${esc(i.name)}">Import…</button> ` : ''}<a class="btn small" href="/api/isos/${encodeURIComponent(i.name)}/download" download title="Download to this computer">⬇</a>
         <button class="btn small danger" data-del="${esc(i.name)}" ${i.usedBy.length ? 'disabled title="Detach it from its machines first"' : ''}>Delete</button></td></tr>`));
-    $('#iso-rows').innerHTML = (data.available === false ? `<tr><td colspan="4"><div class="warn">The library folder <code>${esc(data.dir)}</code> isn't available. Connect its drive, or change the folder in Settings.</div></td></tr>` : '')
+    const html = (data.available === false ? `<tr><td colspan="4"><div class="warn">The library folder <code>${esc(data.dir)}</code> isn't available. Connect its drive, or change the folder in Settings.</div></td></tr>` : '')
       + (rows.join('') || '<tr><td colspan="4" class="hint">No images yet. Download one below or upload your own.</td></tr>');
+    if (html === drawn && $('#iso-rows').firstChild) return; // replacing the same rows would swallow a tap at that moment
+    drawn = html;
+    $('#iso-rows').innerHTML = html;
     $$('[data-import]').forEach((b) => (b.onclick = () => importApplianceModal(b.dataset.import)));
     $$('[data-cancel]').forEach((b) => (b.onclick = () => act(b, () => api('DELETE', `/api/isos/downloads/${b.dataset.cancel}`).then(render))));
     $$('[data-del]').forEach((b) => (b.onclick = () => {

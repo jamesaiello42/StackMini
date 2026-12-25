@@ -381,13 +381,14 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
   $('#sbx-log-close').onclick = () => { logRun = null; $('#sbx-log-card').classList.add('hidden'); };
 
   let runs = [];
+  let drawn = '';
   const drawRuns = async () => {
     runs = await api('GET', '/api/sandbox/runs').catch((e) => ({ error: e.message }));
     const box = $('#sbx-runs');
     if (!box) return;
-    if (runs.error) { box.innerHTML = `<div class="error">${esc(runs.error)}</div>`; return; }
-    if (!runs.length) { box.innerHTML = '<div class="hint">No runs yet.</div>'; return; }
-    box.innerHTML = `<table class="runs"><thead><tr><th>Result</th><th>Project and command</th><th>Template</th><th>Started</th><th>Took</th><th></th></tr></thead><tbody>${runs.map((r) => {
+    if (runs.error) { drawn = ''; box.innerHTML = `<div class="error">${esc(runs.error)}</div>`; return; }
+    if (!runs.length) { drawn = ''; box.innerHTML = '<div class="hint">No runs yet.</div>'; return; }
+    const html = `<table class="runs"><thead><tr><th>Result</th><th>Project and command</th><th>Template</th><th>Started</th><th>Took</th><th></th></tr></thead><tbody>${runs.map((r) => {
       const [cls, label] = RUN_STATE[r.state] || ['stopped', r.state];
       const src = r.source.type === 'git' ? `${r.source.url}${r.source.ref ? ` @ ${r.source.ref}` : ''}` : r.source.path;
       return `<tr data-run="${r.id}">
@@ -402,6 +403,9 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
         <td class="u-right u-nowrap"><button class="btn small" data-log>Log</button>
           ${r.final ? '<button class="btn small" data-rerun>Re-run</button><button class="btn small danger" data-del aria-label="Delete run">✕</button>' : '<button class="btn small danger" data-cancel>Cancel</button>'}</td></tr>`;
     }).join('')}</tbody></table>`;
+    if (html === drawn) return; // replacing the same rows would swallow a tap at that moment
+    drawn = html;
+    box.innerHTML = html;
     $$('tr[data-run]', box).forEach((row) => {
       const run = runs.find((x) => x.id === row.dataset.run);
       $('[data-log]', row).onclick = () => showLog(run);

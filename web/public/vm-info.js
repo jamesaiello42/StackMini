@@ -81,8 +81,10 @@ export async function runVmAction(vm, a, b = null, after = () => {}) {
   }
   const msg = { start: vm.status?.suspended ? 'Resuming…' : 'Starting…', stop: 'Shutdown signal sent', kill: 'Powered off', reset: 'Reset',
     pause: 'Paused', resume: 'Resumed', suspend: 'Suspended: Start carries on where it was' }[a];
-  if (a === 'suspend' && b) b.textContent = 'Saving…';
-  const r = await act(b, () => api('POST', `/api/vms/${vm.id}/${a}`), msg);
+  const r = await act(b, () => {
+    if (a === 'suspend' && b) b.textContent = 'Saving…';
+    return api('POST', `/api/vms/${vm.id}/${a}`);
+  }, msg);
   if (r?.start?.warning) toast(r.start.warning, 'err');
   if (r?.stop?.note) toast(r.stop.note);
   if (r && a === 'start') setTimeout(() => openConsole(vm.id), 600);

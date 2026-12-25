@@ -8,6 +8,7 @@ import { paths, allDisks, status, requireStopped, err409 } from './qemu-paths.js
 import { diskSnapshots } from './qemu-disks.js';
 import { freeBytes } from './storage.js';
 import { start, stop } from './qemu.js';
+import { restoreCable } from './qemu-live.js';
 import { endAtRestart } from './freshrestart.js';
 import { unplugSound, plugSound, SOUND_BLOCKS, SOUND_BLOCKS_WHY } from './usbsound.js';
 
@@ -194,6 +195,8 @@ async function loadLive(id, name) {
       .catch((e) => console.error(`snapshots: ${id}: couldn't delete ${undo}: ${e.message}`));
     await s.cmd('transaction', { actions: devices.map((device) => ({ type: 'blockdev-snapshot-internal-sync', data: { device, name: undo } })) });
     try {
+      // it goes on by itself after loading, connected if it was when the snapshot was taken: not before the cable is right
+      if (wasRunning && fs.existsSync(p.linkDown)) await s.cmd('stop');
       sound = await unplugSound(s, p);
       await runJob(s, 'snapshot-load', { tag: name, vmstate: devices[0], devices });
     } catch (e) {
@@ -204,6 +207,7 @@ async function loadLive(id, name) {
       throw e;
     }
     await dropUndo();
+    await restoreCable(s, p);
     if ((await s.cmd('query-status')).status !== 'running') await s.cmd('cont');
     if (sound) await plugSound(s);
   } finally {

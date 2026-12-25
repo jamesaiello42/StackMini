@@ -95,11 +95,7 @@ export async function setLink(id, up) {
   if (!status(id).running) throw err409('The VM is not running');
   const s = await QmpSession.open(p.qmp);
   try {
-    // the NIC's own name makes the guest see the cable change; net0 is the host side
-    const info = await s.cmd('human-monitor-command', { 'command-line': 'info network' }).catch(() => '');
-    const names = [...String(info).matchAll(/^[\s\\]*([\w.\-]+): index=\d+,type=/gm)].map((m) => m[1]).filter((n) => n !== 'hub0port0');
-    if (!names.length) throw err409('This VM has no network card');
-    for (const name of names) await s.cmd('set_link', { name, up: !!up }).catch(() => {});
+    if (!await plugCable(s, up)) throw err409('This VM has no network card');
   } finally {
     s.close();
   }
@@ -107,6 +103,21 @@ export async function setLink(id, up) {
   else fs.writeFileSync(p.linkDown, '');
   return { ok: true, cableConnected: !!up };
 }
+
+/** For every network card, over an open monitor. Returns how many there are. */
+async function plugCable(s, up) {
+  // the NIC's own name makes the guest see the cable change; net0 is the host side
+  const info = await s.cmd('human-monitor-command', { 'command-line': 'info network' }).catch(() => '');
+  const names = [...String(info).matchAll(/^[\s\\]*([\w.\-]+): index=\d+,type=/gm)].map((m) => m[1]).filter((n) => n !== 'hub0port0');
+  for (const name of names) await s.cmd('set_link', { name, up: !!up }).catch(() => {});
+  return names.length;
+}
+
+/**
+ * A saved memory brings back the cable as it was when it was saved. Put it as the page says it is:
+ * a VM that was cut off must not be connected again by going back to a snapshot.
+ */
+export const restoreCable = (s, p) => plugCable(s, !fs.existsSync(p.linkDown));
 
 // ---------- Remote Desktop from the home network (live) ----------
 /**
@@ -151,19 +162,16 @@ export async function pressBootKey(spec) {
   try { actual = JSON.parse((await run(which('qemu-img'), ['info', '-U', '--output=json', p.disk])).stdout)['actual-size']; } catch {}
   if (!(actual < 200 * 1024 * 1024)) return;
   const until = Date.now() + BOOT_KEY_WINDOW_MS;
-  let s;
-  try {
-    s = await QmpSession.open(p.qmp);
-    while (Date.now() < until && pidAlive(readPid(p.pid))) {
-      const stats = await s.cmd('query-blockstats');
+  while (Date.now() < until && pidAlive(readPid(p.pid))) {
+    // a connection for each look: QEMU talks to one at a time, and the page's buttons need it too
+    try {
+      const stats = await qmp(p.qmp, 'query-blockstats');
       const cd = stats.find((b) => b.device === 'cd0');
       if ((cd?.stats?.rd_bytes || 0) > SETUP_LOADING_BYTES) return;
-      const st = await s.cmd('query-status');
-      if (st.status === 'running') await s.cmd('send-key', { keys: [{ type: 'qcode', data: 'ret' }] });
-      await sleep(700);
-    }
-  } finally {
-    s?.close();
+      const st = await qmp(p.qmp, 'query-status');
+      if (st.status === 'running') await qmp(p.qmp, 'send-key', { keys: [{ type: 'qcode', data: 'ret' }] });
+    } catch {} // busy with something else: the next look
+    await sleep(700);
   }
 }
 
@@ -202,7 +210,13 @@ export function restoreCpuLimits() {
 }
 
 // ---------- screenshot ----------
-export async function screenshot(id) {
+const taking = new Map(); // VM id -> the picture being made: two at once would write through each other
+export function screenshot(id) {
+  if (!taking.has(id)) taking.set(id, takeScreenshot(id).finally(() => taking.delete(id)));
+  return taking.get(id);
+}
+
+async function takeScreenshot(id) {
   const p = paths(id);
   if (!status(id).running) return null;
   try {

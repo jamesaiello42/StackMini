@@ -305,3 +305,25 @@ echo disk > "$out"
   assert.equal((await first).name, long);
   assert.equal(inspect(long).disks.length, 1);
 });
+
+test('Recently deleted: a VM from before folders had a marker can be erased; a template waits for its linked clones', async () => {
+  const { createVmDir } = await import('../src/storage.js');
+  const { moveToTrash, purge, purgeExpired } = await import('../src/trash.js');
+  const { vmDir } = await import('../src/util.js');
+  fs.mkdirSync(vmDir('oldvm001'), { recursive: true });
+  const old = moveToTrash('oldvm001', { entry: { name: 'Old' } });
+  await purge(old.key);
+  assert.equal(fs.existsSync(old.path), false);
+
+  const t0 = Date.parse('2026-01-01T00:00:00Z');
+  const later = { now: t0 + 8 * 86400000 };
+  createVmDir('tplclone');
+  createVmDir('tplbase1');
+  const clone = moveToTrash('tplclone', { entry: { name: 'clone', baseTemplate: 'tplbase1' }, now: t0 });
+  const base = moveToTrash('tplbase1', { entry: { name: 'base', template: true }, now: t0 + 1000 });
+  fs.renameSync(clone.path, `${clone.path}.away`); // its drive isn't connected
+  assert.deepEqual(await purgeExpired(later), []);
+  assert.ok(fs.existsSync(base.path));
+  fs.renameSync(`${clone.path}.away`, clone.path);
+  assert.deepEqual(await purgeExpired(later), [clone.key, base.key]);
+});

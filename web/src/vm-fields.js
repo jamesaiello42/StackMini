@@ -259,7 +259,7 @@ export function validateVm(input, existing = {}) {
   }
   // checked against the library as last read (refreshLibrary() first); skipped if it couldn't be read
   for (const k of ['iso', 'extraIso', ...(vm.pending ? [] : ['sourceImage'])]) {
-    if (input[k] !== undefined && vm[k] && library.known && !inLibrary(vm[k])) throw bad(`ISO not found: ${vm[k]}`);
+    if (input[k] !== undefined && vm[k] && vm[k] !== existing[k] && library.known && !inLibrary(vm[k])) throw bad(`ISO not found: ${vm[k]}`);
   }
   return vm;
 }
@@ -371,7 +371,7 @@ export async function takenPorts(starts) {
 }
 export function freePort(start, used, proto = 'tcp') {
   let p = start;
-  while (used.has(`${proto}:${p}`)) p++;
+  while (p > 65535 || used.has(`${proto}:${p}`)) p = p >= 65535 ? 1024 : p + 1;
   used.add(`${proto}:${p}`);
   return p;
 }

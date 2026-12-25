@@ -296,7 +296,11 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
     $('#files-refresh', drawer).onclick = () => go(state.dir);
     $('#files-up', drawer).onclick = () => go(parentOf(state.dir));
     $('#files-upload', drawer).onclick = () => $('#files-input', drawer).click();
-    $('#files-input', drawer).onchange = (e) => uploadFiles([...e.target.files]);
+    $('#files-input', drawer).onchange = (e) => {
+      const files = [...e.target.files];
+      e.target.value = ''; // so the same file can be picked again
+      uploadFiles(files);
+    };
     go(state.dir || g.downloads);
   }
 
@@ -307,7 +311,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
     if (parts.length <= 1) return win ? `${parts[0]}\\` : '/';
     parts.pop();
     const up = parts.join(win ? '\\' : '/');
-    return up || '/';
+    return win && /^[a-z]:$/i.test(up) ? `${up}\\` : up || '/'; // C: alone is wherever Windows is on that drive
   }
 
   async function listDir(dir) {

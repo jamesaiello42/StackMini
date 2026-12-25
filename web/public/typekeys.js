@@ -42,15 +42,18 @@ export function keyEvents(ch) {
 export const PACE = { normal: { eventMs: 11, holdMs: 0, gapMs: 0 }, slow: { eventMs: 11, holdMs: 30, gapMs: 50 } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Types text into the VM through a noVNC RFB connection. */
-export async function typeInto(rfb, text, { slow = false } = {}) {
+/** Sends [keysym, code, down] events, each in its turn, through a noVNC RFB connection. */
+export async function sendKeys(rfb, events, { slow = false } = {}) {
   const { eventMs, holdMs, gapMs } = slow ? PACE.slow : PACE.normal;
-  for (const ch of text) {
-    for (const [keysym, code, down] of keyEvents(ch)) {
-      if (!down && holdMs) await wait(holdMs);
-      rfb.sendKey(keysym, code, down);
-      await wait(eventMs);
-    }
-    if (gapMs) await wait(gapMs);
+  for (const [keysym, code, down] of events) {
+    if (!down && holdMs) await wait(holdMs);
+    rfb.sendKey(keysym, code, down);
+    await wait(eventMs);
   }
+  if (gapMs) await wait(gapMs);
+}
+
+/** Types text into the VM. */
+export async function typeInto(rfb, text, how) {
+  for (const ch of text) await sendKeys(rfb, keyEvents(ch), how);
 }

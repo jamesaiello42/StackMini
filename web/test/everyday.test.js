@@ -1,7 +1,9 @@
 // Protection, web pages, notes on snapshots, and what the activity list says about settings.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE, cookie, calls, running, runner } from './web-app.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { BASE, cookie, dataDir, calls, running, runner } from './web-app.js';
 import { describeChanges } from '../src/changes.js';
 import { cleanLinks, parseAddress } from '../src/web-links.js';
 
@@ -103,4 +105,22 @@ test('a running VM saved by an older version: its notes can change, its hardware
     assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { ...form, notes: 'new' })).status, 200);
     for (const x of [{ audio: 'hda' }, { monitors: 2 }, { network: { mode: 'none' } }, { clipboard: false }, { cpus: 2 }]) assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { ...form, ...x })).status, 409, JSON.stringify(x));
   } finally { running.delete(vm.id); }
+});
+
+test('a disc whose drive is away: other settings can be saved and it stays chosen; a new one must exist', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'disc-away', os: 'linux', diskGB: 4, iso: 'test.iso' })).json();
+  const file = path.join(dataDir, 'isos', 'test.iso');
+  fs.renameSync(file, `${file}.away`);
+  try {
+    const r = await api('PATCH', `/api/vms/${vm.id}`, { notes: 'hello', iso: 'test.iso' });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).iso, 'test.iso');
+    assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { iso: 'other.iso' })).status, 400);
+  } finally { fs.renameSync(`${file}.away`, file); }
+});
+
+test('a copied port never goes past 65535', async () => {
+  const { freePort } = await import('../src/vm-fields.js');
+  assert.equal(freePort(65536, new Set(['tcp:1024'])), 1025);
+  assert.equal(freePort(65535, new Set()), 65535);
 });

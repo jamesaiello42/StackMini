@@ -21,7 +21,6 @@ export const shareOwnerRoutes = express.Router();
 // ---------- share links (guest side: no login, one VM, until the link ends) ----------
 export const shares = new ShareStore(path.join(DATA_DIR, 'shares.json'));
 const shareLimiter = new RateLimiter({ limit: 120, windowMs: 60_000 });
-const shareVisits = new Map(); // share id -> Set of visit ids (one per counted open)
 export const shareSockets = new Map(); // share id -> Set of console WebSockets
 const visitCookie = (s) => `vmm_share_${s.id}`;
 
@@ -31,7 +30,7 @@ export function shareFor(req, token) {
   const { share, error } = shares.check(token);
   if (error) return { status: share ? 410 : 404, error };
   const visit = parseCookies(req.headers.cookie)[visitCookie(share)];
-  if (!visit || !shareVisits.get(share.id)?.has(visit)) return { status: 403, error: 'Open the link again to continue.' };
+  if (!shares.hasVisit(share, visit)) return { status: 403, error: 'Open the link again to continue.' };
   const vm = findVm(share.vmId);
   if (!vm) return { status: 410, error: 'The machine behind this link no longer exists.' };
   return { share, vm };
@@ -53,12 +52,11 @@ shareGuestRoutes.get('/share/:token', (req, res) => {
   if (known.error) return res.status(known.share ? 410 : 404).type('html').send(sharePage(410, known.error));
   // a page reload with a live visit doesn't use up another open
   const old = parseCookies(req.headers.cookie)[visitCookie(known.share)];
-  if (!(old && shareVisits.get(known.share.id)?.has(old))) {
+  if (!shares.hasVisit(known.share, old)) {
     const { share, error } = shares.check(req.params.token, { open: true });
     if (error) return res.status(410).type('html').send(sharePage(410, error));
     const visit = crypto.randomBytes(16).toString('base64url');
-    if (!shareVisits.has(share.id)) shareVisits.set(share.id, new Set());
-    shareVisits.get(share.id).add(visit);
+    shares.addVisit(share, visit);
     res.cookie(visitCookie(share), visit, { httpOnly: true, sameSite: 'lax', path: '/', expires: new Date(share.expiresAt),
       secure: req.secure || req.headers['x-forwarded-proto'] === 'https' });
     req.share = share;
@@ -145,7 +143,6 @@ shareGuestRoutes.post('/api/share/:token/:action', actionOf('start', 'stop', 're
 function closeShareSockets(id, reason) {
   for (const ws of shareSockets.get(id) || []) ws.close(4000, reason);
   shareSockets.delete(id);
-  shareVisits.delete(id);
 }
 // links end on time even while someone is connected
 setInterval(() => {

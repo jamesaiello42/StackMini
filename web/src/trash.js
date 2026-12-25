@@ -53,10 +53,14 @@ trashRoutes.delete('/api/trash', wrap(async (req, res) => {
   const t = await runner('GET', '/api/trash');
   const errors = [];
   let erased = 0;
-  for (const it of t.items) {
+  const left = [...t.items];
+  // templates last: a linked clone that can't be erased (its drive isn't connected) still needs its template
+  for (const it of [...t.items].sort((a, b) => !!a.entry?.template - !!b.entry?.template)) {
     try {
+      if (it.entry?.template) refuseIfNeededInTrash(it.id, { items: left });
       await runner('DELETE', `/api/trash/${it.key}`);
       audit(req, 'delete-permanent', { id: it.id, name: it.name }, { from: 'Empty Recently deleted' });
+      left.splice(left.indexOf(it), 1);
       erased++;
     } catch (e) {
       errors.push(`${it.name || it.id}: ${e.message}`);

@@ -608,6 +608,53 @@ check('file check: a running one offers its live screen, more time and an early 
   assert.deepEqual(page.problems, []);
 });
 
+check('console: a StackMini that restarts is tried again, two connects open one screen, and a phone keyboard types capitals and signs', async () => {
+  try {
+    await page.goto(`${BASE}/console.html?id=aaaa0001`);
+    await page.until('the page', () => window.vmmConsole);
+    const got = await page.run(async () => {
+      const RFB = (await import('/vendor/novnc/core/rfb.js')).default;
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const until = async (fn) => { for (let i = 0; i < 100 && !fn(); i++) await wait(100); return !!fn(); };
+      const sent = [];
+      RFB.prototype.sendKey = (keysym, code, down) => { sent.push(`${down ? '+' : '-'}${code}`); };
+      window.WebSocket = class { constructor() { Object.assign(this, { readyState: 0, protocol: '', binaryType: '', onopen: null, onmessage: null, onerror: null, onclose: null }); } send() {} close() {} };
+      const real = window.fetch;
+      let away = true;
+      window.fetch = (url, o) => (!/\/console$/.test(url) ? real(url, o) : away ? Promise.reject(new TypeError('Failed to fetch'))
+        : wait(100).then(() => new Response('{"ready":true,"name":"x"}', { headers: { 'content-type': 'application/json' } })));
+      document.querySelector('#reconnect').click();
+      const said = await until(() => /doesn't answer/.test(document.querySelector('#overlay').textContent));
+      away = false;
+      const back = await until(() => window.vmmConsole.rfb());
+      document.querySelector('#reconnect').click();
+      document.querySelector('#reconnect').click();
+      await wait(600);
+      const screens = document.querySelectorAll('#screen canvas').length;
+      const kbd = document.querySelector('#kbd-input');
+      const input = (inputType, data) => kbd.dispatchEvent(new InputEvent('beforeinput', { inputType, data, cancelable: true }));
+      const typed = async (fn) => { sent.length = 0; fn(); await wait(400); return sent.join(' '); };
+      const out = {
+        said, back, screens,
+        text: await typed(() => input('insertText', 'A:')),
+        ctrl: await typed(() => { document.querySelector('#keys [data-mod=ctrl]').click(); input('insertText', 'c'); input('insertText', 'd'); }),
+        word: await typed(() => { input('insertCompositionText', 'h'); input('insertCompositionText', 'hi'); input('insertCompositionText', 'ho'); }),
+      };
+      window.fetch = real;
+      return out;
+    });
+    assert.deepEqual(got, {
+      said: true, back: true, screens: 1,
+      text: '+ShiftLeft +KeyA -KeyA -ShiftLeft +ShiftLeft +Semicolon -Semicolon -ShiftLeft',
+      ctrl: '+ControlLeft +KeyC -KeyC -ControlLeft +KeyD -KeyD',
+      word: '+KeyH -KeyH +KeyI -KeyI +Backspace -Backspace +KeyO -KeyO',
+    });
+  } finally {
+    await page.goto(BASE);
+    await page.until('the VM cards', () => document.querySelector('.vm-card'));
+  }
+});
+
 check('sandbox: a new run starts without a network, also when an older version remembered Internet, and sends what is picked', async () => {
   await page.size(1280, 900);
   await page.run(() => localStorage.setItem('vmm-sandbox-form', JSON.stringify({ command: 'npm test', path: '/tmp', internet: true })));
