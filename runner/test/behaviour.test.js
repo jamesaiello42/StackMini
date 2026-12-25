@@ -321,23 +321,23 @@ test('behaviour: the report so far leaves the watch as it was, and says when eac
 test("behaviour: on the fake internet, Windows' own traffic is no red flag, and the file's is", async () => {
   const b = await import('../src/behaviour.js');
   const w = () => b.newWatch({ agent: 5, processes: [], autoruns: [], connections: [], dns: [] });
-  const quiet = { dns: ['www.msftconnecttest.com', 'settings-win.data.microsoft.com', '1.0.66.10.in-addr.arpa'], connections: [
+  const quiet = { dns: ['www.msftconnecttest.com', 'windows.msn.com', 'settings-win.data.microsoft.com', '1.0.66.10.in-addr.arpa'], connections: [
     { remote: '10.66.0.1', port: 443, proto: 'TCP', count: 40 }, { remote: '10.66.0.1', port: 0, proto: 'ICMP', count: 1 }, { remote: '10.66.0.255', port: 137, proto: 'UDP', count: 1 }, { remote: '239.255.255.250', port: 1900, proto: 'UDP', count: 2 }] };
   const calm = w();
   b.addSample(calm, { processes: [], autoruns: [], dns: [], connections: [{ remote: '10.66.0.1', port: 443, state: 'TimeWait', pid: 0 }] });
   const rep = b.buildReport(calm, { sample: 'C:\\a.exe', fakenet: quiet });
   assert.deepEqual([rep.verdict, rep.flags], ['clean', []]);
-  assert.equal(rep.windowsOwn.length, 3, 'still listed');
+  assert.equal(rep.windowsOwn.length, 4, 'still listed');
   // a name of its own, an address it knew, an odd port, and the file's own process
   const busy = w();
   b.addSample(busy, { processes: [{ pid: 9, parent: 4, name: 'a.exe', path: 'C:\\a.exe', cmd: '' }, { pid: 10, parent: 9, name: 'curl.exe', path: 'C:\\Windows\\System32\\curl.exe', cmd: '' }],
     autoruns: [], dns: [], connections: [{ remote: '10.66.0.1', port: 443, state: 'Established', pid: 10 }] });
-  const text = b.buildReport(busy, { sample: 'C:\\a.exe', fakenet: { dns: ['c2.example', 'evilmsftconnecttest.com', 'x.data.microsoft.com.evil.example', 'www.bing.com'], connections: [
+  const text = b.buildReport(busy, { sample: 'C:\\a.exe', fakenet: { dns: ['c2.example', 'evilmsftconnecttest.com', 'windows.msn.com.evil.example', 'x.data.microsoft.com.evil.example', 'www.bing.com'], connections: [
     { remote: '10.66.0.1', port: 4444, proto: 'TCP', count: 1 }, { remote: '203.0.113.9', port: 443, proto: 'TCP', count: 3 }] } }).flags.map((f) => f.text).join('\n');
   assert.match(text, /Tried to connect to 10\.66\.0\.1 port 443/);
   assert.match(text, /10\.66\.0\.1 port 4444/);
   assert.match(text, /203\.0\.113\.9 port 443/);
-  assert.match(text, /Looked up 3 names on the fake internet: c2\.example, evilmsftconnecttest\.com, x\.data\.microsoft\.com\.evil\.example$/m);
+  assert.match(text, /Looked up 4 names on the fake internet: c2\.example, evilmsftconnecttest\.com, windows\.msn\.com\.evil\.example, x\.data\.microsoft\.com\.evil\.example$/m);
   // only what came after the file was opened
   assert.deepEqual(b.fakenetSince({ dns: ['a', 'b'], connections: [{ remote: 'x', port: 1, proto: 'TCP', count: 5 }, { remote: 'y', port: 1, proto: 'TCP', count: 1 }] },
     { dns: ['a'], connections: [{ remote: 'x', port: 1, proto: 'TCP', count: 2 }, { remote: 'y', port: 1, proto: 'TCP', count: 1 }] }),
