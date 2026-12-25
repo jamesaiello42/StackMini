@@ -94,7 +94,8 @@ export function hardwareFields(vm, { isNew }) {
           <label>Network card<select name="nic">${opt(['', 'Auto'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], ['pcnet', 'AMD PCnet'], ['usb-net', 'USB network'], vm.nic || '')}</select></label>
           <label>Display<select name="display">${opt(['', 'Auto'], ['virtio', 'VirtIO GPU'], ['ramfb', 'ramfb (Windows ARM)'], ['std', 'Standard VGA'], vm.display || '')}</select></label>
           <label title="2 to 4 monitors need the VirtIO GPU display. Each extra monitor opens in its own console window (🖥 buttons).">Monitors<select name="monitors">${opt(['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], String(vm.monitors || 1))}</select></label>
-          <label title="Like VirtualBox's execution cap: the VM may use at most this share of each CPU. Changes apply right away, even while it runs.">CPU limit<select name="cpuCap">${opt(['100', 'No limit'], ['90', '90%'], ['75', '75%'], ['50', '50%'], ['25', '25%'], ['10', '10%'], String(vm.cpuCap || 100))}</select></label>
+          <label title="Like VirtualBox's execution cap: the VM may use at most this share of each CPU. Changes apply right away, even while it runs.">CPU limit<select name="cpuCap">${opt(['100', 'No limit'], ['90', '90%'], ['75', '75%'], ['50', '50%'], ['25', '25%'], ['10', '10%'],
+            ...(vm.cpuCap && ![100, 90, 75, 50, 25, 10].includes(vm.cpuCap) ? [[String(vm.cpuCap), `${vm.cpuCap}%`]] : []), String(vm.cpuCap || 100))}</select></label>
           <label title="Low priority lets your Mac's own apps go first when both want the CPU">CPU priority<select name="cpuPriority">${opt(['normal', 'Normal'], ['low', 'Low (background)'], vm.cpuPriority || 'normal')}</select></label>
           <label title="Sound plays in the browser console (🔊 button)">Sound<select name="audio">${opt(['off', 'Off'], ['auto', 'On (auto)'], ['hda', 'Intel HD Audio'], ['usb', 'USB audio'], ...(vm.arch === 'x86_64' ? [['ac97', "Intel AC'97 (Windows Me, XP)"]] : []), vm.audio || 'off')}</select></label>
           <label class="check u-mt22"><input type="checkbox" name="tpm" ${vm.tpm ? 'checked' : ''}> TPM 2.0</label>
@@ -209,7 +210,7 @@ export function readHardware(root) {
   if ($('#pf-list', root) && (out.network?.mode || 'nat') === 'nat') {
     out.portForwards = $$('.pf-row', root).map((r) => ({
       proto: $('[data-pf=proto]', r).value, host: $('[data-pf=host]', r).value, guest: $('[data-pf=guest]', r).value,
-    })).filter((f) => f.host && f.guest);
+    })).filter((f) => f.host || f.guest); // one that is half filled in is refused, not dropped
   }
   return out;
 }

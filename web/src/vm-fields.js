@@ -188,10 +188,11 @@ export function validateVm(input, existing = {}) {
   if (input.tags !== undefined) vm.tags = cleanTags(input.tags);
   if (input.portForwards !== undefined) {
     if (!Array.isArray(input.portForwards) || input.portForwards.length > 20) throw bad('invalid portForwards');
-    vm.portForwards = input.portForwards.map((f) => ({
+    vm.portForwards = input.portForwards.filter((f) => f?.host || f?.guest).map((f) => ({ // not the rows left empty
       proto: f.proto === 'udp' ? 'udp' : 'tcp',
       host: parseInt(f.host, 10), guest: parseInt(f.guest, 10),
-    })).filter((f) => f.host > 0 && f.host < 65536 && f.guest > 0 && f.guest < 65536);
+    }));
+    if (vm.portForwards.some((f) => [f.host, f.guest].some((p) => !(p > 0 && p < 65536)))) throw bad('A port forward needs a host port and a guest port, both from 1 to 65535');
   }
   if (input.tart !== undefined) {
     const t = input.tart || {};

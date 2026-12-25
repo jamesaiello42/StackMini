@@ -59,6 +59,12 @@ export function rdpLanOf(netFile) {
   }
 }
 
+/** The same, while the Mac still has that address: on another network nothing reaches the forward any more. */
+export function rdpLanNow(netFile, ifaces = os.networkInterfaces()) {
+  const a = rdpLanOf(netFile);
+  return a && Object.values(ifaces).flat().some((x) => x.address === a) ? a : null;
+}
+
 /** The forward a running VM was started with (written to net.json at start), or null. */
 export function rdpTarget(netFile) {
   try {

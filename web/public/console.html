@@ -396,7 +396,8 @@
     function resetKbd() { kbd.value = SENTINEL; kbd.setSelectionRange(SENTINEL.length, SENTINEL.length); }
     kbd.addEventListener('beforeinput', (e) => {
       const t = e.inputType;
-      if (t === 'insertCompositionText') { // can't be cancelled, and has the whole word each time: send what changed
+      if (t === 'deleteCompositionText') return; // Safari, before it puts the finished word in
+      if (t === 'insertCompositionText' || t === 'insertFromComposition') { // has the whole word each time: send what changed
         const d = wordChange(word, e.data || '');
         for (let i = 0; i < d.back; i++) pressKey('back');
         type(d.type);

@@ -180,3 +180,15 @@ process.exit(code);
   await assert.rejects(linux.save('abcd1234', cred), (e) => e.status === 501);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('Remote Desktop: the address on the network is told only while the Mac has it', async () => {
+  const { rdpLanOf, rdpLanNow } = await import('../src/rdp.js');
+  const file = `${process.env.VMM_DATA_DIR}/rdp-lan-net.json`;
+  const on = (address) => ({ lo0: [{ address: '127.0.0.1' }], en1: [{ address }] });
+  fs.writeFileSync(file, JSON.stringify({ args: ['-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:33890-:3389,hostfwd=tcp:192.168.1.20:33890-:3389'], rdpLan: '192.168.1.20' }));
+  assert.equal(rdpLanOf(file), '192.168.1.20');
+  assert.equal(rdpLanNow(file, on('192.168.1.20')), '192.168.1.20');
+  assert.equal(rdpLanNow(file, on('10.0.0.5')), null, 'the Mac moved to another network');
+  assert.equal(rdpLanNow(`${file}.gone`, on('192.168.1.20')), null);
+  fs.rmSync(file);
+});

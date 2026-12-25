@@ -632,13 +632,18 @@ check('console: a StackMini that restarts is tried again, two connects open one 
       await wait(600);
       const screens = document.querySelectorAll('#screen canvas').length;
       const kbd = document.querySelector('#kbd-input');
-      const input = (inputType, data) => kbd.dispatchEvent(new InputEvent('beforeinput', { inputType, data, cancelable: true }));
+      const input = (inputType, data) => { // Chrome empties the types that only Safari has, so it is set by hand
+        const e = new InputEvent('beforeinput', { data, cancelable: true });
+        Object.defineProperty(e, 'inputType', { value: inputType });
+        kbd.dispatchEvent(e);
+      };
       const typed = async (fn) => { sent.length = 0; fn(); await wait(400); return sent.join(' '); };
       const out = {
         said, back, screens,
         text: await typed(() => input('insertText', 'A:')),
         ctrl: await typed(() => { document.querySelector('#keys [data-mod=ctrl]').click(); input('insertText', 'c'); input('insertText', 'd'); }),
-        word: await typed(() => { input('insertCompositionText', 'h'); input('insertCompositionText', 'hi'); input('insertCompositionText', 'ho'); }),
+        word: await typed(() => { input('insertCompositionText', 'h'); input('insertCompositionText', 'hi'); input('insertCompositionText', 'ho');
+          input('deleteCompositionText', null); input('insertFromComposition', 'ho'); }), // Safari ends a word this way
       };
       window.fetch = real;
       return out;
@@ -653,6 +658,19 @@ check('console: a StackMini that restarts is tried again, two connects open one 
     await page.goto(BASE);
     await page.until('the VM cards', () => document.querySelector('.vm-card'));
   }
+});
+
+check("sandbox: a file check's log stays open, and goes on, while the check does", async () => {
+  checks.push({ id: 'fck0000aaa1', fileName: 'a.exe', state: 'running', final: false, network: 'none', durationSec: 300, endsAt: '2026-01-01T10:00:00Z', shots: 0, template: { id: 't', name: 'tpl' }, text: 'Opened <it>' });
+  try {
+    await open('#/sandbox', 'Sandbox');
+    await page.until('the check', () => document.querySelector('[data-fc-log]'));
+    await page.run(() => document.querySelector('[data-fc-log]').click());
+    const log = (text) => page.until(text, (t) => { const pre = document.querySelector('[data-fc-logtext]'); return pre?.getClientRects().length && pre.textContent === t; }, text);
+    await log('Opened <it>');
+    Object.assign(checks[0], { endsAt: '2026-01-01T10:05:00Z', text: 'Opened <it>\nMore' });
+    await log('Opened <it>\nMore');
+  } finally { checks.length = 0; }
 });
 
 check('sandbox: a new run starts without a network, also when an older version remembered Internet, and sends what is picked', async () => {

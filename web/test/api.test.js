@@ -90,6 +90,18 @@ test('clone assigns fresh forwarded ports', async () => {
   } finally { busyPorts.length = 0; }
 });
 
+test('a port forward that is half filled in is refused, not dropped', async () => {
+  const save = (portForwards) => api('PATCH', `/api/vms/${vmId}`, { portForwards });
+  const good = { proto: 'tcp', host: 2222, guest: 22 };
+  for (const wrong of [{ host: '8080', guest: '' }, { host: '', guest: '80' }, { host: 70000, guest: 80 }, { host: 'x', guest: 80 }]) {
+    const r = await save([good, wrong]);
+    assert.equal(r.status, 400, JSON.stringify(wrong));
+    assert.match((await r.json()).error, /host port and a guest port/);
+  }
+  const r = await save([good, { proto: 'tcp', host: '', guest: '' }]);
+  assert.deepEqual((await r.json()).portForwards, [good], 'an empty row is nothing');
+});
+
 test('Quick create validates cloud-init input', async () => {
   let r = await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', cloudInit: { username: 'dev' } });
   assert.equal(r.status, 400, 'needs a key or a password');
