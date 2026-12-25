@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A bridged machine's page shows how to connect over SSH as soon as its address is known.** Before, the box stayed away until you opened the page again.
 - **Turning on bridged networking works again:** `enable-bridged-macos.sh` stopped with "IFACE?: unbound variable" on macOS's own bash, before it installed its service. The one-command installer had the same mistake in two messages.
 - **StackMini runs on Macs only.** Setup on a Linux machine is gone: it was never tested on a real one, and Proxmox does that job. `setup.sh` now says so and stops there. The runner's Docker image and the code for a Linux host's bridges and USB devices went with it. Restart the runner after updating. Linux VMs on your Mac work as before.
 - **Deleting a macOS VM while it is still downloading or installing really deletes it.** The download went on, and about 30 GB of disk appeared after the VM was gone from StackMini; the runner also crashed at that moment. The download is now stopped first. If Tart is missing, StackMini says so instead of forgetting the VM's disk. Restart the runner after updating.
