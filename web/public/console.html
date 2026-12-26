@@ -491,7 +491,9 @@
     window.vmmSizeOwner = sizeOwner; // for debugging
     const sizer = initResize({
       select: $('#vmsize'), hint: check ? null : $('#vmsize-hint'), RFB, getRfb: () => rfb, screen: $('#screen'),
-      info: () => lastInfo, isZoomed: () => (touch?.zoom || 1) > 1.01, canSend: () => !viewOnly() && !head && sizeOwner.owner,
+      // an extra monitor is off in the VM until its window sends a size, also one with a text console
+      info: () => (head && lastInfo ? { ...lastInfo, textConsole: false } : lastInfo),
+      isZoomed: () => (touch?.zoom || 1) > 1.01, canSend: () => !viewOnly() && (head > 0 || sizeOwner.owner),
       key: shareToken ? `share-${shareToken.slice(0, 8)}` : `${id}-${head}`,
       onHidpi: (on) => {
         // a HiDPI size is bigger than the window: the picture has to be scaled down to fit

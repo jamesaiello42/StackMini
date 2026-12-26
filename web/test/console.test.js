@@ -39,6 +39,17 @@ test('console typing: shifted characters press Shift with the right physical key
   assert.ok(at[2] - at[1] >= 45, `gap ${at[2] - at[1]} ms`);
 });
 
+test('console paste with ⌘: the VM never sees the Windows key pressed and let go by itself', async () => {
+  const { LET_GO_OF_META } = await import('../public/typekeys.js');
+  const at = (code, down) => LET_GO_OF_META.findIndex((e) => e[1] === code && e[2] === down);
+  assert.ok(at('ControlLeft', true) >= 0 && at('ControlLeft', true) < at('MetaLeft', false), 'another key goes down before it comes up');
+  assert.ok(at('MetaRight', false) >= 0 && at('ControlLeft', false) > at('MetaRight', false), 'and nothing stays pressed');
+  const src = await (await api('GET', '/console-tools.js')).text();
+  const [, pressed, pasted] = src.match(/e\.code !== 'KeyV'([\s\S]*?)addEventListener\('paste'([\s\S]*?)\/\/ -+ files/);
+  assert.match(pressed, /LET_GO_OF_META/, 'at once: the ⌘ key can come up while the clipboard is copied');
+  assert.match(pasted, /await metaUp;[\s\S]*typeText\(text\)/, 'typed letters wait until it is up');
+});
+
 test('VM screen size: start size is checked, sent to the runner, and needs a restart; Retina only for macOS', async () => {
   let r = await api('POST', '/api/vms', { name: 'screen-vm', os: 'linux', arch: 'aarch64', diskGB: 8, screen: '1920x1080' });
   const vm = await r.json();
@@ -105,7 +116,7 @@ test('console: the VM follows the window (VirtIO GPU), or says where its size is
   assert.match(src, /info\(\)\?\.resize !== false/);
   const html = await (await api('GET', '/console.html')).text();
   assert.match(html, /initResize\(/);
-  assert.match(html, /canSend: \(\) => !viewOnly\(\) && !head/, 'view-only links and extra monitors never resize the VM');
+  assert.match(html, /canSend: \(\) => !viewOnly\(\) && \(head > 0 \|\| sizeOwner\.owner\)/, "view-only links never resize the VM; an extra monitor sets its own size, or it stays off");
 });
 
 test('console size: one console sets it, the next in line gets it, share links never take it from an admin', async () => {

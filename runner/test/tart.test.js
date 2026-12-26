@@ -147,6 +147,15 @@ test('lanAddresses: the /24 around the Mac, never more, without the Mac itself',
   assert.deepEqual(lanAddresses('en9', ifs('192.168.1.50', '255.255.255.0')), []);
 });
 
+test('bridged macOS VM, Automatic: the connection that is in use, not always en0', async () => {
+  const { autoInterface } = await import('../src/network.js');
+  const v4 = (address, internal = false) => ({ family: 'IPv4', address, internal });
+  assert.equal(autoInterface({ lo0: [v4('127.0.0.1', true)], en0: [v4('192.168.1.5')], en1: [v4('192.168.1.6')] }), 'en0');
+  assert.equal(autoInterface({ lo0: [v4('127.0.0.1', true)], en1: [v4('192.168.1.6')], utun4: [v4('10.5.0.2')] }), 'en1', 'no cable in: Wi-Fi, and never the VPN');
+  assert.equal(autoInterface({ en0: [{ family: 'IPv6', address: 'fe80::1', internal: false }], en5: [v4('169.254.3.4')], en1: [v4('192.168.1.6')] }), 'en1', 'one without a real address is not in use');
+  assert.equal(autoInterface({}), 'en0');
+});
+
 test('bridged Linux VM: its address from the router by host name, when the ARP table is hidden', async () => {
   const ifaces = { en1: [{ family: 'IPv4', address: '192.168.1.50', netmask: '255.255.255.0', internal: false }] };
   const asked = [];

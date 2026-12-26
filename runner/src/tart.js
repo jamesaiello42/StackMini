@@ -13,6 +13,7 @@ import os from 'node:os';
 import { removeVmDir } from './storage.js';
 import { withVm } from './vmlock.js';
 import { checkImage } from './imagecheck.js';
+import { autoInterface } from './network.js';
 import { vncScreenshot } from './vncshot.js';
 import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR } from './util.js';
 
@@ -280,7 +281,9 @@ export async function start(spec) {
   fs.chmodSync(p.runLog, 0o600); // it holds the console's VNC password; older logs were readable by every account
   const runArgs = ['run', vmName(spec.id), '--no-graphics', '--vnc-experimental'];
   // Tart bridges natively through Virtualization.framework (no socket_vmnet needed)
-  if (spec.network?.mode === 'bridged') runArgs.push(`--net-bridged=${spec.network.iface || 'en0'}`);
+  const bridged = spec.network?.mode === 'bridged';
+  const iface = bridged ? spec.network.iface || autoInterface() : null;
+  if (bridged) runArgs.push(`--net-bridged=${iface}`);
   if (isLinux(spec)) {
     if ((spec.shares || []).length) throw Object.assign(new Error('Shared folders are not available yet for Linux VMs with Rosetta'), { status: 400 });
     // Rosetta appears in the guest as a virtiofs share tagged "rosetta"; cloud-init mounts it at
@@ -293,8 +296,7 @@ export async function start(spec) {
     if (sh.path.includes(':')) throw Object.assign(new Error(`Tart can't share a folder whose path contains ":" (${sh.path})`), { status: 400 });
     runArgs.push(`--dir=${sh.tag}:${checkSharePath(sh.path)}${sh.readonly ? ':ro' : ''}`);
   }
-  const bridged = spec.network?.mode === 'bridged';
-  fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: bridged ? 'bridged' : 'nat', ...(bridged ? { iface: spec.network.iface || 'en0' } : {}) }));
+  fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: bridged ? 'bridged' : 'nat', ...(bridged ? { iface } : {}) }));
   ipCache.delete(spec.id);
   const out = fs.openSync(p.runLog, 'a');
   let child;

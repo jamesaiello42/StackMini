@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Shared clipboard for ARM machines:** it was missing from all of them, because StackMini asked QEMU for it in a way that QEMU for ARM doesn't answer. Restart the runner after updating, then shut a machine that is on down and start it once. A machine that is suspended now still resumes, and gets the clipboard at its next real start. Live snapshots from before load without it too.
+- **Extra monitors show a picture.** Their windows stayed black ("Display output is not active"), because the machine only turns a monitor on when its window says how big it is.
+- **⌘V in the console no longer opens Ubuntu's search** or Windows' Start menu. The text went there instead of into your program.
+- **Swapping one disc for another works the first time** in a running Linux machine. It said that the drive is locked. Restart the runner after updating.
+- **VMware disks that are split into 2 GB pieces can be imported.** Restart the runner after updating.
+- **Bridged macOS machines on "Automatic" use the connection that is in use,** such as Wi-Fi. They always took the Mac's first network port, and had no network when no cable was in it. Restart the runner after updating.
+- **Settings saves only what you changed.** With a machine's page open while its ports changed somewhere else, even a note was refused with "Stop the VM before changing its hardware".
 - **Delete all past sandbox tests at once:** the Sandbox page has **Delete all…** above the file checks and above the runs. It asks first, and leaves tests that are still going and VMs you kept.
 - **File checks start faster:** after a check, StackMini saves a started, signed-in and prepared copy of the test template, and the next check wakes a copy of that instead of starting Windows from the beginning. The first check with a template and network still takes as long as before. The saved copy takes some disk space, up to the template's memory and a little more. Restart the runner after updating.
 - **Windows' own widgets are no longer blamed on a checked file.** They look up windows.msn.com by themselves, which could make a harmless file "Suspicious". Restart the runner after updating.

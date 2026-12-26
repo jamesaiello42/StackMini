@@ -10,9 +10,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { withVm, busyWith } from '../src/vmlock.js';
-import { filesNamedBy } from '../src/imagecheck.js';
-import { vmDir, isoDir, vmProcessAlive } from '../src/util.js';
-import { argsHash, buildArgs, finishResume, settle, paths, status, resume, checkDiskError } from '../src/qemu.js';
+import { checkImage, filesNamedBy } from '../src/imagecheck.js';
+import { vmDir, isoDir, vmProcessAlive, which } from '../src/util.js';
+import { argsHash, buildArgs, finishResume, settle, paths, status, stop, resume, checkDiskError } from '../src/qemu.js';
 
 const cleanups = [];
 after(() => cleanups.forEach((f) => f()));
@@ -51,6 +51,46 @@ test('a disk image that reads other files is recognised', () => {
   assert.deepEqual(filesNamedBy({ 'format-specific': { data: { extents: [{ filename: 'a.vmdk' }, { filename: '/etc/z' }] } } }, 'a.vmdk'), ['/etc/z']);
 });
 
+test('a VMDK in several files: its pieces must be in the library, and are not opened one by one', async (t) => {
+  const lib = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-lib-')));
+  t.after(() => fs.rmSync(lib, { recursive: true, force: true }));
+  for (const f of ['big.vmdk', 'big-s001.vmdk', 'big-s002.vmdk']) fs.writeFileSync(path.join(lib, f), '');
+  // as qemu-img does: it lists the pieces of the whole disk, and can't open a sparse piece by itself
+  const info = path.join(lib, 'info.json');
+  const pieces = (...names) => fs.writeFileSync(info, JSON.stringify({ format: 'vmdk', children: names.map((filename, i) => ({ name: `extents.${i}`, info: { filename, format: 'file' } })) }));
+  tools(t, { 'qemu-img': `case "$*" in *big.vmdk) cat '${info}';; *) echo "Could not open: Invalid argument" >&2; exit 1;; esac` });
+  pieces('big-s001.vmdk', path.join(lib, 'big-s002.vmdk'));
+  await checkImage(path.join(lib, 'big.vmdk'), { folder: lib });
+  for (const other of ['/etc/hosts', '../secret.vmdk', 'big-s003.vmdk', 'nbd://192.0.2.1/x', 'json:{"driver":"file","filename":"/etc/hosts"}']) {
+    pieces('big-s001.vmdk', other);
+    await assert.rejects(checkImage(path.join(lib, 'big.vmdk'), { folder: lib }), /isn't a complete disk image/, other);
+  }
+  fs.symlinkSync('/etc/hosts', path.join(lib, 'big-s004.vmdk'));
+  pieces('big-s004.vmdk');
+  await assert.rejects(checkImage(path.join(lib, 'big.vmdk'), { folder: lib }), /isn't a complete disk image/, 'a link that leads out of the library');
+  pieces('big-s001.vmdk');
+  await assert.rejects(checkImage(path.join(lib, 'big.vmdk')), /isn't a complete disk image/, 'in an appliance no other file is allowed');
+});
+
+test('another disc goes into a running VM also when Linux has locked the tray', async () => {
+  const { changeMedia } = await import('../src/qemu-live.js');
+  let sent;
+  await fakeQemu('swapdisc', { 'query-block': [{ device: 'cd0' }], 'blockdev-change-medium': (args) => { sent = args; } });
+  fs.mkdirSync(isoDir(), { recursive: true });
+  const iso = path.join(isoDir(), 'swap-test.iso');
+  fs.writeFileSync(iso, '');
+  try {
+    // a pid file with this program's number counts as the VM only when its name is on the command line
+    const vm = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', 'swapdisc'], { stdio: 'ignore' });
+    cleanups.push(() => vm.kill('SIGKILL'));
+    fs.writeFileSync(paths('swapdisc').pid, String(vm.pid));
+    assert.deepEqual(await changeMedia('swapdisc', 0, 'isos/swap-test.iso'), { ok: true, live: true });
+    assert.equal(sent.force, true);
+    assert.equal(sent.device, 'cd0');
+    assert.equal(sent['read-only-mode'], 'read-only');
+  } finally { fs.rmSync(iso); }
+});
+
 test("a pid file from before the Mac restarted doesn't make another program the VM", () => {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pid-')), 'qemu.pid');
   fs.writeFileSync(f, String(process.pid));
@@ -80,10 +120,10 @@ async function fakeQemu(id, answers) {
     c.write('{"QMP":{}}\n');
     c.on('data', (d) => {
       for (const line of d.toString().split('\n').filter(Boolean)) {
-        const { execute } = JSON.parse(line);
+        const { execute, arguments: args } = JSON.parse(line);
         if (execute !== 'qmp_capabilities') asked.push([execute, fs.existsSync(p.state)]);
         const a = answers[execute];
-        c.write(JSON.stringify({ return: (typeof a === 'function' ? a() : a) ?? {} }) + '\n');
+        c.write(JSON.stringify({ return: (typeof a === 'function' ? a(args) : a) ?? {} }) + '\n');
       }
     });
   });
@@ -719,14 +759,9 @@ test('a live backup lets go of the monitor while QEMU copies, and hears how it e
   refuseWhileCopying('livecopy');
 });
 
-test("shared folders, live: when the new ones can't be used, the old ones are mounted again", async (t) => {
-  const { start } = await import('../src/qemu.js');
-  const { sharesLive } = await import('../src/liveshares.js');
-  const p = paths('shareback');
-  const old = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-share-old-'));
-  const added = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-share-new-'));
-  // a QEMU that only has a control line: it "saves" the memory and quits when it's told to
-  const fake = path.join(old, 'qemu.mjs');
+/** A QEMU that only has a control line: it "saves" the memory and quits when it's told to. Returns its file, for quietQemu(). */
+function controlLineQemu(dir) {
+  const fake = path.join(dir, 'qemu.mjs');
   fs.writeFileSync(fake, `import fs from 'node:fs';
 import net from 'node:net';
 const after = (flag) => process.argv[process.argv.indexOf(flag) + 1];
@@ -743,6 +778,20 @@ net.createServer((c) => {
   });
 }).listen(after('-qmp').slice(5).split(',')[0], () => fs.writeFileSync(after('-pidfile'), String(process.pid)));
 `);
+  return fake;
+}
+/** The program for tools() that starts it like QEMU: it answers questions about itself, and goes on in the background. */
+const quietQemu = (fake, p, about = 'exit 0') => `case "$*" in *-pidfile*) ;; *) ${about};; esac
+'${process.execPath}' '${fake}' "$@" > /dev/null 2>&1 &
+for i in $(seq 100); do [ -s '${p.pid}' ] && exit 0; sleep 0.1; done; exit 1`;
+
+test("shared folders, live: when the new ones can't be used, the old ones are mounted again", async (t) => {
+  const { start } = await import('../src/qemu.js');
+  const { sharesLive } = await import('../src/liveshares.js');
+  const p = paths('shareback');
+  const old = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-share-old-'));
+  const added = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-share-new-'));
+  const fake = controlLineQemu(old);
   t.after(() => {
     try { process.kill(Number(fs.readFileSync(p.pid, 'utf8')), 'SIGKILL'); } catch {}
     for (const dir of [p.dir, old, added]) fs.rmSync(dir, { recursive: true, force: true });
@@ -750,9 +799,7 @@ net.createServer((c) => {
   fs.mkdirSync(p.dir, { recursive: true });
   fs.writeFileSync(p.disk, '');
   tools(t, {
-    'qemu-system-x86_64': `case "$*" in *-pidfile*) ;; *) exit 0;; esac
-'${process.execPath}' '${fake}' "$@" > /dev/null 2>&1 &
-for i in $(seq 100); do [ -s '${p.pid}' ] && exit 0; sleep 0.1; done; exit 1`,
+    'qemu-system-x86_64': quietQemu(fake, p),
     'qemu-img': `echo '{"virtual-size": 1073741824, "actual-size": 1, "format": "qcow2"}'`,
   });
   const spec = { id: 'shareback', name: 'vm', os: 'linux', arch: 'x86_64', firmware: 'bios', cpus: 1, memoryMB: 512, diskGB: 1, shares: [{ tag: 'old', path: old }] };
@@ -774,6 +821,45 @@ for i in $(seq 100); do [ -s '${p.pid}' ] && exit 0; sleep 0.1; done; exit 1`,
   await assert.rejects(sharesLive({ ...spec, shares: [...spec.shares, { tag: 'new', path: added }] }, spec.shares, agent), /carries on as it was/);
   assert.equal(status('shareback').running, true);
   assert.deepEqual(mounts, ['old\t/mnt/old\trw']);
+});
+
+test('shared clipboard: found in QEMU for ARM, and a VM suspended without it still resumes', async (t) => {
+  const { start, suspend } = await import('../src/qemu.js');
+  const { vdagentSupported } = await import('../src/qemu-features.js');
+  const p = paths('clipback');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-clip-'));
+  const fake = controlLineQemu(dir);
+  t.after(() => {
+    try { process.kill(Number(fs.readFileSync(p.pid, 'utf8')), 'SIGKILL'); } catch {}
+    for (const d of [p.dir, dir]) fs.rmSync(d, { recursive: true, force: true });
+  });
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.disk, '');
+  const img = `echo '{"virtual-size": 1073741824, "actual-size": 1, "format": "qcow2"}'`;
+  const spec = { id: 'clipback', name: 'vm', os: 'linux', arch: 'x86_64', firmware: 'bios', cpus: 1, memoryMB: 512, diskGB: 1 };
+  const command = () => fs.readFileSync(path.join(p.dir, 'last-command.txt'), 'utf8');
+
+  // StackMini didn't find the clipboard in this QEMU
+  tools(t, { 'qemu-system-x86_64': quietQemu(fake, p), 'qemu-img': img });
+  await start(spec);
+  assert.doesNotMatch(command(), /vdagent/);
+  await suspend('clipback');
+  assert.equal(status('clipback').suspended, true);
+
+  // now it does. QEMU for ARM has no default machine and says nothing else without one
+  tools(t, { 'qemu-system-x86_64': quietQemu(fake, p, `case "$*" in "-machine none -chardev help") echo "  qemu-vdagent"; exit 0;; *) echo "No machine specified" >&2; exit 1;; esac`), 'qemu-img': img });
+  assert.equal(vdagentSupported(which('qemu-system-x86_64')), true);
+  await start(spec);
+  assert.match(command(), /-incoming/, 'it goes on where it was');
+  assert.doesNotMatch(command(), /vdagent/, 'with the hardware it was suspended with');
+  await suspend('clipback');
+  await start(spec);
+  assert.match(command(), /-incoming/, 'and again');
+  await stop('clipback', { force: true });
+  await start(spec);
+  assert.match(command(), /qemu-vdagent/, 'a real start adds the clipboard');
+  await suspend('clipback');
+  await assert.rejects(start({ ...spec, memoryMB: 1024 }), /settings changed since it was suspended/, 'other new hardware is still refused');
 });
 
 test('the network cable stays as the page says it is when a saved memory comes back', async () => {

@@ -21,21 +21,32 @@ export const settingsForm = (vm) => `
         <div class="btn-row save-row"><button class="btn primary" type="submit">Save changes</button><button class="btn" type="button" id="discard">Discard</button><span class="hint">Not saved yet</span></div>
       </form>`;
 
+/** Everything in the form, as the API wants it. */
+function readSettings(form) {
+  const field = (name) => $(`[name=${name}]`, form);
+  const out = { name: field('name').value.trim(), notes: field('notes').value, autostart: field('autostart').checked,
+    ...(field('restartOnCrash') ? { restartOnCrash: field('restartOnCrash').checked } : {}),
+    ...(field('startOrder') ? { order: field('startOrder').value ? { n: Number(field('startOrder').value), wait: Number(field('startWait').value) } : null } : {}),
+    ...(field('winVersion') ? { winVersion: field('winVersion').value } : {}),
+    tags: field('tags').value.split(',').map((t) => t.trim()).filter(Boolean), ...readHardware(form) };
+  delete out.arch;
+  return out;
+}
+
 /** redraw: draws the VM's page again */
 export function bindSettings(page, redraw) {
   const { id } = page;
-  $('#settings').onsubmit = async (e) => {
+  const form = $('#settings');
+  // Only what was changed here is saved. The rest may have changed elsewhere since the page was drawn,
+  // and sending the old values back would undo that, or be refused as new hardware for a VM that's on.
+  let drawn = readSettings(form);
+  page.portsDrawn = (list) => { drawn.portForwards = list.map((f) => ({ proto: f.proto, host: String(f.host), guest: String(f.guest) })); };
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    const body = { name: $('[name=name]', e.target).value.trim(), notes: $('[name=notes]', e.target).value, autostart: $('[name=autostart]', e.target).checked,
-      ...($('[name=restartOnCrash]', e.target) ? { restartOnCrash: $('[name=restartOnCrash]', e.target).checked } : {}),
-      ...($('[name=startOrder]', e.target) ? { order: $('[name=startOrder]', e.target).value ? { n: Number($('[name=startOrder]', e.target).value), wait: Number($('[name=startWait]', e.target).value) } : null } : {}),
-      tags: $('[name=tags]', e.target).value.split(',').map((t) => t.trim()).filter(Boolean), ...readHardware(e.target) };
-    // only when it was changed: older VMs have none saved, and it counts as new hardware
-    const ver = $('[name=winVersion]', e.target)?.value;
-    if (ver && ver !== (page.vm.winVersion || '11')) body.winVersion = ver;
-    delete body.arch;
-    const r = await act($('button[type=submit]', e.target), () => api('PATCH', `/api/vms/${id}`, body), 'Saved');
-    if (r) { page.vm = r; page.saved(); page.drawHead(); }
+    const now = readSettings(form);
+    const body = Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(drawn[k])));
+    const r = await act($('button[type=submit]', form), () => api('PATCH', `/api/vms/${id}`, body), 'Saved');
+    if (r) { drawn = now; page.vm = r; page.saved(); page.drawHead(); }
   };
   $('#discard').onclick = redraw;
 }

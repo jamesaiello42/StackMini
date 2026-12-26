@@ -14,6 +14,14 @@ const PUNCT = {
 };
 const SHIFTED_DIGITS = ')!@#$%^&*(';
 
+/**
+ * Lets go of the ⌘ key, which is the Windows key in the VM. Let go by itself, it counts as a tap, and
+ * a tap opens Ubuntu's search or Windows' Start menu. With another key pressed meanwhile it doesn't.
+ */
+export const LET_GO_OF_META = [
+  [0xffe3, 'ControlLeft', true], [0xffeb, 'MetaLeft', false], [0xffec, 'MetaRight', false], [0xffe3, 'ControlLeft', false],
+];
+
 /** The key presses for one character: [keysym, code, down] events, Shift included when needed. */
 export function keyEvents(ch) {
   if (ch === '\r') return [];

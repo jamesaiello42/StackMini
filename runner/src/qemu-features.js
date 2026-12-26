@@ -33,8 +33,6 @@ export function accelFor(guestArch) {
   return 'tcg';
 }
 
-const vdagentCache = new Map();
-/** Does this QEMU build have the qemu-vdagent chardev (needs SPICE protocol headers at build time)? */
 const deviceCache = new Map();
 /** Whether this QEMU binary has a -device of that name. */
 export function deviceSupported(bin, name) {
@@ -56,9 +54,12 @@ export function deviceHasProp(bin, dev, prop) {
   return propCache.get(k).has(prop);
 }
 
+const vdagentCache = new Map();
+/** Does this QEMU build have the qemu-vdagent chardev (needs SPICE protocol headers at build time)? */
 export function vdagentSupported(bin) {
   if (!vdagentCache.has(bin)) {
-    const r = spawnSync(bin, ['-chardev', 'help'], { encoding: 'utf8', timeout: 10000 });
+    // without a machine, QEMU for ARM only answers "No machine specified": it has no default one
+    const r = spawnSync(bin, ['-machine', 'none', '-chardev', 'help'], { encoding: 'utf8', timeout: 10000 });
     vdagentCache.set(bin, /qemu-vdagent/.test(`${r.stdout}${r.stderr}`));
   }
   return vdagentCache.get(bin);

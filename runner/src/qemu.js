@@ -409,7 +409,8 @@ async function launch(spec, { paused = false, shareChange = false } = {}) {
   if (!fs.existsSync(p.state) && !shareChange) setRemovedShares(spec.id, []);
   const emptyShare = path.join(p.dir, 'removed-share');
   if (ghostShares.length) fs.mkdirSync(emptyShare, { recursive: true, mode: 0o500 });
-  const args = buildArgs(spec, { p, accel, geometry, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent: vdagentSupported(bin), platform: process.platform, keyFile: encrypted ? keyFile : null });
+  const argsWith = (vdagent) => buildArgs(spec, { p, accel, geometry, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent, platform: process.platform, keyFile: encrypted ? keyFile : null });
+  let args = argsWith(vdagentSupported(bin));
   if (spec.isolated) isolation.checkArgs(args);
   isolation.mark(p.dir, !!spec.isolated);
   // Suspended earlier: load the saved memory instead of booting. The hardware must be exactly
@@ -425,9 +426,17 @@ async function launch(spec, { paused = false, shareChange = false } = {}) {
         : saved?.argsHash === argsHash(now) || (saved?.loose && saved.loose.args === loose.args)
           || (!!spec.looksLike && !!saved?.copy && saved.copy === copyHash(now, spec.id));
     };
-    const now = withoutFronts(args, fronts);
     // moved to or from another drive since: the same hardware, with its sockets elsewhere
-    if (!saved || !(fits(now) || fits(withMovedSockets(now, spec.id))) || saved.bin !== path.basename(bin)) {
+    const fitsSaved = (list) => {
+      const now = withoutFronts(list, fronts);
+      return fits(now) || fits(withMovedSockets(now, spec.id));
+    };
+    // ARM VMs suspended before StackMini gave them the shared clipboard go on without it until their next real start
+    if (saved && !fitsSaved(args)) {
+      const without = argsWith(false);
+      if (fitsSaved(without)) args = without;
+    }
+    if (!saved || !fitsSaved(args) || saved.bin !== path.basename(bin)) {
       throw Object.assign(new Error("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh."), { status: 409 });
     }
     args.push('-incoming', `file:${p.state}`);

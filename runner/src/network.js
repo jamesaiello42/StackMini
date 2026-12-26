@@ -67,6 +67,14 @@ function physicalInterfaces() {
     .map(([n]) => n);
 }
 
+/** The interface for "Automatic": en0 when it has an address, else the first one that does (Wi-Fi, when no cable is in). */
+export function autoInterface(ifaces = os.networkInterfaces()) {
+  const up = Object.entries(ifaces)
+    .filter(([n, addrs]) => /^en\d/.test(n) && addrs.some((a) => a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.'))) // 169.254: nothing gave it an address
+    .map(([n]) => n);
+  return up.includes('en0') ? 'en0' : up[0] || 'en0';
+}
+
 /**
  * QEMU networking for a VM. Returns { netdev, wrap } where wrap (macOS bridged)
  * is a command prefix that hands QEMU a connected socket as fd 3.
