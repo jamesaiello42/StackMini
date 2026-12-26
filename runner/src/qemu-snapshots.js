@@ -137,15 +137,23 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
       const before = fs.existsSync(p.vars) ? fs.readFileSync(p.vars) : null;
       const putBack = () => { if (before) fs.writeFileSync(p.vars, before); };
       if (fs.existsSync(vars)) fs.copyFileSync(vars, p.vars);
-      const started = await start(spec, { paused: true }).catch((e) => { putBack(); throw e; });
-      try {
-        await loadLive(id, name);
-      } catch (e) {
-        const disks = await turnOffAndPutBack(id, e);
-        putBack();
-        throw err409(`Couldn't load the snapshot's memory (${friendlySaveError(e)}). Its hardware may have changed since. ${disks}`);
-      }
-      return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };
+      const startAndLoad = async (withSpec) => {
+        const started = await start(withSpec, { paused: true }).catch((e) => { putBack(); throw e; });
+        try {
+          await loadLive(id, name);
+        } catch (e) {
+          const { said, back } = await turnOffAndPutBack(id, e);
+          putBack();
+          throw Object.assign(err409(`Couldn't load the snapshot's memory (${friendlySaveError(e)}). Its hardware may have changed since. ${said}`), { again: !!e.undo && back });
+        }
+        return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };
+      };
+      return await startAndLoad(spec).catch((e) => {
+        // ARM VMs had no shared clipboard for a while, and a snapshot from then only loads without it
+        if (!e.again || spec.clipboard === false) throw e;
+        if (fs.existsSync(vars)) fs.copyFileSync(vars, p.vars);
+        return startAndLoad({ ...spec, clipboard: false }).catch(() => { throw e; });
+      });
     }
     // disks added after the snapshot have no copy of it and keep their contents
     await crypt.withKey(id, async (k) => {
@@ -163,9 +171,9 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
   } catch (e) {
     const why = `Couldn't restore the snapshot: ${friendlySaveError(e)}.`;
     if (!e.undo) throw err409(`${why} The VM goes on as it was.`);
-    const disks = await turnOffAndPutBack(id, e);
+    const { said } = await turnOffAndPutBack(id, e);
     fs.rmSync(p.paused, { force: true });
-    throw err409(`${why} Its hardware may have changed since. The VM had to be turned off. ${disks}`);
+    throw err409(`${why} Its hardware may have changed since. The VM had to be turned off. ${said}`);
   }
   fs.rmSync(p.paused, { force: true });
   return { ok: true, live: true };
@@ -215,10 +223,10 @@ async function loadLive(id, name) {
   }
 }
 
-/** After a failed loadLive(): turn the VM off and put its disks back. Returns what to say about them. */
+/** After a failed loadLive(): turn the VM off and put its disks back. Returns { back, said }: whether they are, and what to say about them. */
 async function turnOffAndPutBack(id, { undo }) {
   await stop(id, { force: true }).catch(() => {});
-  if (!undo) return 'The disks are unchanged.';
+  if (!undo) return { back: true, said: 'The disks are unchanged.' };
   try {
     for (let i = 0; i < 50 && status(id).running; i++) await sleep(100); // it holds the disks until it has ended
     await crypt.withKey(id, async (k) => {
@@ -228,10 +236,10 @@ async function turnOffAndPutBack(id, { undo }) {
       for (const d of kept) await snap('-a', d);
       for (const d of kept) await snap('-d', d);
     });
-    return 'The disks are as they were before.';
+    return { back: true, said: 'The disks are as they were before.' };
   } catch (e) {
     console.error(`snapshots: ${id}: putting the disks back: ${e.message}`);
-    return `The disks as they were before are in the snapshot ${undo}: restore that one.`;
+    return { back: false, said: `The disks as they were before are in the snapshot ${undo}: restore that one.` };
   }
 }
 

@@ -58,9 +58,9 @@ export async function changeMedia(id, slot, iso) {
     if (iso) {
       const file = dataPath(iso);
       if (!fs.existsSync(file)) throw Object.assign(new Error(`ISO not found: ${path.basename(file)}`), { status: 404 });
-      await s.cmd('blockdev-change-medium', { device: drive, filename: file, format: 'raw', 'read-only-mode': 'read-only' });
+      // force: a Linux guest locks the tray while it has the old disc mounted
+      await s.cmd('blockdev-change-medium', { device: drive, filename: file, format: 'raw', 'read-only-mode': 'read-only', force: true });
     } else {
-      // force: the guest may have locked the tray
       await s.cmd('eject', { device: drive, force: true });
     }
   } finally {

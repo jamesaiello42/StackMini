@@ -8,11 +8,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import dgram from 'node:dgram';
+import net from 'node:net';
 import dns from 'node:dns/promises';
 import os from 'node:os';
 import { removeVmDir } from './storage.js';
 import { withVm } from './vmlock.js';
 import { checkImage } from './imagecheck.js';
+import { autoInterface } from './network.js';
 import { vncScreenshot } from './vncshot.js';
 import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR } from './util.js';
 
@@ -99,11 +101,16 @@ export async function ipByHostname(name, iface, { lookup = dns.lookup, ping = an
 }
 
 /** The VM's address as { ip }, or { ip: null, unconfirmed } when only the router says so. */
-async function findIp(id, network, { iface, linux }) {
+export async function findIp(id, network, { iface, linux } = {}) {
   const bridged = network === 'bridged';
-  const { stdout } = await run(which('tart'), ['ip', vmName(id), ...(bridged ? ['--resolver=arp'] : [])], { timeout: 4000 }).catch(() => ({ stdout: '' }));
-  const ip = stdout.trim().split('\n')[0];
-  if (ip || !bridged || !linux) return { ip: ip || null };
+  const ask = async (...how) => {
+    const { stdout } = await run(which('tart'), ['ip', vmName(id), ...how], { timeout: 4000 }).catch(() => ({ stdout: '' }));
+    const ip = stdout.trim().split('\n')[0];
+    return net.isIPv4(ip) ? ip : null;
+  };
+  // With the ARP table hidden (see above), the VM itself can say it: Cirrus Labs' prebuilt macOS images have Tart's agent
+  const ip = await ask(...(bridged ? ['--resolver=arp'] : [])) || (bridged && !linux ? await ask('--resolver=agent') : null);
+  if (ip || !bridged || !linux) return { ip };
   const name = guestHostname(id);
   const found = name && !hostnameShared(id, name) ? await ipByHostname(name, iface) : null;
   if (!found) return { ip: null };
@@ -280,7 +287,9 @@ export async function start(spec) {
   fs.chmodSync(p.runLog, 0o600); // it holds the console's VNC password; older logs were readable by every account
   const runArgs = ['run', vmName(spec.id), '--no-graphics', '--vnc-experimental'];
   // Tart bridges natively through Virtualization.framework (no socket_vmnet needed)
-  if (spec.network?.mode === 'bridged') runArgs.push(`--net-bridged=${spec.network.iface || 'en0'}`);
+  const bridged = spec.network?.mode === 'bridged';
+  const iface = bridged ? spec.network.iface || autoInterface() : null;
+  if (bridged) runArgs.push(`--net-bridged=${iface}`);
   if (isLinux(spec)) {
     if ((spec.shares || []).length) throw Object.assign(new Error('Shared folders are not available yet for Linux VMs with Rosetta'), { status: 400 });
     // Rosetta appears in the guest as a virtiofs share tagged "rosetta"; cloud-init mounts it at
@@ -293,8 +302,7 @@ export async function start(spec) {
     if (sh.path.includes(':')) throw Object.assign(new Error(`Tart can't share a folder whose path contains ":" (${sh.path})`), { status: 400 });
     runArgs.push(`--dir=${sh.tag}:${checkSharePath(sh.path)}${sh.readonly ? ':ro' : ''}`);
   }
-  const bridged = spec.network?.mode === 'bridged';
-  fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: bridged ? 'bridged' : 'nat', ...(bridged ? { iface: spec.network.iface || 'en0' } : {}) }));
+  fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: bridged ? 'bridged' : 'nat', ...(bridged ? { iface } : {}) }));
   ipCache.delete(spec.id);
   const out = fs.openSync(p.runLog, 'a');
   let child;

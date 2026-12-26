@@ -441,6 +441,31 @@ check('Save stays in sight while settings have changes that are not saved, and D
   assert.deepEqual(page.problems, []);
 });
 
+check('Save sends only what was changed: ports that changed elsewhere stay, and a note is saved while the VM is on', async () => {
+  const st = VMS.find((v) => v[0] === 'aaaa0001')[2];
+  const saved = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms.find((v) => v.id === 'aaaa0001');
+  const elsewhere = (body) => page.run((b) => fetch('/api/vms/aaaa0001', { method: 'PATCH', headers: { 'x-vmm': '1', 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.status), body);
+  await open('#/', 'Machines');
+  await open('#/vm/aaaa0001', 'Small Linux');
+  const notes = saved().notes;
+  st.running = false;
+  assert.equal(await elsewhere({ portForwards: [{ proto: 'tcp', host: 8099, guest: 99 }], tags: ['elsewhere'] }), 200);
+  st.running = true;
+  await page.fill('#settings [name=notes]', 'typed while it is on');
+  await page.click('#settings [type=submit]');
+  await page.until('it to be saved', () => !document.querySelector('#settings.changed'));
+  assert.equal(saved().notes, 'typed while it is on');
+  assert.deepEqual([saved().portForwards.map((f) => f.host), saved().tags], [[8099], ['elsewhere']]);
+  // hardware that is changed here still needs the VM to be off
+  await page.fill('#settings [name=cpus]', '3');
+  await page.click('#settings [type=submit]');
+  await page.until('the refusal', () => /Stop the VM before changing its hardware/.test(document.body.innerText));
+  st.running = false;
+  assert.equal(await elsewhere({ portForwards: [], tags: [], notes: notes || '' }), 200);
+  st.running = true;
+  await open('#/', 'Machines');
+});
+
 check('the dialogs open without script errors and fit the screen, on a phone and a desktop', async () => {
   for (const [width, phone] of [[390, true], [1280, false]]) {
     await page.size(width, 844, phone);

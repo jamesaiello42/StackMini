@@ -147,6 +147,33 @@ test('lanAddresses: the /24 around the Mac, never more, without the Mac itself',
   assert.deepEqual(lanAddresses('en9', ifs('192.168.1.50', '255.255.255.0')), []);
 });
 
+test('bridged macOS VM: with the ARP table hidden, its address from the agent in the VM', async (t) => {
+  const { findIp } = await import('../src/tart.js');
+  const bin = fs.mkdtempSync('/tmp/vmm-tart-');
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}:${before}`;
+  t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); });
+  const tart = (arp, agent) => fs.writeFileSync(`${bin}/tart`, `#!/bin/sh\ncase "$*" in *resolver=arp) ${arp};; *resolver=agent) ${agent};; *) echo 192.168.64.5;; esac\n`, { mode: 0o755 });
+  tart('echo "no IP address found" >&2; exit 1', 'echo 192.168.1.57');
+  assert.deepEqual(await findIp('macagent', 'bridged'), { ip: '192.168.1.57' });
+  tart('echo 192.168.1.58', 'echo 192.168.1.57');
+  assert.deepEqual(await findIp('macagent', 'bridged'), { ip: '192.168.1.58' }, 'the ARP table goes first');
+  tart('exit 1', 'echo "something else"');
+  assert.deepEqual(await findIp('macagent', 'bridged'), { ip: null }, 'only an address counts');
+  tart('exit 1', 'exit 1');
+  assert.deepEqual(await findIp('macagent', 'bridged'), { ip: null });
+  assert.deepEqual(await findIp('macagent', 'nat'), { ip: '192.168.64.5' });
+});
+
+test('bridged macOS VM, Automatic: the connection that is in use, not always en0', async () => {
+  const { autoInterface } = await import('../src/network.js');
+  const v4 = (address, internal = false) => ({ family: 'IPv4', address, internal });
+  assert.equal(autoInterface({ lo0: [v4('127.0.0.1', true)], en0: [v4('192.168.1.5')], en1: [v4('192.168.1.6')] }), 'en0');
+  assert.equal(autoInterface({ lo0: [v4('127.0.0.1', true)], en1: [v4('192.168.1.6')], utun4: [v4('10.5.0.2')] }), 'en1', 'no cable in: Wi-Fi, and never the VPN');
+  assert.equal(autoInterface({ en0: [{ family: 'IPv6', address: 'fe80::1', internal: false }], en5: [v4('169.254.3.4')], en1: [v4('192.168.1.6')] }), 'en1', 'one without a real address is not in use');
+  assert.equal(autoInterface({}), 'en0');
+});
+
 test('bridged Linux VM: its address from the router by host name, when the ARP table is hidden', async () => {
   const ifaces = { en1: [{ family: 'IPv4', address: '192.168.1.50', netmask: '255.255.255.0', internal: false }] };
   const asked = [];

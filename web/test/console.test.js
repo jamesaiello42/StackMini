@@ -39,6 +39,47 @@ test('console typing: shifted characters press Shift with the right physical key
   assert.ok(at[2] - at[1] >= 45, `gap ${at[2] - at[1]} ms`);
 });
 
+test("console colors: red and blue of Apple's VNC server are put right, once", async () => {
+  const { appleColors } = await import('../public/console-colors.js');
+  const drawn = [];
+  // as noVNC's display: what can't be drawn yet is kept, and drawn later through the same functions
+  const display = {
+    kept: null,
+    blitImage(x, y, w, h, arr, offset, fromQueue) { if (this.kept && !fromQueue) this.kept.push([...arr]); else drawn.push([...arr].slice(offset, offset + w * h * 4)); },
+    fillRect(x, y, w, h, color, fromQueue) { if (this.kept && !fromQueue) this.kept.push(color); else drawn.push(color); },
+  };
+  appleColors({ _display: display });
+  const sent = new Uint8Array([9, 9, 9, 9, 0, 0, 255, 255, 1, 2, 3, 255]); // 4 bytes of something else, red, a mix
+  display.blitImage(0, 0, 2, 1, sent, 4);
+  display.fillRect(0, 0, 5, 5, [0, 0, 255]);
+  assert.deepEqual(drawn.splice(0), [[255, 0, 0, 255, 3, 2, 1, 255], [255, 0, 0]]);
+  assert.deepEqual([...sent.slice(4, 8)], [0, 0, 255, 255], "noVNC's own bytes are left alone");
+  display.kept = [];
+  display.blitImage(0, 0, 1, 1, new Uint8Array([0, 0, 255, 255]), 0);
+  display.fillRect(0, 0, 5, 5, [0, 0, 255]);
+  const [picture, color] = display.kept;
+  display.blitImage(0, 0, 1, 1, new Uint8Array(picture), 0, true);
+  display.fillRect(0, 0, 5, 5, color, true);
+  assert.deepEqual(drawn, [[255, 0, 0, 255], [255, 0, 0]], 'not turned back when it is drawn later');
+  // the parts of noVNC this leans on: an update that renames them would bring the wrong colors back
+  const novnc = await (await api('GET', '/vendor/novnc/core/display.js')).text();
+  assert.match(novnc, /\n    blitImage\(x, y, width, height, arr, offset, fromQueue\)/);
+  assert.match(novnc, /\n    fillRect\(x, y, width, height, color, fromQueue\)/);
+  assert.match(await (await api('GET', '/vendor/novnc/core/rfb.js')).text(), /this\._display = new Display\(/);
+  assert.match(await (await api('GET', '/console.html')).text(), /c\.engine === 'tart'\) appleColors\(rfb\)/);
+});
+
+test('console paste with ⌘: the VM never sees the Windows key pressed and let go by itself', async () => {
+  const { LET_GO_OF_META } = await import('../public/typekeys.js');
+  const at = (code, down) => LET_GO_OF_META.findIndex((e) => e[1] === code && e[2] === down);
+  assert.ok(at('ControlLeft', true) >= 0 && at('ControlLeft', true) < at('MetaLeft', false), 'another key goes down before it comes up');
+  assert.ok(at('MetaRight', false) >= 0 && at('ControlLeft', false) > at('MetaRight', false), 'and nothing stays pressed');
+  const src = await (await api('GET', '/console-tools.js')).text();
+  const [, pressed, pasted] = src.match(/e\.code !== 'KeyV'([\s\S]*?)addEventListener\('paste'([\s\S]*?)\/\/ -+ files/);
+  assert.match(pressed, /LET_GO_OF_META/, 'at once: the ⌘ key can come up while the clipboard is copied');
+  assert.match(pasted, /await metaUp;[\s\S]*typeText\(text\)/, 'typed letters wait until it is up');
+});
+
 test('VM screen size: start size is checked, sent to the runner, and needs a restart; Retina only for macOS', async () => {
   let r = await api('POST', '/api/vms', { name: 'screen-vm', os: 'linux', arch: 'aarch64', diskGB: 8, screen: '1920x1080' });
   const vm = await r.json();
@@ -105,7 +146,7 @@ test('console: the VM follows the window (VirtIO GPU), or says where its size is
   assert.match(src, /info\(\)\?\.resize !== false/);
   const html = await (await api('GET', '/console.html')).text();
   assert.match(html, /initResize\(/);
-  assert.match(html, /canSend: \(\) => !viewOnly\(\) && !head/, 'view-only links and extra monitors never resize the VM');
+  assert.match(html, /canSend: \(\) => !viewOnly\(\) && \(head > 0 \|\| sizeOwner\.owner\)/, "view-only links never resize the VM; an extra monitor sets its own size, or it stays off");
 });
 
 test('console size: one console sets it, the next in line gets it, share links never take it from an admin', async () => {

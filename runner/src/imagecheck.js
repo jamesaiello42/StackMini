@@ -8,13 +8,16 @@ import { which, run } from './util.js';
 
 const refused = (image, other) => Object.assign(new Error(`${image} isn't a complete disk image: it reads part of its data from another file (${other}). For safety StackMini only uses images whose files are all in the image library.`), { status: 400 });
 
+/** The pieces a VMDK in several files consists of. */
+function piecesOf(info, source) {
+  return (info.children
+    ? info.children.filter((c) => /^extents\./.test(c.name)).map((c) => c.info?.filename)
+    : (info['format-specific']?.data?.extents || []).map((x) => x.filename).filter((f) => f !== source)).filter(Boolean);
+}
+
 /** The other files an image reads, from `qemu-img info --output=json`. */
 export function filesNamedBy(info, source) {
-  const data = info['format-specific']?.data || {};
-  const parts = info.children
-    ? info.children.filter((c) => /^extents\./.test(c.name)).map((c) => c.info?.filename)
-    : (data.extents || []).map((x) => x.filename).filter((f) => f !== source);
-  return [info['full-backing-filename'] || info['backing-filename'], data['data-file'], ...parts].filter(Boolean);
+  return [info['full-backing-filename'] || info['backing-filename'], info['format-specific']?.data?.['data-file'], ...piecesOf(info, source)].filter(Boolean);
 }
 
 /**
@@ -23,12 +26,17 @@ export function filesNamedBy(info, source) {
  */
 export async function checkImage(source, { args = [], folder = null, name = path.basename(source), depth = 0 } = {}) {
   const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', ...args, source]);
-  for (const other of filesNamedBy(JSON.parse(stdout), source)) {
+  const info = JSON.parse(stdout);
+  const pieces = new Set(piecesOf(info, source));
+  for (const other of filesNamedBy(info, source)) {
     if (!folder || depth > 8 || /^[a-z][\w+.-]*:/i.test(other)) throw refused(name, other);
     const file = path.resolve(path.dirname(source), other);
     let real;
     try { real = fs.realpathSync(file); } catch { throw refused(name, other); }
     if (path.dirname(real) !== fs.realpathSync(folder)) throw refused(name, other);
+    // A piece of a VMDK is no image of its own: QEMU reads it as plain data, lists every file it opened
+    // for the whole disk above, and can't open a sparse piece by itself.
+    if (pieces.has(other)) continue;
     await checkImage(real, { folder, name, depth: depth + 1 });
   }
 }

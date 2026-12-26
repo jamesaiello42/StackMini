@@ -132,6 +132,7 @@ export async function viewVm(id) {
     const form = $('#settings');
     if (!form) return;
     page.vm.portForwards = list;
+    page.portsDrawn(list);
     if (form.classList.contains('changed')) { // what is typed stays
       for (const row of mergePortForwards(form, addPort, list, before)) $$('select, input', row).forEach((field) => page.saved(field));
       return;

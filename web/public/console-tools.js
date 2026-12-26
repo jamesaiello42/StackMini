@@ -6,7 +6,7 @@
 //
 // apiBase is /api/vms/<id> for the owner and /api/share/<token> on a share link's page, where
 // the server only allows what the link permits (info.clipboard / info.files say what's on).
-import { typeInto } from '/typekeys.js';
+import { sendKeys, typeInto, LET_GO_OF_META } from '/typekeys.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -228,14 +228,15 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
   // host -> guest: intercept Cmd/Ctrl+V before noVNC sees it, let the browser paste into a
   // hidden textarea (works over plain http), then sync the clipboard and press Ctrl+V in the VM
   let pasteShift = false;
-  let pasteMeta = false;
+  let metaUp = null; // done when the VM has let go of ⌘: a letter typed before that is a shortcut
   window.addEventListener('keydown', (e) => {
     if (!(e.metaKey || e.ctrlKey) || e.altKey || e.code !== 'KeyV') return;
     if (e.target.closest?.('#drawer, input, textarea, select')) return;
     if (!getRfb() || getRfb().viewOnly) return;
     e.stopPropagation(); // noVNC listens on the canvas; keep the key from reaching the VM
     pasteShift = e.shiftKey;
-    pasteMeta = e.metaKey;
+    // before the ⌘ key can come up by itself, which may be any moment
+    metaUp = e.metaKey ? sendKeys(getRfb(), LET_GO_OF_META, { slow: !!info?.emulated }).catch(() => {}) : null;
     catcher.value = '';
     catcher.focus();
   }, true);
@@ -248,10 +249,10 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
     rfb?.focus();
     if (files.length) return info.files ? uploadFiles(files) : toast('Copying files into this machine isn\'t allowed here.', 'err');
     if (!text || !rfb) return;
+    await metaUp;
     if (state.pasteMode === 'type' || !info.clipboard) return typeText(text);
     rfb.clipboardPasteFrom(text);
     await new Promise((r) => setTimeout(r, 150)); // let the agent update the guest clipboard first
-    if (pasteMeta) { rfb.sendKey(0xffeb, 'MetaLeft', false); rfb.sendKey(0xffec, 'MetaRight', false); } // ⌘ is the Windows key in the VM
     const ctrl = [0xffe3, 'ControlLeft'];
     const shift = [0xffe1, 'ShiftLeft'];
     rfb.sendKey(...ctrl, true);
