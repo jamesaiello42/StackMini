@@ -462,6 +462,7 @@ AI coding assistants often write code that looks right but isn't. The sandbox le
 - **A run with internet** gets web pages and downloads only (ports 80 and 443), through a small proxy in StackMini's runner that refuses every private address, and your home's own IPv6 addresses. What it refused is in the run's log. The code can still send out what's in the project, so pick **Internet** only for code you know. npm, pip, git, curl, cargo and apt find the proxy by themselves; a program that doesn't look at `https_proxy`, such as Gradle, Maven, or Node before version 24, has no internet unless you set it up.
 - **What's copied:** the folder, minus `node_modules`, virtual environments, caches and `target` folders (the command reinstalls them inside the VM). The folder must be on the Mac where the runner runs; from another computer use a Git URL.
 - **Keep the VM** when a run fails (or always) to log in and investigate. It appears on the Machines page tagged `sandbox`. It is **isolated** (below), so it has no network when you start it again.
+- **Clean up:** **Delete all…** above the runs deletes every finished one with its log. Runs that are still going and VMs you kept stay. The file checks have the same button.
 - **From your AI tool:** `scripts/vmm-sandbox.mjs` runs the current folder in the sandbox, streams the output and exits with the test's exit code (124 on timeout, 125 if the sandbox itself failed), so any tool that runs a test command can use it. Create a token under **Settings & API**, then:
 
 ```bash

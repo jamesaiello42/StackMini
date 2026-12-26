@@ -10,6 +10,25 @@ const RUN_STATE = {
 };
 const fmtDur = (s) => (s == null ? '' : s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`);
 
+// "Delete all…" above the file checks and above the runs. It deletes what the list showed when
+// it was clicked, so a test that ends a moment later stays.
+const deleteAllBar = (ended, what) => (ended.length ? `<div class="u-between u-gap10 u-wrap u-mb16"><div class="hint">${ended.length} finished ${what}${ended.length === 1 ? '' : 's'}</div>
+  <button class="btn danger small" data-del-all>Delete all…</button></div>` : '');
+async function deleteAll(btn, ended, what, url, note) {
+  const n = `${ended.length} finished ${what}${ended.length === 1 ? '' : 's'}`;
+  if (!confirm(`Delete ${n}? ${note} This can't be undone.`)) return;
+  await act(btn, async () => {
+    const errors = [];
+    for (const r of ended) {
+      try { await api('DELETE', `${url}/${encodeURIComponent(r.id)}`); } catch (e) {
+        if (e.offline) throw e;
+        errors.push(e.message);
+      }
+    }
+    if (errors.length) throw new Error(`Couldn't delete ${errors.length} of ${n}: ${errors[0]}`);
+  }, `Deleted ${n}`);
+}
+
 // The fake internet helper (web/src/fakenet.js): isolated VMs on the "fakenet" internal network
 // get fake DNS, web and mail answers, and every connection they try is logged.
 let fnLast = '';
@@ -169,7 +188,8 @@ async function drawFileChecks(force = false) {
   const key = JSON.stringify(runs.map((r) => [r.id, r.state, r.shots, !!r.defender, r.report?.verdict, r.endsAt]));
   if (!force && key === fcLast) return;
   fcLast = key;
-  list.innerHTML = runs.length ? runs.map((r) => {
+  const ended = runs.filter((r) => r.final);
+  list.innerHTML = runs.length ? deleteAllBar(ended, 'file check') + runs.map((r) => {
     const [cls, label] = FC_STATE[r.state] || ['stopped', r.state];
     const id = encodeURIComponent(r.id);
     const shots = Array.from({ length: Math.min(r.shots || 0, 60) }, (_, i) => i + 1);
@@ -186,6 +206,10 @@ async function drawFileChecks(force = false) {
       ${shots.length ? `<div class="btn-row">${shots.map((n) => `<a href="/api/filechecks/${id}/shots/${n}" target="_blank" rel="noopener"><img src="/api/filechecks/${id}/shots/${n}" alt="Screenshot ${n}" width="120" loading="lazy"></a>`).join('')}</div>` : ''}
       <pre class="log ${openLogs.has(r.id) ? '' : 'hidden'} u-mh480" data-fc-logtext>${esc(openLogs.get(r.id) || '')}</pre></div>`;
   }).join('') : '<div class="hint">No file checks yet.</div>';
+  if ($('[data-del-all]', list)) $('[data-del-all]', list).onclick = async (e) => {
+    await deleteAll(e.target, ended, 'file check', '/api/filechecks', 'Their reports, screenshots and logs go too.');
+    drawFileChecks(true);
+  };
   $$('[data-fc]', list).forEach((row) => {
     const id = encodeURIComponent(row.dataset.fc);
     if ($('[data-fc-cancel]', row)) $('[data-fc-cancel]', row).onclick = async (e) => { await act(e.target, () => api('POST', `/api/filechecks/${id}/cancel`), 'Cancelling…'); drawFileChecks(true); };
@@ -393,7 +417,8 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
     if (!box) return;
     if (runs.error) { drawn = ''; box.innerHTML = `<div class="error">${esc(runs.error)}</div>`; return; }
     if (!runs.length) { drawn = ''; box.innerHTML = '<div class="hint">No runs yet.</div>'; return; }
-    const html = `<table class="runs"><thead><tr><th>Result</th><th>Project and command</th><th>Template</th><th>Started</th><th>Took</th><th></th></tr></thead><tbody>${runs.map((r) => {
+    const ended = runs.filter((r) => r.final);
+    const html = `${deleteAllBar(ended, 'run')}<table class="runs"><thead><tr><th>Result</th><th>Project and command</th><th>Template</th><th>Started</th><th>Took</th><th></th></tr></thead><tbody>${runs.map((r) => {
       const [cls, label] = RUN_STATE[r.state] || ['stopped', r.state];
       const src = r.source.type === 'git' ? `${r.source.url}${r.source.ref ? ` @ ${r.source.ref}` : ''}` : r.source.path;
       return `<tr data-run="${r.id}">
@@ -411,6 +436,10 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
     if (html === drawn) return; // replacing the same rows would swallow a tap at that moment
     drawn = html;
     box.innerHTML = html;
+    if ($('[data-del-all]', box)) $('[data-del-all]', box).onclick = async (e) => {
+      await deleteAll(e.target, ended, 'run', '/api/sandbox/runs', 'Their logs go too. VMs that were kept stay on the Machines page.');
+      drawRuns();
+    };
     $$('tr[data-run]', box).forEach((row) => {
       const run = runs.find((x) => x.id === row.dataset.run);
       $('[data-log]', row).onclick = () => showLog(run);
