@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Delete all past sandbox tests at once:** the Sandbox page has **Delete all…** above the file checks and above the runs. It asks first, and leaves tests that are still going and VMs you kept.
 - **File checks start faster:** after a check, StackMini saves a started, signed-in and prepared copy of the test template, and the next check wakes a copy of that instead of starting Windows from the beginning. The first check with a template and network still takes as long as before. The saved copy takes some disk space, up to the template's memory and a little more. Restart the runner after updating.
 - **Windows' own widgets are no longer blamed on a checked file.** They look up windows.msn.com by themselves, which could make a harmless file "Suspicious". Restart the runner after updating.
 - **Suspending is much faster, and works for machines with a lot of memory.** QEMU saved at most 128 MB a second, however fast the drive is, and StackMini gave up after 5 minutes, so a machine with about 40 GB in use couldn't be suspended at all. Now it goes as fast as the drive, with up to 30 minutes. Changing shared folders while a machine runs is faster too. Restart the runner after updating.

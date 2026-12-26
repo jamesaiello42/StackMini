@@ -59,6 +59,8 @@ let containersOut = null; // what the command that looks at the containers print
 let lastCommand = '';
 let updateScript = false; // the last command looked for updates
 const checks = []; // file checks
+const sandboxRuns = [];
+const refused = new Set(); // ids of tests the runner won't delete
 function runnerAnswer(url, method, body) {
   const [, execId, pid] = url.pathname.match(/^\/api\/vms\/(\w+)\/exec(?:\/(\d+))?$/) || [];
   if (execId && !pid) lastCommand = body?.command || '';
@@ -88,13 +90,20 @@ function runnerAnswer(url, method, body) {
   if (url.pathname === '/api/appliances/inspect') return { name: 'From VirtualBox', os: 'linux', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
   if (url.pathname === '/api/fs/list') return { path: dataDir, parent: '/tmp', dirs: ['vms', 'isos'], files: [], truncated: false, writable: true, missing: false, sep: '/', roots: [{ label: 'Home', path: '/Users/me' }] };
   if (url.pathname === '/api/trash') return { days: 7, items: [], totalBytes: 0 };
+  const [, testId] = (method === 'DELETE' && url.pathname.match(/^\/api\/(?:filechecks|sandbox\/runs)\/(\w+)$/)) || [];
+  if (testId) {
+    if (refused.has(testId)) return { status: 409, error: 'Cancel the run first' };
+    for (const l of [checks, sandboxRuns]) { const i = l.findIndex((x) => x.id === testId); if (i >= 0) l.splice(i, 1); }
+    return { ok: true };
+  }
   if (url.pathname === '/api/filechecks') return checks;
   if (url.pathname.startsWith('/api/filechecks/') && url.pathname.endsWith('/live')) {
     const { live, ...run } = checks[0];
     return { run, live: run.final ? null : live, now: new Date().toISOString(), reporting: false, log: '12:00:00 Booted: Windows\n12:00:05 Opened it' };
   }
   if (url.pathname.startsWith('/api/filechecks/')) return checks[0];
-  if (url.pathname === '/api/sandbox/runs' || url.pathname === '/api/backups') return [];
+  if (url.pathname === '/api/sandbox/runs') return sandboxRuns;
+  if (url.pathname === '/api/backups') return [];
   return { ok: true };
 }
 
@@ -108,8 +117,9 @@ before(async () => {
     if (runnerDown) { res.writeHead(500, { 'content-type': 'application/json' }); return res.end('{"error":"The runner is stopping"}'); }
     let sent = '';
     req.on('data', (c) => (sent += c)).on('end', () => setTimeout(() => {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(runnerAnswer(new URL(req.url, 'http://runner'), req.method, sent.startsWith('{') ? JSON.parse(sent) : null)));
+      const answer = runnerAnswer(new URL(req.url, 'http://runner'), req.method, sent.startsWith('{') ? JSON.parse(sent) : null);
+      res.writeHead(answer?.error ? answer.status : 200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(answer));
     }, runnerDelay));
   }).listen(0, '127.0.0.1');
   await new Promise((r) => runner.once('listening', r));
@@ -750,6 +760,46 @@ check('sandbox: a new run starts without a network, also when an older version r
   await open('#/', 'Machines');
   await open('#/sandbox', 'Sandbox');
   assert.equal(await page.until('the form again', () => document.querySelector('#sbx-form [name=network]')?.value), 'none', 'the last choice is not kept');
+  assert.deepEqual(page.problems, []);
+});
+
+check('sandbox: Delete all asks first, deletes the finished tests of its own list and leaves the ones still going', async () => {
+  const fc = (id, state) => ({ id, fileName: `${id}.exe`, state, final: state === 'done', network: 'none', durationSec: 300, shots: 0, template: { id: 't', name: 'tpl' } });
+  const run = (id, state) => ({ id, state, final: state === 'passed', source: { type: 'folder', path: '/Users/me/app' }, command: 'npm test', template: { id: 't', name: 'tpl' }, network: 'none', createdAt: '2026-01-01T10:00:00Z' });
+  checks.push(fc('fck0000bbb1', 'running'), fc('fck0000bbb2', 'done'), fc('fck0000bbb3', 'done'));
+  sandboxRuns.push(run('sbx0000bbb1', 'running'), run('sbx0000bbb2', 'passed'), run('sbx0000bbb3', 'passed'));
+  const left = () => [...checks, ...sandboxRuns].map((x) => x.id.slice(0, 3) + x.id.slice(-1)).join(' ');
+  const press = (list, yes) => page.run((sel, ok) => {
+    window.confirm = (q) => { window.asked = q; return ok; };
+    document.querySelector(`${sel} [data-del-all]`).click();
+    return window.asked;
+  }, list, yes);
+  try {
+    await page.size(390, 844, true);
+    await open('#/sandbox', 'Sandbox');
+    await page.until('both buttons', () => document.querySelector('#fc-runs [data-del-all]') && document.querySelector('#sbx-runs [data-del-all]'));
+    assert.ok(await page.run(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'fits a phone');
+    assert.match(await press('#fc-runs', false), /^Delete 2 finished file checks\?/);
+    await settle();
+    assert.equal(left(), 'fck1 fck2 fck3 sbx1 sbx2 sbx3', 'nothing goes without a yes');
+
+    refused.add('fck0000bbb2');
+    await press('#fc-runs', true);
+    await page.until('what went wrong', () => /Couldn't delete 1 of 2 finished file checks: Cancel the run first/.test(document.body.textContent));
+    assert.equal(left(), 'fck1 fck2 sbx1 sbx2 sbx3', 'the others still go');
+    refused.clear();
+    await page.until('the shorter list', () => document.querySelectorAll('[data-fc]').length === 2);
+    await press('#fc-runs', true);
+    await page.until('only the running check, and no button', () => document.querySelectorAll('[data-fc]').length === 1 && !document.querySelector('#fc-runs [data-del-all]'));
+
+    assert.match(await press('#sbx-runs', true), /^Delete 2 finished runs\?.*VMs that were kept stay/);
+    await page.until('only the running run, and no button', () => document.querySelectorAll('[data-run]').length === 1 && !document.querySelector('#sbx-runs [data-del-all]'));
+    assert.equal(left(), 'fck1 sbx1');
+  } finally {
+    checks.length = 0;
+    sandboxRuns.length = 0;
+    refused.clear();
+  }
   assert.deepEqual(page.problems, []);
 });
 
