@@ -1,7 +1,27 @@
 # To-do
 
-Open tests first, then feature ideas, then what is done. Tick an item off (`- [x]`) when it has
+Known problems first, then open tests, feature ideas, then what is done. Tick an item off (`- [x]`) when it has
 been tested on a real Mac and its bugs are fixed, note the commit, and move it to Done.
+
+## Known problems (feature check on 2026-12-25)
+
+Found by going through every feature with throwaway VMs on version c23bccf (#198), QEMU 11.1.4 and
+Tart 2.43.0. No problem lost data. "Confirmed" means the cause was tested; "likely" means it was only
+read in the code. Most noticeable first.
+
+- [ ] Shared clipboard is missing from every ARM VM, though the console still shows its button. Confirmed: `vdagentSupported()` in `runner/src/qemu-features.js` runs `qemu-system-aarch64 -chardev help`, and QEMU 11.1.4 answers "No machine specified", so StackMini takes it as unsupported. With `-machine none` added, the list has `qemu-vdagent`. x86_64 isn't affected. After the fix, test copy and paste both ways in a Linux desktop: that couldn't be tried
+- [ ] macOS VMs: the live console swaps red and blue, at every quality setting. The picture on the Machines page is right. Likely: `runner/src/vncshot.js` uses the color order the VM's screen reports, while noVNC asks for its own order and the VM ignores that. Seen on one VM (macOS 15.7.7)
+- [ ] ⌘V in the console opens the search screen (Activities) of an Ubuntu 26.04 desktop, and the paste lands there. 2 of 2. Likely: `web/public/console-tools.js` lets go of the ⌘ key before it sends Ctrl+V, so the VM sees the Windows key tapped on its own
+- [ ] Extra monitors stay black ("Display output is not active"). Confirmed on one Ubuntu desktop VM: the output only turns on when its console window sends a size, and `canSend` in `web/public/console.html` stops extra windows (`!head`) from doing so. With a size sent by hand, monitor 2 showed the desktop at once
+- [ ] After a click on Record or the screenshot button, typing goes to that button until the VM's screen is clicked, and the first space stops the recording. Confirmed: the button keeps the keyboard focus
+- [ ] Swapping one disc for another in a running Linux VM fails with "Device 'cd0' is locked and force was not specified, wait for tray to open and try again". 4 of 4. Again after 1 second fails too, after about 5 seconds it works; so does ejecting first. Likely: `changeMedia()` in `runner/src/qemu-live.js` ejects with `force` but swaps without it
+- [ ] A VMware disk split into 2 GB pieces (`twoGbMaxExtentSparse`) can't be imported: "Could not open '…-s008.vmdk': Invalid argument". Likely: `checkImage()` in `runner/src/imagecheck.js` opens each piece by itself; a plain `qemu-img convert` of the same disk works. The file was made by `qemu-img`; none from VMware itself was tried
+- [ ] Bridged macOS VMs: StackMini never shows the address, though the VM has one and internet. And without a chosen connection ("Automatic") `runner/src/tart.js` always takes `en0`, so a Mac that uses another one, such as Wi-Fi on `en1`, gives the VM no network
+- [ ] Small: with a VM's page open while its ports change somewhere else, Save is refused with "Stop the VM before changing its hardware", also for a note. Reloading the page helps
+
+The Rosetta setup error (under To test) was seen again. Not tested: Windows 11, Windows file checks,
+Remote Desktop, a file check with fake internet, two VMs on an internal network, attaching USB, a power
+cut, suspend when idle, a real phone.
 
 ## To test
 
