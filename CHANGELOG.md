@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Shared clipboard for ARM machines:** it was missing from all of them, because StackMini asked QEMU for it in a way that QEMU for ARM doesn't answer. Restart the runner after updating, then shut a machine that is on down and start it once. A machine that is suspended now still resumes, and gets the clipboard at its next real start. Live snapshots from before load without it too.
+- **Shared clipboard for ARM machines:** it was missing from all of them, because StackMini asked QEMU for it in a way that QEMU for ARM doesn't answer. Restart the runner after updating, then shut a machine that is on down and start it once. A machine that is suspended now still resumes, and gets the clipboard at its next real start. Live snapshots from before load without it too: shut the machine down first, because one that is on with the clipboard can't go back to them.
 - **Extra monitors show a picture.** Their windows stayed black ("Display output is not active"), because the machine only turns a monitor on when its window says how big it is.
 - **⌘V in the console no longer opens Ubuntu's search** or Windows' Start menu. The text went there instead of into your program.
 - **Swapping one disc for another works the first time** in a running Linux machine. It said that the drive is locked. Restart the runner after updating.
