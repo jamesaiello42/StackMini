@@ -89,6 +89,18 @@ const BLOCKED_UNTIL_UNLOCKED = [
 const SAFE_TO_DELETE = new Set(['node_modules', '.cache', 'coverage', 'tmp']);
 const DATA_DIR = /(^|\/)VMManager(\/|$)/; // the default VM data folder on the Mac
 
+/** Is this path something inside the Mac's temporary folder? /tmp and /private/tmp are the same folder, and ".." or a link may lead out of it. */
+function inTmp(t) {
+  if (/[$`]/.test(t)) return false; // a variable could stand for any folder
+  let there = path.posix.normalize(t).replace(/\/+$/, ''), rest = '';
+  while (there.length > 1 && !fs.existsSync(there)) { // the end may be missing or a pattern such as x*
+    rest = path.posix.join(path.posix.basename(there), rest);
+    there = path.posix.dirname(there);
+  }
+  try { there = fs.realpathSync(there); } catch { return false; }
+  return /^(\/private)?\/tmp\/[^/*?[{]/.test(path.posix.join(there, rest));
+}
+
 // ---------- signs of unfinished code ----------
 const LAZY = new RegExp([
   String.raw`^[ \t]*(?:#|\/\/|\/\*+|\{\/\*|<!--|\*)[ \t]*(?:`,
@@ -224,7 +236,7 @@ export function commandProblem(text) {
       return `\`${short(line, 80)}\` is not allowed: ${ERASES}.`;
     }
     if (name === 'rm' && /[rR]/.test(flags)) {
-      const risky = targets.filter((t) => !SAFE_TO_DELETE.has(t.replace(/\/+$/, '').split('/').pop()) && !t.startsWith('/tmp/'));
+      const risky = targets.filter((t) => /^(\/private)?\/tmp\/*$/.test(t) || (!SAFE_TO_DELETE.has(t.replace(/\/+$/, '').split('/').pop()) && !inTmp(t)));
       if (risky.length) return `\`${short(line, 80)}\` is not allowed: deleting whole folders is for James to do.`;
     }
     const changed = words.flatMap((w, i) => (['>', '>>'].includes(w) && words[i + 1] ? [words[i + 1]] : []));
