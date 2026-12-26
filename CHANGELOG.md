@@ -7,6 +7,8 @@
 - **⌘V in the console no longer opens Ubuntu's search** or Windows' Start menu. The text went there instead of into your program.
 - **Swapping one disc for another works the first time** in a running Linux machine. It said that the drive is locked. Restart the runner after updating.
 - **VMware disks that are split into 2 GB pieces can be imported.** Restart the runner after updating.
+- **The console of macOS machines shows the right colors.** Red and blue had changed places.
+- **A bridged macOS machine shows its address** when Tart's agent is in it, as in the prebuilt macOS images. macOS hides from StackMini which address belongs to which machine, so one you installed from Apple's own image still doesn't show it. Restart the runner after updating.
 - **Bridged macOS machines on "Automatic" use the connection that is in use,** such as Wi-Fi. They always took the Mac's first network port, and had no network when no cable was in it. Restart the runner after updating.
 - **Settings saves only what you changed.** With a machine's page open while its ports changed somewhere else, even a note was refused with "Stop the VM before changing its hardware".
 - **Delete all past sandbox tests at once:** the Sandbox page has **Delete all…** above the file checks and above the runs. It asks first, and leaves tests that are still going and VMs you kept.

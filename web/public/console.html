@@ -89,6 +89,7 @@
     import { keyEvents, sendKeys, typeInto } from '/typekeys.js';
     import { wordChange } from '/rdp-phone-util.js';
     import { initResize } from '/console-resize.js';
+    import { appleColors } from '/console-colors.js';
     import { initCheck } from '/console-check.js';
 
     // The same page is a share link's page (/share/<token>): one machine, no login, only what the
@@ -246,6 +247,7 @@
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const conn = rfb = new RFB($('#screen'), `${proto}://${location.host}${wsPath('console')}?client=${sizeClient}${head ? `&head=${head}` : ''}`,
         c.password ? { credentials: { password: c.password } } : {});
+      if (c.engine === 'tart') appleColors(rfb);
       rfb.viewOnly = viewOnly();
       rfb.scaleViewport = $('#scale').checked || sizer.mode === 'fit-hidpi' || (!head && !sizeOwner?.owner);
       tools.attach(rfb);

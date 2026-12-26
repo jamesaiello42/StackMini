@@ -147,6 +147,24 @@ test('lanAddresses: the /24 around the Mac, never more, without the Mac itself',
   assert.deepEqual(lanAddresses('en9', ifs('192.168.1.50', '255.255.255.0')), []);
 });
 
+test('bridged macOS VM: with the ARP table hidden, its address from the agent in the VM', async (t) => {
+  const { findIp } = await import('../src/tart.js');
+  const bin = fs.mkdtempSync('/tmp/vmm-tart-');
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}:${before}`;
+  t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); });
+  const tart = (arp, agent) => fs.writeFileSync(`${bin}/tart`, `#!/bin/sh\ncase "$*" in *resolver=arp) ${arp};; *resolver=agent) ${agent};; *) echo 192.168.64.5;; esac\n`, { mode: 0o755 });
+  tart('echo "no IP address found" >&2; exit 1', 'echo 192.168.1.57');
+  assert.deepEqual(await findIp('macagent', 'bridged'), { ip: '192.168.1.57' });
+  tart('echo 192.168.1.58', 'echo 192.168.1.57');
+  assert.deepEqual(await findIp('macagent', 'bridged'), { ip: '192.168.1.58' }, 'the ARP table goes first');
+  tart('exit 1', 'echo "something else"');
+  assert.deepEqual(await findIp('macagent', 'bridged'), { ip: null }, 'only an address counts');
+  tart('exit 1', 'exit 1');
+  assert.deepEqual(await findIp('macagent', 'bridged'), { ip: null });
+  assert.deepEqual(await findIp('macagent', 'nat'), { ip: '192.168.64.5' });
+});
+
 test('bridged macOS VM, Automatic: the connection that is in use, not always en0', async () => {
   const { autoInterface } = await import('../src/network.js');
   const v4 = (address, internal = false) => ({ family: 'IPv4', address, internal });

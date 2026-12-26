@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import dgram from 'node:dgram';
+import net from 'node:net';
 import dns from 'node:dns/promises';
 import os from 'node:os';
 import { removeVmDir } from './storage.js';
@@ -100,11 +101,16 @@ export async function ipByHostname(name, iface, { lookup = dns.lookup, ping = an
 }
 
 /** The VM's address as { ip }, or { ip: null, unconfirmed } when only the router says so. */
-async function findIp(id, network, { iface, linux }) {
+export async function findIp(id, network, { iface, linux } = {}) {
   const bridged = network === 'bridged';
-  const { stdout } = await run(which('tart'), ['ip', vmName(id), ...(bridged ? ['--resolver=arp'] : [])], { timeout: 4000 }).catch(() => ({ stdout: '' }));
-  const ip = stdout.trim().split('\n')[0];
-  if (ip || !bridged || !linux) return { ip: ip || null };
+  const ask = async (...how) => {
+    const { stdout } = await run(which('tart'), ['ip', vmName(id), ...how], { timeout: 4000 }).catch(() => ({ stdout: '' }));
+    const ip = stdout.trim().split('\n')[0];
+    return net.isIPv4(ip) ? ip : null;
+  };
+  // With the ARP table hidden (see above), the VM itself can say it: Cirrus Labs' prebuilt macOS images have Tart's agent
+  const ip = await ask(...(bridged ? ['--resolver=arp'] : [])) || (bridged && !linux ? await ask('--resolver=agent') : null);
+  if (ip || !bridged || !linux) return { ip };
   const name = guestHostname(id);
   const found = name && !hostnameShared(id, name) ? await ipByHostname(name, iface) : null;
   if (!found) return { ip: null };
