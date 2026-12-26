@@ -160,8 +160,9 @@ export function buildUserData(ci, hostname, shares = [], { rosetta = false } = {
     runcmd.push('  - [mkdir, -p, /media/rosetta]', '  - [systemctl, daemon-reload]',
       '  - [systemctl, enable, --now, media-rosetta.mount, rosetta-binfmt.service]');
   }
-  if (ci.packages?.includes('qemu-guest-agent')) {
-    // the agent lets StackMini copy files, mount shared folders and read the VM's IP address
+  if (ci.packages?.includes('qemu-guest-agent') && !rosetta) {
+    // the agent lets StackMini copy files, mount shared folders and read the VM's IP address. A Rosetta
+    // VM (Tart) has no port for it: starting it there waits 90 seconds and makes cloud-init end in an error
     runcmd.push('  - [systemctl, enable, --now, qemu-guest-agent]');
   }
   for (const c of ci.commands || []) runcmd.push(`  - [${c.map(q).join(', ')}]`);

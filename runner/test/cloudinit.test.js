@@ -36,10 +36,11 @@ test('Rosetta seed: mounts the rosetta share, registers x86_64 ELF, DHCP by MAC'
   assert.match(ud, /What=rosetta\n\s+Where=\/media\/rosetta\n\s+Type=virtiofs/);
   assert.match(ud, /Requires=media-rosetta\.mount/);
   assert.match(ud, /path: "\/etc\/issue\.d\/stackmini-ip\.issue"\n    content: \|\n      IP address: \\4\n/);
-  // one runcmd list with both the Rosetta units and the guest agent
+  // one runcmd list, without the guest agent: Tart has no port for it, so starting it fails the setup
   assert.equal(ud.match(/^runcmd:/gm).length, 1);
   assert.match(ud, /enable, --now, media-rosetta\.mount, rosetta-binfmt\.service/);
-  assert.match(ud, /enable, --now, qemu-guest-agent/);
+  assert.doesNotMatch(ud, /enable, --now, qemu-guest-agent/);
+  assert.match(buildUserData({ username: 'dev', packages: ['qemu-guest-agent'] }, 'h'), /enable, --now, qemu-guest-agent/, 'every other VM starts it');
   assert.equal(ROSETTA_BINFMT, ':rosetta:M::\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x3e\\x00:'
     + '\\xff\\xff\\xff\\xff\\xff\\xfe\\xfe\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff:/media/rosetta/rosetta:CF');
   assert.ok(ud.includes(ROSETTA_BINFMT));

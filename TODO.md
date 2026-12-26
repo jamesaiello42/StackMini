@@ -20,7 +20,6 @@ cut, suspend when idle, a real phone.
 
 - [ ] IPv4 on Tart's NAT (macOS, and Linux with Rosetta) needs IPv4 forwarding on the Mac. Confirmed on 2026-12-22 on the Mac mini: with `net.inet.ip.forwarding` = 0 a macOS VM had only IPv6 internet; after `sudo sysctl -w net.inet.ip.forwarding=1` a new one had IPv4 too. Still open: what switched it off isn't known, the setting is lost when the Mac restarts, and a Rosetta VM wasn't tested again after the fix
 - [ ] A bridged Rosetta VM stopped seconds after its first start ("The virtual machine stopped unexpectedly"), started together with a second one; the next start worked. Seen once. The log of the run before is now kept (**Run before** under Logs), so the next time it says why
-- [ ] Rosetta Quick create: cloud-init ends with `status: error`, because it starts the QEMU guest agent and these VMs have no port for it. The VM works. The fix is to skip that line for Rosetta in `cloudinit.js`, but a test in `runner.test.js` expects the line, so James decides
 - [ ] Alerts on a real phone: the test message, and one for a VM whose QEMU was killed
 - [ ] Power schedule on a real Mac: a start, a suspend and a shutdown at their set times
 - [ ] Timer and automatic snapshots on a real Mac: a timer that ends, and a snapshot of a VM that's on, with how long it stops
@@ -41,6 +40,7 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 - [x] Feature check of 2026-12-25, fixed and tested on the Mac mini with throwaway VMs on 2026-12-25 (74a633f, f08bf53): shared clipboard on ARM VMs (both ways on an Ubuntu 24.04 desktop, and VMs suspended or live-snapshotted before still load), extra monitors, ⌘V on an Ubuntu desktop (simulated keys, not a real keyboard), swapping discs in a running Linux VM, split VMware disks (made by `qemu-img`, none from VMware itself), red and blue in macOS consoles, the address and the Automatic connection of bridged macOS VMs, and Save after ports changed elsewhere
 - [x] Keep awake on the Mac mini on 2026-12-22, with a stand-in for a VM: `caffeinate` held the Mac awake while it ran and let go when it ended, when the switch was turned off and when the runner's process ended. Not tried on battery
 - [x] HTTPS mode, bridged VM creation, and a live backup with just-saved files, on the Mac mini on 2026-12-22 (TESTING.md)
+- [x] Rosetta Quick create: cloud-init ended with `status: error`, because it started the QEMU guest agent, which has no port in these VMs. A new Ubuntu 24.04 VM on the Mac mini on 2026-12-25 ended with `status: done` and no errors (2bd1a70)
 - [x] Windows on ARM guest agent installed at first sign-in: fresh Windows 11 Pro ARM64 install (build 26300) with a local account; the agent answered at the first sign-in and again after a shutdown and start, file copy both ways (73b2b1c)
 - [x] Demo GIF of the main flows in the README (docs/demo.gif), launch post drafts in LAUNCH-POST.md (not posted)
 - [x] GitHub repository jamesaiello42/StackMini (public), a copy of the code off this Mac; commits show only the GitHub no-reply address
