@@ -92,6 +92,7 @@ const DATA_DIR = /(^|\/)VMManager(\/|$)/; // the default VM data folder on the M
 /** Is this path something inside the Mac's temporary folder? /tmp and /private/tmp are the same folder, and ".." or a link may lead out of it. */
 function inTmp(t) {
   if (/[$`]/.test(t)) return false; // a variable could stand for any folder
+  if (/[*?[{].*\//.test(t)) return false; // a pattern with a / after it could go through a link
   let there = path.posix.normalize(t).replace(/\/+$/, ''), rest = '';
   while (there.length > 1 && !fs.existsSync(there)) { // the end may be missing or a pattern such as x*
     rest = path.posix.join(path.posix.basename(there), rest);

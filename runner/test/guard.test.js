@@ -16,7 +16,7 @@ test('guard: no way out of the temporary folder, and never the whole of it', () 
   fs.symlinkSync('/usr', link);
   try {
     for (const c of ['rm -rf /tmp/../Volumes/Mac/VMs', 'rm -rf /private/tmp/../../Users/Shared', 'rm -rf /tmp/$X/data', 'rm -rf /tmp', 'rm -rf /tmp/', 'rm -rf /private/tmp',
-      `rm -rf ${link}/lib`, `rm -rf ${link}/li*`, 'rm -rf /tmp/*', 'rm -rf /private/tmp/*', 'rm -rf /private/tmpfiles', 'rm -rf /Volumes/Mac/stackmini-scratch', 'rm -rf /tmp/a /Volumes/Mac/VMs', 'rm -rf /tmp/VMManager']) {
+      `rm -rf ${link}/lib`, `rm -rf ${link}/li*`, `rm -rf ${link.slice(0, -1)}*/lib`, `rm -rf ${link.slice(0, -1)}*/`, 'rm -rf /tmp/{a,../usr/lib}', 'rm -rf /tmp/*', 'rm -rf /private/tmp/*', 'rm -rf /private/tmpfiles', 'rm -rf /Volumes/Mac/stackmini-scratch', 'rm -rf /tmp/a /Volumes/Mac/VMs', 'rm -rf /tmp/VMManager']) {
       assert.match(commandProblem(c), /is not allowed/, c);
     }
   } finally { fs.unlinkSync(link); }
