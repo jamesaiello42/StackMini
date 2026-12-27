@@ -165,7 +165,15 @@ async function follow(vm, entry, job) {
     if (now.done) break;
     if (Date.now() > end) throw new Error('Still going on after 2 hours. StackMini stopped waiting, but it goes on in the machine.');
   }
-  await openPorts(vm, readLook((await runInVm(vm.id, look([entry.name]))).output));
+  const seen = readLook((await runInVm(vm.id, look([entry.name]))).output);
+  await openPorts(vm, seen);
+  // the ones that an edited file no longer has; a container that isn't up shows none, so that says nothing
+  const now = seen[entry.name];
+  if (now?.state !== 'running') return;
+  const left = (entry.ports || []).filter((p) => !now.ports.some((o) => key(o) === key(p)));
+  if (!left.length) return;
+  entry.ports = entry.ports.filter((p) => !left.includes(p));
+  await closePorts(vm, left);
 }
 
 async function send(vm, entry, files) {
