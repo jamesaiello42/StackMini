@@ -240,7 +240,7 @@
         }
         setConn('Waiting for VM…');
         overlay(check ? 'Getting the sandbox ready. Its screen shows up here in a moment…' : 'The VM is not running yet (or its display is still starting). Retrying…');
-        if (check || retries++ < 60) later(connect, 2000);
+        later(connect, check || retries++ < 60 ? 2000 : 10000); // off for a while: look less often, but don't stop
         return;
       }
       overlay('');

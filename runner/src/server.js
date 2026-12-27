@@ -38,6 +38,7 @@ import { timed, watchStalls } from './slow.js';
 import * as guac from './guac.js';
 
 const rdpTickets = new guac.Tickets();
+const rdpFailed = new Set(); // VMs whose last Remote Desktop connection ended in an error
 const keychain = makeKeychain();
 import * as sandbox from './sandbox.js';
 import * as storage from './storage.js';
@@ -384,13 +385,12 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/rdp\/ticket$/, async (m, req) => {
     const b = await readJson(req);
     if (!rdp.rdpTarget(qemu.paths(m[1]).net) || !qemu.status(m[1]).running) throw Object.assign(new Error('Remote Desktop is off for this VM, or the VM is not running'), { status: 409 });
-    // first use: pin the guest's Remote Desktop certificate, read inside Windows by the guest agent
-    const dir = qemu.paths(m[1]).dir;
-    if (!rdp.pinnedFingerprints(dir)) {
-      const fp = await agentDo(m[1], async (a) => rdp.parseCertOutput((await ga.powershell(a, rdp.CERT_SCRIPT, { timeoutMs: 20000 })).out))
-        .catch(() => null);
-      if (!fp) throw Object.assign(new Error("StackMini couldn't read Windows' Remote Desktop certificate through the guest agent (install the virtio-win guest tools in Windows), so it can't check who it's talking to. Use the Windows App on the Mac instead."), { status: 409 });
-      rdp.savePinned(dir, fp);
+    // the guest's Remote Desktop certificate, read inside Windows by the guest agent and pinned
+    const pin = await rdp.currentPin(qemu.paths(m[1]).dir,
+      () => agentDo(m[1], async (a) => rdp.parseCertOutput((await ga.powershell(a, rdp.CERT_SCRIPT, { timeoutMs: 20000 })).out)),
+      { doubt: rdpFailed.delete(m[1]) });
+    if (!pin) {
+      throw Object.assign(new Error("StackMini couldn't read Windows' Remote Desktop certificate through the guest agent (install the virtio-win guest tools in Windows), so it can't check who it's talking to. Use the Windows App on the Mac instead."), { status: 409 });
     }
     const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : '');
     const num = (v, lo, hi, d) => (Number.isInteger(v) && v >= lo && v <= hi ? v : d);
@@ -577,6 +577,7 @@ function rdpTunnel(req, socket, head, id, url) {
     const forward = (text) => {
       let whole;
       try { whole = framer.push(text); } catch { return fail('Remote Desktop gateway sent something unexpected'); }
+      if (whole.includes('5.error,')) rdpFailed.add(id);
       if (whole && ws.readyState === 1) ws.send(whole);
     };
     const fail = (msg) => {
@@ -604,7 +605,10 @@ function rdpTunnel(req, socket, head, id, url) {
           parser.buf = '';
           if (rest) forward(rest);
           return;
-        } else if (op === 'error') return fail(args[0] || 'Remote Desktop failed');
+        } else if (op === 'error') {
+          rdpFailed.add(id);
+          return fail(args[0] || 'Remote Desktop failed');
+        }
       }
     });
     tcp.on('error', () => fail("Can't reach the Remote Desktop gateway (guacd). Start it with: docker-compose up -d guacd"));

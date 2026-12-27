@@ -130,6 +130,23 @@ test('Remote Desktop certificate: read inside Windows, pinned for guacd', async 
   assert.equal(fs.statSync(`${dir}/rdp-cert.json`).mode & 0o777, 0o600);
 });
 
+test('Remote Desktop certificate: a new one that Windows made is noticed, and an agent that is silent changes nothing', async () => {
+  const { currentPin } = await import('../src/rdp.js');
+  const dir = fs.mkdtempSync('/tmp/rdppin-');
+  const print = (byte) => `sha256:${Array(32).fill(byte).join(':')}`;
+  let reads = 0;
+  const says = (fingerprint) => async () => { reads++; return fingerprint; };
+  const silent = async () => { reads++; throw new Error('no agent'); };
+  assert.equal(await currentPin(dir, silent), '', 'never connect to something unknown');
+  assert.equal(await currentPin(dir, says(print('aa'))), print('aa'));
+  assert.equal(await currentPin(dir, says(print('bb'))), print('aa'), 'not asked at every connection');
+  assert.equal(reads, 2);
+  assert.equal(await currentPin(dir, silent, { doubt: true }), print('aa'));
+  assert.equal(await currentPin(dir, says(print('bb')), { doubt: true }), print('bb'), 'after a connection that failed');
+  assert.equal(await currentPin(dir, says(print('cc')), { now: Date.now() + 8 * 86400e3 }), print('cc'), 'and once a week');
+  fs.rmSync(dir, { recursive: true });
+});
+
 test('Remote Desktop "Remember password": Keychain item through `security`, never on a command line', async () => {
   const { makeKeychain, addCommand, decodeSecret, encodeSecret, SERVICE } = await import('../src/keychain.js');
   // a stand-in for macOS's `security`: keeps items in a JSON file and logs every command line
