@@ -270,6 +270,22 @@ function checkGuestPath(p, win) {
   if (win ? !/^[a-zA-Z]:[\\/]/.test(p) && !p.startsWith('\\\\') : !p.startsWith('/')) throw err(400, 'use an absolute path');
 }
 
+/**
+ * Lists the folder $1 as "type, size, changed, name" lines. The find of Alpine and other small systems
+ * (BusyBox) has no -printf: there each file is asked about by itself.
+ */
+export const LIST_SCRIPT = `[ -d "$1" ] || { echo "No such folder: $1" >&2; exit 1; }
+[ -r "$1" ] && cd "$1" || { echo "Can't open $1" >&2; exit 1; }
+if find . -maxdepth 0 -printf "" 2>/dev/null; then
+  find . -mindepth 1 -maxdepth 1 -printf "%y\\t%s\\t%T@\\t%f\\n" | head -n 2000
+else
+  for f in * .[!.]* ..?*; do
+    if [ -L "$f" ]; then t=l; elif [ -d "$f" ]; then t=d; elif [ -e "$f" ]; then t=f; else continue; fi
+    s=$(stat -c '%s %Y' "./$f" 2>/dev/null)
+    printf '%s\\t%s\\t%s\\t%s\\n' "$t" "\${s% *}" "\${s#* }" "$f"
+  done | head -n 2000
+fi`;
+
 /** List a folder in the guest: [{ name, type: 'dir'|'file'|'link', size, mtime }] */
 export async function list(a, info, dir) {
   const win = info.os === 'windows';
@@ -283,7 +299,7 @@ Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop | Select-Object -First 20
   "$t\`t$s\`t$([int64]([DateTimeOffset]$_.LastWriteTimeUtc).ToUnixTimeSeconds())\`t$($_.Name)"
 }`);
   } else {
-    r = await sh(a, '[ -d "$1" ] || { echo "No such folder: $1" >&2; exit 1; }; find "$1" -mindepth 1 -maxdepth 1 -printf "%y\\t%s\\t%T@\\t%f\\n" | head -n 2000', [dir]);
+    r = await sh(a, LIST_SCRIPT, [dir]);
   }
   if (r.code !== 0) throw err(404, (r.err || r.out).trim().split('\n').pop() || `Can't open ${dir}`);
   const entries = r.out.split('\n').filter(Boolean).map((line) => {

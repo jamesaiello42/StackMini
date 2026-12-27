@@ -3,7 +3,9 @@ import './scratch-data.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { parseCpuTime, parseVmStat, parseMeminfo } from '../src/stats.js';
 
 test('ps cpu time parsing (Linux and macOS formats)', () => {
@@ -346,4 +348,27 @@ test('the log says when the runner stood still, and which question took long', a
   } finally {
     stop();
   }
+});
+
+test('files in a VM: also listed where find has no -printf (Alpine)', async (t) => {
+  const { LIST_SCRIPT } = await import('../src/guestagent.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-list-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'bin');
+  const files = path.join(dir, 'files');
+  fs.mkdirSync(bin);
+  fs.mkdirSync(path.join(files, 'a folder'), { recursive: true });
+  fs.writeFileSync(path.join(files, '.hidden'), 'x');
+  fs.writeFileSync(path.join(files, "it's.txt"), 'x');
+  fs.symlinkSync('nowhere', path.join(files, 'link'));
+  // BusyBox's find refuses -printf; its stat knows -c, which a Mac's doesn't
+  fs.writeFileSync(path.join(bin, 'find'), '#!/bin/sh\necho "find: unrecognized: -printf" >&2\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'stat'), '#!/bin/sh\necho "5 1700000000"\n', { mode: 0o755 });
+  const ask = (folder) => spawnSync('/bin/sh', ['-c', LIST_SCRIPT, 'sh', folder], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.deepEqual(ask(files).stdout.trim().split('\n').sort(), ['d\t5\t1700000000\ta folder', 'f\t5\t1700000000\t.hidden', "f\t5\t1700000000\tit's.txt", 'l\t5\t1700000000\tlink']);
+  fs.mkdirSync(path.join(dir, 'empty'));
+  assert.equal(ask(path.join(dir, 'empty')).stdout, '');
+  const none = ask(path.join(dir, 'none'));
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /No such folder/);
 });

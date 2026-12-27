@@ -846,8 +846,11 @@ check('console: the keyboard comes back to the screen after the screenshot and r
       rec.focus(); rec.click();
       await until(() => rec.textContent === '⏺ Record');
       const afterStop = { focus: document.activeElement === canvas(), text: rec.textContent };
+      rec.click();
+      document.querySelector('#reconnect').click();
+      const saved = await until(() => rec.textContent === '⏺ Record');
       window.fetch = real;
-      return { shot: afterShot, start: afterStart, stop: afterStop };
+      return { shot: afterShot, start: afterStart, stop: afterStop, saved };
     });
     assert.ok(!got.error, got.error || 'the console did not open');
     assert.equal(got.shot, true, 'the keyboard comes back to the screen after the screenshot button');
@@ -855,6 +858,7 @@ check('console: the keyboard comes back to the screen after the screenshot and r
     assert.equal(got.start.text, '⏹ Stop recording', 'record still turns on while it records');
     assert.equal(got.stop.focus, true, 'the keyboard comes back to the screen after the stop button');
     assert.equal(got.stop.text, '⏺ Record', 'record still turns off when it stops');
+    assert.ok(got.saved, 'a new connection ends the recording of the old screen, which saves it');
   } finally {
     await page.size(1280, 900);
     await page.goto(BASE);
