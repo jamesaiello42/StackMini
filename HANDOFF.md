@@ -11,41 +11,51 @@ Do one problem at a time, and finish it before you start the next. Terminal comm
 1. **Pick a problem** in [TODO.md](TODO.md), under "Known problems". Start with the ones that name one
    file and a cause. "Which work fits a local AI" below says what to leave alone.
 2. **Write the task.** Copy [tasks/TEMPLATE.md](tasks/TEMPLATE.md) to a new file in `tasks/` and fill it in.
-   [tasks/console-focus.md](tasks/console-focus.md) is a finished example, and a good first one to run.
-3. **Let the local AI work on it**, for at most 60 minutes here:
+   [tasks/console-focus.md](tasks/console-focus.md) is an example. That problem was fixed on 2026-12-26, so use your
+   own file's name below.
+3. **Let the local AI work on it**, for at most 60 minutes here. The first line switches it on, the last
+   one off again:
 
    ```bash
+   rm -f ~/StackMiniLocalAI/OFF
    git fetch origin
-   node ~/StackMiniLocalAI/cover.mjs add tasks/console-focus.md
-   mv ~/StackMiniLocalAI/queue/console-focus.md ~/StackMiniLocalAI/done/
-   node ~/StackMiniLocalAI/cover.mjs run ~/StackMiniLocalAI/done/console-focus.md 60
+   node ~/StackMiniLocalAI/cover.mjs add tasks/my-task.md
+   mv ~/StackMiniLocalAI/queue/my-task.md ~/StackMiniLocalAI/done/
+   node ~/StackMiniLocalAI/cover.mjs run ~/StackMiniLocalAI/done/my-task.md 60
+   touch ~/StackMiniLocalAI/OFF
    ```
 
    - It works in a copy of its own, without internet, and can't reach your VMs or GitHub.
    - `add` notes which version to start from. The `mv` keeps the background service from starting the
      same task a second time.
-   - Close big apps first: the model needs about 29 GB of free memory. A file
-     `~/StackMiniLocalAI/OFF` stops every run, so delete it if it is there.
-   - Leave the Terminal window open until the command ends.
-4. **Read the result** at the bottom of `~/StackMiniLocalAI/REPORT.md`. Go on only if it has a commit and
-   says ALL CHECKS PASSED. Otherwise make the task smaller or clearer and run it again.
-5. **Look at every changed line.** The report names the branch, which starts with `local-ai/`:
+   - Close big apps first: the model needs about 29 GB of free memory.
+   - Leave the Terminal window open until the command ends. Creating `OFF` from a second window stops a run
+     within seconds.
+4. **Read the result** at the bottom of `~/StackMiniLocalAI/REPORT.md`. The local AI never commits: its edits
+   are saved in a file, `uncommitted.patch`, and the report says where.
+   - **CUT OFF:** this happens, for example when the guard refuses a command. Let it go on from its saved
+     edits with the command in the report. Remove `OFF` before that and create it again afterwards, as in step 3.
+   - **No edits, or the wrong ones:** make the task smaller or clearer and start again at step 3.
+5. **Put its edits on a branch, and read every changed line:**
 
    ```bash
-   B=local-ai/…                                  # the branch from the report
-   git fetch ~/StackMiniLocalAI/work $B:$B
-   git diff main...$B
+   git switch -c my-fix origin/main              # pick a name that says what it fixes
+   git apply --index ~/StackMiniLocalAI/logs/…/uncommitted.patch      # the path from the report
+   git diff --cached
    ```
 
    Ask the local AI to explain any line you don't understand. Say no to a change that touches files the
-   task didn't name, removes a test, or is much bigger than the problem.
-6. **Try it yourself** in the scratch copy ("How to check your work" below), after `git switch $B`. Go
-   back with `git switch main`.
-7. **Merge it.** Merge only when GitHub's checks are green:
+   task didn't name, removes a test, or is much bigger than the problem. To throw it all away:
+   `git reset --hard && git switch main`.
+6. **Check it.** Run `./scripts/check.sh`. The local AI can't do that itself, because its sandbox blocks
+   programs that some of the tests need. Then try the change yourself in the scratch copy ("How to check
+   your work" below).
+7. **Commit and merge it.** The commit runs the checks again. Merge only when GitHub's checks are green:
 
    ```bash
-   git push -u origin $B
-   gh pr create --fill --head $B
+   git commit -m "What it fixes, in a few words"
+   git push -u origin my-fix
+   gh pr create --fill
    ```
 
 8. **Update your StackMini.** Back up the VMs that matter first.
@@ -97,14 +107,14 @@ small in the scratch copy to see what happens.
 
 For working together in Cline, instead of the run above:
 
-> Read AGENTS.md and HANDOFF.md in this folder. Then do the task in tasks/console-focus.md and nothing
+> Read AGENTS.md and HANDOFF.md in this folder. Then do the task in tasks/my-task.md and nothing
 > else. First tell me in plain words what you will change and wait for my OK. Make one small change at a
 > time, run ./scripts/check.sh after each one, and stop when it prints ALL CHECKS PASSED. Test with
 > the scratch copy described in HANDOFF.md, never with my VMs in ~/VMManager. If a guard blocks you or
 > a check still fails after 3 tries, stop and tell me what it said. Don't touch locked files. Don't
 > commit, push or merge.
 
-For another task, change the file name.
+Put your own task's file name in it.
 
 ## State of the code
 
@@ -133,7 +143,7 @@ before you start one.
 
 ## How to check your work
 
-- `./scripts/check.sh` takes about 30 seconds and starts no VMs. You're done only when it prints
+- `./scripts/check.sh` takes between half a minute and a few minutes, and starts no VMs. You're done only when it prints
   `ALL CHECKS PASSED`. Every commit runs it too.
 - Tests may never be deleted, skipped or renamed to make them pass. The guard notices.
 - `node --test web/test/gui-smoke.mjs` clicks through the real page with throwaway VMs of its own, in
