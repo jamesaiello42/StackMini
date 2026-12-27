@@ -18,7 +18,7 @@ import { appsCard, drawApps } from '/apps-card.js';
 import { containersCard, drawContainers } from '/containers.js';
 import { updatesCard, drawUpdates } from '/updates.js';
 import { deployModal } from '/new-vm.js';
-import { sharesCard, bindShares, usbCard, bindUsb, rdpCard, bindRdp } from '/vm-cards.js';
+import { sharesCard, usbCard, rdpCard, bindVmCards, drawVmCards } from '/vm-cards.js';
 import { settingsForm, bindSettings } from '/vm-settings.js';
 import { snapshotsCard, bindSnapshots, loadSnaps } from '/vm-snapshots.js';
 import { backupsCard, bindBackups, drawLastBackup, loadBackups } from '/vm-backups.js';
@@ -162,6 +162,7 @@ export async function viewVm(id) {
     if (now.lastAutoSnap?.at !== lastSnap) loadSnaps(page);
     if ($('#vm-head')) drawHead(page);
     drawSsh(now);
+    drawVmCards(page);
     if (!!before?.paused !== !!now.status?.paused) drawUpdates(now);
     if (!!before?.running !== !!now.status?.running) { drawApps(now); drawContainers(now, portsChanged); drawUpdates(now); loadSnaps(page); drawDrives(page); }
   };
@@ -215,9 +216,7 @@ export async function viewVm(id) {
   drawActivity($('#activity-card'), id);
   drawShareLinks($('#links-card'), vm);
   linksSaved(vm);
-  bindShares(v, vm, id, redraw);
-  bindUsb(v, vm, id);
-  bindRdp(v, vm, id, redraw);
+  bindVmCards(page);
   bindPower(v, vm, powerSaved);
   bindAutoSnap(v, id, (r) => { page.vm = r; });
   bindBackups(v, page);

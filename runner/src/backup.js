@@ -201,6 +201,11 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
           await crypt.withKey(id, (k) => convert([...(k ? k.objects : []), '-O', 'qcow2', ...(k ? k.create : []), ...crypt.imgArgs(k, c.disk.file), c.target], { onPct: (x) => (job.progress = part(n, x) * half), room }));
         }
       }
+      // before compressing, which takes long: the VM may be shut down and encrypted by then, and that isn't how its disks were copied
+      for (const f of ['efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json']) {
+        if (fs.existsSync(path.join(src, f))) fs.copyFileSync(path.join(src, f), path.join(partial, f));
+      }
+      if (fs.existsSync(p.tpmDir)) fs.cpSync(p.tpmDir, path.join(partial, 'tpm'), { recursive: true, filter: (f) => !/\.(sock|pid)$/.test(f) });
       if (compress) {
         for (const [n, c] of copies.entries()) {
           job.phase = `compressing${label(c)}`;
@@ -208,10 +213,6 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
           fs.rmSync(c.target);
         }
       }
-      for (const f of ['efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json']) {
-        if (fs.existsSync(path.join(src, f))) fs.copyFileSync(path.join(src, f), path.join(partial, f));
-      }
-      if (fs.existsSync(p.tpmDir)) fs.cpSync(p.tpmDir, path.join(partial, 'tpm'), { recursive: true, filter: (f) => !/\.(sock|pid)$/.test(f) });
     }
     const manifest = { vm: spec, backup: { createdAt: new Date().toISOString(), live, compressed: compress, engine: spec.engine || 'qemu' } };
     manifest.backup.sizeBytes = dirSize(partial);
@@ -222,7 +223,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
     job.phase = 'done';
     job.result = { path: path.relative(dest, final), sizeBytes: manifest.backup.sizeBytes, live };
     // this backup is good, whatever becomes of an old one
-    try { prune(vmFolder, keep); } catch (e) { console.error(`backup of ${id}: couldn't delete an old one: ${e.message}`); }
+    try { prune(dest, id, keep); } catch (e) { console.error(`backup of ${id}: couldn't delete an old one: ${e.message}`); }
     job.state = 'done';
   };
   // a VM that's off must stay off until its disks are copied, or the backup would be a mix of old and new
@@ -230,6 +231,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
   (off ? withVm(id, 'being backed up', copy, { shared: true }) : copy()).catch((e) => {
     job.state = 'error';
     job.error = e.message;
+    job.errorStatus = e.status; // 409: another job had the VM, so the web app tries again
     fs.rmSync(partial, { recursive: true, force: true });
   }).finally(() => {
     job.finishedAt = new Date().toISOString();
@@ -239,10 +241,16 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
   return job;
 }
 
-function prune(vmFolder, keep) {
+/** Keeps the newest `keep` backups of a VM. Its folder has its name in it, so a renamed VM has more than one. */
+function prune(dest, id, keep) {
   const n = Math.max(1, parseInt(keep, 10) || 7);
-  const sets = fs.readdirSync(vmFolder).filter((d) => !d.endsWith('.partial') && fs.existsSync(path.join(vmFolder, d, 'vm.json'))).sort();
-  for (const old of sets.slice(0, Math.max(0, sets.length - n))) fs.rmSync(path.join(vmFolder, old), { recursive: true, force: true });
+  const sets = fs.readdirSync(dest).filter((f) => f.endsWith(`-${id}`)).flatMap((f) => fs.readdirSync(path.join(dest, f)).map((set) => ({ folder: path.join(dest, f), set })))
+    .filter(({ folder, set }) => !set.endsWith('.partial') && fs.existsSync(path.join(folder, set, 'vm.json')))
+    .sort((a, b) => (a.set < b.set ? -1 : 1));
+  for (const { folder, set } of sets.slice(0, Math.max(0, sets.length - n))) {
+    fs.rmSync(path.join(folder, set), { recursive: true, force: true });
+    try { fs.rmdirSync(folder); } catch {} // only when that was the last one in it
+  }
 }
 
 export const getJob = (id) => jobs.get(id) || null;

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { WEB_SOURCE, BASE, calls, uploads, bodies, startFails, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
+import { WEB_SOURCE, BASE, calls, cloneBusy, uploads, bodies, startFails, locked, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
 
 test('rejects anonymous requests and bad passwords', async () => {
   assert.equal((await fetch(`${BASE}/api/vms`)).status, 401);
@@ -98,6 +98,10 @@ test('a port forward that is half filled in is refused, not dropped', async () =
     assert.equal(r.status, 400, JSON.stringify(wrong));
     assert.match((await r.json()).error, /host port and a guest port/);
   }
+  const twice = await save([good, { proto: 'tcp', host: 2222, guest: 80 }]);
+  assert.equal(twice.status, 400, "QEMU can't listen on one port twice, so the VM wouldn't start");
+  assert.match((await twice.json()).error, /2222 \(tcp\) is in the list twice/);
+  assert.equal((await save([good, { proto: 'udp', host: 2222, guest: 22 }])).status, 200, 'TCP and UDP are apart');
   const r = await save([good, { proto: 'tcp', host: '', guest: '' }]);
   assert.deepEqual((await r.json()).portForwards, [good], 'an empty row is nothing');
 });
@@ -125,6 +129,17 @@ test('ISO names cannot escape the library', async () => {
   assert.ok(!j.name || !j.name.includes('/'));
 });
 
+test('cloning a VM that is busy for a moment waits for it', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'busy-src', os: 'linux' })).json();
+  cloneBusy.set(vm.id, 1);
+  const copy = await (await api('POST', `/api/vms/${vm.id}/clone`, { name: 'busy-copy' })).json();
+  let now;
+  assert.ok(await waitFor(async () => { now = await (await api('GET', `/api/vms/${copy.id}`)).json(); return !now.pending || now.pending.stage === 'error'; }), 'it ends');
+  assert.equal(now.pending, undefined, JSON.stringify(now.pending));
+  assert.equal(calls.filter((c) => c === `POST /api/vms/${vm.id}/clone`).length, 2);
+  for (const { id } of [vm, copy]) await api('DELETE', `/api/vms/${id}`);
+});
+
 test('templates: lock, deploy linked clones, protect the base', async () => {
   let r = await api('POST', '/api/vms', { name: 'tpl-base', os: 'linux', arch: 'aarch64', diskGB: 8 });
   const base = await r.json();
@@ -140,6 +155,11 @@ test('templates: lock, deploy linked clones, protect the base', async () => {
   assert.equal((await api('DELETE', `/api/vms/${base.id}`)).status, 409, 'cannot delete a template with linked VMs');
   assert.equal((await api('POST', `/api/vms/${base.id}/template`, { on: false })).status, 409, 'cannot un-template with linked VMs');
   assert.equal((await api('POST', `/api/vms/${base.id}/deploy`, { name: '../x' })).status, 400);
+  // without a name it gets the template's and four characters, also when that name is as long as names can be
+  assert.equal((await api('PATCH', `/api/vms/${base.id}`, { name: 'n'.repeat(64) })).status, 200);
+  const unnamed = await (await api('POST', `/api/vms/${base.id}/deploy`, { linked: false, start: false })).json();
+  assert.match(unnamed.name || unnamed.error, /^n{59}-\w{1,4}$/);
+  await api('PATCH', `/api/vms/${base.id}`, { name: base.name });
   await api('DELETE', `/api/vms/${child.id}`);
   assert.equal((await api('DELETE', `/api/vms/${base.id}`)).status, 200);
 });
@@ -198,6 +218,30 @@ test('backup schedule: daily, weekly, missed runs', async () => {
   assert.equal(backupDue(weekly, at('2026-03-09T02:00:00')), false, 'Monday');
   assert.equal(backupDue({ ...daily, template: true }, at('2026-03-10T04:00:00')), false, 'templates are skipped');
   assert.equal(backupDue({ backup: { schedule: 'off' } }, at('2026-03-10T04:00:00')), false);
+});
+
+test('a backup missed by a Mac that was asleep is made the next day', async () => {
+  const { backupDue } = await import('../src/schedule.js');
+  process.env.DATA_DIR = path.join(dataDir, 'backup-test');
+  const { validateVm } = await import('../src/vm-fields.js');
+  assert.ok(fs.existsSync(path.join(dataDir, 'backup-test', 'vms')), 'not in the real data folder');
+  const at = (s) => new Date(s);
+  const night = { backup: { schedule: 'daily', time: '23:00' }, backupSetAt: '2026-03-01T12:00:00', lastBackup: { at: '2026-03-08T23:00:05' } };
+  assert.equal(backupDue(night, at('2026-03-09T22:00:00')), false, 'the last one was made');
+  assert.equal(backupDue(night, at('2026-03-10T08:00:00')), true, 'asleep at 23:00');
+  assert.equal(backupDue({ ...night, lastBackup: { at: '2026-03-10T08:00:05' } }, at('2026-03-10T08:01:00')), false, 'once');
+  assert.equal(backupDue({ ...night, backupSetAt: '2026-03-10T07:00:00' }, at('2026-03-10T08:00:00')), false, 'set after 23:00: starts tonight');
+  const old = { ...night, backupSetAt: undefined };
+  assert.equal(backupDue(old, at('2026-03-10T08:00:00')), false, 'an older record that never ran on schedule waits');
+  assert.equal(backupDue({ ...old, lastBackup: { ...night.lastBackup, reason: 'scheduled' } }, at('2026-03-10T08:00:00')), true);
+  const weekly = { ...night, backup: { schedule: 'weekly', time: '23:00', weekday: 0 }, lastBackup: { at: '2026-03-01T23:00:05' } }; // Sunday
+  assert.equal(backupDue(weekly, at('2026-03-08T22:00:00')), false);
+  assert.equal(backupDue(weekly, at('2026-03-11T08:00:00')), true, 'missed on Sunday, made on Wednesday');
+  assert.equal(backupDue({ ...weekly, lastBackup: undefined }, at('2026-03-15T22:00:00')), true, 'missed a whole week');
+  // changing only how many to keep doesn't start the schedule anew
+  const set = validateVm({ backup: { schedule: 'daily', time: '22:00', keep: 3 } }, { ...night, id: 'aaaa0001', name: 'night', engine: 'qemu' });
+  assert.ok(Date.parse(set.backupSetAt) > Date.parse(night.backupSetAt));
+  assert.equal(validateVm({ backup: { ...set.backup, keep: 5 } }, { ...set, backupSetAt: 'before' }).backupSetAt, 'before');
 });
 
 test('tags and notes: cleaned, validated, searchable data on the VM', async () => {
@@ -299,6 +343,54 @@ test('a live snapshot restore sends the spec, so a stopped VM can start from it'
   await api('DELETE', `/api/vms/${vm.id}`);
 });
 
+test("a template's snapshots are left alone: its linked VMs stand on that disk", async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'tpl-snaps', os: 'linux', arch: 'aarch64' })).json();
+  await api('POST', `/api/vms/${vm.id}/template`, { on: true });
+  for (const [method, p] of [['POST', ''], ['POST', '/s1/restore'], ['DELETE', '/s1']]) {
+    const r = await api(method, `/api/vms/${vm.id}/snapshots${p}`, method === 'POST' ? { name: 's2' } : undefined);
+    assert.equal(r.status, 409, `${method} ${p}`);
+    assert.match((await r.json()).error, /Convert the template back/);
+    assert.ok(!calls.includes(`${method} /api/vms/${vm.id}/snapshots${p}`), 'the runner is not asked');
+  }
+  await api('POST', `/api/vms/${vm.id}/template`, { on: false });
+  assert.equal((await api('POST', `/api/vms/${vm.id}/snapshots`, { name: 's2' })).status, 200);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('a snapshot from before a disk was made bigger brings its old size back, and it can grow again', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'shrunk', os: 'linux', arch: 'aarch64', diskGB: 8 })).json();
+  await api('POST', `/api/vms/${vm.id}/disks`, { sizeGB: 2 });
+  await api('PATCH', `/api/vms/${vm.id}`, { diskGB: 20 });
+  await api('PATCH', `/api/vms/${vm.id}/disks/d1`, { sizeGB: 5 });
+  assert.equal((await api('POST', `/api/vms/${vm.id}/snapshots/older/restore`)).status, 200);
+  const now = await (await api('GET', `/api/vms/${vm.id}`)).json();
+  assert.deepEqual([now.diskGB, now.disks[0].sizeGB], [8, 2]);
+  await api('PATCH', `/api/vms/${vm.id}`, { diskGB: 20 });
+  assert.equal(calls.filter((c) => c === `POST /api/vms/${vm.id}/resize`).length, 3, 'the same size as before is a change again');
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('a disk image that is bigger than the size asked for: the VM shows its real size', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'big image', os: 'linux', arch: 'aarch64', diskGB: 5, sourceImage: 'disk.qcow2' })).json();
+  const now = async () => (await api('GET', `/api/vms/${vm.id}`)).json();
+  assert.ok(await waitFor(async () => !(await now()).pending));
+  assert.equal((await now()).diskGB, 12);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('a locked VM: copying, backing up and exporting ask for its password at once, and leave nothing behind', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'locked', os: 'linux', arch: 'aarch64' })).json();
+  assert.equal((await api('POST', `/api/vms/${vm.id}/encrypt`, { password: 'long enough', confirm: 'long enough' })).status, 200);
+  locked.add(vm.id);
+  const count = async () => (await (await api('GET', '/api/vms')).json()).length;
+  const before = await count();
+  for (const what of ['clone', 'backup', 'export']) assert.equal((await api('POST', `/api/vms/${vm.id}/${what}`, {})).status, 423, what);
+  assert.equal(await count(), before);
+  locked.delete(vm.id);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/backup`, {})).status, 200);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
 test('library files download through the runner', async () => {
   const r = await api('GET', '/api/isos/test.iso/download');
   assert.equal(r.status, 200);
@@ -385,6 +477,20 @@ test('start: a locked VM asks for its password and is not shown as a failed star
   }
   startFails.delete(vm.id);
   await api('DELETE', `/api/vms/${vm.id}?permanent=1`);
+});
+
+test("restore from Recently deleted: ports that another VM has now are moved", async () => {
+  const make = async (name, more) => (await api('POST', '/api/vms', { name, os: 'windows', diskGB: 4, ...more })).json();
+  const old = await make('ports-old', { portForwards: [{ proto: 'tcp', host: 24680, guest: 80 }, { proto: 'udp', host: 24681, guest: 81 }], rdp: { enabled: true } });
+  assert.equal((await api('DELETE', `/api/vms/${old.id}`)).status, 200);
+  const now = await make('ports-now', { portForwards: [{ proto: 'tcp', host: 24680, guest: 80 }, { proto: 'tcp', host: old.rdp.port, guest: 90 }] });
+  assert.equal(now.portForwards.length, 2);
+  const { key } = (await (await api('GET', '/api/trash')).json()).items.find((i) => i.id === old.id);
+  const back = await (await api('POST', `/api/trash/${key}/restore`)).json();
+  assert.deepEqual(back.portForwards.map((f) => f.host), [24681, 24681], 'tcp moved to the next one, udp kept');
+  assert.notEqual(back.rdp.port, old.rdp.port);
+  assert.deepEqual(back.movedPorts, [{ from: 24680, to: 24681 }, { from: old.rdp.port, to: back.rdp.port }]);
+  for (const vm of [old, now]) await api('DELETE', `/api/vms/${vm.id}?permanent=1`);
 });
 
 test('delete: to Recently deleted by default, restore, permanent delete, empty, all in the audit log', async () => {

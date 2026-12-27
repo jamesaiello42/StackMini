@@ -18,6 +18,9 @@ const LONG_AGO = '2026-01-01T00:00:00.000Z';
 const ago = (min) => new Date(Date.now() - min * 60e3);
 const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const auto = (min, extra) => ({ schedule: 'daily', time: hhmm(ago(min)), weekday: 0, keep: 2, savedAt: LONG_AGO, ...extra });
+// one that the runner had just taken when StackMini restarted
+const HALF = ago(5);
+const HALF_NAME = `auto-${HALF.getFullYear()}-${String(HALF.getMonth() + 1).padStart(2, '0')}-${String(HALF.getDate()).padStart(2, '0')}-${hhmm(HALF).replace(':', '-')}`;
 const OLD = ['auto-2026-03-01-03-00', 'auto-2026-03-02-03-00'];
 
 // id: [what is saved, what the runner says, its snapshots]
@@ -35,6 +38,7 @@ const VMS = {
   ffff0006: [{ autoSnap: auto(5), autoSnaps: OLD }, { running: false, suspended: true }, [...OLD]],
   ffff0007: [{ autoSnap: auto(5), autoSnaps: OLD, lastAutoSnap: { slot: LONG_AGO, at: '2026-03-02T03:00:00.000Z', ok: true, off: true, name: OLD[1] }, lastAction: { action: 'stop', at: LONG_AGO } }, { running: false }, [OLD[0]]],
   ffff0005: [{}, { running: true }, ['mine']],
+  ffff0008: [{ autoSnap: { ...auto(5), time: hhmm(HALF) }, autoSnaps: OLD }, { running: true }, [...OLD, HALF_NAME]],
 };
 let runner, web, dataDir, cookie;
 const calls = [];
@@ -140,7 +144,7 @@ test('a timer is set and cancelled, and bad ones are refused', async () => {
 });
 
 test('automatic snapshots: a new one, only the oldest automatic one goes, and nothing without a reason', async () => {
-  await until('the snapshots', async () => (await Promise.all(['ffff0001', 'ffff0002', 'ffff0003', 'ffff0006', 'ffff0007'].map(getVm))).every((v) => v.lastAutoSnap && v.lastAutoSnap.slot !== LONG_AGO));
+  await until('the snapshots', async () => (await Promise.all(['ffff0001', 'ffff0002', 'ffff0003', 'ffff0006', 'ffff0007', 'ffff0008'].map(getVm))).every((v) => v.lastAutoSnap && v.lastAutoSnap.slot !== LONG_AGO));
   await until('the oldest to go', () => VMS.ffff0001[2].length === 4);
   const [, , left] = VMS.ffff0001;
   assert.deepEqual(left.slice(0, 3), ['mine', 'auto-2020-01-01-00-00', OLD[1]], "the owner's stay, whatever they're called");
@@ -153,6 +157,9 @@ test('automatic snapshots: a new one, only the oldest automatic one goes, and no
   assert.deepEqual([callsOf('ffff0006'), asleep.ok, asleep.suspended], [[], true, true], 'suspended: skipped, not failed');
   assert.equal(callsOf('ffff0007').filter((c) => c[0] === 'POST').length, 1, 'the last one was deleted by hand, so a new one is made');
   assert.deepEqual(callsOf('ffff0004'), [], 'missed by more than an hour');
+  const half = await getVm('ffff0008');
+  assert.deepEqual([half.lastAutoSnap.ok, callsOf('ffff0008').filter((c) => c[0] === 'POST')], [true, []], 'it was there already: not taken again, and no failure');
+  assert.ok(half.autoSnaps.includes(HALF_NAME), 'and it is counted, so it goes one day');
 });
 
 test('the settings of automatic snapshots and favourites', async () => {

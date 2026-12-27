@@ -13,7 +13,7 @@ import dns from 'node:dns/promises';
 import os from 'node:os';
 import { removeVmDir } from './storage.js';
 import { withVm } from './vmlock.js';
-import { checkImage } from './imagecheck.js';
+import { checkImage, checkIsImage } from './imagecheck.js';
 import { autoInterface } from './network.js';
 import { vncScreenshot } from './vncshot.js';
 import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR } from './util.js';
@@ -169,7 +169,7 @@ async function createLinux(bin, spec, name, diskGB, logFile) {
   const src = dataPath(spec.sourceImage);
   if (!fs.existsSync(src)) throw new Error(`Image not found: ${path.basename(src)}`);
   await spawnLogged(bin, ['create', name, '--linux', '--disk-size', diskGB], logFile);
-  await checkImage(src, { folder: path.dirname(src) });
+  checkIsImage(await checkImage(src, { folder: path.dirname(src) }), path.basename(src));
   const disk = path.join(tartVmDir(name), 'disk.img');
   // Virtualization.framework only reads raw disks
   await run(img, ['convert', '-O', 'raw', src, disk + '.tmp']);
@@ -272,6 +272,15 @@ async function applySettings(spec) {
   const mem = String(Math.max(lx ? 512 : 4096, parseInt(spec.memoryMB, 10) || (lx ? 2048 : 8192)));
   const display = tartDisplay(spec.screen);
   await run(bin, ['set', vmName(spec.id), '--cpu', cpus, '--memory', mem, ...(display ? ['--display', display] : [])]);
+  await growDisk(spec);
+}
+
+/** A bigger disk chosen in Settings, or for a copy. Tart's GB are 1000³ bytes, and it refuses to make a disk smaller. */
+async function growDisk(spec) {
+  const gb = parseInt(spec.diskGB, 10) || 0;
+  let size;
+  try { ({ size } = fs.statSync(path.join(tartVmDir(vmName(spec.id)), 'disk.img'))); } catch { return; } // another kind of disk
+  if (size < gb * 1000 ** 3) await run(which('tart'), ['set', vmName(spec.id), '--disk-size', String(gb)]);
 }
 
 export async function start(spec) {
@@ -279,8 +288,9 @@ export async function start(spec) {
   const st = readState(p);
   if (!st || st.state !== 'ready') throw new Error(st?.state === 'creating' ? (isLinux(spec) ? 'The VM is still being set up' : 'macOS is still being installed') : 'VM is not ready');
   if (status(spec.id).running) return { ok: true, already: true };
+  if (!which('tart')) throw new Error('tart not found. Install it with: brew install openai/tools/tart');
   await undoCutOffRestore(spec.id);
-  await applySettings(spec).catch(() => {});
+  await applySettings(spec).catch((e) => console.error(`VM ${spec.id}: its settings weren't all applied: ${e.message}`));
   // keep the last run's log: it's the only thing that says why a VM stopped by itself
   try { if (fs.statSync(p.runLog).size) fs.renameSync(p.runLog, p.lastRunLog); } catch {}
   fs.writeFileSync(p.runLog, '', { mode: 0o600 });
@@ -313,6 +323,12 @@ export async function start(spec) {
     });
   } finally {
     fs.closeSync(out); // tart has its own
+  }
+  let failed = null;
+  child.on('error', (e) => { failed = e; }); // without this, a program that can't run would end the whole runner
+  if (!child.pid) {
+    await sleep(0); // the reason comes right after
+    throw new Error(`tart could not be started: ${failed?.message}`);
   }
   child.unref();
   fs.writeFileSync(p.pid, String(child.pid));

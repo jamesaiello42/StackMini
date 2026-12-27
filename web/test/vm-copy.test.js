@@ -19,6 +19,9 @@ test('a copy of a VM keeps its hardware, not its jobs, schedules or state', () =
   const before = structuredClone(vm);
   assert.deepEqual(copyOf(vm), { name: 'web', os: 'linux', engine: 'qemu', cpus: 2, memoryMB: 2048, tags: ['lab'], notes: 'x', portForwards: vm.portForwards });
   assert.deepEqual(vm, before, 'the VM itself is left alone');
+  const open = { name: 'win', rdp: { enabled: true, port: 33890, lan: true } };
+  assert.deepEqual(copyOf(open), { name: 'win', rdp: { enabled: true, port: 33890 } }, "a copy isn't open to the network");
+  assert.equal(open.rdp.lan, true);
   const forChecks = { name: 'tpl', tags: ['test-template', 'lab'], checkTemplate: true, checkReadiness: { ok: true }, lastMove: { at }, restoredAt: at };
   assert.deepEqual(copyOf(forChecks), { name: 'tpl', tags: ['lab'] }, "a copy of a file check's template isn't one");
 });

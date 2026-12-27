@@ -22,7 +22,7 @@ export function filesNamedBy(info, source) {
 
 /**
  * Throws when an image names a file outside `folder` (null: when it names any file at all).
- * `source` is what qemu-img is given: a path, or a "json:" description.
+ * `source` is what qemu-img is given: a path, or a "json:" description. Returns what qemu-img says about it.
  */
 export async function checkImage(source, { args = [], folder = null, name = path.basename(source), depth = 0 } = {}) {
   const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', ...args, source]);
@@ -39,6 +39,14 @@ export async function checkImage(source, { args = [], folder = null, name = path
     if (pieces.has(other)) continue;
     await checkImage(real, { folder, name, depth: depth + 1 });
   }
+  return info;
+}
+
+/** Throws when a disk image can't be one: an empty file, or a web page or cut-off download saved as .qcow2 (QEMU would take its bytes for a raw disk). */
+export function checkIsImage(info, name) {
+  const ext = /\.(qcow2|vmdk|vdi|vhdx)$/i.exec(name)?.[1];
+  const why = !info['virtual-size'] ? 'is empty' : ext && info.format === 'raw' && !/-flat\.vmdk$/i.test(name) ? `isn't a .${ext} disk image inside` : null;
+  if (why) throw Object.assign(new Error(`${name} ${why}. Its download may have gone wrong: get it again.`), { status: 400 });
 }
 
 const QCOW2_MAGIC = 0x514649fb; // "QFI\xfb"

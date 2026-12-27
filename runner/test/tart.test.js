@@ -147,6 +147,47 @@ test('lanAddresses: the /24 around the Mac, never more, without the Mac itself',
   assert.deepEqual(lanAddresses('en9', ifs('192.168.1.50', '255.255.255.0')), []);
 });
 
+test('macOS (Tart): a bigger disk in Settings makes the disk bigger at the next start, and never smaller', async (t) => {
+  const tart = await import('../src/tart.js');
+  const { vmDir } = await import('../src/util.js');
+  const home = fs.mkdtempSync('/tmp/vmm-tart-');
+  const before = { PATH: process.env.PATH, TART_HOME: process.env.TART_HOME };
+  Object.assign(process.env, { PATH: `${home}:${before.PATH}`, TART_HOME: home });
+  t.after(() => {
+    process.env.PATH = before.PATH;
+    if (before.TART_HOME === undefined) delete process.env.TART_HOME; else process.env.TART_HOME = before.TART_HOME;
+    for (const d of [home, vmDir('tartgrow1')]) fs.rmSync(d, { recursive: true, force: true });
+  });
+  fs.writeFileSync(`${home}/tart`, `#!/bin/sh\necho "$*" >> ${home}/asked\n`, { mode: 0o755 });
+  fs.mkdirSync(vmDir('tartgrow1'), { recursive: true });
+  fs.writeFileSync(`${vmDir('tartgrow1')}/tart-state.json`, JSON.stringify({ state: 'ready' }));
+  const disk = `${home}/vms/vmm-tartgrow1/disk.img`;
+  fs.mkdirSync(`${home}/vms/vmm-tartgrow1`, { recursive: true });
+  fs.writeFileSync(disk, '');
+  fs.truncateSync(disk, 80e9); // takes no space
+  const asked = async (diskGB) => {
+    fs.rmSync(`${home}/asked`, { force: true });
+    await assert.rejects(tart.start({ id: 'tartgrow1', os: 'macos', cpus: 4, memoryMB: 8192, diskGB }), /tart run exited/);
+    return fs.readFileSync(`${home}/asked`, 'utf8').split('\n').filter((l) => l.includes('--disk-size'));
+  };
+  assert.deepEqual(await asked(120), ['set vmm-tartgrow1 --disk-size 120']);
+  assert.deepEqual(await asked(80), []);
+  assert.deepEqual(await asked(40), []);
+});
+
+test("macOS (Tart): a tart that can't run is an error of that start, not the end of the runner", async (t) => {
+  const tart = await import('../src/tart.js');
+  const { vmDir } = await import('../src/util.js');
+  const home = fs.mkdtempSync('/tmp/vmm-tart-');
+  const before = process.env.PATH;
+  process.env.PATH = `${home}:${before}`;
+  t.after(() => { process.env.PATH = before; for (const d of [home, vmDir('tartgone1')]) fs.rmSync(d, { recursive: true, force: true }); });
+  fs.writeFileSync(`${home}/tart`, `#!${home}/gone\n`, { mode: 0o755 });
+  fs.mkdirSync(vmDir('tartgone1'), { recursive: true });
+  fs.writeFileSync(`${vmDir('tartgone1')}/tart-state.json`, JSON.stringify({ state: 'ready' }));
+  await assert.rejects(tart.start({ id: 'tartgone1', os: 'macos', cpus: 4, memoryMB: 8192 }), /tart could not be started: .*ENOENT/);
+});
+
 test('bridged macOS VM: with the ARP table hidden, its address from the agent in the VM', async (t) => {
   const { findIp } = await import('../src/tart.js');
   const bin = fs.mkdtempSync('/tmp/vmm-tart-');

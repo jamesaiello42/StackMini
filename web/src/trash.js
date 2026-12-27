@@ -2,6 +2,7 @@
 import express from 'express';
 import { db, saveDb, findVm, runner, wrap, bad, audit } from './core.js';
 import { withStatus } from './provision.js';
+import { usedHostPorts, freePort } from './vm-fields.js';
 
 export const trashRoutes = express.Router();
 
@@ -12,6 +13,19 @@ const trashItem = (key, list) => list.items.find((i) => i.key === key);
 export function refuseIfNeededInTrash(templateId, list) {
   const need = (list.items || []).filter((i) => i.entry?.baseTemplate === templateId);
   if (need.length) throw bad(`Machines in Recently deleted are linked to this template: ${need.map((i) => i.name || i.id).join(', ')}. They can't be restored without it, so delete them permanently first.`, 409);
+}
+/** Another VM may have been given one of its ports since: then this one gets the next free port. Returns what moved. */
+function movePorts(vm) {
+  const used = usedHostPorts();
+  const moved = [];
+  const free = (port, proto) => {
+    const p = freePort(port, used, proto);
+    if (p !== port) moved.push({ from: port, to: p });
+    return p;
+  };
+  if (vm.portForwards?.length) vm.portForwards = vm.portForwards.map((f) => ({ ...f, host: free(f.host, f.proto) }));
+  if (vm.rdp?.enabled && vm.rdp.port) vm.rdp = { ...vm.rdp, port: free(vm.rdp.port, 'tcp') };
+  return moved;
 }
 trashRoutes.get('/api/trash', wrap(async (req, res) => {
   const t = await runner('GET', '/api/trash');
@@ -35,10 +49,11 @@ trashRoutes.post('/api/trash/:key/restore', wrap(async (req, res) => {
   vm.autostart = false;
   vm.power = null;
   vm.restoredAt = new Date().toISOString();
+  const movedPorts = movePorts(vm);
   db.vms.push(vm);
   saveDb();
-  audit(req, 'restore-from-trash', vm, { trash: req.params.key });
-  res.json(await withStatus(vm));
+  audit(req, 'restore-from-trash', vm, { trash: req.params.key, ...(movedPorts.length ? { movedPorts } : {}) });
+  res.json({ ...(await withStatus(vm)), movedPorts });
 }));
 trashRoutes.delete('/api/trash/:key', wrap(async (req, res) => {
   if (!TRASH_KEY_RE.test(req.params.key)) throw bad('not found', 404);

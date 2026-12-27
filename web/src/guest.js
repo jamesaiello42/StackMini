@@ -77,6 +77,7 @@ guestRoutes.post('/api/vms/:id/rdp/lan', wrap(async (req, res) => {
   if (req.viaToken) throw bad('Remote Desktop from your network is changed from a signed-in browser', 403);
   if (typeof req.body?.on !== 'boolean') throw bad('on must be true or false');
   const on = req.body.on;
+  const before = vm.rdp;
   vm.rdp = on ? { ...vm.rdp, lan: true } : { enabled: true, port: vm.rdp.port };
   saveDb();
   let r = { live: false, address: null };
@@ -84,6 +85,13 @@ guestRoutes.post('/api/vms/:id/rdp/lan', wrap(async (req, res) => {
     r = await runner('POST', `/api/vms/${vm.id}/rdp/lan`, { on });
   } catch (e) {
     audit(req, on ? 'rdp-lan-on' : 'rdp-lan-off', vm, { port: vm.rdp.port, error: e.message.slice(0, 200) });
+    if (on && !before.lan) {
+      // said to have failed, so the next start must not open it to the network after all
+      vm.rdp = { ...vm.rdp };
+      delete vm.rdp.lan;
+      saveDb();
+      await runner('POST', `/api/vms/${vm.id}/rdp/lan`, { on: false }).catch(() => {}); // no answer in time isn't a no
+    }
     throw e;
   }
   audit(req, on ? 'rdp-lan-on' : 'rdp-lan-off', vm, { port: vm.rdp.port, address: r.address || null, live: !!r.live });

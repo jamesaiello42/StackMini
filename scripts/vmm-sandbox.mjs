@@ -16,6 +16,8 @@
 //   --keep MODE         keep the VM: never (default), on-failure, always
 //   --quiet             only print the command's output
 //
+// One quoted text is run as a shell line ("npm ci && npm test"); separate words stay the words they are.
+//
 // Exit codes: the command's own exit code; 124 on timeout; 125 if the sandbox itself failed.
 import path from 'node:path';
 
@@ -24,13 +26,15 @@ const usage = () => {
   process.exit(125);
 };
 
+const commandOf = (words) => (words.length === 1 ? words[0] : words.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", "'\\''")}'`)).join(' '));
+
 const argv = process.argv.slice(2);
 const opts = { dir: process.cwd(), network: 'none', timeoutSec: 900, keep: 'never' };
 let command = null;
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   const val = () => (i + 1 < argv.length ? argv[++i] : usage());
-  if (a === '--') { command = argv.slice(i + 1).join(' '); break; }
+  if (a === '--') { command = commandOf(argv.slice(i + 1)); break; }
   else if (a === '--template') opts.template = val();
   else if (a === '--dir') opts.dir = path.resolve(val());
   else if (a === '--git') opts.git = val();
@@ -41,7 +45,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--keep') opts.keep = val();
   else if (a === '--quiet') opts.quiet = true;
   else if (a === '-h' || a === '--help') usage();
-  else { command = argv.slice(i).join(' '); break; }
+  else { command = commandOf(argv.slice(i)); break; }
 }
 if (!command) usage();
 if (opts.git && opts.network === 'none') {

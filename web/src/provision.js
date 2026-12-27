@@ -1,7 +1,7 @@
 // Makes a new VM (new, cloned, imported or restored) and shows a VM with its live status.
 import crypto from 'node:crypto';
 import { PROFILES, CLOUD_IMAGES, resolveCloudImage } from './catalog.js';
-import { LONG, db, saveDb, runner, specFor, bad, backupDir } from './core.js';
+import { LONG, db, saveDb, runner, isBusy, specFor, bad, backupDir, rememberSizes } from './core.js';
 import { healthWatch } from './health-watch.js';
 import { cleanLocation, cleanName } from './names.js';
 import { library, refreshLibrary, inLibrary } from './library.js';
@@ -36,19 +36,33 @@ async function waitForDownload(name, vm) {
   }
 }
 
+const BUSY_WAIT_MS = 2000;
+const BUSY_TRIES = 150; // 5 minutes
+/** Copies a VM. One that is busy, such as with a snapshot, is waited for: a failed copy would stay in the list. */
+async function cloneWhenFree(from, linked, spec) {
+  for (let i = 1; ; i++) {
+    try {
+      return await runner('POST', `/api/vms/${from}/clone${linked ? '?linked=1' : ''}`, spec, LONG);
+    } catch (e) {
+      if (i >= BUSY_TRIES || !isBusy(e)) throw e;
+      await new Promise((r) => setTimeout(r, BUSY_WAIT_MS));
+    }
+  }
+}
+
 export async function provision(vm, { start = false, cloneFrom = null, linked = false, restoreFrom = null, appliance = null, location = null } = {}) {
   try {
     if (vm.pending?.downloadName) await waitForDownload(vm.pending.downloadName, vm);
     vm.pending = { stage: restoreFrom ? 'restoring' : cloneFrom ? 'cloning' : appliance ? 'importing' : 'preparing' };
     const spec = { ...specFor(vm), location };
     if (restoreFrom) await runner('POST', '/api/backups/restore', { dest: backupDir(), path: restoreFrom, spec }, LONG);
-    else if (cloneFrom) await runner('POST', `/api/vms/${cloneFrom}/clone${linked ? '?linked=1' : ''}`, spec, LONG);
+    else if (cloneFrom) await cloneWhenFree(cloneFrom, linked, spec);
     else if (appliance) {
       const r = await runner('POST', `/api/vms/${vm.id}/import-appliance`, { name: appliance, location, vmName: vm.name }, LONG);
       vm.diskGB = r.bootSizeGB;
       vm.disks = r.disks.map((d) => ({ ...d, addedAt: new Date().toISOString() }));
       await runner('POST', `/api/vms/${vm.id}/prepare`, specFor(vm), LONG);
-    } else await runner('POST', `/api/vms/${vm.id}/prepare`, spec, LONG);
+    } else rememberSizes(vm, (await runner('POST', `/api/vms/${vm.id}/prepare`, spec, LONG)).sizes);
     delete vm.pending;
     saveDb();
   } catch (e) {

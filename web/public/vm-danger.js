@@ -18,7 +18,7 @@ function deleteModal(page) {
   const m = modal(`Delete ${vm.name}`, `<div class="stack">
     <div class="hint" id="del-hint"></div>
     <label class="check"><input type="checkbox" name="permanent" ${tart ? 'checked disabled' : ''}> Delete permanently (can't be undone)</label>
-    <label>Type the machine name to confirm<input name="confirmName" autocomplete="off" spellcheck="false" placeholder="${esc(vm.name)}"></label>
+    <label>Type the machine name to confirm<input name="confirmName" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${esc(vm.name)}"></label>
   </div>`, '<button class="btn" data-close>Cancel</button><button class="btn danger" id="del-go" disabled>Delete</button>');
   const perm = $('[name=permanent]', m.root), typed = $('[name=confirmName]', m.root), go = $('#del-go', m.root);
   const sync = () => {

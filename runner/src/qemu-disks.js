@@ -8,7 +8,7 @@ import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js'
 import { saveUnattend, legacyWindows } from './windrivers.js';
 import { hardwareSetupPatch, diskGeometry, isWindows95 } from './win9x.js';
 import { withVm } from './vmlock.js';
-import { checkImage } from './imagecheck.js';
+import { checkImage, checkIsImage } from './imagecheck.js';
 import { onDisk } from './durable.js';
 import { convert, roomCheck } from './imgconvert.js';
 import { paths, DISK_ID_RE, extraDiskFile, allDisks, requireStopped, err409 } from './qemu-paths.js';
@@ -18,7 +18,7 @@ import { paths, DISK_ID_RE, extraDiskFile, allDisks, requireStopped, err409 } fr
  * grows it to sizeGB. `finish` changes the new disk before it gets its name.
  */
 async function diskFromImage(k, src, file, sizeGB, finish = async () => {}) {
-  await checkImage(src, { folder: path.dirname(src) });
+  checkIsImage(await checkImage(src, { folder: path.dirname(src) }), path.basename(src));
   const ko = k ? k.objects : [];
   const tmp = file + '.tmp';
   try {
@@ -32,6 +32,12 @@ async function diskFromImage(k, src, file, sizeGB, finish = async () => {}) {
   }
 }
 
+/** A VM that was used before and whose disk file is gone must not go on with a new, empty one: that looks like lost data, and hides that the file can be put back. */
+function refuseIfDiskIsGone(p, file) {
+  if (fs.existsSync(file) || !(fs.existsSync(path.join(p.dir, 'last-command.txt')) || fs.existsSync(p.vars))) return;
+  throw err409(`This VM's disk is missing: ${path.basename(file)} isn't in its folder any more (${fs.realpathSync(p.dir)}). Put the file back there, or restore a backup as a new VM.`);
+}
+
 /** Create the VM's directory and disk image (idempotent). */
 export async function prepare(spec, { regenerateSeed = false } = {}) {
   const p = paths(spec.id);
@@ -39,6 +45,7 @@ export async function prepare(spec, { regenerateSeed = false } = {}) {
   const img = which('qemu-img');
   if (!img) throw new Error('qemu-img not found. Install QEMU (brew install qemu).');
   const size = Math.max(1, Math.min(4096, parseInt(spec.diskGB, 10) || 32));
+  for (const f of [p.disk, ...(spec.disks || []).filter((d) => DISK_ID_RE.test(d.id)).map((d) => extraDiskFile(spec.id, d.id))]) refuseIfDiskIsGone(p, f);
   await crypt.withKey(spec.id, async (k) => {
   const ko = k ? k.objects : [];
   const kc = k ? k.create : [];
@@ -124,6 +131,13 @@ export async function oldWindowsDisk(id) {
 async function virtualSize(file, force = false, k = null) {
   const { stdout } = await run(which('qemu-img'), ['info', ...(force ? ['-U'] : []), '--output=json', ...(k ? k.objects : []), ...crypt.imgArgs(k, file)]);
   return JSON.parse(stdout)['virtual-size'];
+}
+
+/** Every disk's size in GB: { boot, d1, … }. Works while the VM runs or is locked. */
+export async function diskSizes(id) {
+  const out = {};
+  for (const d of allDisks(id)) out[d.diskId || 'boot'] = Math.max(1, Math.ceil((await virtualSize(d.file, true)) / 1024 ** 3));
+  return out;
 }
 
 export async function resizeDisk(id, diskGB, diskId = null) {

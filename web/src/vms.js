@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { PROFILES } from './catalog.js';
 import {
   RUNNER_URL, RUNNER_TOKEN, LONG, OLD_WINDOWS, db, saveDb, findVm, runner, specFor, actionOf, wrap, bad,
-  audit, qemuVmFor, isBusy, SUSPEND_MS,
+  audit, qemuVmFor, refuseIfLocked, isBusy, SUSPEND_MS,
 } from './core.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { library, refreshLibrary, inLibrary, ensureVirtioDrivers, VIRTIO_WAIT } from './library.js';
@@ -71,6 +71,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   if (src.pending) throw bad('That VM is still being set up', 409);
   const st = await runner('GET', `/api/vms/${src.id}/status?engine=${src.engine}`);
   if (st.running) throw bad('Shut the VM down before you clone it', 409);
+  await refuseIfLocked(src);
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const used = await takenPorts([...(src.portForwards || []).map((f) => f.host + 1), ...(src.rdp?.port ? [33890] : [])]);
@@ -124,6 +125,7 @@ vmsRoutes.post('/api/vms/:id/deploy', wrap(async (req, res) => {
   const tpl = findVm(req.params.id);
   if (!tpl) throw bad('not found', 404);
   if (!tpl.template) throw bad('That VM is not a template', 400);
+  await refuseIfLocked(tpl);
   const b = req.body || {};
   const location = cleanLocation(b.location);
   await refreshLibrary();
@@ -131,7 +133,7 @@ vmsRoutes.post('/api/vms/:id/deploy', wrap(async (req, res) => {
   const used = await takenPorts((tpl.portForwards || []).map((f) => f.host + 1));
   const { autostart: _on, notes: _notes, ...rest } = copyOf(tpl); // the template's notes are about the template
   const overrides = {
-    name: b.name || `${tpl.name}-${Math.random().toString(36).slice(2, 6)}`,
+    name: b.name || `${tpl.name.slice(0, 59)}-${Math.random().toString(36).slice(2, 6)}`,
     cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart, network: b.network,
   };
   if (tpl.cloudInit || b.cloudInit) overrides.cloudInit = { ...(tpl.cloudInit || {}), ...(b.cloudInit || {}) };
@@ -277,6 +279,8 @@ vmsRoutes.delete('/api/vms/:id', wrap(async (req, res) => {
 
 /** Start a VM, from its page or on its schedule. Returns what the page should say about it. */
 export async function startVm(vm) {
+  // with the Mac, from a shared link…: whatever asks, it would write to the disk that linked VMs stand on
+  if (vm.template) throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (vm.exportJob?.state === 'running') throw bad('The VM is being exported. Wait for the export to finish before starting it.', 409);
   await refreshLibrary();
   if (vm.iso && library.known && !inLibrary(vm.iso)) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
@@ -301,7 +305,6 @@ vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'
   const a = req.params.action;
   if (vm.pending) throw bad('This VM is still being set up', 409);
   if (a === 'kill' || a === 'reset') refuseIfProtected(vm, a === 'kill' ? 'forced off' : 'reset');
-  if (vm.template && a === 'start') throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (a === 'start') {
     res.locals.startInfo = await startVm(vm);
   } else if (a === 'stop' || a === 'kill') {

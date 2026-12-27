@@ -2,7 +2,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { backupDue } from './schedule.js';
-import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit, deviceLoginOn, ensureBackupDir } from './core.js';
+import { db, saveDb, findVm, runner, refuseIfLocked, isBusy, wrap, bad, audit, deviceLoginOn, ensureBackupDir } from './core.js';
 import { alertOwner } from './alerts.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { takenPorts, freePort, validateSaved } from './vm-fields.js';
@@ -57,7 +57,7 @@ async function pumpBackups() {
         if (++missed >= MISSES) throw e;
       }
     }
-    if (j.state !== 'done') throw new Error(j.error || 'backup failed');
+    if (j.state !== 'done') throw Object.assign(new Error(j.error || 'backup failed'), { status: j.errorStatus });
     again.delete(vm.id);
     vm.lastBackup = { at: started, ok: true, reason, path: j.result.path, sizeBytes: j.result.sizeBytes, live: j.result.live };
     console.log(`backup: ${vm.name} -> ${j.result.path}`);
@@ -91,6 +91,7 @@ backupsRoutes.post('/api/vms/:id/backup', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
   if (vm.pending) throw bad('This VM is still being set up', 409);
+  await refuseIfLocked(vm);
   await ensureBackupDir();
   queueBackup(vm, 'manual');
   res.json({ ok: true, queued: backupQueue.length + (backupRunning ? 1 : 0) });

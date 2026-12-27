@@ -30,6 +30,11 @@ test('console typing: shifted characters press Shift with the right physical key
   const many = [], from = Date.now();
   await typeInto({ sendKey: () => many.push(Date.now() - from) }, 'abcdefghij');
   assert.ok(many.at(-1) >= 19 * 10, `20 key events in ${many.at(-1)} ms`);
+  // two texts at once are typed one after the other
+  const both = [];
+  const rfb = { sendKey: (key, code, down) => { if (down) both.push(String.fromCharCode(key)); } };
+  await Promise.all([typeInto(rfb, 'abc'), typeInto(rfb, 'xyz')]);
+  assert.equal(both.join(''), 'abcxyz');
   // an emulated guest gets each key held and more time between keys, with the same key presses
   const slow = [], at = [];
   const t0 = Date.now();

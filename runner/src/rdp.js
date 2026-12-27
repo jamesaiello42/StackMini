@@ -107,6 +107,23 @@ export function savePinned(vmDir, fingerprint) {
   fs.writeFileSync(`${vmDir}/rdp-cert.json`, JSON.stringify({ fingerprints: [fingerprint], pinnedAt: new Date().toISOString() }), { mode: 0o600 });
 }
 
+const PIN_MS = 7 * 86400e3;
+/**
+ * The fingerprint guacd should expect, or '' when it isn't known. Windows makes itself a new certificate
+ * about every six months, and guacd refuses one that isn't pinned. So it is read again (read(): through
+ * the guest agent, like the first time) when the pin is a week old, or `doubt`: the last connection failed.
+ */
+export async function currentPin(vmDir, read, { doubt = false, now = Date.now() } = {}) {
+  const pinned = pinnedFingerprints(vmDir);
+  let at = 0;
+  try { at = Date.parse(JSON.parse(fs.readFileSync(`${vmDir}/rdp-cert.json`, 'utf8')).pinnedAt) || 0; } catch { /* not pinned yet */ }
+  if (pinned && !doubt && now - at < PIN_MS) return pinned;
+  const fingerprint = await read().catch(() => null);
+  if (!fingerprint) return pinned; // no answer: go by what is known
+  savePinned(vmDir, fingerprint);
+  return fingerprint;
+}
+
 /** Does something answer on host:port? (Windows' RDP service, once it's on and booted) */
 export function probe({ host, port }, timeoutMs = 1500) {
   return new Promise((resolve) => {

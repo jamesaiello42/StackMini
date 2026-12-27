@@ -198,7 +198,7 @@ const ROSETTA_FILES = {
 export const NETWORK_BY_MAC = 'version: 2\nethernets:\n  all:\n    match:\n      name: "en*"\n    dhcp4: true\n    dhcp-identifier: mac\n';
 
 export function buildSeed(ci, { id, hostname, shares, rosetta = false, dhcpByMac = false }) {
-  const host = String(hostname || id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || `vm-${id}`;
+  const host = String(hostname || id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, '').slice(0, 63).replace(/-+$/, '') || `vm-${id}`;
   return makeIso({
     'user-data': buildUserData(ci, host, shares, { rosetta }),
     'meta-data': `instance-id: vmm-${id}-${Date.now()}\nlocal-hostname: ${host}\n`,

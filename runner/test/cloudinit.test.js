@@ -52,6 +52,8 @@ test('Rosetta seed: mounts the rosetta share, registers x86_64 ELF, DHCP by MAC'
 });
 
 test('seed hostname is sanitized', () => {
+  const long = buildSeed({ username: 'dev' }, { id: 'ab12', hostname: `${'a'.repeat(62)} box` }).toString('latin1');
+  assert.match(long, /local-hostname: a{62}\n/, "a long name isn't cut right after a hyphen: that is no valid host name");
   const iso = buildSeed({ username: 'dev', password: 'x' }, { id: 'ab12', hostname: 'My Dev Box!' }).toString('latin1');
   assert.ok(iso.includes('local-hostname: my-dev-box'));
 });

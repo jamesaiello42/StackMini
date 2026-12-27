@@ -70,7 +70,7 @@ export function startDownload(url, name, { room = roomCheck(isoDir()) } = {}) {
       d.state = 'done';
     } catch (e) {
       d.state = controller.signal.aborted ? 'cancelled' : 'error';
-      d.error = e.message;
+      d.error = [e.message, e.cause?.message].filter(Boolean).join(': '); // "fetch failed" alone says nothing
       fs.rmSync(part, { force: true });
     }
     setTimeout(() => downloads.delete(id), 60_000).unref?.();

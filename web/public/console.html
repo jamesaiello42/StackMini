@@ -194,6 +194,7 @@
       clearTimeout(retryTimer);
       if (ended) return;
       if (rfb) { rfb.disconnect(); rfb = null; }
+      if (rec.recorder?.state === 'recording') rec.recorder.stop(); // saves it: it would go on filming the old, frozen screen
       $('#screen').innerHTML = '';
       setConn('Connecting…');
       const c = await info().catch(() => ({ offline: true }));
@@ -240,7 +241,7 @@
         }
         setConn('Waiting for VM…');
         overlay(check ? 'Getting the sandbox ready. Its screen shows up here in a moment…' : 'The VM is not running yet (or its display is still starting). Retrying…');
-        if (check || retries++ < 60) later(connect, 2000);
+        later(connect, check || retries++ < 60 ? 2000 : 10000); // off for a while: look less often, but don't stop
         return;
       }
       overlay('');
@@ -269,7 +270,7 @@
         setConn(e.detail.clean ? 'Disconnected' : 'Connection lost', 'bad');
         // a share link checks the link again first: it ends the page if the link was turned off
         overlay(shareToken ? 'Disconnected. Reconnecting…' : 'Disconnected. If the VM was shut down, start it again from the dashboard.');
-        if (shareToken || retries++ < 30) later(connect, shareToken ? 2000 : 3000);
+        later(connect, shareToken ? 2000 : retries++ < 30 ? 3000 : 10000);
       });
       rfb.addEventListener('credentialsrequired', () => {
         const pw = prompt('VNC password');

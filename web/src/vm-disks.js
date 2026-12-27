@@ -1,6 +1,6 @@
 // A VM's disks: snapshots, extra disks, moving and compacting.
 import express from 'express';
-import { LONG, db, saveDb, findVm, runner, specFor, wrap, bad, audit, qemuVmFor } from './core.js';
+import { LONG, db, saveDb, findVm, runner, specFor, wrap, bad, audit, qemuVmFor, rememberSizes } from './core.js';
 import { ISO_RE, cleanLocation, DISK_RE } from './names.js';
 import { refreshLibrary, inLibrary } from './library.js';
 import { withStatus } from './provision.js';
@@ -11,6 +11,10 @@ import { noteOf, setNote } from './snap-notes.js';
 export const vmDisksRoutes = express.Router();
 
 // ---------- snapshots ----------
+/** A template's disk is read-only, and going back on it would break the linked VMs. (macOS copies stand on their own.) */
+function refuseIfTemplate(vm) {
+  if (vm.template && vm.engine === 'qemu') throw bad("A template's disk is locked, so its snapshots can't be changed or used. Convert the template back to a VM first.", 409);
+}
 vmDisksRoutes.get('/api/vms/:id/snapshots', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
@@ -21,6 +25,7 @@ vmDisksRoutes.get('/api/vms/:id/snapshots', wrap(async (req, res) => {
 vmDisksRoutes.post('/api/vms/:id/snapshots', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
+  refuseIfTemplate(vm);
   const name = String(req.body?.name || '').trim() || stamp();
   const r = await runner('POST', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`, { name }, LONG);
   setNote(vm, name, req.body?.note);
@@ -40,21 +45,25 @@ vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res)
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
   if (vm.pending) throw bad('This VM is busy', 409);
+  refuseIfTemplate(vm);
   refuseIfProtected(vm, 'put back to a snapshot');
   // a live snapshot of a shut-down VM is restored by starting the VM from it
-  const body = vm.engine === 'qemu' && !vm.template ? { spec: specFor(vm) } : {};
+  const body = vm.engine === 'qemu' ? { spec: specFor(vm) } : {};
   const r = await runner('POST', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}/restore?engine=${vm.engine}`, body, LONG);
   audit(req, 'snapshot-restore', vm, { snapshot: req.params.name });
+  // a disk that was made bigger after the snapshot has its old size again
+  rememberSizes(vm, r.sizes);
   if (r.started) {
     delete vm.startError;
     vm.lastAction = { action: 'start', at: new Date().toISOString() };
-    saveDb();
   }
+  saveDb();
   res.json(r);
 }));
 vmDisksRoutes.delete('/api/vms/:id/snapshots/:name', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
+  refuseIfTemplate(vm);
   const r = await runner('DELETE', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}?engine=${vm.engine}`, undefined, LONG);
   setNote(vm, req.params.name, '');
   audit(req, 'snapshot-delete', vm, { snapshot: req.params.name });

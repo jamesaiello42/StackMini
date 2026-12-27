@@ -270,6 +270,22 @@ function checkGuestPath(p, win) {
   if (win ? !/^[a-zA-Z]:[\\/]/.test(p) && !p.startsWith('\\\\') : !p.startsWith('/')) throw err(400, 'use an absolute path');
 }
 
+/**
+ * Lists the folder $1 as "type, size, changed, name" lines; a link to a file has the type lf. The find of Alpine and other small systems
+ * (BusyBox) has no -printf: there each file is asked about by itself.
+ */
+export const LIST_SCRIPT = `[ -d "$1" ] || { echo "No such folder: $1" >&2; exit 1; }
+[ -r "$1" ] && cd "$1" || { echo "Can't open $1" >&2; exit 1; }
+if find . -maxdepth 0 -printf "" 2>/dev/null; then
+  find . -mindepth 1 -maxdepth 1 -printf "%y%Y\\t%s\\t%T@\\t%f\\n" | head -n 2000
+else
+  for f in * .[!.]* ..?*; do
+    if [ -L "$f" ]; then t=l; [ ! -f "$f" ] || t=lf; elif [ -d "$f" ]; then t=d; elif [ -e "$f" ]; then t=f; else continue; fi
+    s=$(stat -c '%s %Y' "./$f" 2>/dev/null)
+    printf '%s\\t%s\\t%s\\t%s\\n' "$t" "\${s% *}" "\${s#* }" "$f"
+  done | head -n 2000
+fi`;
+
 /** List a folder in the guest: [{ name, type: 'dir'|'file'|'link', size, mtime }] */
 export async function list(a, info, dir) {
   const win = info.os === 'windows';
@@ -283,12 +299,12 @@ Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop | Select-Object -First 20
   "$t\`t$s\`t$([int64]([DateTimeOffset]$_.LastWriteTimeUtc).ToUnixTimeSeconds())\`t$($_.Name)"
 }`);
   } else {
-    r = await sh(a, '[ -d "$1" ] || { echo "No such folder: $1" >&2; exit 1; }; find "$1" -mindepth 1 -maxdepth 1 -printf "%y\\t%s\\t%T@\\t%f\\n" | head -n 2000', [dir]);
+    r = await sh(a, LIST_SCRIPT, [dir]);
   }
   if (r.code !== 0) throw err(404, (r.err || r.out).trim().split('\n').pop() || `Can't open ${dir}`);
   const entries = r.out.split('\n').filter(Boolean).map((line) => {
     const [t, size, mtime, ...rest] = line.replace(/\r$/, '').split('\t');
-    return { name: rest.join('\t'), type: t === 'd' ? 'dir' : t === 'l' ? 'link' : 'file', size: Number(size) || 0, mtime: Math.round(Number(mtime) || 0) };
+    return { name: rest.join('\t'), type: t[0] === 'd' ? 'dir' : t[0] === 'l' ? 'link' : 'file', ...(t === 'lf' ? { toFile: true } : {}), size: Number(size) || 0, mtime: Math.round(Number(mtime) || 0) };
   });
   entries.sort((x, y) => (y.type === 'dir') - (x.type === 'dir') || x.name.localeCompare(y.name));
   return { dir, sep: win ? '\\' : '/', entries };
@@ -337,8 +353,17 @@ export async function writeFile(a, info, dir, name, stream) {
       if (size >= CHUNK) await flush();
     }
     await flush();
-  } finally {
-    await a.cmd('guest-file-close', { handle }).catch(() => {});
+    const open = handle;
+    handle = null;
+    // the end of the file can still be in the agent's memory: a full disk is only told here
+    await a.cmd('guest-file-close', { handle: open }, 60000).catch((e) => { throw err(500, `The file couldn't be written to the end in the VM (is its disk full?): ${e.message.replace(/^guest agent: /, '')}`); });
+  } catch (e) {
+    // cancelled, or the disk is full: half a file under this name would look like the whole one
+    if (handle !== null) await a.cmd('guest-file-close', { handle }).catch(() => {});
+    if (info.canExec && ![503, 504].includes(e.status)) { // else the agent doesn't answer
+      await (win ? powershell(a, `Remove-Item -Force -LiteralPath ${psString(target)}`) : sh(a, 'rm -f -- "$1"', [target])).catch(() => {});
+    }
+    throw e;
   }
   // Linux: the agent runs as root; hand the file to the user
   if (!win && info.user && info.canExec) await sh(a, 'chown -- "$1": "$2"', [info.user, target]).catch(() => {});
@@ -365,26 +390,38 @@ export async function* readFile(a, info, file) {
   }
 }
 
+/**
+ * Mounts share $1 at $2 with options $3, for user $4; $5: ro or rw. One that is mounted already stays
+ * where it is, unless "Read-only" was switched since: then it's mounted again, and at every boot, that way.
+ */
+export const MOUNT_SCRIPT = `set -e
+mode='{ print ($4 ~ /(^|,)ro(,|$)/) ? "ro" : "rw"; exit }'
+target=$(awk -v t="$1" '$1==t && $3=="9p" {print $2; exit}' /proc/mounts | sed 's/\\\\040/ /g')
+if [ -n "$target" ] && [ "$(awk -v t="$1" '$1==t && $3=="9p" '"$mode" /proc/mounts)" != "$5" ]; then
+  umount "$target" 2>/dev/null || { echo "A program in the VM is using $target. Close it (or leave that folder in the terminal), then try again." >&2; exit 1; }
+  set -- "$1" "$target" "$3" "$4" "$5"
+  target=
+fi
+if [ -z "$target" ]; then
+  target="$2"
+  mkdir -p "$target"
+  mount -t 9p -o "$3" "$1" "$target"
+  # remember it for every boot (nofail: boot normally even if the share is removed later)
+  boot=$(awk -v t="$1" '$1==t '"$mode" /etc/fstab 2>/dev/null || true)
+  if [ -n "$boot" ] && [ "$boot" != "$5" ]; then sed -i "/^$1[[:space:]]/d" /etc/fstab; boot=; fi
+  [ -n "$boot" ] || printf '%s %s 9p %s,nofail 0 0\\n' "$1" "$(printf '%s' "$target" | sed 's/ /\\\\040/g')" "$3" >> /etc/fstab
+fi
+# with mapped-xattr, ownership lives in the guest: let the user write to the share's top folder
+if [ -n "$4" ] && [ "$5" != ro ]; then chown "$4": "$target" 2>/dev/null || true; fi
+printf '%s' "$target"`;
+
 /** Linux guests: mount a 9p shared folder now and at every boot. */
 export async function mountShare(a, info, { tag, mountpoint, readonly }) {
   if (info.os === 'windows') throw err(400, 'Windows has no driver for this kind of shared folder. See the shared folders help.');
   if (!/^[\w-]{1,31}$/.test(tag || '')) throw err(400, 'invalid share tag');
   if (!/^\/[\w.\-/ ]{1,200}$/.test(mountpoint || '') || mountpoint.split('/').includes('..')) throw err(400, 'invalid mount point');
   const opts = `trans=virtio,version=9p2000.L,msize=524288${readonly ? ',ro' : ''}`;
-  const r = await sh(a, `set -e
-# already mounted (e.g. by cloud-init at boot)? then just report where
-target=$(awk -v t="$1" '$1==t && $3=="9p" {print $2; exit}' /proc/mounts | sed 's/\\\\040/ /g')
-if [ -z "$target" ]; then
-  target="$2"
-  mkdir -p "$target"
-  mount -t 9p -o "$3" "$1" "$target"
-  # remember it for every boot (nofail: boot normally even if the share is removed later)
-  grep -qs "^$1[[:space:]]" /etc/fstab || printf '%s %s 9p %s,nofail 0 0\\n' "$1" "$(printf '%s' "$target" | sed 's/ /\\\\040/g')" "$3" >> /etc/fstab
-fi
-# with mapped-xattr, ownership lives in the guest: let the user write to the share's top folder
-if [ -n "$4" ] && [ "$5" != ro ]; then chown "$4": "$target" 2>/dev/null || true; fi
-printf '%s' "$target"`,
-  [tag, mountpoint, opts, info.user || '', readonly ? 'ro' : 'rw']);
+  const r = await sh(a, MOUNT_SCRIPT, [tag, mountpoint, opts, info.user || '', readonly ? 'ro' : 'rw']);
   if (r.code !== 0) throw err(500, (r.err || r.out).trim() || 'mount failed');
   const where = r.out.trim() || mountpoint;
   return { ok: true, mountpoint: where, already: where !== mountpoint };

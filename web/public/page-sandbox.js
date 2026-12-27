@@ -78,7 +78,7 @@ async function drawCheckTemplates() {
   box.innerHTML = `<h2 class="u-h2">Test templates</h2>
     <div class="hint">File checks run a file you don't trust in a throwaway copy of a test template. Set one up like a normal VM while it has internet: install Windows (or Linux), the QEMU guest agent (Windows: <b>virtio-win-guest-tools</b> from the VirtIO drivers disc) and what your files need. Keep Microsoft Defender on: what it finds counts as a red flag. Then, while the VM runs, click <b>Check</b>; shut it down and click <b>Make test template</b>. That isolates it for good, and every copy of it too.</div>
     ${tpls.length ? `<div class="stack">${tpls.map((t) => `<div><b>✅ ${esc(t.name)}</b> <span class="hint">${esc(t.os)} · ${esc(t.arch || '')}</span></div>`).join('')}</div>` : ''}
-    ${tpls.length ? '<div class="hint">To change a test template (for example to turn on auto sign-in), turn it back into a VM first (its menu on the Machines page), start it, and choose it below. Make it a test template again when you are done.</div>' : ''}
+    ${tpls.length ? '<div class="hint">To change a test template (for example to turn on auto sign-in), turn it back into a VM first (<b>Convert back to a VM</b> on its page), start it, and choose it below. Make it a test template again when you are done.</div>' : ''}
     ${cands.length ? `<div class="grid2 u-items-center">
       <label>VM<select id="ct-vm"><option value="">Choose a VM…</option>${cands.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} (${esc(v.os)}${v.status?.running ? ', running' : ''})</option>`).join('')}</select></label>
       <div class="btn-row"><button class="btn" id="ct-check">Check</button><button class="btn primary" id="ct-make">Make test template</button></div>

@@ -7,10 +7,10 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { withVm, busyWith } from '../src/vmlock.js';
-import { checkImage, filesNamedBy } from '../src/imagecheck.js';
+import { checkImage, checkIsImage, filesNamedBy } from '../src/imagecheck.js';
 import { vmDir, isoDir, vmProcessAlive, which } from '../src/util.js';
 import { argsHash, buildArgs, finishResume, settle, paths, status, stop, resume, checkDiskError } from '../src/qemu.js';
 
@@ -202,6 +202,24 @@ test("USB sound is out of the VM while its memory is saved, and back when it sta
   assert.deepEqual(did(), ['device_add']);
 });
 
+test("resetting a VM that is off and deleting a snapshot that isn't there say so", async (t) => {
+  const { deleteSnapshot } = await import('../src/qemu-snapshots.js');
+  const { reset } = await import('../src/qemu-live.js');
+  const { paths } = await import('../src/qemu-paths.js');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-img-'));
+  fs.writeFileSync(path.join(bin, 'qemu-img'), `#!/bin/sh\necho "$1" >> '${path.join(bin, 'log')}'\necho '{"snapshots":[{"name":"one","date-sec":1,"vm-state-size":0}]}'\n`, { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  const p = paths('offvm001');
+  t.after(() => { process.env.PATH = before; for (const d of [bin, p.dir]) fs.rmSync(d, { recursive: true, force: true }); });
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.disk, '');
+  await assert.rejects(reset('offvm001'), { status: 409, message: 'The VM is not running' });
+  await assert.rejects(deleteSnapshot('offvm001', 'two'), { status: 404, message: 'No such snapshot' });
+  assert.deepEqual(await deleteSnapshot('offvm001', 'one'), { ok: true });
+  assert.ok(fs.readFileSync(path.join(bin, 'log'), 'utf8').includes('snapshot'), 'the one that is there is deleted');
+});
+
 test("live snapshot: refused when the VM's memory doesn't fit on its drive", async () => {
   const { roomForMemory } = await import('../src/qemu-snapshots.js');
   const GB = 1024 ** 3;
@@ -330,6 +348,44 @@ test('backups: a list survives folders that are no backups, and a cut-off backup
   while (getJob(job.id).state === 'running') await wait(20);
   assert.equal(getJob(job.id).state, 'error');
   assert.deepEqual(fs.readdirSync(path.join(dest, `web-${id}`)).sort(), ['2025-01-01T00-00-00', '2026-01-01T00-00-00', 'my own.partial']);
+});
+
+test("backups: the VM's settings files match its disks, old ones go after a rename too, and a busy VM is told apart", async (t) => {
+  const { startBackup, getJob } = await import('../src/backup.js');
+  const id = 'bkmatch1';
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-bk-'));
+  fs.mkdirSync(vmDir(id), { recursive: true });
+  fs.writeFileSync(path.join(vmDir(id), 'disk.qcow2'), 'disk');
+  fs.writeFileSync(path.join(vmDir(id), 'efi-vars.fd'), 'as copied');
+  cleanups.push(() => { for (const d of [vmDir(id), dest]) fs.rmSync(d, { recursive: true, force: true }); });
+  // while it compresses, the VM changes
+  tools(t, { 'qemu-img': `for last; do :; done
+case "$*" in *" -c "*) echo 'changed since' > '${vmDir(id)}/efi-vars.fd'; echo '{}' > '${vmDir(id)}/encryption.json';; esac
+echo copy > "$last"` });
+  const old = (folder, set) => {
+    fs.mkdirSync(path.join(dest, folder, set), { recursive: true });
+    fs.writeFileSync(path.join(dest, folder, set, 'vm.json'), '{}');
+  };
+  for (const day of ['01', '02', '03']) old(`before-${id}`, `2026-01-${day}T00-00-00`);
+  old('before-another1', '2025-01-01T00-00-00');
+  const finished = async (job) => { while (getJob(job.id).state === 'running') await wait(20); return getJob(job.id); };
+
+  const job = await finished(startBackup({ id, name: 'after' }, { dest, keep: 2 }));
+  assert.equal(job.error, undefined);
+  const set = path.join(dest, job.result.path);
+  assert.equal(fs.readFileSync(path.join(set, 'efi-vars.fd'), 'utf8'), 'as copied');
+  assert.equal(fs.existsSync(path.join(set, 'encryption.json')), false, 'its disk was copied before it was encrypted');
+  assert.deepEqual(fs.readdirSync(path.join(dest, `before-${id}`)), ['2026-01-03T00-00-00']);
+  assert.equal(fs.readdirSync(path.join(dest, 'before-another1')).length, 1, 'of another VM');
+
+  fs.rmSync(path.join(vmDir(id), 'encryption.json'));
+  let free;
+  const other = withVm(id, 'getting a snapshot', () => new Promise((r) => { free = r; }));
+  const busy = await finished(startBackup({ id, name: 'after' }, { dest, keep: 2 }));
+  assert.equal(busy.errorStatus, 409);
+  assert.match(busy.error, /^This VM is busy: it's getting a snapshot/);
+  free();
+  await other;
 });
 
 test("a backup or a restore never fills the VMs' drive", async () => {
@@ -936,4 +992,125 @@ test('image library: nothing new while it is being moved, a finished download ne
   await setStorage({ isoDir: null, moveIsos: true });
   fs.rmSync(path.join(from, 'raced.iso'));
   fs.rmSync(to, { recursive: true, force: true });
+});
+
+test("a sandbox run goes on when the VM's agent is silent for a moment, and keeps the exit code it was told", async () => {
+  const { runCommand } = await import('../src/sandbox.js');
+  const { p } = await fakeQemu('sbx0000ddd1', {});
+  const log = path.join(process.env.VMM_DATA_DIR, 'sandbox', 'sbx0000ddd1');
+  fs.mkdirSync(log, { recursive: true });
+  cleanups.push(() => fs.rmSync(log, { recursive: true, force: true }));
+  let asked = 0, reads = 0, told = false;
+  const agent = net.createServer((c) => {
+    c.on('error', () => {});
+    c.on('data', (d) => {
+      for (const line of d.toString().split('\n').filter(Boolean)) {
+        const { execute, arguments: args } = JSON.parse(line);
+        if (execute === 'guest-exec-status' && args.pid === 7 && ++asked === 1) return c.destroy(); // too busy to answer
+        if (execute === 'guest-file-open' && ++reads === 1) return c.destroy(); // the end was told, the output wasn't read
+        const answer = {
+          'guest-sync': () => args.id,
+          'guest-exec': () => ({ pid: args.path === '/bin/sh' && args.arg.includes('make') ? 7 : 1 }),
+          'guest-exec-status': () => {
+            if (args.pid === 1) return { exited: true, exitcode: 0 };
+            assert.ok(!told, 'it is told only once');
+            told = true;
+            return { exited: true, exitcode: 3 };
+          },
+          'guest-file-open': () => 5,
+          'guest-file-read': () => ({ count: 0, 'buf-b64': '', eof: true }),
+        }[execute]?.() ?? {};
+        c.write(`${JSON.stringify({ return: answer })}\n`);
+      }
+    });
+  });
+  await new Promise((r) => agent.listen(p.qga, r));
+  cleanups.push(() => agent.close());
+  const r = { id: 'sbx0000ddd1', user: 'root', command: 'make', network: 'none' };
+  assert.deepEqual(await runCommand(r, {}, p, () => 60_000), { code: 3 });
+  assert.equal(asked, 2);
+});
+
+test('disk sizes: every disk, rounded up to whole GB', async (t) => {
+  const { diskSizes } = await import('../src/qemu-disks.js');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-img-'));
+  // a qemu-img that says what is in the file it is asked about (its last argument)
+  fs.writeFileSync(path.join(bin, 'qemu-img'), '#!/bin/sh\nfor f; do :; done\necho "{\\"virtual-size\\": $(cat "$f")}"\n', { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); });
+  const p = paths('sizes001');
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.disk, String(3 * 1024 ** 3));
+  fs.writeFileSync(path.join(p.dir, 'disk-d2.qcow2'), String(1024 ** 3 + 1));
+  assert.deepEqual(await diskSizes('sizes001'), { boot: 3, d2: 2 });
+});
+
+test('a VM whose disk file is gone is not given an empty one', async (t) => {
+  const { prepare } = await import('../src/qemu-disks.js');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-img-'));
+  // a qemu-img that only makes the file: create -f qcow2 FILE SIZE
+  fs.writeFileSync(path.join(bin, 'qemu-img'), '#!/bin/sh\necho new > "$4"\n', { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); });
+  const spec = { id: 'gonedisk1', name: 'gone', diskGB: 1, disks: [{ id: 'd1', sizeGB: 1 }] };
+  await prepare(spec);
+  const p = paths(spec.id);
+  const extra = path.join(p.dir, 'disk-d1.qcow2');
+  assert.ok(fs.existsSync(p.disk) && fs.existsSync(extra), 'a new VM gets its disks');
+  fs.rmSync(p.disk);
+  await prepare(spec); // never started: nothing can be lost
+  fs.writeFileSync(path.join(p.dir, 'last-command.txt'), 'qemu');
+  await prepare(spec);
+  for (const f of [p.disk, extra]) {
+    fs.renameSync(f, `${f}.away`);
+    await assert.rejects(prepare(spec), (e) => e.status === 409 && e.message.includes(`${path.basename(f)} isn't in its folder`));
+    assert.ok(!fs.existsSync(f));
+    fs.renameSync(`${f}.away`, f);
+  }
+  await prepare(spec);
+});
+
+test('a web page or an empty file saved as a disk image is refused, real images are not', () => {
+  const raw = { format: 'raw', 'virtual-size': 4096 };
+  assert.throws(() => checkIsImage(raw, 'ubuntu.qcow2'), /isn't a \.qcow2 disk image inside.*get it again/);
+  assert.throws(() => checkIsImage(raw, 'old.VMDK'), /isn't a \.VMDK/);
+  assert.throws(() => checkIsImage({ format: 'raw', 'virtual-size': 0 }, 'empty.img'), /is empty/);
+  checkIsImage(raw, 'disk.img');
+  checkIsImage(raw, 'disk.raw');
+  checkIsImage(raw, 'disk-flat.vmdk'); // the data half of a VMware disk
+  checkIsImage({ format: 'qcow2', 'virtual-size': 4096 }, 'ubuntu.img');
+  checkIsImage({ format: 'qcow2', 'virtual-size': 4096 }, 'ubuntu.qcow2');
+});
+
+test("sandbox: the command runs as the user where there is no runuser (Alpine), with its folder, settings and exit code", async (t) => {
+  const { RUN_AS_USER } = await import('../src/sandbox.js');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-su-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // a login shell without this computer's own profile
+  fs.writeFileSync(path.join(dir, 'bash'), '#!/bin/sh\n[ "$1" = -lc ] || exit 98\nexec /bin/sh -c "$2"\n', { mode: 0o755 });
+  // su -s SHELL USER -c COMMAND, and nothing else
+  fs.writeFileSync(path.join(dir, 'su'), '#!/bin/sh\n[ "$1 $3 $4" = "-s dev -c" ] || exit 99\nexec "$2" -c "$5"\n', { mode: 0o755 });
+  const out = path.join(dir, 'out');
+  const command = 'echo "a  b" $A [$VMM_COMMAND]; pwd; exit 5';
+  const r = spawnSync('/bin/sh', ['-c', RUN_AS_USER.replace('/work', dir), 'sh', out, command, 'dev'], { env: { PATH: dir, A: '1', HOME: dir } });
+  assert.deepEqual([r.status, fs.readFileSync(out, 'utf8')], [5, `a  b 1 []\n${dir}\n`]);
+});
+
+test("sandbox: the project is packed without the Mac's ._ files and the folders to skip", async (t) => {
+  const { packFolder } = await import('../src/sandbox.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-pack-'));
+  const before = process.env.PATH;
+  t.after(() => { process.env.PATH = before; fs.rmSync(dir, { recursive: true, force: true }); });
+  const project = path.join(dir, 'project');
+  fs.mkdirSync(path.join(project, 'node_modules'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'node_modules', 'big.js'), 'x');
+  fs.writeFileSync(path.join(project, 'app.js'), 'x');
+  // like the Mac's: it packs a ._ file too, unless it's told not to
+  fs.writeFileSync(path.join(dir, 'tar'), `#!/bin/sh\n[ "$COPYFILE_DISABLE" = 1 ] || echo x > '${project}/._app.js'\nexec '${which('tar')}' "$@"\n`, { mode: 0o755 });
+  process.env.PATH = `${dir}:${before}`;
+  const tgz = path.join(dir, 'project.tgz');
+  await packFolder({ path: project, exclude: ['node_modules'] }, tgz);
+  assert.deepEqual(spawnSync('tar', ['-tzf', tgz], { encoding: 'utf8' }).stdout.trim().split('\n').sort(), ['./', './app.js']);
 });

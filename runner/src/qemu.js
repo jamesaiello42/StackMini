@@ -472,6 +472,8 @@ async function launch(spec, { paused = false, shareChange = false } = {}) {
     frontsReady(spec.id);
   } catch (e) {
     closeFronts(spec.id);
+    const taken = /host forwarding rule '(?:tcp|udp):[^:']*:(\d+)-/.exec(e.message);
+    if (taken) throw Object.assign(new Error(`Port ${taken[1]} is used by another program or VM. Choose another port under Forwarded ports.`), { status: 409 });
     throw new Error(e.message.replace(/\s+/g, ' ').slice(0, 800));
   } finally {
     if (encrypted) fs.rmSync(keyFile, { force: true });
@@ -505,6 +507,14 @@ export async function stop(id, { force = false } = {}) {
     await qmp(p.qmp, 'system_powerdown');
   }
   return { ok: true };
+}
+
+/** When the VM was suspended, or paused (ms since 1970); NaN when it isn't. */
+export function suspendedAt(id) {
+  try { return Date.parse(JSON.parse(fs.readFileSync(paths(id).stateInfo, 'utf8')).suspendedAt); } catch { return NaN; }
+}
+export function pausedAt(id) {
+  try { return fs.statSync(paths(id).paused).mtimeMs; } catch { return NaN; }
 }
 
 export async function resume(id) {

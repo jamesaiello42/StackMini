@@ -27,12 +27,15 @@ export const autoSignIns = [];
 export const busyPorts = []; // what other programs on the Mac have
 export const suspended = new Set();
 export const crashed = new Set();
+export const locked = new Set(); // encrypted, and their password isn't known
 const paused = new Set();
 export const sandboxRuns = [];
 export const fileChecks = [];
 export const uploads = [];
 export const bodies = {};
 const trashed = [];
+export const cloneBusy = new Map(); // VM id -> how many more times the runner says it's busy when it is cloned
+export const lanFails = new Set(); // VMs whose Remote Desktop the runner can't open to the network
 export const startFails = new Map(); // VM id -> status the runner answers a start with
 
 before(async () => {
@@ -121,6 +124,7 @@ before(async () => {
       else if (req.url.startsWith('/api/jobs/')) out = { id: 'j1', state: 'done', result: { path: 'ci-vm-x/2026-01-01T00-00-00', sizeBytes: 1234, live: false } };
       else if (req.url.startsWith('/api/backups/manifest')) out = { vm: { name: 'ci-vm', os: 'linux', engine: 'qemu', arch: 'aarch64', cpus: 1, memoryMB: 1024, diskGB: 8 } };
       else if (req.url.startsWith('/api/backups')) out = req.method === 'GET' ? [{ path: 'ci-vm-x/2026-01-01T00-00-00', vmId: 'x', vmName: 'ci-vm' }] : { ok: true };
+      else if (m && m[2] === 'prepare' && JSON.parse(body).name === 'big image') out = { ok: true, sizes: { boot: 12 } };
       else if (m && m[2] === 'backup') out = { id: 'j1', state: 'running' };
       else if (m && m[2] === 'files') out = req.method === 'PUT' ? { path: '/tmp/a.txt', bytes: body.length } : { dir: '/home', sep: '/', entries: [] };
       else if (m && m[2] === 'trash' && req.method === 'POST') {
@@ -129,6 +133,12 @@ before(async () => {
         trashed.push(t);
         out = { ok: true, trash: t };
       }
+      else if (m && m[2] === 'clone' && cloneBusy.get(m[1]) > 0) {
+        cloneBusy.set(m[1], cloneBusy.get(m[1]) - 1);
+        res.writeHead(409, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: "This VM is busy: it's taking a snapshot. Try again when that has finished." }));
+      }
+      else if (m && req.url.endsWith('/rdp/lan') && lanFails.has(m[1]) && JSON.parse(body).on) { res.writeHead(502, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no network' })); }
       else if (m && m[2] === 'start' && startFails.has(m[1])) { res.writeHead(startFails.get(m[1]), { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no start' })); }
       else if (m && m[2] === 'start') { running.add(m[1]); suspended.delete(m[1]); }
       else if (m && m[2] === 'stop') running.delete(m[1]);
@@ -140,9 +150,10 @@ before(async () => {
       else if (req.method === 'POST' && req.url === '/api/filechecks') out = { id: 'fck00000001', state: 'uploading' };
       else if (req.url.endsWith('/check-readiness')) out = answers.readiness;
       else if (req.url.endsWith('/auto-signin')) { const b = JSON.parse(body); autoSignIns.push(b); out = b.off ? { on: false } : { on: true, user: b.user }; }
-      else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null, paused: paused.has(m[1]), suspended: suspended.has(m[1]), ...(crashed.has(m[1]) ? { crashed: true } : {}) };
+      else if (m && m[2] === 'status') out = { running: running.has(m[1]), pid: running.has(m[1]) ? 42 : null, paused: paused.has(m[1]), suspended: suspended.has(m[1]), ...(crashed.has(m[1]) ? { crashed: true } : {}), encryption: { encrypted: locked.has(m[1]), locked: locked.has(m[1]) } };
       else if (m && m[2] === 'gpu') out = req.method === 'GET' ? { active: false, installed: false, testSigning: false } : { ok: true, rebooting: true };
       else if (m && m[2] === 'usb') out = req.method === 'GET' ? [] : { ok: true, id: 'usbh-2341-0043-b2-a3' };
+      else if (req.url.includes('/snapshots/older/restore')) out = { ok: true, sizes: { boot: 8, d1: 2 } };
       else if (m && m[2] === 'snapshots') out = req.method === 'GET' ? [] : { ok: true };
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(out));

@@ -70,6 +70,7 @@ export async function changeMedia(id, slot, iso) {
 }
 
 export async function reset(id) {
+  if (!status(id).running) throw err409('The VM is not running');
   await qmp(paths(id).qmp, 'system_reset');
   return { ok: true };
 }

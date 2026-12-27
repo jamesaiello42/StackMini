@@ -42,18 +42,21 @@ done
 exit 0`;
 
 // Step 4: find the new devices, mount the shares that were mounted before
-// (sysfs mount_tag ends in a NUL byte, hence the tr)
-const FINISH = `echo 1 > /sys/bus/pci/rescan
+// (sysfs mount_tag ends in a NUL byte, hence the tr). The line end after the list matters: without it,
+// read skips the last line, and that folder stays unmounted
+export const FINISH = `echo 1 > /sys/bus/pci/rescan
 modprobe 9pnet_virtio 2>/dev/null
 sleep 1
-printf '%s' "$1" | while IFS="$(printf '\\t')" read -r t m r; do
+printf '%s\\n' "$1" | while IFS="$(printf '\\t')" read -r t m r; do
   [ -n "$t" ] || continue
+  ok=
   for d in /sys/bus/virtio/devices/*; do
     [ "$(tr -d '\\000' < "$d/mount_tag" 2>/dev/null)" = "$t" ] || continue
     mp=$(printf '%b' "$m")
     mkdir -p "$mp"
-    mount -t 9p -o "trans=virtio,version=9p2000.L,msize=524288,$r" "$t" "$mp" || echo "FAILED $t" >&2
+    mount -t 9p -o "trans=virtio,version=9p2000.L,msize=524288,$r" "$t" "$mp" && ok=1
   done
+  [ -n "$ok" ] || echo "FAILED $t" >&2
 done
 exit 0`;
 
@@ -167,7 +170,9 @@ export async function sharesLive(spec, oldShares, agentDo) {
   let warning = null;
   try {
     await untilAgent();
-    await agentDo(spec.id, (a) => sh(a, FINISH, [keep.map((x) => x.join('\t')).join('\n')], { timeoutMs: 60000 }));
+    const r = await agentDo(spec.id, (a) => sh(a, FINISH, [keep.map((x) => x.join('\t')).join('\n')], { timeoutMs: 60000 }));
+    const lost = [...r.err.matchAll(/^FAILED (.+)$/gm)].map((m) => m[1]);
+    if (lost.length) warning = `The shared folders changed, but ${lost.join(', ')} couldn't be mounted in the VM again. Restart the VM to get ${lost.length > 1 ? 'them' : 'it'} back.`;
     for (const s of added) {
       const r = await agentDo(spec.id, (a, info) => ga.mountShare(a, info, { tag: s.tag, mountpoint: `/mnt/${s.tag}`, readonly: !!s.readonly })).catch((e) => ({ error: e.message }));
       mountedNew.push({ tag: s.tag, mountpoint: r.mountpoint || null, error: r.error || null });

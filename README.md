@@ -298,6 +298,7 @@ Start-Service qemu-ga
 **Pause, resume and suspend** (QEMU VMs)
 - **Pause** freezes the VM in memory; **Resume** carries on. The Mac keeps the VM's memory in use while it's paused.
 - **Suspend** (on the VM's page) saves the VM's memory to `suspend-state.bin` in its folder and stops it. **Resume** (the Start button) loads it, and the guest carries on where it was. Autostart resumes suspended VMs too. **Discard saved state** throws it away and the next start boots fresh, like after a power cut.
+- A VM's clock stands still while it's paused or suspended, in a live snapshot, and while the Mac sleeps. StackMini sets it right when the VM goes on (needs the guest agent). A date you chose yourself in the VM stays.
 - While a VM is suspended, its hardware, discs and disks can't change, because QEMU can only load the state into the same hardware. Notes and tags can.
 - Suspend needs QEMU 10.1 or newer when the shared clipboard is on (Homebrew's QEMU is newer). It isn't available while a shared folder is mounted in the guest; the error says which. macOS VMs can't be paused or suspended.
 - A VM with USB sound (Windows on ARM) loses its sound card for a moment while it's suspended or a live snapshot is taken or loaded, because QEMU can't save it. A sound that is playing can stop; play it again.
@@ -433,7 +434,7 @@ sensor:
 
 **Backups**
 - Set the backup folder under **Settings, Backups & API**. Use an external drive (`/Volumes/Backup/VMs`) or a mounted network share. The default is `~/VMManager/backups`, on the same disk, which won't protect you if that disk dies. There a backup stops when less than 2 GB is left, because a full drive freezes your VMs. Clones, exports and imports do the same.
-- On a VM's page, choose **daily** or **weekly**, the time, and how many backups to keep, or click **Back up now**.
+- On a VM's page, choose **daily** or **weekly**, the time, and how many backups to keep, or click **Back up now**. A backup missed because the Mac was off or asleep is made as soon as StackMini runs again.
 - Running QEMU VMs are copied live (QEMU `blockdev-backup`), so you get a point-in-time copy of all its disks without stopping the VM. The copy is like the disk after a power cut. On Linux with the guest agent, StackMini first has the VM write its unsaved files to disk, so files saved just before the backup are in it. Stopped VMs and macOS guests are copied offline (`tart export`), so shut a macOS VM down before its backup runs (otherwise that backup fails with a clear message).
 - Each backup is a self-contained folder (disk, UEFI vars, TPM state, `vm.json`). **Restore as new VM** never overwrites the original.
 - Schedules use the time zone in `.env` (`TZ`), which `setup.sh` fills in from your Mac.

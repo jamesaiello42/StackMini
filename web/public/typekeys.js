@@ -61,7 +61,13 @@ export async function sendKeys(rfb, events, { slow = false } = {}) {
   if (gapMs) await wait(gapMs);
 }
 
+const typing = new WeakMap(); // console connection -> the last text's typing
 /** Types text into the VM. */
-export async function typeInto(rfb, text, how) {
-  for (const ch of text) await sendKeys(rfb, keyEvents(ch), how);
+export function typeInto(rfb, text, how) {
+  // a second text waits for the first: typed at the same time, their letters would mix
+  const typed = (typing.get(rfb) || Promise.resolve()).catch(() => {}).then(async () => {
+    for (const ch of text) await sendKeys(rfb, keyEvents(ch), how);
+  });
+  typing.set(rfb, typed);
+  return typed;
 }

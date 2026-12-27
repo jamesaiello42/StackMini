@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BASE, calls, bodies, api, dataDir, cookie } from './web-app.js';
+import { BASE, calls, lanFails, bodies, api, dataDir, cookie } from './web-app.js';
 
 test('Remote Desktop: Windows on NAT only, a free loopback port, kept across edits', async () => {
   let r = await api('POST', '/api/vms', { name: 'rdp-win', os: 'windows', arch: 'aarch64', rdp: { enabled: true }, portForwards: [{ proto: 'tcp', host: 33890, guest: 80 }] });
@@ -82,6 +82,12 @@ test('Remote Desktop from my network: off by default, its own audited switch, si
   const log = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8');
   assert.match(log, new RegExp(`"action":"rdp-lan-on","vmId":"${vm.id}"`));
   assert.match(log, new RegExp(`"action":"rdp-lan-off","vmId":"${vm.id}"`));
+  // one that fails isn't kept: the next start would open it to the network after all
+  lanFails.add(vm.id);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/rdp/lan`, { on: true })).status, 502);
+  lanFails.delete(vm.id);
+  assert.deepEqual((await (await api('GET', `/api/vms/${vm.id}`)).json()).rdp, { enabled: true, port });
+  assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/rdp/lan`]), { on: false }, 'and the runner is told to close it');
   // turning Remote Desktop off forgets it; Linux VMs and RDP-off VMs can't have it
   await api('POST', `/api/vms/${vm.id}/rdp/lan`, { on: true });
   await api('PATCH', `/api/vms/${vm.id}`, { rdp: { enabled: false } });

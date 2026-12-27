@@ -9,7 +9,7 @@ export const settingsForm = (vm) => `
         ${vm.os === 'windows' && vm.arch === 'x86_64' ? `<label>Windows version<select name="winVersion">${opt(...WIN_VERSIONS, vm.winVersion || '11')}</select>
           <span class="hint">Windows 7 and older get older PC hardware that they have drivers for (an IDE disk, for example).</span></label>` : ''}
         ${hardwareFields(vm, { isNew: false })}
-        <label class="check"><input type="checkbox" name="autostart" ${vm.autostart ? 'checked' : ''}> Start automatically when the Mac boots</label>
+        ${vm.template ? '' : `<label class="check"><input type="checkbox" name="autostart" ${vm.autostart ? 'checked' : ''}> Start automatically when the Mac boots</label>`}
         ${vm.engine === 'qemu' && !vm.template ? `<label class="check"><input type="checkbox" name="restartOnCrash" ${vm.restartOnCrash ? 'checked' : ''}> Start again by itself if it crashes</label>` : ''}
         ${vm.template ? '' : `<div class="grid2"><label>Start order<input type="number" name="startOrder" min="1" max="99" value="${vm.order?.n || ''}" placeholder="None"></label>
           <label>Then wait (seconds)<input type="number" name="startWait" min="0" max="600" value="${vm.order?.wait || 0}"></label></div>
@@ -24,7 +24,8 @@ export const settingsForm = (vm) => `
 /** Everything in the form, as the API wants it. */
 function readSettings(form) {
   const field = (name) => $(`[name=${name}]`, form);
-  const out = { name: field('name').value.trim(), notes: field('notes').value, autostart: field('autostart').checked,
+  const out = { name: field('name').value.trim(), notes: field('notes').value,
+    ...(field('autostart') ? { autostart: field('autostart').checked } : {}),
     ...(field('restartOnCrash') ? { restartOnCrash: field('restartOnCrash').checked } : {}),
     ...(field('startOrder') ? { order: field('startOrder').value ? { n: Number(field('startOrder').value), wait: Number(field('startWait').value) } : null } : {}),
     ...(field('winVersion') ? { winVersion: field('winVersion').value } : {}),

@@ -113,6 +113,26 @@ test('deploying Jellyfin: its ports open while the machine runs, and close when 
   busyPorts.length = 0;
 });
 
+test('a port that an edited file no longer has is closed again', async () => {
+  const id = await make('Edited box', { portForwards: [{ proto: 'tcp', host: 2298, guest: 9001 }] });
+  const url = `/api/vms/${id}/containers`;
+  running.add(id);
+  const shows = (state, ...ports) => { machine.out = `@edited\n${box(state, Object.fromEntries(ports.map((p) => [`${p}/tcp`, [{ HostIp: '0.0.0.0', HostPort: String(p) }]])))}`; };
+  const deploy = async () => {
+    assert.equal((await api('POST', url, { name: 'edited', compose: COMPOSE, replace: true })).status, 200);
+    assert.ok(await finished(id));
+    return (await saved(id)).portForwards.map((f) => f.guest);
+  };
+  shows('running', 9001, 9002);
+  assert.deepEqual(await deploy(), [9001, 9002]);
+  shows('restarting');
+  assert.deepEqual(await deploy(), [9001, 9002], 'one that is not up shows no ports, so nothing is closed');
+  shows('running', 9003);
+  assert.deepEqual(await deploy(), [9001, 9003], 'your own forward stays');
+  shows('running', 9002);
+  assert.deepEqual(await deploy(), [9001, 9002], 'and it opens when the file has it again');
+});
+
 test('a Dockerfile, a failure, and an older runner say what is going on', async () => {
   const id = await make('Second box');
   const url = `/api/vms/${id}/containers`;

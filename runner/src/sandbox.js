@@ -17,6 +17,8 @@ import { runStore } from './runstore.js';
 import { openWeb, EXPORTS, SETUP } from './webonly.js';
 
 const LOG_LIMIT = 5 * 1024 * 1024;
+// a VM that is busy with a big build can leave its guest agent without an answer for a while
+const SILENT_LIMIT_MS = 2 * 60e3;
 const PROJECT_LIMIT = 2 * 1024 ** 3;
 const PARALLEL = Math.max(1, parseInt(process.env.VMM_SANDBOX_PARALLEL || '2', 10) || 2);
 const FINAL = ['passed', 'failed', 'error', 'timeout', 'cancelled'];
@@ -191,6 +193,13 @@ export function vmSpec(r) {
   };
 }
 
+/** Packs the project. The Mac's tar adds a "._name" file for each file with extra attributes, unless told not to: in Linux those are junk beside the real ones. */
+export async function packFolder({ path: folder, exclude }, tgz) {
+  const tar = which('tar');
+  if (!tar) throw new Error('tar not found on the host');
+  await runCmd(tar, ['-czf', tgz, ...exclude.flatMap((x) => ['--exclude', x]), '-C', folder, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+}
+
 const sh = (a, script, values = [], timeoutMs = 60000) => exec(a, '/bin/sh', ['-c', script, 'sh', ...values.map(String)], { timeoutMs });
 
 async function execute(r, ctl) {
@@ -212,9 +221,7 @@ async function execute(r, ctl) {
     if (r.source.type === 'folder') {
       note(r, `Packing ${r.source.path} (skipping ${r.source.exclude.join(', ') || 'nothing'})`);
       tgz = path.join(runDir(r.id), 'project.tgz');
-      const tar = which('tar');
-      if (!tar) throw new Error('tar not found on the host');
-      await runCmd(tar, ['-czf', tgz, ...r.source.exclude.flatMap((x) => ['--exclude', x]), '-C', r.source.path, '.']);
+      await packFolder(r.source, tgz);
       const size = fs.statSync(tgz).size;
       if (size > PROJECT_LIMIT) throw new Error(`The project is ${Math.round(size / 1024 ** 2)} MB packed; the limit is 2 GB. Exclude more folders.`);
       note(r, `Packed: ${(size / 1024 ** 2).toFixed(1)} MB`);
@@ -335,19 +342,31 @@ async function finishVm(r, spec, outcome) {
   note(kept, `Kept the VM as "${spec.name}" so you can look inside. It appears on the Machines page.`);
 }
 
+/**
+ * Runs the command $2 in /work as the user $3, in a login shell, with its output in $1. Alpine has no
+ * runuser. Its su takes a -l after the user for its own, so there the command goes along as a variable.
+ */
+export const RUN_AS_USER = `cd /work || exit 1
+exec > "$1" 2>&1 < /dev/null
+if command -v runuser >/dev/null 2>&1; then exec runuser -u "$3" -- bash -lc "$2"; fi
+VMM_COMMAND="$2"; export VMM_COMMAND
+exec su -s /bin/sh "$3" -c 'c=$VMM_COMMAND; unset VMM_COMMAND; exec bash -lc "$c"'`;
+
 /** Start the command, stream its output into the log, wait for it to finish or time out. */
-async function runCommand(r, ctl, p, remaining) {
+export async function runCommand(r, ctl, p, remaining) {
   const logPath = '/tmp/vmm-run.log';
   // the command runs in a login shell as the user; output goes to a file we tail
   const pid = await withAgent(p.qga, async (a) => {
     await sh(a, ': > "$1" && chmod 666 "$1"', [logPath]);
     const script = (r.network === 'internet' ? EXPORTS : '') + (r.user === 'root'
       ? 'cd /work && exec bash -lc "$2" > "$1" 2>&1 < /dev/null'
-      : 'cd /work && exec runuser -u "$3" -- bash -lc "$2" > "$1" 2>&1 < /dev/null');
+      : RUN_AS_USER);
     const res = await a.cmd('guest-exec', { path: '/bin/sh', arg: ['-c', script, 'sh', logPath, r.command, r.user] });
     return res.pid;
   });
   let offset = 0;
+  let code = null; // once it has ended
+  let silentSince = 0;
   const tail = (a) => readGuest(a, logPath, offset).then(({ buf }) => {
     if (buf.length) {
       appendLog(r, buf); // as bytes: a character can be cut in two here
@@ -357,16 +376,21 @@ async function runCommand(r, ctl, p, remaining) {
   for (;;) {
     if (ctl.cancel) throw Object.assign(new Error('Cancelled'), { cancelled: true });
     if (remaining() <= 0) return { timedOut: true };
-    const st = await withAgent(p.qga, async (a) => {
-      const s = await a.cmd('guest-exec-status', { pid });
-      await tail(a);
-      if (s.exited) await tail(a);
-      return s;
-    }).catch((e) => {
+    try {
+      await withAgent(p.qga, async (a) => {
+        // the agent tells the end of a command only once, so keep it if reading the output fails
+        const st = code === null ? await a.cmd('guest-exec-status', { pid }) : {};
+        if (st.exited) code = st.exitcode ?? (st.signal ? 128 + st.signal : -1);
+        await tail(a);
+        if (code !== null) await tail(a);
+      });
+      if (code !== null) return { code };
+      silentSince = 0;
+    } catch (e) {
       if (!qemu.status(vmIdOf(r.id)).running) throw new Error('The VM stopped while the command was running');
-      throw e;
-    });
-    if (st.exited) return { code: st.exitcode ?? (st.signal ? 128 + st.signal : -1) };
+      silentSince ||= Date.now();
+      if (![503, 504].includes(e.status) || Date.now() - silentSince > SILENT_LIMIT_MS) throw e;
+    }
     await sleep(1000);
   }
 }
