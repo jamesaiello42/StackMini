@@ -310,15 +310,18 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
     };
     const screenCanvas = () => $('#screen canvas');
+    // a click leaves the button with the keyboard; give it back to the VM's screen, as the connect does
+    const toScreen = () => { if (rfb && !touch && !viewOnly()) rfb.focus(); };
     $('#shot').onclick = () => {
       const c = screenCanvas();
       if (!c) return;
       c.toBlob((b) => b && saveBlob(b, `${fileBase()}.png`), 'image/png');
+      toScreen();
     };
     const rec = { recorder: null, chunks: [], dest: null };
     if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) $('#rec').classList.add('hidden');
     $('#rec').onclick = () => {
-      if (rec.recorder) { rec.recorder.stop(); return; }
+      if (rec.recorder) { rec.recorder.stop(); toScreen(); return; }
       const c = screenCanvas();
       if (!c) return;
       const stream = c.captureStream(30);
@@ -342,6 +345,7 @@
       rec.recorder.start(1000);
       $('#rec').textContent = '⏹ Stop recording';
       $('#rec').classList.add('on');
+      toScreen();
     };
     $('#scale').onchange = (e) => { if (rfb) rfb.scaleViewport = e.target.checked || sizer.mode === 'fit-hidpi' || (!head && !sizeOwner.owner); };
     // iPhone Safari has no fullscreen for pages: hide the button (Add to Home Screen gives full screen)
