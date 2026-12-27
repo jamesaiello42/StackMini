@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { withVm, busyWith } from '../src/vmlock.js';
-import { checkImage, filesNamedBy } from '../src/imagecheck.js';
+import { checkImage, checkIsImage, filesNamedBy } from '../src/imagecheck.js';
 import { vmDir, isoDir, vmProcessAlive, which } from '../src/util.js';
 import { argsHash, buildArgs, finishResume, settle, paths, status, stop, resume, checkDiskError } from '../src/qemu.js';
 
@@ -1026,4 +1026,42 @@ test('disk sizes: every disk, rounded up to whole GB', async (t) => {
   fs.writeFileSync(p.disk, String(3 * 1024 ** 3));
   fs.writeFileSync(path.join(p.dir, 'disk-d2.qcow2'), String(1024 ** 3 + 1));
   assert.deepEqual(await diskSizes('sizes001'), { boot: 3, d2: 2 });
+});
+
+test('a VM whose disk file is gone is not given an empty one', async (t) => {
+  const { prepare } = await import('../src/qemu-disks.js');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-img-'));
+  // a qemu-img that only makes the file: create -f qcow2 FILE SIZE
+  fs.writeFileSync(path.join(bin, 'qemu-img'), '#!/bin/sh\necho new > "$4"\n', { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); });
+  const spec = { id: 'gonedisk1', name: 'gone', diskGB: 1, disks: [{ id: 'd1', sizeGB: 1 }] };
+  await prepare(spec);
+  const p = paths(spec.id);
+  const extra = path.join(p.dir, 'disk-d1.qcow2');
+  assert.ok(fs.existsSync(p.disk) && fs.existsSync(extra), 'a new VM gets its disks');
+  fs.rmSync(p.disk);
+  await prepare(spec); // never started: nothing can be lost
+  fs.writeFileSync(path.join(p.dir, 'last-command.txt'), 'qemu');
+  await prepare(spec);
+  for (const f of [p.disk, extra]) {
+    fs.renameSync(f, `${f}.away`);
+    await assert.rejects(prepare(spec), (e) => e.status === 409 && e.message.includes(`${path.basename(f)} isn't in its folder`));
+    assert.ok(!fs.existsSync(f));
+    fs.renameSync(`${f}.away`, f);
+  }
+  await prepare(spec);
+});
+
+test('a web page or an empty file saved as a disk image is refused, real images are not', () => {
+  const raw = { format: 'raw', 'virtual-size': 4096 };
+  assert.throws(() => checkIsImage(raw, 'ubuntu.qcow2'), /isn't a \.qcow2 disk image inside.*get it again/);
+  assert.throws(() => checkIsImage(raw, 'old.VMDK'), /isn't a \.VMDK/);
+  assert.throws(() => checkIsImage({ format: 'raw', 'virtual-size': 0 }, 'empty.img'), /is empty/);
+  checkIsImage(raw, 'disk.img');
+  checkIsImage(raw, 'disk.raw');
+  checkIsImage(raw, 'disk-flat.vmdk'); // the data half of a VMware disk
+  checkIsImage({ format: 'qcow2', 'virtual-size': 4096 }, 'ubuntu.img');
+  checkIsImage({ format: 'qcow2', 'virtual-size': 4096 }, 'ubuntu.qcow2');
 });

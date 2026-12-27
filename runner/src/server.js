@@ -133,7 +133,10 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/prepare$/, locked('being set up', async (m, req) => {
     const spec = await readJson(req);
     spec.id = m[1];
-    return engineOf(spec.engine).prepare(spec);
+    const engine = engineOf(spec.engine);
+    const r = await engine.prepare(spec);
+    // an image can be bigger than the size that was asked for
+    return engine === engines.qemu ? { ...r, sizes: await qemu.diskSizes(m[1]).catch(() => null) } : r;
   })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/start$/, locked('starting', async (m, req) => {
     const spec = await readJson(req);

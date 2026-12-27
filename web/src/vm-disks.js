@@ -1,6 +1,6 @@
 // A VM's disks: snapshots, extra disks, moving and compacting.
 import express from 'express';
-import { LONG, db, saveDb, findVm, runner, specFor, wrap, bad, audit, qemuVmFor } from './core.js';
+import { LONG, db, saveDb, findVm, runner, specFor, wrap, bad, audit, qemuVmFor, rememberSizes } from './core.js';
 import { ISO_RE, cleanLocation, DISK_RE } from './names.js';
 import { refreshLibrary, inLibrary } from './library.js';
 import { withStatus } from './provision.js';
@@ -46,8 +46,7 @@ vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res)
   const r = await runner('POST', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}/restore?engine=${vm.engine}`, body, LONG);
   audit(req, 'snapshot-restore', vm, { snapshot: req.params.name });
   // a disk that was made bigger after the snapshot has its old size again
-  if (r.sizes?.boot) vm.diskGB = r.sizes.boot;
-  for (const d of vm.disks || []) if (r.sizes?.[d.id]) d.sizeGB = r.sizes[d.id];
+  rememberSizes(vm, r.sizes);
   if (r.started) {
     delete vm.startError;
     vm.lastAction = { action: 'start', at: new Date().toISOString() };

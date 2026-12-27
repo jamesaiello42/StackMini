@@ -122,6 +122,7 @@ before(async () => {
       else if (req.url.startsWith('/api/jobs/')) out = { id: 'j1', state: 'done', result: { path: 'ci-vm-x/2026-01-01T00-00-00', sizeBytes: 1234, live: false } };
       else if (req.url.startsWith('/api/backups/manifest')) out = { vm: { name: 'ci-vm', os: 'linux', engine: 'qemu', arch: 'aarch64', cpus: 1, memoryMB: 1024, diskGB: 8 } };
       else if (req.url.startsWith('/api/backups')) out = req.method === 'GET' ? [{ path: 'ci-vm-x/2026-01-01T00-00-00', vmId: 'x', vmName: 'ci-vm' }] : { ok: true };
+      else if (m && m[2] === 'prepare' && JSON.parse(body).name === 'big image') out = { ok: true, sizes: { boot: 12 } };
       else if (m && m[2] === 'backup') out = { id: 'j1', state: 'running' };
       else if (m && m[2] === 'files') out = req.method === 'PUT' ? { path: '/tmp/a.txt', bytes: body.length } : { dir: '/home', sep: '/', entries: [] };
       else if (m && m[2] === 'trash' && req.method === 'POST') {

@@ -13,7 +13,7 @@ import dns from 'node:dns/promises';
 import os from 'node:os';
 import { removeVmDir } from './storage.js';
 import { withVm } from './vmlock.js';
-import { checkImage } from './imagecheck.js';
+import { checkImage, checkIsImage } from './imagecheck.js';
 import { autoInterface } from './network.js';
 import { vncScreenshot } from './vncshot.js';
 import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR } from './util.js';
@@ -169,7 +169,7 @@ async function createLinux(bin, spec, name, diskGB, logFile) {
   const src = dataPath(spec.sourceImage);
   if (!fs.existsSync(src)) throw new Error(`Image not found: ${path.basename(src)}`);
   await spawnLogged(bin, ['create', name, '--linux', '--disk-size', diskGB], logFile);
-  await checkImage(src, { folder: path.dirname(src) });
+  checkIsImage(await checkImage(src, { folder: path.dirname(src) }), path.basename(src));
   const disk = path.join(tartVmDir(name), 'disk.img');
   // Virtualization.framework only reads raw disks
   await run(img, ['convert', '-O', 'raw', src, disk + '.tmp']);

@@ -1,7 +1,7 @@
 // Makes a new VM (new, cloned, imported or restored) and shows a VM with its live status.
 import crypto from 'node:crypto';
 import { PROFILES, CLOUD_IMAGES, resolveCloudImage } from './catalog.js';
-import { LONG, db, saveDb, runner, specFor, bad, backupDir } from './core.js';
+import { LONG, db, saveDb, runner, specFor, bad, backupDir, rememberSizes } from './core.js';
 import { healthWatch } from './health-watch.js';
 import { cleanLocation, cleanName } from './names.js';
 import { library, refreshLibrary, inLibrary } from './library.js';
@@ -48,7 +48,7 @@ export async function provision(vm, { start = false, cloneFrom = null, linked = 
       vm.diskGB = r.bootSizeGB;
       vm.disks = r.disks.map((d) => ({ ...d, addedAt: new Date().toISOString() }));
       await runner('POST', `/api/vms/${vm.id}/prepare`, specFor(vm), LONG);
-    } else await runner('POST', `/api/vms/${vm.id}/prepare`, spec, LONG);
+    } else rememberSizes(vm, (await runner('POST', `/api/vms/${vm.id}/prepare`, spec, LONG)).sizes);
     delete vm.pending;
     saveDb();
   } catch (e) {

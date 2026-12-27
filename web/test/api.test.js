@@ -321,6 +321,14 @@ test('a snapshot from before a disk was made bigger brings its old size back, an
   await api('DELETE', `/api/vms/${vm.id}`);
 });
 
+test('a disk image that is bigger than the size asked for: the VM shows its real size', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'big image', os: 'linux', arch: 'aarch64', diskGB: 5, sourceImage: 'disk.qcow2' })).json();
+  const now = async () => (await api('GET', `/api/vms/${vm.id}`)).json();
+  assert.ok(await waitFor(async () => !(await now()).pending));
+  assert.equal((await now()).diskGB, 12);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
 test('a locked VM: copying, backing up and exporting ask for its password at once, and leave nothing behind', async () => {
   const vm = await (await api('POST', '/api/vms', { name: 'locked', os: 'linux', arch: 'aarch64' })).json();
   assert.equal((await api('POST', `/api/vms/${vm.id}/encrypt`, { password: 'long enough', confirm: 'long enough' })).status, 200);
