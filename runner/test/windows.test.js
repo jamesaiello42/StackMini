@@ -101,6 +101,8 @@ test('Windows local account: the computer is named after the VM (NetBIOS rules)'
   const xml = unattendXml('aarch64', { name: 'vmtest' }, 'Win11 install test');
   assert.match(xml, /<settings pass="specialize">[\s\S]*<component name="Microsoft-Windows-Shell-Setup" processorArchitecture="arm64"[^>]*>\s*<ComputerName>Win11-install-t<\/ComputerName>[\s\S]*<settings pass="oobeSystem">/);
   assert.match(unattendXml('x86_64', { name: 'vmtest' }, 'pc'), /processorArchitecture="amd64"[^>]*>\s*<ComputerName>pc<\/ComputerName>/);
+  // Windows refuses an account that is named like the computer
+  assert.match(unattendXml('aarch64', { name: 'dana' }, 'Dana'), /<ComputerName>Dana-PC<\/ComputerName>/);
   // nothing usable: no ComputerName, Windows picks one
   assert.doesNotMatch(unattendXml('aarch64', { name: 'vmtest' }, '123'), /ComputerName/);
   assert.doesNotMatch(unattendXml('aarch64', { name: 'vmtest' }), /ComputerName/);

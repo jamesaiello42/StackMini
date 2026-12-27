@@ -332,9 +332,16 @@ test('sandbox command line: no internet unless asked for, and --git says it need
     const run = sandboxRuns.at(-1);
     await api('POST', `/api/sandbox/runs/${run.id}/cancel`);
     await done;
+    sent = run.command;
     return run.network;
   };
+  let sent;
   assert.equal(await sentBy('--', 'npm', 'test'), 'none');
+  assert.equal(sent, 'npm test');
+  await sentBy('--', 'npm ci && npm test');
+  assert.equal(sent, 'npm ci && npm test', 'one text is a shell line');
+  await sentBy('pytest', '-k', "a or b's");
+  assert.equal(sent, `pytest -k 'a or b'\\''s'`, 'words stay words');
   assert.equal(await sentBy('--no-internet', '--', 'npm', 'test'), 'none', 'older scripts still work');
   assert.equal(await sentBy('--internet', '--', 'npm', 'ci'), 'internet');
   const git = await cli('--git', 'https://github.com/a/b.git', '--', 'make', 'test');
