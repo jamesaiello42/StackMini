@@ -7,7 +7,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { withVm, busyWith } from '../src/vmlock.js';
 import { checkImage, checkIsImage, filesNamedBy } from '../src/imagecheck.js';
@@ -1064,4 +1064,18 @@ test('a web page or an empty file saved as a disk image is refused, real images 
   checkIsImage(raw, 'disk-flat.vmdk'); // the data half of a VMware disk
   checkIsImage({ format: 'qcow2', 'virtual-size': 4096 }, 'ubuntu.img');
   checkIsImage({ format: 'qcow2', 'virtual-size': 4096 }, 'ubuntu.qcow2');
+});
+
+test("sandbox: the command runs as the user where there is no runuser (Alpine), with its folder, settings and exit code", async (t) => {
+  const { RUN_AS_USER } = await import('../src/sandbox.js');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-su-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // a login shell without this computer's own profile
+  fs.writeFileSync(path.join(dir, 'bash'), '#!/bin/sh\n[ "$1" = -lc ] || exit 98\nexec /bin/sh -c "$2"\n', { mode: 0o755 });
+  // su -s SHELL USER -c COMMAND, and nothing else
+  fs.writeFileSync(path.join(dir, 'su'), '#!/bin/sh\n[ "$1 $3 $4" = "-s dev -c" ] || exit 99\nexec "$2" -c "$5"\n', { mode: 0o755 });
+  const out = path.join(dir, 'out');
+  const command = 'echo "a  b" $A [$VMM_COMMAND]; pwd; exit 5';
+  const r = spawnSync('/bin/sh', ['-c', RUN_AS_USER.replace('/work', dir), 'sh', out, command, 'dev'], { env: { PATH: dir, A: '1', HOME: dir } });
+  assert.deepEqual([r.status, fs.readFileSync(out, 'utf8')], [5, `a  b 1 []\n${dir}\n`]);
 });

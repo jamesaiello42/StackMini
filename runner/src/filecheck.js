@@ -139,7 +139,11 @@ if ($names -contains $user) { 'admin' } else { 'standard' }`;
 export const LINUX_OPEN_SCRIPT = `f="$1"; u="$2"; d=$(dirname -- "$f")
 chmod +x -- "$f"
 if [ -n "$u" ] && [ "$u" != root ]; then
-  runuser -u "$u" -- sh -c 'cd -- "$1" && setsid -- "$2" > "$2.out" 2>&1 < /dev/null &' sh "$d" "$f"
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u "$u" -- sh -c 'cd -- "$1" && setsid -- "$2" > "$2.out" 2>&1 < /dev/null &' sh "$d" "$f"
+  else # Alpine
+    D="$d" F="$f" su -s /bin/sh "$u" -c 'd=$D; f=$F; unset D F; cd -- "$d" && setsid -- "$f" > "$f.out" 2>&1 < /dev/null &'
+  fi
   echo user
 else
   (cd -- "$d" && setsid -- "$f" > "$f.out" 2>&1 < /dev/null &)

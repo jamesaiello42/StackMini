@@ -337,6 +337,16 @@ async function finishVm(r, spec, outcome) {
   note(kept, `Kept the VM as "${spec.name}" so you can look inside. It appears on the Machines page.`);
 }
 
+/**
+ * Runs the command $2 in /work as the user $3, in a login shell, with its output in $1. Alpine has no
+ * runuser. Its su takes a -l after the user for its own, so there the command goes along as a variable.
+ */
+export const RUN_AS_USER = `cd /work || exit 1
+exec > "$1" 2>&1 < /dev/null
+if command -v runuser >/dev/null 2>&1; then exec runuser -u "$3" -- bash -lc "$2"; fi
+VMM_COMMAND="$2"; export VMM_COMMAND
+exec su -s /bin/sh "$3" -c 'c=$VMM_COMMAND; unset VMM_COMMAND; exec bash -lc "$c"'`;
+
 /** Start the command, stream its output into the log, wait for it to finish or time out. */
 export async function runCommand(r, ctl, p, remaining) {
   const logPath = '/tmp/vmm-run.log';
@@ -345,7 +355,7 @@ export async function runCommand(r, ctl, p, remaining) {
     await sh(a, ': > "$1" && chmod 666 "$1"', [logPath]);
     const script = (r.network === 'internet' ? EXPORTS : '') + (r.user === 'root'
       ? 'cd /work && exec bash -lc "$2" > "$1" 2>&1 < /dev/null'
-      : 'cd /work && exec runuser -u "$3" -- bash -lc "$2" > "$1" 2>&1 < /dev/null');
+      : RUN_AS_USER);
     const res = await a.cmd('guest-exec', { path: '/bin/sh', arg: ['-c', script, 'sh', logPath, r.command, r.user] });
     return res.pid;
   });
