@@ -745,6 +745,61 @@ check('console: a StackMini that restarts is tried again, two connects open one 
   }
 });
 
+check('console: the keyboard comes back to the screen after the screenshot and record buttons', async () => {
+  try {
+    await page.goto(`${BASE}/console.html?id=aaaa0001`);
+    await page.until('the page', () => window.vmmConsole);
+    const got = await page.run(async () => {
+      const RFB = (await import('/vendor/novnc/core/rfb.js')).default;
+      RFB.prototype.sendKey = (sym) => { window.__keys = window.__keys || []; window.__keys.push(sym); }; // a no sendKey leaves no trace
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const until = async (fn) => { for (let i = 0; i < 100 && !fn(); i++) await wait(100); return !!fn(); };
+      // a made-up connection: the socket never opens, so the connect's own focus can't run on its own
+      window.WebSocket = class { constructor() { Object.assign(this, { readyState: 0, protocol: '', binaryType: '', onopen: null, onmessage: null, onerror: null, onclose: null }); } send() {} close() {} };
+      // the buttons do their work on a made-up screen without a real one to capture
+      HTMLCanvasElement.prototype.toBlob = () => {};
+      HTMLCanvasElement.prototype.captureStream = function () { return { getAudioTracks: () => [], getVideoTracks: () => [] }; };
+      window.MediaRecorder = class {
+        static isTypeSupported() { return true; }
+        constructor() { this.mimeType = 'video/webm'; this.state = 'inactive'; this.onstop = null; this.ondataavailable = null; }
+        start() { this.state = 'recording'; }
+        stop() { this.state = 'inactive'; queueMicrotask(() => this.onstop?.()); }
+      };
+      const real = window.fetch;
+      let away = true;
+      window.fetch = (url, o) => (/\/console$/.test(url) ? (away ? Promise.reject(new TypeError('no')) : wait(100).then(() => new Response('{\"ready\":true,\"name\":\"x\"}', { headers: { 'content-type': 'application/json' } }))) : real(url, o));
+      document.querySelector('#reconnect').click();
+      await until(() => /doesn't answer/.test(document.querySelector('#overlay').textContent));
+      away = false;
+      document.querySelector('#reconnect').click();
+      if (!(await until(() => window.vmmConsole.rfb()))) { window.fetch = real; return { error: 'the screen never came up' }; }
+      // a real click leaves the button focused; a scripted one doesn't move it, so it is set by hand
+      const canvas = () => document.querySelector('#screen canvas');
+      const shot = document.querySelector('#shot');
+      const rec = document.querySelector('#rec');
+      shot.focus(); shot.click();
+      const afterShot = document.activeElement === canvas();
+      rec.focus(); rec.click();
+      const afterStart = { focus: document.activeElement === canvas(), text: rec.textContent };
+      rec.focus(); rec.click();
+      await until(() => rec.textContent === '⏺ Record');
+      const afterStop = { focus: document.activeElement === canvas(), text: rec.textContent };
+      window.fetch = real;
+      return { shot: afterShot, start: afterStart, stop: afterStop };
+    });
+    assert.ok(!got.error, got.error || 'the console did not open');
+    assert.equal(got.shot, true, 'the keyboard comes back to the screen after the screenshot button');
+    assert.equal(got.start.focus, true, 'the keyboard comes back to the screen after the record button');
+    assert.equal(got.start.text, '⏹ Stop recording', 'record still turns on while it records');
+    assert.equal(got.stop.focus, true, 'the keyboard comes back to the screen after the stop button');
+    assert.equal(got.stop.text, '⏺ Record', 'record still turns off when it stops');
+  } finally {
+    await page.size(1280, 900);
+    await page.goto(BASE);
+    await page.until('the VM cards', () => document.querySelector('.vm-card'));
+  }
+});
+
 check("sandbox: a file check's log stays open, and goes on, while the check does", async () => {
   checks.push({ id: 'fck0000aaa1', fileName: 'a.exe', state: 'running', final: false, network: 'none', durationSec: 300, endsAt: '2026-01-01T10:00:00Z', shots: 0, template: { id: 't', name: 'tpl' }, text: 'Opened <it>' });
   try {

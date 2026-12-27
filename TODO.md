@@ -9,7 +9,7 @@ Found by going through every feature with throwaway VMs on version c23bccf (#198
 Tart 2.43.0. No problem lost data. "Confirmed" means the cause was tested; "likely" means it was only
 read in the code. What is fixed since is under Done.
 
-- [ ] After a click on Record or the screenshot button, typing goes to that button until the VM's screen is clicked, and the first space stops the recording. Confirmed: the button keeps the keyboard focus
+- [x] After a click on Record or the screenshot button, typing goes to that button until the VM's screen is clicked, and the first space stops the recording. Confirmed: the button keeps the keyboard focus
 - [ ] Bridged macOS VMs installed from Apple's own image: StackMini doesn't show the address. macOS hides its ARP table from the runner, and only VMs with Tart's agent (the prebuilt images) can say it themselves
 
 The Rosetta setup error (under To test) was seen again. Not tested: Windows 11, Windows file checks,
