@@ -11,6 +11,11 @@ const OWN = [
 /** A VM's saved record without what is its own. */
 export function copyOf(vm) {
   const copy = Object.fromEntries(Object.entries(vm).filter(([k]) => !OWN.includes(k)));
+  // opened to the network only by its own switch, which the audit log records
+  if (copy.rdp?.lan) {
+    const { lan, ...rdp } = copy.rdp;
+    copy.rdp = rdp;
+  }
   // the tag of a file check's test template: its copy isn't one
   return vm.checkTemplate && copy.tags ? { ...copy, tags: copy.tags.filter((t) => t !== 'test-template') } : copy;
 }
