@@ -10,7 +10,7 @@ export const snapshotsCard = (vm) => `
             <h2 class="u-h2">Snapshots</h2>
             <div class="btn-row">${vm.template ? '' : '<button class="btn small" id="make-tpl">Make template…</button>'}<button class="btn small" id="clone">Clone…</button><button class="btn small primary" id="snap-take">Take snapshot</button></div>
           </div>
-          <div class="hint" id="snap-hint">${vm.engine === 'qemu' ? 'Snapshots save the disks (and UEFI settings) so you can roll back. Taken while the VM runs, a snapshot also saves its memory: restoring it puts the VM back exactly where it was, running.' : 'Snapshots save the disk so you can roll back. Shut the VM down to take, restore or delete them.'}</div>
+          <div class="hint" id="snap-hint">${vm.template && vm.engine === 'qemu' ? "A template's disk is locked. Convert it back to a VM to take, restore or delete snapshots." : vm.engine === 'qemu' ? 'Snapshots save the disks (and UEFI settings) so you can roll back. Taken while the VM runs, a snapshot also saves its memory: restoring it puts the VM back exactly where it was, running.' : 'Snapshots save the disk so you can roll back. Shut the VM down to take, restore or delete them.'}</div>
           <div id="snap-list"></div>
           ${autoSnapForm(vm)}
         </div>`;
@@ -25,14 +25,15 @@ export async function loadSnaps(page) {
   const { vm } = page;
   const running = !!vm.status?.running;
   const live = vm.engine === 'qemu';
-  const stay = vm.protected ? 'disabled title="This machine is protected (see Danger zone)"'
+  const locked = !!vm.template && live; // its disk is read-only
+  const stay = locked ? 'disabled title="Convert the template back to a VM first"' : vm.protected ? 'disabled title="This machine is protected (see Danger zone)"'
     : 'disabled title="Shut the VM down to restore a snapshot taken while it was off"';
   box.innerHTML = snaps.map((sn) => `<div class="drive-row"><div class="u-minw0"><span class="mono u-break-word">${esc(sn.name)}</span>
       ${sn.live ? `<span class="tag accent" title="Includes the VM's memory (${fmtBytes(sn.memoryBytes)}): restoring it resumes the VM where it was">with memory</span>` : ''}
       ${sn.note ? `<div class="u-break-word snap-note">${esc(sn.note)}</div>` : ''}<div class="hint">${new Date(sn.created).toLocaleString()}</div></div>
-    <div class="btn-row"><button class="btn small" data-restore="${esc(sn.name)}" data-live="${sn.live ? 1 : 0}" ${vm.protected || (running && !(live && sn.live)) ? stay : ''}>Restore</button>
+    <div class="btn-row"><button class="btn small" data-restore="${esc(sn.name)}" data-live="${sn.live ? 1 : 0}" ${locked || vm.protected || (running && !(live && sn.live)) ? stay : ''}>Restore</button>
       <button class="btn small" data-snote="${esc(sn.name)}">Note…</button>
-      <button class="btn small danger" data-dsnap="${esc(sn.name)}" ${running && !live ? 'disabled' : ''}>Delete</button></div></div>`).join('')
+      <button class="btn small danger" data-dsnap="${esc(sn.name)}" ${locked || (running && !live) ? 'disabled' : ''}>Delete</button></div></div>`).join('')
     || '<div class="hint">No snapshots yet.</div>';
   $$('[data-restore]', box).forEach((b) => (b.onclick = async () => {
     const isLive = b.dataset.live === '1';
@@ -54,7 +55,7 @@ export async function loadSnaps(page) {
     await act(b, () => api('DELETE', `/api/vms/${id}/snapshots/${encodeURIComponent(b.dataset.dsnap)}`), 'Snapshot deleted');
     loadSnaps(page);
   }));
-  $('#snap-take').disabled = (running && !live) || !!vm.status?.pending || !!vm.status?.suspended;
+  $('#snap-take').disabled = locked || (running && !live) || !!vm.status?.pending || !!vm.status?.suspended;
   $('#snap-take').textContent = running && live ? 'Take live snapshot' : 'Take snapshot';
   $('#clone').disabled = running || !!vm.status?.pending;
 }

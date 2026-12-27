@@ -77,7 +77,7 @@ export function roomForMemory(memory, free) {
 }
 
 export async function createSnapshot(id, name) {
-  if (!SNAP_RE.test(name || '')) throw new Error('Snapshot names: letters, numbers, . _ - (max 40)');
+  if (!SNAP_RE.test(name || '')) throw Object.assign(new Error('Snapshot names: letters, numbers, . _ - (max 40)'), { status: 400 });
   const p = paths(id);
   const st = status(id);
   if (st.suspended) throw err409('The VM is suspended. Start it first, then take the snapshot');

@@ -332,6 +332,20 @@ test('a live snapshot restore sends the spec, so a stopped VM can start from it'
   await api('DELETE', `/api/vms/${vm.id}`);
 });
 
+test("a template's snapshots are left alone: its linked VMs stand on that disk", async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'tpl-snaps', os: 'linux', arch: 'aarch64' })).json();
+  await api('POST', `/api/vms/${vm.id}/template`, { on: true });
+  for (const [method, p] of [['POST', ''], ['POST', '/s1/restore'], ['DELETE', '/s1']]) {
+    const r = await api(method, `/api/vms/${vm.id}/snapshots${p}`, method === 'POST' ? { name: 's2' } : undefined);
+    assert.equal(r.status, 409, `${method} ${p}`);
+    assert.match((await r.json()).error, /Convert the template back/);
+    assert.ok(!calls.includes(`${method} /api/vms/${vm.id}/snapshots${p}`), 'the runner is not asked');
+  }
+  await api('POST', `/api/vms/${vm.id}/template`, { on: false });
+  assert.equal((await api('POST', `/api/vms/${vm.id}/snapshots`, { name: 's2' })).status, 200);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
 test('a snapshot from before a disk was made bigger brings its old size back, and it can grow again', async () => {
   const vm = await (await api('POST', '/api/vms', { name: 'shrunk', os: 'linux', arch: 'aarch64', diskGB: 8 })).json();
   await api('POST', `/api/vms/${vm.id}/disks`, { sizeGB: 2 });
