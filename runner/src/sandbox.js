@@ -193,6 +193,13 @@ export function vmSpec(r) {
   };
 }
 
+/** Packs the project. The Mac's tar adds a "._name" file for each file with extra attributes, unless told not to: in Linux those are junk beside the real ones. */
+export async function packFolder({ path: folder, exclude }, tgz) {
+  const tar = which('tar');
+  if (!tar) throw new Error('tar not found on the host');
+  await runCmd(tar, ['-czf', tgz, ...exclude.flatMap((x) => ['--exclude', x]), '-C', folder, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+}
+
 const sh = (a, script, values = [], timeoutMs = 60000) => exec(a, '/bin/sh', ['-c', script, 'sh', ...values.map(String)], { timeoutMs });
 
 async function execute(r, ctl) {
@@ -214,9 +221,7 @@ async function execute(r, ctl) {
     if (r.source.type === 'folder') {
       note(r, `Packing ${r.source.path} (skipping ${r.source.exclude.join(', ') || 'nothing'})`);
       tgz = path.join(runDir(r.id), 'project.tgz');
-      const tar = which('tar');
-      if (!tar) throw new Error('tar not found on the host');
-      await runCmd(tar, ['-czf', tgz, ...r.source.exclude.flatMap((x) => ['--exclude', x]), '-C', r.source.path, '.']);
+      await packFolder(r.source, tgz);
       const size = fs.statSync(tgz).size;
       if (size > PROJECT_LIMIT) throw new Error(`The project is ${Math.round(size / 1024 ** 2)} MB packed; the limit is 2 GB. Exclude more folders.`);
       note(r, `Packed: ${(size / 1024 ** 2).toFixed(1)} MB`);

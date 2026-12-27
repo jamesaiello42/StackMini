@@ -333,7 +333,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
       list.querySelectorAll('.file-row').forEach((row) => {
         const x = r.entries[+row.dataset.i];
         row.onclick = () => {
-          if (x.type === 'dir' || x.type === 'link') return listDir(join(x.name));
+          if (x.type === 'dir' || (x.type === 'link' && !x.toFile)) return listDir(join(x.name));
           const a = document.createElement('a');
           a.href = `${apiBase}/files/download?path=${encodeURIComponent(join(x.name))}`;
           a.download = x.name;

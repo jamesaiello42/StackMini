@@ -20,6 +20,7 @@ import { vmDir, sleep, err } from './util.js';
 import { lexists } from './storage.js';
 import * as qemu from './qemu.js';
 import { withAgent, guestInfo, powershell, psString, exec, writeFile, safeName } from './guestagent.js';
+import { setClock } from './guestclock.js';
 import { runStore } from './runstore.js';
 import * as behaviour from './behaviour.js';
 import * as disguise from './disguise.js';
@@ -692,15 +693,6 @@ async function prepareInside(say, qga, booted, ctl) {
 // saved), and see that Defender is still on. Prints True or False.
 export const wokenScript = (network) => `${network === 'fakenet' ? `try { $p = Start-Process -FilePath ipconfig.exe -ArgumentList '/renew' -WindowStyle Hidden -PassThru; [void]$p.WaitForExit(15000) } catch {}
 ` : ''}${DEFENDER_READY_SCRIPT}`;
-
-/** Sets the VM's clock to this Mac's. Linux: with date, because the agent's own command needs hwclock, which small systems don't have. */
-async function setClock(a, os) {
-  if (os === 'windows') await a.cmd('guest-set-time', { time: Date.now() * 1e6 }, 20000);
-  else {
-    const res = await exec(a, '/bin/sh', ['-c', 'date -u -s "@$1"', 'sh', String(Math.round(Date.now() / 1000))], { timeoutMs: 20000 });
-    if (res.code) throw new Error(`its clock couldn't be set: ${String(res.err || res.out).trim().slice(0, 200)}`);
-  }
-}
 
 /** Wakes a copy of the ready one and sets its clock, which stood still. Its guestInfo, with defenderOn; throws when anything is off. */
 async function wakeReady(r, spec, ready, ctl, checkCancel) {

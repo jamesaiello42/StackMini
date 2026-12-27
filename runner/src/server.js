@@ -28,6 +28,7 @@ import { guestWatch } from './guestwatch.js';
 import { checkVm, resetIfFree } from './health.js';
 import { wantsStart } from './freshrestart.js';
 import * as slowstart from './slowstart.js';
+import { wentOn, watchSleep } from './guestclock.js';
 import { powerSource } from './powersource.js';
 import { forwardsLive } from './liveforwards.js';
 import * as usb from './usb.js';
@@ -141,7 +142,10 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/start$/, locked('starting', async (m, req) => {
     const spec = await readJson(req);
     spec.id = m[1];
-    return engineOf(spec.engine).start(spec);
+    const saved = qemu.suspendedAt(m[1]);
+    const r = await engineOf(spec.engine).start(spec);
+    if (r.resumed) wentOn(m[1], saved);
+    return r;
   }, { join: true })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/stop$/, async (m, req, url) => {
     const body = await readJson(req);
@@ -164,7 +168,12 @@ const routes = [
     return qemu.changeMedia(m[1], body.slot === 1 ? 1 : 0, body.iso || null);
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/pause$/, locked('being paused', (m) => qemu.pause(m[1]))],
-  ['POST', /^\/api\/vms\/([a-z0-9]+)\/resume$/, locked('being resumed', (m) => qemu.resume(m[1]))],
+  ['POST', /^\/api\/vms\/([a-z0-9]+)\/resume$/, locked('being resumed', async (m) => {
+    const paused = qemu.pausedAt(m[1]);
+    const r = await qemu.resume(m[1]);
+    wentOn(m[1], paused);
+    return r;
+  })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, lockedAndStill('being suspended', (m) => qemu.suspend(m[1]))],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/suspend$/, locked('having its saved state discarded', (m) => qemu.discardSuspend(m[1]))],
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/status$/, (m, req, url) => {
@@ -194,6 +203,7 @@ const routes = [
     if (body.spec && body.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
     const engine = engineOf(url.searchParams.get('engine'));
     const r = await engine.restoreSnapshot(m[1], m[2], { spec: body.spec || null });
+    if (r.live) wentOn(m[1], Date.parse((await engine.listSnapshots(m[1]).catch(() => [])).find((x) => x.name === m[2])?.created));
     // a disk also gets back the size it had then
     return engine === engines.qemu ? { ...r, sizes: await qemu.diskSizes(m[1]).catch(() => null) } : r;
   })],
@@ -348,7 +358,10 @@ const routes = [
     const body = await readJson(req);
     const spec = { ...(body.spec || {}), id: m[1] };
     isolation.refuseIfIsolated(qemu.paths(m[1]).dir, 'shared folders');
-    return liveShares.sharesLive(spec, body.oldShares || [], agentDo);
+    const began = Date.now();
+    const r = await liveShares.sharesLive(spec, body.oldShares || [], agentDo);
+    if (r.changed) wentOn(m[1], began);
+    return r;
   })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/shares\/mount$/, async (m, req) => {
     const body = await readJson(req);
@@ -699,6 +712,7 @@ server.listen(PORT, BIND, () => {
   sandbox.recover().catch((e) => console.error('sandbox recovery:', e.message));
   filecheck.recover().catch((e) => console.error('file check recovery:', e.message));
   awake.start();
+  watchSleep((since) => { for (const id of vmIds()) if (qemu.status(id).running && !qemu.status(id).paused) wentOn(id, since); });
   // a VM that froze because its drive is full
   let looking = false;
   setInterval(async () => {

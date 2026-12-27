@@ -521,6 +521,14 @@ export async function stop(id, { force = false } = {}) {
   return { ok: true };
 }
 
+/** When the VM was suspended, or paused (ms since 1970); NaN when it isn't. */
+export function suspendedAt(id) {
+  try { return Date.parse(JSON.parse(fs.readFileSync(paths(id).stateInfo, 'utf8')).suspendedAt); } catch { return NaN; }
+}
+export function pausedAt(id) {
+  try { return fs.statSync(paths(id).paused).mtimeMs; } catch { return NaN; }
+}
+
 export async function resume(id) {
   const p = paths(id);
   if (!status(id).running) throw Object.assign(new Error('The VM is not running'), { status: 409 });

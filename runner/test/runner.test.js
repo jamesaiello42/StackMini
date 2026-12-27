@@ -414,6 +414,61 @@ test('shared folders, live: every folder that stays is mounted again, and one th
   assert.deepEqual(finish(), { mounted: [], said: '' });
 });
 
+test('mounting a shared folder in a VM: at every boot, and again when Read-only was switched', async (t) => {
+  const { MOUNT_SCRIPT } = await import('../src/guestagent.js');
+  const { spawnSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync('/tmp/vmm-mount-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const [mounts, fstab] = [`${dir}/mounts`, `${dir}/fstab`];
+  const root = '/dev/vda1 / ext4 rw,relatime 0 1\n';
+  fs.writeFileSync(mounts, root);
+  fs.writeFileSync(fstab, root);
+  fs.writeFileSync(`${dir}/mount`, `#!/bin/sh\nprintf '%s %s 9p %s 0 0\\n' "$5" "$(printf '%s' "$6" | sed 's/ /\\\\040/g')" "$4" >> '${mounts}'\n`, { mode: 0o755 });
+  fs.writeFileSync(`${dir}/umount`, `#!/bin/sh\n[ ! -e '${dir}/busy' ] && grep -v '^docs ' '${mounts}' > '${dir}/m'; [ ! -e '${dir}/busy' ] && mv '${dir}/m' '${mounts}'\n`, { mode: 0o755 });
+  const at = `${dir}/my docs`;
+  const inFile = at.replace(' ', '\\040');
+  const mount = (mode, where = at) => spawnSync('/bin/sh', ['-c', MOUNT_SCRIPT.replaceAll('/proc/mounts', mounts).replaceAll('/etc/fstab', fstab), 'sh', 'docs', where, `trans=virtio${mode === 'ro' ? ',ro' : ''}`, '', mode], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+  const line = (mode, end) => `${root}docs ${inFile} 9p trans=virtio${mode === 'ro' ? ',ro' : ''}${end}`;
+  const is = (r, mode) => {
+    assert.deepEqual([r.status, r.stdout, r.stderr], [0, at, '']);
+    assert.equal(fs.readFileSync(mounts, 'utf8'), line(mode, ' 0 0\n'));
+    assert.equal(fs.readFileSync(fstab, 'utf8'), line(mode, ',nofail 0 0\n'));
+  };
+  is(mount('ro'), 'ro');
+  is(mount('ro', '/elsewhere'), 'ro'); // it stays where it is
+  is(mount('rw', '/elsewhere'), 'rw');
+  fs.writeFileSync(`${dir}/busy`, '');
+  const busy = mount('ro');
+  assert.equal(busy.status, 1);
+  assert.match(busy.stderr, /is using .*my docs/);
+  is(mount('rw'), 'rw');
+});
+
+test('a file copied into a VM: half of one never stays there', async () => {
+  const { writeFile } = await import('../src/guestagent.js');
+  const agent = (fails = {}) => {
+    const said = [];
+    return { said, cmd: async (name, args) => {
+      said.push(name === 'guest-exec' ? args.arg.slice(-1)[0] : name.replace('guest-file-', ''));
+      if (name === 'guest-file-open' && args.mode === 'rb') throw new Error('guest agent: No such file or directory');
+      if (fails[name]) throw Object.assign(new Error(`guest agent: ${fails[name]}`), { status: 500 });
+      if (name === 'guest-file-write') return { count: Buffer.from(args['buf-b64'], 'base64').length };
+      return { 'guest-file-open': 7, 'guest-exec': { pid: 1 }, 'guest-exec-status': { exited: true, exitcode: 0 } }[name] ?? {};
+    } };
+  };
+  const linux = { os: 'linux', canExec: true };
+  const ok = agent();
+  assert.deepEqual(await writeFile(ok, linux, '/home/dev', 'a.txt', [Buffer.from('hello')]), { path: '/home/dev/a.txt', bytes: 5 });
+  assert.deepEqual(ok.said, ['open', 'open', 'write', 'close']);
+  // the last bytes are only written when the file is closed
+  const full = agent({ 'guest-file-close': 'No space left on device' });
+  await assert.rejects(writeFile(full, linux, '/home/dev', 'a.txt', [Buffer.from('hello')]), /written to the end.*No space left/);
+  assert.equal(full.said.at(-2), '/home/dev/a.txt', 'deleted');
+  const cancelled = agent();
+  await assert.rejects(writeFile(cancelled, linux, '/home/dev', 'a.txt', (async function* () { yield Buffer.alloc(1 << 20); throw new Error('aborted'); })()), /aborted/);
+  assert.deepEqual(cancelled.said.slice(2), ['write', 'close', '/home/dev/a.txt', 'guest-exec-status']);
+});
+
 test('ports another program has are found', async () => {
   const { busyPorts } = await import('../src/network.js');
   const net = await import('node:net');

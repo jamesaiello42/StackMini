@@ -1079,3 +1079,20 @@ test("sandbox: the command runs as the user where there is no runuser (Alpine), 
   const r = spawnSync('/bin/sh', ['-c', RUN_AS_USER.replace('/work', dir), 'sh', out, command, 'dev'], { env: { PATH: dir, A: '1', HOME: dir } });
   assert.deepEqual([r.status, fs.readFileSync(out, 'utf8')], [5, `a  b 1 []\n${dir}\n`]);
 });
+
+test("sandbox: the project is packed without the Mac's ._ files and the folders to skip", async (t) => {
+  const { packFolder } = await import('../src/sandbox.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-pack-'));
+  const before = process.env.PATH;
+  t.after(() => { process.env.PATH = before; fs.rmSync(dir, { recursive: true, force: true }); });
+  const project = path.join(dir, 'project');
+  fs.mkdirSync(path.join(project, 'node_modules'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'node_modules', 'big.js'), 'x');
+  fs.writeFileSync(path.join(project, 'app.js'), 'x');
+  // like the Mac's: it packs a ._ file too, unless it's told not to
+  fs.writeFileSync(path.join(dir, 'tar'), `#!/bin/sh\n[ "$COPYFILE_DISABLE" = 1 ] || echo x > '${project}/._app.js'\nexec '${which('tar')}' "$@"\n`, { mode: 0o755 });
+  process.env.PATH = `${dir}:${before}`;
+  const tgz = path.join(dir, 'project.tgz');
+  await packFolder({ path: project, exclude: ['node_modules'] }, tgz);
+  assert.deepEqual(spawnSync('tar', ['-tzf', tgz], { encoding: 'utf8' }).stdout.trim().split('\n').sort(), ['./', './app.js']);
+});
