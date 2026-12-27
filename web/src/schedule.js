@@ -1,16 +1,24 @@
 // Backup, snapshot and power schedule logic (kept separate so it can be unit-tested).
 
-/** Is a scheduled backup due? Missed runs (host was off) happen as soon as possible the same day. */
+/**
+ * Is a scheduled backup due? One that was missed (the Mac was off or asleep) is made as soon as possible,
+ * also on a later day: a Mac that sleeps every evening would never back up at 23:00.
+ */
 export function backupDue(vm, now = new Date()) {
   const b = vm.backup;
   if (!b || b.schedule === 'off' || vm.template || vm.pending) return false;
   const [hh, mm] = (b.time || '03:00').split(':').map(Number);
-  const at = new Date(now);
-  at.setHours(hh, mm, 0, 0);
-  if (now < at) return false;
-  if (b.schedule === 'weekly' && now.getDay() !== (b.weekday ?? 0)) return false;
-  const last = vm.lastBackup?.at ? new Date(vm.lastBackup.at) : null;
-  return !last || last < at;
+  const last = Date.parse(vm.lastBackup?.at) || 0;
+  // times on earlier days count from when the schedule was set; older records only say that it has run before
+  const since = Date.parse(vm.backupSetAt) || (vm.lastBackup?.reason === 'scheduled' ? 0 : Infinity);
+  for (let daysBack = 0; daysBack <= 7; daysBack++) {
+    const at = new Date(now);
+    at.setDate(at.getDate() - daysBack);
+    at.setHours(hh, mm, 0, 0);
+    if (at > now || (b.schedule === 'weekly' && at.getDay() !== (b.weekday ?? 0))) continue;
+    return last < at.getTime() && (!daysBack || at.getTime() > since); // the latest time it should have run
+  }
+  return false;
 }
 
 /** The date and time in StackMini's time zone, for a snapshot's name: 2026-03-01-18-30-00 */

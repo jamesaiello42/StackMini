@@ -209,6 +209,28 @@ test('backup schedule: daily, weekly, missed runs', async () => {
   assert.equal(backupDue({ backup: { schedule: 'off' } }, at('2026-03-10T04:00:00')), false);
 });
 
+test('a backup missed by a Mac that was asleep is made the next day', async () => {
+  const { backupDue } = await import('../src/schedule.js');
+  const { validateVm } = await import('../src/vm-fields.js');
+  const at = (s) => new Date(s);
+  const night = { backup: { schedule: 'daily', time: '23:00' }, backupSetAt: '2026-03-01T12:00:00', lastBackup: { at: '2026-03-08T23:00:05' } };
+  assert.equal(backupDue(night, at('2026-03-09T22:00:00')), false, 'the last one was made');
+  assert.equal(backupDue(night, at('2026-03-10T08:00:00')), true, 'asleep at 23:00');
+  assert.equal(backupDue({ ...night, lastBackup: { at: '2026-03-10T08:00:05' } }, at('2026-03-10T08:01:00')), false, 'once');
+  assert.equal(backupDue({ ...night, backupSetAt: '2026-03-10T07:00:00' }, at('2026-03-10T08:00:00')), false, 'set after 23:00: starts tonight');
+  const old = { ...night, backupSetAt: undefined };
+  assert.equal(backupDue(old, at('2026-03-10T08:00:00')), false, 'an older record that never ran on schedule waits');
+  assert.equal(backupDue({ ...old, lastBackup: { ...night.lastBackup, reason: 'scheduled' } }, at('2026-03-10T08:00:00')), true);
+  const weekly = { ...night, backup: { schedule: 'weekly', time: '23:00', weekday: 0 }, lastBackup: { at: '2026-03-01T23:00:05' } }; // Sunday
+  assert.equal(backupDue(weekly, at('2026-03-08T22:00:00')), false);
+  assert.equal(backupDue(weekly, at('2026-03-11T08:00:00')), true, 'missed on Sunday, made on Wednesday');
+  assert.equal(backupDue({ ...weekly, lastBackup: undefined }, at('2026-03-15T22:00:00')), true, 'missed a whole week');
+  // changing only how many to keep doesn't start the schedule anew
+  const set = validateVm({ backup: { schedule: 'daily', time: '22:00', keep: 3 } }, { ...night, id: 'aaaa0001', name: 'night', engine: 'qemu' });
+  assert.ok(Date.parse(set.backupSetAt) > Date.parse(night.backupSetAt));
+  assert.equal(validateVm({ backup: { ...set.backup, keep: 5 } }, { ...set, backupSetAt: 'before' }).backupSetAt, 'before');
+});
+
 test('tags and notes: cleaned, validated, searchable data on the VM', async () => {
   const vm = await (await api('POST', '/api/vms', { name: 't-tags', os: 'linux', tags: [' Dev ', 'games', 'dev', '', 'C++ #1'], notes: 'x'.repeat(12000) })).json();
   assert.deepEqual(vm.tags, ['Dev', 'games', 'C++ #1'], 'trimmed, duplicates (any case) dropped');

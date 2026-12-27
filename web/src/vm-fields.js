@@ -177,6 +177,9 @@ export function validateVm(input, existing = {}) {
       weekday: Math.min(6, Math.max(0, parseInt(b.weekday ?? 0, 10) || 0)),
       keep: Math.min(365, Math.max(1, parseInt(b.keep ?? 7, 10) || 7)),
     };
+    // since when these times count (schedule.js); "keep" alone doesn't start them anew
+    const old = existing.backup || {};
+    if (['schedule', 'time', 'weekday'].some((k) => old[k] !== vm.backup[k])) vm.backupSetAt = new Date().toISOString();
   }
   if (input.power !== undefined) vm.power = cleanPower(input.power);
   if (input.autoSnap !== undefined) vm.autoSnap = cleanAutoSnap(input.autoSnap);
