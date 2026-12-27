@@ -12,23 +12,30 @@ Do one problem at a time, and finish it before you start the next. Terminal comm
    file and a cause. "Which work fits a local AI" below says what to leave alone.
 2. **Write the task.** Copy [tasks/TEMPLATE.md](tasks/TEMPLATE.md) to a new file in `tasks/` and fill it in.
    [tasks/console-focus.md](tasks/console-focus.md) is a finished example, and a good first one to run.
-3. **Let the local AI work on it**, for at most 60 minutes here:
+3. **Let the local AI work on it**, for at most 60 minutes here. The first line switches it on, the last
+   one off again:
 
    ```bash
+   rm -f ~/StackMiniLocalAI/OFF
    git fetch origin
    node ~/StackMiniLocalAI/cover.mjs add tasks/console-focus.md
    mv ~/StackMiniLocalAI/queue/console-focus.md ~/StackMiniLocalAI/done/
    node ~/StackMiniLocalAI/cover.mjs run ~/StackMiniLocalAI/done/console-focus.md 60
+   touch ~/StackMiniLocalAI/OFF
    ```
 
    - It works in a copy of its own, without internet, and can't reach your VMs or GitHub.
    - `add` notes which version to start from. The `mv` keeps the background service from starting the
      same task a second time.
-   - Close big apps first: the model needs about 29 GB of free memory. A file
-     `~/StackMiniLocalAI/OFF` stops every run, so delete it if it is there.
-   - Leave the Terminal window open until the command ends.
+   - Close big apps first: the model needs about 29 GB of free memory.
+   - Leave the Terminal window open until the command ends. Creating `OFF` from a second window stops a run
+     within seconds.
 4. **Read the result** at the bottom of `~/StackMiniLocalAI/REPORT.md`. Go on only if it has a commit and
-   says ALL CHECKS PASSED. Otherwise make the task smaller or clearer and run it again.
+   says ALL CHECKS PASSED.
+   - **CUT OFF, with unfinished edits:** this happens, for example when the guard refuses a command. Let it
+     go on from its saved edits: run step 3 again without the `git fetch`, `add` and `mv` lines, and with
+     `'stash@{0}'` after the 60. That is the newest saved work, so do it before you run another task.
+   - **Checks failed, or no edits:** make the task smaller or clearer and start again at step 3.
 5. **Look at every changed line.** The report names the branch, which starts with `local-ai/`:
 
    ```bash
