@@ -34,6 +34,7 @@ export const fileChecks = [];
 export const uploads = [];
 export const bodies = {};
 const trashed = [];
+export const cloneBusy = new Map(); // VM id -> how many more times the runner says it's busy when it is cloned
 export const lanFails = new Set(); // VMs whose Remote Desktop the runner can't open to the network
 export const startFails = new Map(); // VM id -> status the runner answers a start with
 
@@ -131,6 +132,11 @@ before(async () => {
         const t = { key: `${m[1]}-${1767225600000 + trashed.length}`, id: m[1], name: entry?.name, deletedAt: '2026-01-01T00:00:00.000Z', available: true, bytes: 1000, entry };
         trashed.push(t);
         out = { ok: true, trash: t };
+      }
+      else if (m && m[2] === 'clone' && cloneBusy.get(m[1]) > 0) {
+        cloneBusy.set(m[1], cloneBusy.get(m[1]) - 1);
+        res.writeHead(409, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: "This VM is busy: it's taking a snapshot. Try again when that has finished." }));
       }
       else if (m && req.url.endsWith('/rdp/lan') && lanFails.has(m[1]) && JSON.parse(body).on) { res.writeHead(502, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no network' })); }
       else if (m && m[2] === 'start' && startFails.has(m[1])) { res.writeHead(startFails.get(m[1]), { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no start' })); }

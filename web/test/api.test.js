@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { WEB_SOURCE, BASE, calls, uploads, bodies, startFails, locked, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
+import { WEB_SOURCE, BASE, calls, cloneBusy, uploads, bodies, startFails, locked, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
 
 test('rejects anonymous requests and bad passwords', async () => {
   assert.equal((await fetch(`${BASE}/api/vms`)).status, 401);
@@ -127,6 +127,17 @@ test('ISO names cannot escape the library', async () => {
   const j = await r.json();
   assert.ok(!fs.existsSync(path.join(dataDir, '..', 'evil.iso')));
   assert.ok(!j.name || !j.name.includes('/'));
+});
+
+test('cloning a VM that is busy for a moment waits for it', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'busy-src', os: 'linux' })).json();
+  cloneBusy.set(vm.id, 1);
+  const copy = await (await api('POST', `/api/vms/${vm.id}/clone`, { name: 'busy-copy' })).json();
+  let now;
+  assert.ok(await waitFor(async () => { now = await (await api('GET', `/api/vms/${copy.id}`)).json(); return !now.pending || now.pending.stage === 'error'; }), 'it ends');
+  assert.equal(now.pending, undefined, JSON.stringify(now.pending));
+  assert.equal(calls.filter((c) => c === `POST /api/vms/${vm.id}/clone`).length, 2);
+  for (const { id } of [vm, copy]) await api('DELETE', `/api/vms/${id}`);
 });
 
 test('templates: lock, deploy linked clones, protect the base', async () => {
