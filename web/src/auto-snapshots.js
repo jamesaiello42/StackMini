@@ -41,7 +41,8 @@ async function runDue(vm, slot) {
     // off since the last one: the same thing again would only push an older, different one out
     const same = !st.running && last?.ok && last.off && !(Date.parse(vm.lastAction?.at) > Date.parse(last.at));
     if (same && (await namesOf(vm)).includes(last.name)) return done({ ok: true, off: true, name: last.name, unchanged: true });
-    await runner('POST', `${snapsOf(vm)}?engine=${vm.engine}`, { name }, LONG);
+    // StackMini restarted while it was being taken: then it's there, and only has to be counted
+    if (!(await namesOf(vm)).includes(name)) await runner('POST', `${snapsOf(vm)}?engine=${vm.engine}`, { name }, LONG);
     vm.autoSnaps = [...(vm.autoSnaps || []), name];
     done({ ok: true, name, off: !st.running });
     audit(null, 'snapshot', vm, { snapshot: name });
