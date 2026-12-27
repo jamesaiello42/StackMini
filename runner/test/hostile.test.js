@@ -209,7 +209,6 @@ test('a VM on NAT runs under a rule that keeps it from the Mac, unless it is all
   for (const spec of [{ reachMac: true }, { network: { mode: 'internal' } }, { network: { mode: 'none' } }, { network: { mode: 'nat', restrict: true } }]) assert.deepEqual(mac(spec), { wrap: [], warning: null });
   assert.deepEqual(hostBlock({}, { platform: 'linux' }), { wrap: [], warning: null });
   // it can't be done: the VM starts, and says so
-  assert.match(mac({}, { usbCapture: true }).warning, /USB capture/);
   assert.match(mac({}, { exists: () => false }).warning, /can reach services on your Mac/);
   // the VM's own internal network stays reachable for QEMU, and only that port; the last rule that fits counts
   const rules = profile([23456]);

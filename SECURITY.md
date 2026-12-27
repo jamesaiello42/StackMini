@@ -18,7 +18,7 @@ StackMini is designed for a trusted home or lab network. It starts processes on 
 
 - File transfer and shared folders are available only to logged-in users or API tokens, like everything else. Uploads need the CSRF header.
 - The runner runs commands in a VM through its guest agent (as root or SYSTEM) only to list folders, set file ownership and mount shared folders. Values are passed as arguments or base64, never spliced into shell or PowerShell code.
-- **USB capture (optional, macOS):** `enable-usb-capture-macos.sh` installs a root-owned wrapper and a sudoers rule so VMs with saved USB devices can take them from macOS. QEMU drops to your user before the VM runs, and the wrapper only runs `qemu-system-*` from standard install folders, with `-daemonize` and without privilege options. But QEMU and its libraries come from Homebrew, which your user can modify, so while capture is installed, any program running as your user could gain root without a password. It's off by default; remove it with `--remove`.
+- **USB capture is gone.** Older versions could install a root-owned helper and a sudoers rule, with which any program running as your user could gain root. StackMini no longer uses them, but an update can't remove them without your password: run `./runner/scripts/enable-usb-capture-macos.sh --remove`. The **Host** page says when they're still there.
 - USB passthrough gives a VM full control of the device, the same as plugging it into that machine. Only attach devices you'd trust the VM with. Device IDs are validated before they reach QEMU.
 - Shared folders: `/` and any folder that contains, or sits inside, the StackMini data folder are refused, so a VM can't reach other VMs' disks.
 

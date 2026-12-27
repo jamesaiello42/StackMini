@@ -65,8 +65,8 @@ It needs Chrome (or Chromium, Edge, Brave) and the web app's packages, nothing e
 | `runner/src/sandbox.js`, `filecheck.js`, `runstore.js` | Sandbox runs, file checks, and the records both keep of their runs |
 | `runner/src/readycopy.js` | The saved, prepared copy of a test template that file checks wake from |
 | `web/public/console-tools.js` | Console clipboard panel, Files panel, drag and drop, paste |
-| `runner/src/usb.js` | Host USB device listing (ioreg), controller recognition, live attach/detach over QMP, USB capture detection |
-| `runner/scripts/vmm-qemu-capture` | Root wrapper (installed by `enable-usb-capture-macos.sh`) that starts QEMU as root, then drops to the user |
+| `runner/src/usb.js` | Host USB device listing (ioreg), controller recognition, live attach/detach over QMP, noticing an old USB capture install |
+| `runner/scripts/enable-usb-capture-macos.sh` | Removes USB capture that an older version installed |
 | `runner/src/audio.js` | Audio-only VNC client that streams VM sound to the console |
 | `web/src/server.js` | Starts the web app: signing in, sessions, API tokens, and the order of the routes. Everything mounted after the sign-in check needs a session |
 | `web/src/core.js` | What the other files build on: the saved VM list, the client for the runner, route helpers, the audit log |

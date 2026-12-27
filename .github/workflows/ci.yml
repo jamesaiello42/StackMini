@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 10 # a stuck job is billed until it ends; GitHub's own limit is 6 hours
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck setup.sh runner/scripts/*.sh runner/scripts/vmm-qemu-capture
+      - run: shellcheck setup.sh runner/scripts/*.sh
       - uses: actions/setup-node@v4
         with:
           node-version: 22

@@ -109,6 +109,7 @@ function info() {
     storage: storage.storageInfo(),
     awake: awake.info(),
     apps: true, // it can set up a server with apps
+    oldUsbCapture: usb.oldUsbCapture(),
   };
 }
 
