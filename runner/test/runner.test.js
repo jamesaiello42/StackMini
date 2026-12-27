@@ -389,6 +389,31 @@ test('shared folders keep their PCI slot, and only they may differ when changed 
   assert.equal(cannotChangeLive({ id: 'abcd1234', engine: 'qemu', os: 'linux' }), null);
 });
 
+test('shared folders, live: every folder that stays is mounted again, and one that fails is told', async (t) => {
+  const { FINISH } = await import('../src/liveshares.js');
+  const { spawnSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync('/tmp/vmm-finish-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [i, tag] of ['a', 'b'].entries()) {
+    fs.mkdirSync(`${dir}/bus/virtio/devices/virtio${i}`, { recursive: true });
+    fs.writeFileSync(`${dir}/bus/virtio/devices/virtio${i}/mount_tag`, `${tag}\0`);
+  }
+  fs.mkdirSync(`${dir}/bus/pci`);
+  for (const [name, does] of [['mount', `echo "$5 $6" >> '${dir}/mounted'`], ['modprobe', ':'], ['sleep', ':']]) fs.writeFileSync(`${dir}/${name}`, `#!/bin/sh\n${does}\n`, { mode: 0o755 });
+  // $1 as sharesLive() sends it: a line for each, with nothing after the last
+  const finish = (...tags) => {
+    fs.rmSync(`${dir}/mounted`, { force: true });
+    const r = spawnSync('/bin/sh', ['-c', FINISH.replaceAll('/sys/bus', `${dir}/bus`), 'sh', tags.map((x) => `${x}\t${dir}/mnt/${x}\trw`).join('\n')], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+    let mounted = [];
+    try { mounted = fs.readFileSync(`${dir}/mounted`, 'utf8').trim().split('\n'); } catch { /* none */ }
+    return { mounted: mounted.map((l) => l.split(' ')[0]), said: r.stderr };
+  };
+  assert.deepEqual(finish('a'), { mounted: ['a'], said: '' }, 'the only one');
+  assert.deepEqual(finish('a', 'b'), { mounted: ['a', 'b'], said: '' });
+  assert.deepEqual(finish('a', 'gone'), { mounted: ['a'], said: 'FAILED gone\n' });
+  assert.deepEqual(finish(), { mounted: [], said: '' });
+});
+
 test('ports another program has are found', async () => {
   const { busyPorts } = await import('../src/network.js');
   const net = await import('node:net');
