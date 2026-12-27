@@ -34,6 +34,7 @@ export const fileChecks = [];
 export const uploads = [];
 export const bodies = {};
 const trashed = [];
+export const lanFails = new Set(); // VMs whose Remote Desktop the runner can't open to the network
 export const startFails = new Map(); // VM id -> status the runner answers a start with
 
 before(async () => {
@@ -131,6 +132,7 @@ before(async () => {
         trashed.push(t);
         out = { ok: true, trash: t };
       }
+      else if (m && req.url.endsWith('/rdp/lan') && lanFails.has(m[1]) && JSON.parse(body).on) { res.writeHead(502, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no network' })); }
       else if (m && m[2] === 'start' && startFails.has(m[1])) { res.writeHead(startFails.get(m[1]), { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no start' })); }
       else if (m && m[2] === 'start') { running.add(m[1]); suspended.delete(m[1]); }
       else if (m && m[2] === 'stop') running.delete(m[1]);

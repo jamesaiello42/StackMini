@@ -211,7 +211,9 @@ test('backup schedule: daily, weekly, missed runs', async () => {
 
 test('a backup missed by a Mac that was asleep is made the next day', async () => {
   const { backupDue } = await import('../src/schedule.js');
+  process.env.DATA_DIR = path.join(dataDir, 'backup-test');
   const { validateVm } = await import('../src/vm-fields.js');
+  assert.ok(fs.existsSync(path.join(dataDir, 'backup-test', 'vms')), 'not in the real data folder');
   const at = (s) => new Date(s);
   const night = { backup: { schedule: 'daily', time: '23:00' }, backupSetAt: '2026-03-01T12:00:00', lastBackup: { at: '2026-03-08T23:00:05' } };
   assert.equal(backupDue(night, at('2026-03-09T22:00:00')), false, 'the last one was made');
@@ -450,6 +452,20 @@ test('start: a locked VM asks for its password and is not shown as a failed star
   }
   startFails.delete(vm.id);
   await api('DELETE', `/api/vms/${vm.id}?permanent=1`);
+});
+
+test("restore from Recently deleted: ports that another VM has now are moved", async () => {
+  const make = async (name, more) => (await api('POST', '/api/vms', { name, os: 'windows', diskGB: 4, ...more })).json();
+  const old = await make('ports-old', { portForwards: [{ proto: 'tcp', host: 24680, guest: 80 }, { proto: 'udp', host: 24681, guest: 81 }], rdp: { enabled: true } });
+  assert.equal((await api('DELETE', `/api/vms/${old.id}`)).status, 200);
+  const now = await make('ports-now', { portForwards: [{ proto: 'tcp', host: 24680, guest: 80 }, { proto: 'tcp', host: old.rdp.port, guest: 90 }] });
+  assert.equal(now.portForwards.length, 2);
+  const { key } = (await (await api('GET', '/api/trash')).json()).items.find((i) => i.id === old.id);
+  const back = await (await api('POST', `/api/trash/${key}/restore`)).json();
+  assert.deepEqual(back.portForwards.map((f) => f.host), [24681, 24681], 'tcp moved to the next one, udp kept');
+  assert.notEqual(back.rdp.port, old.rdp.port);
+  assert.deepEqual(back.movedPorts, [{ from: 24680, to: 24681 }, { from: old.rdp.port, to: back.rdp.port }]);
+  for (const vm of [old, now]) await api('DELETE', `/api/vms/${vm.id}?permanent=1`);
 });
 
 test('delete: to Recently deleted by default, restore, permanent delete, empty, all in the audit log', async () => {

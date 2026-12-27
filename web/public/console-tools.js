@@ -178,7 +178,11 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
       getRfb()?.clipboardPasteFrom($('#clip-to', drawer).value);
       toast('Sent to the VM clipboard. Paste it in the VM.', 'ok');
     };
-    $('#clip-type', drawer).onclick = () => typeText($('#clip-to', drawer).value);
+    $('#clip-type', drawer).onclick = async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true; // a double click would type it twice
+      try { await typeText($('#clip-to', drawer).value); } finally { b.disabled = false; }
+    };
     $('#clip-mode', drawer).onchange = (e) => {
       state.pasteMode = e.target.checked ? 'type' : 'sync';
       localStorage.setItem('vmm-paste-mode', state.pasteMode);

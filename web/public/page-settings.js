@@ -221,6 +221,7 @@ export async function viewSettings() {
       <td class="btn-row"><button class="btn small" data-restore="${esc(i.key)}" ${i.available ? '' : 'disabled'}>Restore</button><button class="btn small danger" data-purge="${esc(i.key)}" data-name="${esc(i.name || i.id)}">Delete permanently</button></td></tr>`).join('');
     $$('[data-restore]').forEach((b) => (b.onclick = async () => {
       const vm = await act(b, () => api('POST', `/api/trash/${b.dataset.restore}/restore`), 'Restored');
+      if (vm?.movedPorts?.length) toast(`Another VM uses ${vm.movedPorts.map((p) => `port ${p.from}, so this one now has ${p.to}`).join('; ')}.`, 'ok');
       if (vm) loadTrash();
     }));
     $$('[data-purge]').forEach((b) => (b.onclick = async () => {
