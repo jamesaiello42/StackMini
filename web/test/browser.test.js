@@ -51,6 +51,7 @@ let runnerDown = false;
 let runnerDelay = 0; // ms
 const awake = { supported: true, on: true, active: true };
 let health = { ok: true };
+let oldUsbCapture = false;
 
 let commandPolls = 0;
 const groupCalls = [];
@@ -76,7 +77,7 @@ function runnerAnswer(url, method, body) {
   if (url.pathname === '/api/vms/aaaa0001/snapshots') return snaps;
   if (/\/(snapshots|usb)$/.test(url.pathname)) return [];
   if (url.pathname === '/api/info') return { hostname: 'test-mac', hostArch: 'aarch64', platform: 'darwin', cpus: 10, memoryMB: 65536, freeMemoryMB: 20000, dataDir,
-    engines: { qemu: { available: true, binaries: { aarch64: '/opt/homebrew/bin/qemu-system-aarch64', x86_64: '/opt/homebrew/bin/qemu-system-x86_64' }, swtpm: true }, tart: { available: true } }, accel: { aarch64: 'hvf', x86_64: 'tcg' }, network: { interfaces: [] }, awake };
+    engines: { qemu: { available: true, binaries: { aarch64: '/opt/homebrew/bin/qemu-system-aarch64', x86_64: '/opt/homebrew/bin/qemu-system-x86_64' }, swtpm: true }, tart: { available: true } }, accel: { aarch64: 'hvf', x86_64: 'tcg' }, network: { interfaces: [] }, awake, oldUsbCapture };
   if (url.pathname === '/api/stats') {
     return { host: { cpuPct: 12, memoryMB: 65536, usedMemoryMB: 40000, freeMemoryMB: 25536, cachedMemoryMB: 9000, load: [1.2, 1.1, 1] },
       vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], { running: v[2].running, ...v[3] }])) };
@@ -1384,6 +1385,22 @@ check('keep awake: a switch on the Host page', async () => {
   await open('#/', 'Machines');
   await open('#/host', 'Host');
   assert.match(await text(), /^false Off/);
+  assert.deepEqual(page.problems, []);
+});
+
+check('Host page: says when USB capture from an older version is still installed, and only then', async () => {
+  await page.size(390, 844, true);
+  await open('#/', 'Machines');
+  await open('#/host', 'Host');
+  assert.equal(await page.run(() => document.querySelector('#old-capture')), null);
+  oldUsbCapture = true;
+  try {
+    await open('#/', 'Machines');
+    await open('#/host', 'Host');
+    assert.match(await page.run(() => document.querySelector('#old-capture').textContent), /still installed.*enable-usb-capture-macos\.sh --remove/s);
+    assert.ok(await page.run(() => document.documentElement.scrollWidth <= innerWidth), 'fits a phone');
+    if (process.env.SHOT) { await page.run(() => document.querySelector('#old-capture').scrollIntoView({ block: 'center' })); await page.screenshot(`${process.env.SHOT}-old-capture.png`); }
+  } finally { oldUsbCapture = false; }
   assert.deepEqual(page.problems, []);
 });
 

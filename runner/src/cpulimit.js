@@ -26,7 +26,7 @@ function cycle(id) {
       l.timer = setTimeout(() => cycle(id), (PERIOD_MS * (100 - l.cap)) / 100);
     }
   } catch (e) {
-    // EPERM: QEMU runs as root (USB capture); EIO etc.: give up quietly, the VM runs uncapped
+    // EPERM, EIO etc.: give up quietly, the VM runs uncapped
     release(id);
     l.error = e.code;
   }
@@ -44,7 +44,7 @@ export function setCap(id, pid, cap) {
   try {
     process.kill(pid, 0);
   } catch (e) {
-    if (e.code === 'EPERM') return { ok: true, cap: c, active: false, warning: "The CPU limit can't be applied while QEMU runs as root (USB capture)." };
+    if (e.code === 'EPERM') return { ok: true, cap: c, active: false, warning: "macOS doesn't let StackMini limit this VM's CPU. Shut it down and start it again." };
   }
   limits.set(id, { pid, cap: c, timer: null, stopped: false });
   cycle(id);

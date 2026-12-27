@@ -292,7 +292,7 @@ export async function startVm(vm) {
   }
   delete vm.startError;
   vm.lastAction = { action: 'start', at: new Date().toISOString() };
-  return { usbCapture: !!started?.usbCapture, warning: (fetchingDrivers ? VIRTIO_WAIT : started?.warning) || null };
+  return { warning: (fetchingDrivers ? VIRTIO_WAIT : started?.warning) || null };
 }
 
 vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'), wrap(async (req, res) => {

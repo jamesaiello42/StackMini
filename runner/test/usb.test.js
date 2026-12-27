@@ -37,10 +37,9 @@ test('game controllers are recognized, with useful attach hints', async () => {
   assert.equal(gamepadKind({ vendorId: '045e', productId: '07a5', name: 'Microsoft Wireless Mouse' }), null);
   assert.equal(gamepadKind({ vendorId: '2341', productId: '0043', name: 'Arduino Uno' }), null);
   const pad = { vendorId: '045e', productId: '0b12' };
-  assert.match(attachFailHint(pad, 'darwin', { supported: true, enabled: false }), /enable-usb-capture-macos\.sh.*Xbox Wireless Adapter/);
-  assert.match(attachFailHint(pad, 'darwin', { supported: true, enabled: true }), /At every start.*restart/);
-  assert.match(attachFailHint({ vendorId: '0781', productId: '5581' }, 'darwin', { supported: true, enabled: false }), /eject it first/);
-  assert.match(attachFailHint(pad, 'linux', { supported: false, enabled: false }), /still plugged in/);
+  assert.match(attachFailHint(pad, 'darwin'), /can't take it.*Xbox Wireless Adapter/);
+  assert.match(attachFailHint({ vendorId: '0781', productId: '5581' }, 'darwin'), /can't take a device from macOS/);
+  assert.match(attachFailHint(pad, 'linux'), /still plugged in/);
 });
 
 test('USB on macOS: a device a macOS driver holds is found, so an attach that can\'t work says why', async () => {
@@ -58,16 +57,25 @@ test('USB on macOS: a device a macOS driver holds is found, so an attach that ca
   assert.equal(d.get('04e8:4001:18874368'), 'IOUSBMassStorageInterfaceNub');
   assert.ok(!d.has('2341:0043:34603008'), 'an app or QEMU holding it is not a driver');
   assert.ok(!d.has('2341:0043:35651584'));
-  const off = { supported: true, enabled: false };
-  const pad = attachFailHint({ vendorId: '057e', productId: '2009', name: 'Pro Controller', vendor: 'Nintendo Co., Ltd.', macosDriver: 'AppleUserHIDDevice' }, 'darwin', off);
+  const pad = attachFailHint({ vendorId: '057e', productId: '2009', name: 'Pro Controller', vendor: 'Nintendo Co., Ltd.', macosDriver: 'AppleUserHIDDevice' }, 'darwin');
   assert.match(pad, /macOS is using this controller \(macOS driver: AppleUserHIDDevice\)/);
-  assert.match(pad, /enable-usb-capture-macos\.sh/);
-  assert.match(attachFailHint({ vendorId: '04e8', productId: '4001', name: 'PSSD T7', macosDriver: 'IOUSBMassStorageInterfaceNub' }, 'darwin', off), /eject it in Finder/);
-  // ejecting alone doesn't make macOS let go of a drive: the hint must lead to capture
-  const drive = { vendorId: '0781', productId: '5567', name: 'Cruzer Blade', macosDriver: 'IOUSBMassStorageInterfaceNub' };
-  assert.match(attachFailHint(drive, 'darwin', off), /keeps it even after you eject it.*enable-usb-capture-macos\.sh, eject it in Finder, tick "At every start" and restart/);
-  assert.match(attachFailHint(drive, 'darwin', { supported: true, enabled: true }), /keeps it even after you eject it.*eject it in Finder, tick "At every start".*restart/);
+  assert.match(pad, /Xbox Wireless Adapter/);
+  // ejecting alone doesn't make macOS let go of a drive: the hint must not send you there
+  const drive = attachFailHint({ vendorId: '0781', productId: '5567', name: 'Cruzer Blade', macosDriver: 'IOUSBMassStorageInterfaceNub' }, 'darwin');
+  assert.match(drive, /keeps it even after you eject it, so a VM can't take it\. Share its folder/);
+  // USB capture is gone: nothing may tell you to turn it on
+  for (const hint of [pad, drive]) assert.doesNotMatch(hint, /capture|At every start/);
   assert.doesNotMatch(pad, /eject/);
+});
+
+test('USB capture that an older version installed is noticed, and its script only removes', async () => {
+  const { oldUsbCapture } = await import('../src/usb.js');
+  assert.equal(oldUsbCapture(() => false), false);
+  assert.equal(oldUsbCapture((f) => f === '/opt/vmmanager/bin/vmm-qemu-capture'), true);
+  assert.equal(oldUsbCapture((f) => f === '/etc/sudoers.d/vmmanager-usb'), true, 'the rule alone counts too');
+  const src = fs.readFileSync(new URL('../scripts/enable-usb-capture-macos.sh', import.meta.url), 'utf8');
+  for (const f of ['/opt/vmmanager/bin/vmm-qemu-capture', '/etc/sudoers.d/vmmanager-usb']) assert.match(src, new RegExp(`sudo rm -f .*${f}`));
+  assert.doesNotMatch(src, /NOPASSWD|visudo|sudo (install|mkdir|chmod)/);
 });
 
 test('USB capture helper finds -run-with on new QEMU (QEMU 10 and later have no -runas)', async () => {

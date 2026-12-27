@@ -6,13 +6,9 @@
 //
 // macOS: a device that a macOS driver is using (keyboards, mice, mounted drives…) can't be
 // claimed by an unprivileged process. Ejecting a drive unmounts it, but macOS's storage driver
-// keeps the device, so drives need USB capture too. Devices with no macOS driver
-// (Arduino-style boards, SDRs, smart-card readers, dongles, many phones) work as-is.
-// With USB capture enabled (scripts/enable-usb-capture-macos.sh), VMs that have saved
-// devices start through a root wrapper, so QEMU can take those devices from macOS too
-// (wired Xbox controllers, for example). See scripts/vmm-qemu-capture.
+// keeps the device. Devices with no macOS driver (Arduino-style boards, SDRs, smart-card
+// readers, dongles, many phones) work as-is.
 import fs from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { run, err } from './util.js';
 import { QmpSession } from './qmp.js';
 
@@ -124,24 +120,14 @@ export function gamepadKind(d) {
   return null;
 }
 
-// ---------- USB capture (macOS) ----------
+// ---------- what's left of USB capture (macOS) ----------
 
-export const CAPTURE_HELPER = process.env.VMM_USB_CAPTURE_HELPER || '/opt/vmmanager/bin/vmm-qemu-capture';
-let captureCache = null;
+// Older versions could start QEMU through this root-owned helper, with a sudoers rule that let
+// any program of the user run it. StackMini no longer uses either, so they should go.
+const OLD_CAPTURE = ['/opt/vmmanager/bin/vmm-qemu-capture', '/etc/sudoers.d/vmmanager-usb'];
 
-/** Whether VMs with saved USB devices can start through the root capture wrapper. */
-export function usbCaptureInfo() {
-  if (captureCache && Date.now() - captureCache.at < 30000) return captureCache.v;
-  const supported = process.platform === 'darwin' || !!process.env.VMM_USB_CAPTURE_HELPER;
-  let enabled = false;
-  if (supported && process.getuid?.() !== 0 && fs.existsSync(CAPTURE_HELPER)) {
-    // -n: never prompt. Succeeds only if a sudoers rule allows the wrapper without a password.
-    const r = spawnSync('sudo', ['-n', '-l', CAPTURE_HELPER], { timeout: 5000, stdio: 'ignore' });
-    enabled = r.status === 0;
-  }
-  captureCache = { at: Date.now(), v: { supported, enabled } };
-  return captureCache.v;
-}
+/** Is something of USB capture still installed on this Mac? */
+export const oldUsbCapture = (exists = fs.existsSync) => OLD_CAPTURE.some((f) => exists(f));
 
 /** USB devices plugged into the host that make sense to pass through (no hubs, no root hubs). */
 export async function listHostUsb() {
@@ -154,7 +140,7 @@ export async function listHostUsb() {
   for (const d of devices) d.kind = gamepadKind(d);
   // controllers first, then by bus and address
   devices.sort((a, b) => !!b.kind - !!a.kind || (a.bus ?? 0) - (b.bus ?? 0) || (a.addr ?? 0) - (b.addr ?? 0));
-  return { available: true, devices, hint: null, capture: usbCaptureInfo() };
+  return { available: true, devices, hint: null };
 }
 
 // ---------- attaching to a VM (QMP) ----------
@@ -252,19 +238,15 @@ export function detachUsb(qmpSock, id) {
 }
 
 /** Why a live attach probably failed, and what to do about it. */
-export function attachFailHint(dev, platform = process.platform, capture = usbCaptureInfo()) {
+export function attachFailHint(dev, platform = process.platform) {
   if (platform !== 'darwin') {
     return "QEMU couldn't open the device. Check it's still plugged in.";
   }
   const pad = gamepadKind(dev) === 'gamepad';
   const held = dev.macosDriver ? ` (macOS driver: ${dev.macosDriver})` : '';
-  const what = pad ? `macOS is using this controller${held}: macOS drives most wired game controllers itself (Xbox, PlayStation, Switch Pro).`
-    : /MassStorage/.test(dev.macosDriver || '') ? `macOS is using this drive${held}, and keeps it even after you eject it.`
-      : /HID/.test(dev.macosDriver || '') ? `macOS is using it as a keyboard, mouse or other input device${held}.`
-        : `macOS is probably using it${held}: eject it first if it's a drive.`;
-  // still eject a drive before a VM takes it, so macOS has finished writing to it
-  const eject = /MassStorage/.test(dev.macosDriver || '') ? 'eject it in Finder, ' : '';
-  return capture.enabled
-    ? `QEMU couldn't open the device. ${what} Running VMs can't take devices from macOS: ${eject}tick "At every start", keep it plugged in and restart the VM.`
-    : `QEMU couldn't open the device. ${what} To let VMs take devices from macOS, run ./runner/scripts/enable-usb-capture-macos.sh, ${eject}tick "At every start" and restart the VM.${pad ? ' An Xbox Wireless Adapter avoids this, since macOS has no driver for it.' : ''}`;
+  const what = pad ? `macOS is using this controller${held}: macOS drives most wired game controllers itself (Xbox, PlayStation, Switch Pro), and a VM can't take it. An Xbox Wireless Adapter works, since macOS has no driver for it.`
+    : /MassStorage/.test(dev.macosDriver || '') ? `macOS is using this drive${held}, and keeps it even after you eject it, so a VM can't take it. Share its folder with the VM or copy the files over instead.`
+      : /HID/.test(dev.macosDriver || '') ? `macOS is using it as a keyboard, mouse or other input device${held}, and a VM can't take it.`
+        : `macOS is probably using it${held}, and a VM can't take a device from macOS.`;
+  return `QEMU couldn't open the device. ${what}`;
 }

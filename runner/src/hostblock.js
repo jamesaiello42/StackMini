@@ -29,9 +29,8 @@ export function profile(hubs = []) {
 }
 
 /** { wrap: what goes in front of QEMU's command, warning }. */
-export function hostBlock(spec, { hubs = [], usbCapture = false, platform = process.platform, exists = fs.existsSync } = {}) {
+export function hostBlock(spec, { hubs = [], platform = process.platform, exists = fs.existsSync } = {}) {
   if (platform !== 'darwin' || spec.reachMac || !reachesHost(spec)) return { wrap: [], warning: null };
-  if (usbCapture) return { wrap: [], warning: "This VM can reach services on your Mac: the block doesn't work together with USB capture." };
   if (!exists(SANDBOX_EXEC)) return { wrap: [], warning: `This VM can reach services on your Mac: macOS no longer has ${SANDBOX_EXEC}.` };
   return { wrap: [SANDBOX_EXEC, '-p', profile(hubs)], warning: null };
 }

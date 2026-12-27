@@ -35,6 +35,8 @@ export async function viewHost() {
       ${h.storage ? `<div>Machines folder</div><div class="mono">${esc(h.storage.vmsDir)}</div><div>Image library</div><div class="mono">${esc(h.storage.isoDir)}</div>` : ''}
       <div>Runner URL</div><div class="mono">${esc(h.runnerUrl)}</div>
     </div>
+    ${h.oldUsbCapture ? `<div class="section" id="old-capture"><div class="card stack"><div class="warn">USB capture from an older version is still installed. StackMini no longer uses it, and with it, a program running as you could take full control of the Mac.</div>
+      <div class="hint">To remove it, run <code>./runner/scripts/enable-usb-capture-macos.sh --remove</code> on the Mac, from the project folder. It asks for your Mac password. Your VMs aren't affected.</div></div></div>` : ''}
     <div class="section">${usageCard()}</div>
     ${h.awake?.supported ? `<div class="section"><h2>Sleep</h2><div class="card stack">
       <label class="check"><input type="checkbox" id="awake" ${h.awake.on ? 'checked' : ''}> Keep the Mac awake while a VM runs</label>
