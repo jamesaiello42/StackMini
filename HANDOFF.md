@@ -62,12 +62,13 @@ Do one problem at a time, and finish it before you start the next. Terminal comm
 
    ```bash
    git switch main && git pull
+   (cd runner && npm ci)
    docker-compose up -d --build
    launchctl kickstart -k gui/$(id -u)/com.vmmanager.runner
    ```
 
    Running VMs keep running. **If something is broken afterwards**, press **Revert** on the pull request on
-   GitHub, merge that, and run the same three lines again.
+   GitHub, merge that, and run the same four lines again.
 
 ### Which work fits a local AI
 
