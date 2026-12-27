@@ -272,6 +272,15 @@ async function applySettings(spec) {
   const mem = String(Math.max(lx ? 512 : 4096, parseInt(spec.memoryMB, 10) || (lx ? 2048 : 8192)));
   const display = tartDisplay(spec.screen);
   await run(bin, ['set', vmName(spec.id), '--cpu', cpus, '--memory', mem, ...(display ? ['--display', display] : [])]);
+  await growDisk(spec);
+}
+
+/** A bigger disk chosen in Settings, or for a copy. Tart's GB are 1000³ bytes, and it refuses to make a disk smaller. */
+async function growDisk(spec) {
+  const gb = parseInt(spec.diskGB, 10) || 0;
+  let size;
+  try { ({ size } = fs.statSync(path.join(tartVmDir(vmName(spec.id)), 'disk.img'))); } catch { return; } // another kind of disk
+  if (size < gb * 1000 ** 3) await run(which('tart'), ['set', vmName(spec.id), '--disk-size', String(gb)]);
 }
 
 export async function start(spec) {
@@ -280,7 +289,7 @@ export async function start(spec) {
   if (!st || st.state !== 'ready') throw new Error(st?.state === 'creating' ? (isLinux(spec) ? 'The VM is still being set up' : 'macOS is still being installed') : 'VM is not ready');
   if (status(spec.id).running) return { ok: true, already: true };
   await undoCutOffRestore(spec.id);
-  await applySettings(spec).catch(() => {});
+  await applySettings(spec).catch((e) => console.error(`VM ${spec.id}: its settings weren't all applied: ${e.message}`));
   // keep the last run's log: it's the only thing that says why a VM stopped by itself
   try { if (fs.statSync(p.runLog).size) fs.renameSync(p.runLog, p.lastRunLog); } catch {}
   fs.writeFileSync(p.runLog, '', { mode: 0o600 });

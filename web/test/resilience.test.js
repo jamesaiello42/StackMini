@@ -185,6 +185,7 @@ test('a scheduled backup is tried again after something passing, and only a real
   const done = [200, { id: 'j1', state: 'done', result: { path: 'x/1', sizeBytes: 5, live: false } }];
   backupAnswers = [
     [409, { error: 'This VM is busy: it is being cloned.' }],
+    running, [200, { id: 'j1', state: 'error', error: "This VM is busy: it's getting a snapshot. Try again when that has finished.", errorStatus: 409 }],
     running, [404, { error: 'job not found' }], // the runner restarted halfway
     running, [0], running, done, // one lost answer is no failure
   ];

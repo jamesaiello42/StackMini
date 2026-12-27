@@ -57,7 +57,7 @@ async function pumpBackups() {
         if (++missed >= MISSES) throw e;
       }
     }
-    if (j.state !== 'done') throw new Error(j.error || 'backup failed');
+    if (j.state !== 'done') throw Object.assign(new Error(j.error || 'backup failed'), { status: j.errorStatus });
     again.delete(vm.id);
     vm.lastBackup = { at: started, ok: true, reason, path: j.result.path, sizeBytes: j.result.sizeBytes, live: j.result.live };
     console.log(`backup: ${vm.name} -> ${j.result.path}`);

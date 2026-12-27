@@ -332,6 +332,44 @@ test('backups: a list survives folders that are no backups, and a cut-off backup
   assert.deepEqual(fs.readdirSync(path.join(dest, `web-${id}`)).sort(), ['2025-01-01T00-00-00', '2026-01-01T00-00-00', 'my own.partial']);
 });
 
+test("backups: the VM's settings files match its disks, old ones go after a rename too, and a busy VM is told apart", async (t) => {
+  const { startBackup, getJob } = await import('../src/backup.js');
+  const id = 'bkmatch1';
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-bk-'));
+  fs.mkdirSync(vmDir(id), { recursive: true });
+  fs.writeFileSync(path.join(vmDir(id), 'disk.qcow2'), 'disk');
+  fs.writeFileSync(path.join(vmDir(id), 'efi-vars.fd'), 'as copied');
+  cleanups.push(() => { for (const d of [vmDir(id), dest]) fs.rmSync(d, { recursive: true, force: true }); });
+  // while it compresses, the VM changes
+  tools(t, { 'qemu-img': `for last; do :; done
+case "$*" in *" -c "*) echo 'changed since' > '${vmDir(id)}/efi-vars.fd'; echo '{}' > '${vmDir(id)}/encryption.json';; esac
+echo copy > "$last"` });
+  const old = (folder, set) => {
+    fs.mkdirSync(path.join(dest, folder, set), { recursive: true });
+    fs.writeFileSync(path.join(dest, folder, set, 'vm.json'), '{}');
+  };
+  for (const day of ['01', '02', '03']) old(`before-${id}`, `2026-01-${day}T00-00-00`);
+  old('before-another1', '2025-01-01T00-00-00');
+  const finished = async (job) => { while (getJob(job.id).state === 'running') await wait(20); return getJob(job.id); };
+
+  const job = await finished(startBackup({ id, name: 'after' }, { dest, keep: 2 }));
+  assert.equal(job.error, undefined);
+  const set = path.join(dest, job.result.path);
+  assert.equal(fs.readFileSync(path.join(set, 'efi-vars.fd'), 'utf8'), 'as copied');
+  assert.equal(fs.existsSync(path.join(set, 'encryption.json')), false, 'its disk was copied before it was encrypted');
+  assert.deepEqual(fs.readdirSync(path.join(dest, `before-${id}`)), ['2026-01-03T00-00-00']);
+  assert.equal(fs.readdirSync(path.join(dest, 'before-another1')).length, 1, 'of another VM');
+
+  fs.rmSync(path.join(vmDir(id), 'encryption.json'));
+  let free;
+  const other = withVm(id, 'getting a snapshot', () => new Promise((r) => { free = r; }));
+  const busy = await finished(startBackup({ id, name: 'after' }, { dest, keep: 2 }));
+  assert.equal(busy.errorStatus, 409);
+  assert.match(busy.error, /^This VM is busy: it's getting a snapshot/);
+  free();
+  await other;
+});
+
 test("a backup or a restore never fills the VMs' drive", async () => {
   const { startBackup, getJob, restoreBackup } = await import('../src/backup.js');
   const id = 'bkfull01';
