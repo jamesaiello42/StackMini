@@ -271,6 +271,13 @@ export function qemuVmFor(req, { template = false } = {}) {
   return vm;
 }
 
+/** Copies, backups and exports need the password: said at once (the page then asks for it), not by a job that fails later. */
+export async function refuseIfLocked(vm) {
+  if (!vm.encrypted) return;
+  const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+  if (st.encryption?.locked) throw bad('This VM is encrypted and locked. Unlock it with its password first.', 423);
+}
+
 // raw streaming upload: PUT /api/isos/upload?name=foo.iso  (body = file bytes)
 // ---------- guest integration: files in and out of a running VM, shared folders ----------
 export function qemuVm(req) {

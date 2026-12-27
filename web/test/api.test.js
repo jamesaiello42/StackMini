@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { WEB_SOURCE, BASE, calls, uploads, bodies, startFails, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
+import { WEB_SOURCE, BASE, calls, uploads, bodies, startFails, locked, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
 
 test('rejects anonymous requests and bad passwords', async () => {
   assert.equal((await fetch(`${BASE}/api/vms`)).status, 401);
@@ -305,6 +305,32 @@ test('a live snapshot restore sends the spec, so a stopped VM can start from it'
   const r = await api('POST', `/api/vms/${vm.id}/snapshots/s1/restore`);
   assert.equal(r.status, 200);
   assert.equal(JSON.parse(bodies[`POST /api/vms/${vm.id}/snapshots/s1/restore`]).spec.id, vm.id);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('a snapshot from before a disk was made bigger brings its old size back, and it can grow again', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'shrunk', os: 'linux', arch: 'aarch64', diskGB: 8 })).json();
+  await api('POST', `/api/vms/${vm.id}/disks`, { sizeGB: 2 });
+  await api('PATCH', `/api/vms/${vm.id}`, { diskGB: 20 });
+  await api('PATCH', `/api/vms/${vm.id}/disks/d1`, { sizeGB: 5 });
+  assert.equal((await api('POST', `/api/vms/${vm.id}/snapshots/older/restore`)).status, 200);
+  const now = await (await api('GET', `/api/vms/${vm.id}`)).json();
+  assert.deepEqual([now.diskGB, now.disks[0].sizeGB], [8, 2]);
+  await api('PATCH', `/api/vms/${vm.id}`, { diskGB: 20 });
+  assert.equal(calls.filter((c) => c === `POST /api/vms/${vm.id}/resize`).length, 3, 'the same size as before is a change again');
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('a locked VM: copying, backing up and exporting ask for its password at once, and leave nothing behind', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'locked', os: 'linux', arch: 'aarch64' })).json();
+  assert.equal((await api('POST', `/api/vms/${vm.id}/encrypt`, { password: 'long enough', confirm: 'long enough' })).status, 200);
+  locked.add(vm.id);
+  const count = async () => (await (await api('GET', '/api/vms')).json()).length;
+  const before = await count();
+  for (const what of ['clone', 'backup', 'export']) assert.equal((await api('POST', `/api/vms/${vm.id}/${what}`, {})).status, 423, what);
+  assert.equal(await count(), before);
+  locked.delete(vm.id);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/backup`, {})).status, 200);
   await api('DELETE', `/api/vms/${vm.id}`);
 });
 

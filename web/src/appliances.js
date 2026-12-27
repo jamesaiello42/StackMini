@@ -2,7 +2,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { PROFILES } from './catalog.js';
-import { LONG, db, saveDb, findVm, runner, wrap, bad, qemuVmFor } from './core.js';
+import { LONG, db, saveDb, findVm, runner, wrap, bad, qemuVmFor, refuseIfLocked } from './core.js';
 import { cleanLocation, cleanName } from './names.js';
 import { refreshLibrary, inLibrary } from './library.js';
 import { validateVm } from './vm-fields.js';
@@ -16,6 +16,7 @@ appliancesRoutes.post('/api/vms/:id/export', wrap(async (req, res) => {
   if (vm.exportJob?.state === 'running') throw bad('This VM is already being exported', 409);
   const st = await withStatus(vm);
   if (st.status.running || st.status.suspended) throw bad('Shut the VM down before you export it', 409);
+  await refuseIfLocked(vm);
   const base = String(vm.name).replace(/[^\w.\-]+/g, '-').replace(/^[.\-]+|[.\-]+$/g, '') || vm.id;
   const fileName = req.body?.fileName ? cleanName(String(req.body.fileName).replace(/(\.ova)?$/i, '.ova')) : `${base}.ova`;
   if (!/\.ova$/i.test(fileName)) throw bad('The file name must end in .ova');

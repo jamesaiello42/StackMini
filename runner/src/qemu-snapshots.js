@@ -81,7 +81,7 @@ export async function createSnapshot(id, name) {
   const p = paths(id);
   const st = status(id);
   if (st.suspended) throw err409('The VM is suspended. Start it first, then take the snapshot');
-  if ((await listSnapshots(id)).some((s) => s.name === name)) throw new Error('A snapshot with that name exists');
+  if ((await listSnapshots(id)).some((s) => s.name === name)) throw err409('A snapshot with that name exists');
   if (st.running) {
     // the memory would be saved unencrypted, and QEMU can't write it into an encrypted disk
     if (crypt.isEncrypted(id)) throw err409("Encrypted VMs can't take live snapshots (their memory would be saved unencrypted). Shut it down and take the snapshot then.");

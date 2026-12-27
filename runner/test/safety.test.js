@@ -1012,3 +1012,18 @@ test("a sandbox run goes on when the VM's agent is silent for a moment, and keep
   assert.deepEqual(await runCommand(r, {}, p, () => 60_000), { code: 3 });
   assert.equal(asked, 2);
 });
+
+test('disk sizes: every disk, rounded up to whole GB', async (t) => {
+  const { diskSizes } = await import('../src/qemu-disks.js');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-img-'));
+  // a qemu-img that says what is in the file it is asked about (its last argument)
+  fs.writeFileSync(path.join(bin, 'qemu-img'), '#!/bin/sh\nfor f; do :; done\necho "{\\"virtual-size\\": $(cat "$f")}"\n', { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); });
+  const p = paths('sizes001');
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.disk, String(3 * 1024 ** 3));
+  fs.writeFileSync(path.join(p.dir, 'disk-d2.qcow2'), String(1024 ** 3 + 1));
+  assert.deepEqual(await diskSizes('sizes001'), { boot: 3, d2: 2 });
+});

@@ -45,11 +45,14 @@ vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res)
   const body = vm.engine === 'qemu' && !vm.template ? { spec: specFor(vm) } : {};
   const r = await runner('POST', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}/restore?engine=${vm.engine}`, body, LONG);
   audit(req, 'snapshot-restore', vm, { snapshot: req.params.name });
+  // a disk that was made bigger after the snapshot has its old size again
+  if (r.sizes?.boot) vm.diskGB = r.sizes.boot;
+  for (const d of vm.disks || []) if (r.sizes?.[d.id]) d.sizeGB = r.sizes[d.id];
   if (r.started) {
     delete vm.startError;
     vm.lastAction = { action: 'start', at: new Date().toISOString() };
-    saveDb();
   }
+  saveDb();
   res.json(r);
 }));
 vmDisksRoutes.delete('/api/vms/:id/snapshots/:name', wrap(async (req, res) => {

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { PROFILES } from './catalog.js';
 import {
   RUNNER_URL, RUNNER_TOKEN, LONG, OLD_WINDOWS, db, saveDb, findVm, runner, specFor, actionOf, wrap, bad,
-  audit, qemuVmFor, isBusy, SUSPEND_MS,
+  audit, qemuVmFor, refuseIfLocked, isBusy, SUSPEND_MS,
 } from './core.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { library, refreshLibrary, inLibrary, ensureVirtioDrivers, VIRTIO_WAIT } from './library.js';
@@ -71,6 +71,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   if (src.pending) throw bad('That VM is still being set up', 409);
   const st = await runner('GET', `/api/vms/${src.id}/status?engine=${src.engine}`);
   if (st.running) throw bad('Shut the VM down before you clone it', 409);
+  await refuseIfLocked(src);
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
   const used = await takenPorts([...(src.portForwards || []).map((f) => f.host + 1), ...(src.rdp?.port ? [33890] : [])]);
@@ -124,6 +125,7 @@ vmsRoutes.post('/api/vms/:id/deploy', wrap(async (req, res) => {
   const tpl = findVm(req.params.id);
   if (!tpl) throw bad('not found', 404);
   if (!tpl.template) throw bad('That VM is not a template', 400);
+  await refuseIfLocked(tpl);
   const b = req.body || {};
   const location = cleanLocation(b.location);
   await refreshLibrary();

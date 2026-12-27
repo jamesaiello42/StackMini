@@ -189,7 +189,10 @@ const routes = [
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)\/restore$/, lockedAndStill('going back to a snapshot', async (m, req, url) => {
     const body = await readJson(req);
     if (body.spec && body.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
-    return engineOf(url.searchParams.get('engine')).restoreSnapshot(m[1], m[2], { spec: body.spec || null });
+    const engine = engineOf(url.searchParams.get('engine'));
+    const r = await engine.restoreSnapshot(m[1], m[2], { spec: body.spec || null });
+    // a disk also gets back the size it had then
+    return engine === engines.qemu ? { ...r, sizes: await qemu.diskSizes(m[1]).catch(() => null) } : r;
   })],
   ['DELETE', /^\/api\/vms\/([a-z0-9]+)\/snapshots\/([\w.\-]+)$/, lockedAndStill('deleting a snapshot', (m, req, url) => engineOf(url.searchParams.get('engine')).deleteSnapshot(m[1], m[2]))],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/clone$/, async (m, req, url) => {

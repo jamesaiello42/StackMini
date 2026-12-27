@@ -126,6 +126,13 @@ async function virtualSize(file, force = false, k = null) {
   return JSON.parse(stdout)['virtual-size'];
 }
 
+/** Every disk's size in GB: { boot, d1, … }. Works while the VM runs or is locked. */
+export async function diskSizes(id) {
+  const out = {};
+  for (const d of allDisks(id)) out[d.diskId || 'boot'] = Math.max(1, Math.ceil((await virtualSize(d.file, true)) / 1024 ** 3));
+  return out;
+}
+
 export async function resizeDisk(id, diskGB, diskId = null) {
   requireStopped(id, 'resize its disk');
   const file = diskId ? extraDiskFile(id, checkDiskId(diskId)) : paths(id).disk;
