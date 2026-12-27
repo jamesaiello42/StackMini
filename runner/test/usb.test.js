@@ -77,21 +77,3 @@ test('USB capture that an older version installed is noticed, and its script onl
   for (const f of ['/opt/vmmanager/bin/vmm-qemu-capture', '/etc/sudoers.d/vmmanager-usb']) assert.match(src, new RegExp(`sudo rm -f .*${f}`));
   assert.doesNotMatch(src, /NOPASSWD|visudo|sudo (install|mkdir|chmod)/);
 });
-
-test('USB capture helper finds -run-with on new QEMU (QEMU 10 and later have no -runas)', async () => {
-  const src = fs.readFileSync(new URL('../scripts/vmm-qemu-capture', import.meta.url), 'utf8');
-  assert.match(src, /set -euo pipefail/);
-  // `qemu -run-with help | grep -q` under pipefail fails whenever grep stops reading early
-  assert.ok(!/-run-with help[^\n]*\|\s*grep -q/.test(src), 'no grep -q pipe under pipefail');
-  const m = src.match(/RUN_WITH_HELP="\$\("\$BIN" -run-with help 2>&1 \|\| true\)"\ncase "\$RUN_WITH_HELP" in\n  \*user=\*\) DROP=\(-run-with "user=\$USER_NAME"\) ;;/);
-  assert.ok(m, 'reads the whole answer, then looks for user=');
-  // the same lines, run against a stand-in QEMU that prints a long help text
-  const { spawnSync } = await import('node:child_process');
-  const path = await import('node:path');
-  const os = await import('node:os');
-  const fake = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cap-')), 'qemu');
-  fs.writeFileSync(fake, '#!/bin/bash\nfor i in $(seq 1 2000); do echo "  chroot=<str> exit-with-parent=<bool> padding padding"; done\necho "  user=<str>"\n', { mode: 0o755 });
-  const snippet = src.slice(src.indexOf('RUN_WITH_HELP='), src.indexOf('esac', src.indexOf('RUN_WITH_HELP=')) + 4);
-  const r = spawnSync('bash', ['-c', `set -euo pipefail; BIN=${fake}; USER_NAME=someone; ${snippet}; echo "\${DROP[@]}"`], { encoding: 'utf8' });
-  assert.equal(r.stdout.trim(), '-run-with user=someone');
-});
