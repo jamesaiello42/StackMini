@@ -1,6 +1,6 @@
 // StackMini frontend: plain ES modules, no build step.
 import { initMobile } from '/mobile.js';
-import { $, $$, state, api, showLogin, refreshHost } from '/common.js';
+import { $, $$, state, api, showLogin, refreshHost, REFRESH_TIMEOUT } from '/common.js';
 import { initSwitcher } from '/switcher.js';
 import { noteRecent } from '/vm-info.js';
 import { viewMachines } from '/page-machines.js';
@@ -72,14 +72,21 @@ $('#logout').addEventListener('click', async () => {
 });
 
 async function boot() {
-  try {
-    await api('GET', '/api/me', undefined, { anyPage: true });
-  } catch {
-    return showLogin();
+  while (!state.catalog) {
+    try {
+      await api('GET', '/api/me', undefined, { anyPage: true, timeoutMs: REFRESH_TIMEOUT });
+      state.catalog = await api('GET', '/api/catalog', undefined, { anyPage: true, timeoutMs: REFRESH_TIMEOUT });
+    } catch (e) {
+      if (e.signIn) return; // api() shows the form
+      // restarting, or the connection is gone for a moment: that's no reason to sign in again
+      $('#login').classList.add('hidden');
+      $('#app').classList.remove('hidden');
+      $('#view').textContent = `${e.message.replace(/\.?$/, '.')} Trying again…`;
+      await new Promise((ok) => setTimeout(ok, 3000));
+    }
   }
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
-  state.catalog = await api('GET', '/api/catalog', undefined, { anyPage: true });
   await refreshHost();
   route();
   state.mobile ||= initMobile({ refresh: async () => { await refreshHost(); route(); } });
@@ -89,6 +96,7 @@ async function boot() {
 window.addEventListener('hashchange', route);
 window.addEventListener('offline', () => { if (state.host) refreshHost(); }); // ask at once instead of at the next refresh
 function route() {
+  if (!state.catalog) return; // boot() is still waiting for an answer, and calls this after it
   state.visit = (state.visit || 0) + 1;
   clearInterval(state.timer);
   $('#modal-root').innerHTML = '';

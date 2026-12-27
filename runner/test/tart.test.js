@@ -175,6 +175,19 @@ test('macOS (Tart): a bigger disk in Settings makes the disk bigger at the next 
   assert.deepEqual(await asked(40), []);
 });
 
+test("macOS (Tart): a tart that can't run is an error of that start, not the end of the runner", async (t) => {
+  const tart = await import('../src/tart.js');
+  const { vmDir } = await import('../src/util.js');
+  const home = fs.mkdtempSync('/tmp/vmm-tart-');
+  const before = process.env.PATH;
+  process.env.PATH = `${home}:${before}`;
+  t.after(() => { process.env.PATH = before; for (const d of [home, vmDir('tartgone1')]) fs.rmSync(d, { recursive: true, force: true }); });
+  fs.writeFileSync(`${home}/tart`, `#!${home}/gone\n`, { mode: 0o755 });
+  fs.mkdirSync(vmDir('tartgone1'), { recursive: true });
+  fs.writeFileSync(`${vmDir('tartgone1')}/tart-state.json`, JSON.stringify({ state: 'ready' }));
+  await assert.rejects(tart.start({ id: 'tartgone1', os: 'macos', cpus: 4, memoryMB: 8192 }), /tart could not be started: .*ENOENT/);
+});
+
 test('bridged macOS VM: with the ARP table hidden, its address from the agent in the VM', async (t) => {
   const { findIp } = await import('../src/tart.js');
   const bin = fs.mkdtempSync('/tmp/vmm-tart-');

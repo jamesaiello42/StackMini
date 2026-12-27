@@ -180,6 +180,7 @@ async function openPage(send, onEvent) {
     moveMouse: (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }),
     /** A PNG of what is on the screen, or of one part of it: { x, y, width, height }. */
     picture: async (part = null) => Buffer.from((await send('Page.captureScreenshot', part ? { clip: { ...part, scale: 1 } } : {})).data, 'base64'),
+    block: (urls) => send('Network.setBlockedURLs', { urls }),
     offline: (on) => send('Network.emulateNetworkConditions', { offline: on, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }),
     screenshot: async (file) => fs.writeFileSync(file, Buffer.from((await send('Page.captureScreenshot')).data, 'base64')),
   };

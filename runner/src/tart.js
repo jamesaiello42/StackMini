@@ -288,6 +288,7 @@ export async function start(spec) {
   const st = readState(p);
   if (!st || st.state !== 'ready') throw new Error(st?.state === 'creating' ? (isLinux(spec) ? 'The VM is still being set up' : 'macOS is still being installed') : 'VM is not ready');
   if (status(spec.id).running) return { ok: true, already: true };
+  if (!which('tart')) throw new Error('tart not found. Install it with: brew install openai/tools/tart');
   await undoCutOffRestore(spec.id);
   await applySettings(spec).catch((e) => console.error(`VM ${spec.id}: its settings weren't all applied: ${e.message}`));
   // keep the last run's log: it's the only thing that says why a VM stopped by itself
@@ -322,6 +323,12 @@ export async function start(spec) {
     });
   } finally {
     fs.closeSync(out); // tart has its own
+  }
+  let failed = null;
+  child.on('error', (e) => { failed = e; }); // without this, a program that can't run would end the whole runner
+  if (!child.pid) {
+    await sleep(0); // the reason comes right after
+    throw new Error(`tart could not be started: ${failed?.message}`);
   }
   child.unref();
   fs.writeFileSync(p.pid, String(child.pid));

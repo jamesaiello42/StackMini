@@ -1026,6 +1026,19 @@ check('the connection is lost and comes back: the page keeps the VMs and says th
   }
 });
 
+check('no answer while the page opens: it tries again, without asking to sign in', async () => {
+  for (const address of ['/api/me', '/api/catalog']) {
+    await open('#/', 'Machines');
+    await page.block([`*${address}`]);
+    try {
+      await page.run(() => { document.querySelector('#view').textContent = ''; location.reload(); });
+      await page.until(`the message without ${address}`, () => document.querySelector('#view')?.textContent.includes('Trying again'));
+      assert.equal(await page.run(() => document.querySelector('#login').classList.contains('hidden')), true, 'no sign-in form');
+    } finally { await page.block([]); }
+    await page.until('the page by itself', () => document.querySelector('#view h1')?.textContent.includes('Machines'));
+  }
+});
+
 check('Windows 95, 98 and Me: a choice in New machine, and in the settings of a VM made as another version', async () => {
   await page.size(390, 844, true);
   await open('#/', 'Machines');

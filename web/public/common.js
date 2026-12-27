@@ -78,7 +78,7 @@ export async function api(method, url, body, { timeoutMs = 0, anyPage = false } 
   setConnected(true);
   if (res.status === 401 && !url.endsWith('/login')) {
     showLogin();
-    throw new Error('Please sign in');
+    throw Object.assign(new Error('Please sign in'), { signIn: true });
   }
   const data = await res.json().catch((e) => { if (e.name === 'TimeoutError') throw lost(); return {}; });
   // an encrypted VM is locked: ask for its password, unlock it and try once more
