@@ -17,6 +17,8 @@ import { runStore } from './runstore.js';
 import { openWeb, EXPORTS, SETUP } from './webonly.js';
 
 const LOG_LIMIT = 5 * 1024 * 1024;
+// a VM that is busy with a big build can leave its guest agent without an answer for a while
+const SILENT_LIMIT_MS = 2 * 60e3;
 const PROJECT_LIMIT = 2 * 1024 ** 3;
 const PARALLEL = Math.max(1, parseInt(process.env.VMM_SANDBOX_PARALLEL || '2', 10) || 2);
 const FINAL = ['passed', 'failed', 'error', 'timeout', 'cancelled'];
@@ -336,7 +338,7 @@ async function finishVm(r, spec, outcome) {
 }
 
 /** Start the command, stream its output into the log, wait for it to finish or time out. */
-async function runCommand(r, ctl, p, remaining) {
+export async function runCommand(r, ctl, p, remaining) {
   const logPath = '/tmp/vmm-run.log';
   // the command runs in a login shell as the user; output goes to a file we tail
   const pid = await withAgent(p.qga, async (a) => {
@@ -348,6 +350,8 @@ async function runCommand(r, ctl, p, remaining) {
     return res.pid;
   });
   let offset = 0;
+  let code = null; // once it has ended
+  let silentSince = 0;
   const tail = (a) => readGuest(a, logPath, offset).then(({ buf }) => {
     if (buf.length) {
       appendLog(r, buf); // as bytes: a character can be cut in two here
@@ -357,16 +361,21 @@ async function runCommand(r, ctl, p, remaining) {
   for (;;) {
     if (ctl.cancel) throw Object.assign(new Error('Cancelled'), { cancelled: true });
     if (remaining() <= 0) return { timedOut: true };
-    const st = await withAgent(p.qga, async (a) => {
-      const s = await a.cmd('guest-exec-status', { pid });
-      await tail(a);
-      if (s.exited) await tail(a);
-      return s;
-    }).catch((e) => {
+    try {
+      await withAgent(p.qga, async (a) => {
+        // the agent tells the end of a command only once, so keep it if reading the output fails
+        const st = code === null ? await a.cmd('guest-exec-status', { pid }) : {};
+        if (st.exited) code = st.exitcode ?? (st.signal ? 128 + st.signal : -1);
+        await tail(a);
+        if (code !== null) await tail(a);
+      });
+      if (code !== null) return { code };
+      silentSince = 0;
+    } catch (e) {
       if (!qemu.status(vmIdOf(r.id)).running) throw new Error('The VM stopped while the command was running');
-      throw e;
-    });
-    if (st.exited) return { code: st.exitcode ?? (st.signal ? 128 + st.signal : -1) };
+      silentSince ||= Date.now();
+      if (![503, 504].includes(e.status) || Date.now() - silentSince > SILENT_LIMIT_MS) throw e;
+    }
     await sleep(1000);
   }
 }

@@ -975,3 +975,40 @@ test('image library: nothing new while it is being moved, a finished download ne
   fs.rmSync(path.join(from, 'raced.iso'));
   fs.rmSync(to, { recursive: true, force: true });
 });
+
+test("a sandbox run goes on when the VM's agent is silent for a moment, and keeps the exit code it was told", async () => {
+  const { runCommand } = await import('../src/sandbox.js');
+  const { p } = await fakeQemu('sbx0000ddd1', {});
+  const log = path.join(process.env.VMM_DATA_DIR, 'sandbox', 'sbx0000ddd1');
+  fs.mkdirSync(log, { recursive: true });
+  cleanups.push(() => fs.rmSync(log, { recursive: true, force: true }));
+  let asked = 0, reads = 0, told = false;
+  const agent = net.createServer((c) => {
+    c.on('error', () => {});
+    c.on('data', (d) => {
+      for (const line of d.toString().split('\n').filter(Boolean)) {
+        const { execute, arguments: args } = JSON.parse(line);
+        if (execute === 'guest-exec-status' && args.pid === 7 && ++asked === 1) return c.destroy(); // too busy to answer
+        if (execute === 'guest-file-open' && ++reads === 1) return c.destroy(); // the end was told, the output wasn't read
+        const answer = {
+          'guest-sync': () => args.id,
+          'guest-exec': () => ({ pid: args.path === '/bin/sh' && args.arg.includes('make') ? 7 : 1 }),
+          'guest-exec-status': () => {
+            if (args.pid === 1) return { exited: true, exitcode: 0 };
+            assert.ok(!told, 'it is told only once');
+            told = true;
+            return { exited: true, exitcode: 3 };
+          },
+          'guest-file-open': () => 5,
+          'guest-file-read': () => ({ count: 0, 'buf-b64': '', eof: true }),
+        }[execute]?.() ?? {};
+        c.write(`${JSON.stringify({ return: answer })}\n`);
+      }
+    });
+  });
+  await new Promise((r) => agent.listen(p.qga, r));
+  cleanups.push(() => agent.close());
+  const r = { id: 'sbx0000ddd1', user: 'root', command: 'make', network: 'none' };
+  assert.deepEqual(await runCommand(r, {}, p, () => 60_000), { code: 3 });
+  assert.equal(asked, 2);
+});

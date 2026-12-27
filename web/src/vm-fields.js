@@ -193,6 +193,8 @@ export function validateVm(input, existing = {}) {
       host: parseInt(f.host, 10), guest: parseInt(f.guest, 10),
     }));
     if (vm.portForwards.some((f) => [f.host, f.guest].some((p) => !(p > 0 && p < 65536)))) throw bad('A port forward needs a host port and a guest port, both from 1 to 65535');
+    const twice = vm.portForwards.find((f, i, all) => all.findIndex((x) => x.proto === f.proto && x.host === f.host) !== i);
+    if (twice) throw bad(`Host port ${twice.host} (${twice.proto}) is in the list twice: each forward needs its own`);
   }
   if (input.tart !== undefined) {
     const t = input.tart || {};

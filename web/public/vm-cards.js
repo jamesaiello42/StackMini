@@ -45,21 +45,22 @@ export function sharesCard(vm) {
   </div>`;
 }
 
-/** redraw: draws the VM's page again */
-export function bindShares(v, vm, id, redraw) {
-  const card = $('#shares-card', v);
-  if (!card) return;
+/** changed: asks for the VM again and draws the cards again */
+function bindShares(card, vm, changed) {
+  const { id } = vm;
   const running = !!vm.status?.running;
   const save = async (btn, shares, msg) => {
     const r = await act(btn, () => api('PATCH', `/api/vms/${id}`, { shares }), null);
-    if (!r) return redraw();
+    if (!r) return changed();
+    for (const n of ['share-tag', 'share-path']) $(`[name=${n}]`, card).value = '';
+    $('[name=share-ro]', card).checked = false;
     const live = r.sharesLive;
     if (live?.warning) toast(live.warning, 'err');
     else if (live) {
       const added = (live.added || []).map((a) => (a.error ? `${a.tag}: ${a.error}` : `${a.tag} at ${a.mountpoint}`));
       toast(`${added.length ? `Mounted ${added.join(', ')}` : 'Shared folder removed'} (VM paused ${live.seconds} s)`, added.some((x) => /: /.test(x)) ? 'err' : 'ok');
     } else toast(msg, 'ok');
-    redraw();
+    changed();
   };
   $('#share-add', card).onclick = (e) => {
     const tag = $('[name=share-tag]', card).value.trim();
@@ -108,12 +109,11 @@ function captureHint(host, devices) {
     run <code>./runner/scripts/enable-usb-capture-macos.sh</code> on the Mac, tick "At every start" and restart the VM.</div>`;
 }
 
-export async function bindUsb(v, vm, id) {
-  const card = $('#usb-card', v);
-  if (!card) return;
+async function bindUsb(card, vm) {
+  const { id } = vm;
   const rows = $('#usb-rows', card);
   const running = !!vm.status?.running;
-  $('#usb-refresh', card).onclick = () => bindUsb(v, vm, id);
+  $('#usb-refresh', card).onclick = () => bindUsb(card, vm);
   let host, live;
   try {
     [host, live] = await Promise.all([api('GET', '/api/usb/devices'), running ? api('GET', `/api/vms/${id}/usb`) : []]);
@@ -149,7 +149,7 @@ export async function bindUsb(v, vm, id) {
     const r = on
       ? await act(b, () => api('POST', `/api/vms/${id}/usb/detach`, { id: on.id }), `${d.name} detached`)
       : await act(b, () => api('POST', `/api/vms/${id}/usb/attach`, { vendorId: d.vendorId, productId: d.productId, bus: d.bus, addr: d.addr }), `${d.name} is now in the VM`);
-    if (r) setTimeout(() => bindUsb(v, vm, id), on ? 700 : 0);
+    if (r) setTimeout(() => { if (rows.isConnected) bindUsb(card, vm); }, on ? 700 : 0);
   }));
   $$('[data-usb-save]', rows).forEach((c) => (c.onchange = async () => {
     const d = all[+c.dataset.usbSave];
@@ -165,7 +165,7 @@ export async function bindUsb(v, vm, id) {
       toast(e.message, 'err');
       c.checked = !c.checked;
     }
-    bindUsb(v, vm, id);
+    if (rows.isConnected) bindUsb(card, vm);
   }));
 }
 
@@ -197,14 +197,13 @@ export function rdpCard(vm) {
   </div>`;
 }
 
-export function bindRdp(v, vm, id, redraw) {
-  const card = $('#rdp-card', v);
-  if (!card) return;
+function bindRdp(card, vm, changed) {
+  const { id } = vm;
   // on a phone, stay in the same tab: from the Home Screen app, Remote Desktop then fills the screen
   if (matchMedia('(pointer: coarse)').matches) $('a[href^="/rdp.html"]', card)?.removeAttribute('target');
   const toggle = (enabled) => async (e) => {
     const r = await act(e.target, () => api('PATCH', `/api/vms/${id}`, { rdp: { enabled } }), enabled ? 'Remote Desktop forward added' : 'Remote Desktop turned off');
-    if (r) redraw();
+    if (r) changed();
   };
   if ($('#rdp-on', card)) $('#rdp-on', card).onclick = toggle(true);
   if ($('#rdp-off', card)) $('#rdp-off', card).onclick = toggle(false);
@@ -218,7 +217,7 @@ export function bindRdp(v, vm, id, redraw) {
     } catch (e) {
       toast(e.message, 'err');
     }
-    redraw();
+    changed();
   };
   const status = $('#rdp-status', card);
   if (!status || !vm.status?.running) return;
@@ -251,4 +250,40 @@ export function bindRdp(v, vm, id, redraw) {
     if (r) setTimeout(check, 2000);
   };
   check();
+}
+
+// ---------------- keeping them right ----------------
+const CARDS = [['shares-card', sharesCard, bindShares], ['usb-card', usbCard, bindUsb], ['rdp-card', rdpCard, bindRdp]];
+/** What the cards show, and their buttons, depend on this. */
+const shown = (vm) => JSON.stringify([!!vm.status?.running, !!vm.status?.suspended, !!vm.status?.encryption?.encrypted,
+  vm.shares || [], vm.usb || [], vm.rdp || null, vm.network?.mode, !!vm.reachMac]);
+
+export function bindVmCards(page) {
+  page.cardsShown = shown(page.vm);
+  const changed = async () => {
+    page.cardsShown = null; // draw them even when nothing changed: a box ticked in vain goes back
+    await page.refresh();
+    drawVmCards(page);
+  };
+  for (const [name, , bind] of CARDS) {
+    const card = $(`#${name}`);
+    if (card) bind(card, page.vm, changed);
+  }
+}
+
+/** Draws the cards again when the VM started, stopped or was changed. What is typed in them stays. */
+export function drawVmCards(page) {
+  if (page.cardsShown === shown(page.vm)) return;
+  for (const [name, html] of CARDS) {
+    const card = $(`#${name}`);
+    if (!card) continue;
+    const typed = $$('input[name]', card).map((i) => [i.name, i.type === 'checkbox' ? 'checked' : 'value', i.type === 'checkbox' ? i.checked : i.value]);
+    const focused = card.contains(document.activeElement) ? document.activeElement.name : null;
+    const fresh = document.createElement('template');
+    fresh.innerHTML = html(page.vm);
+    card.replaceChildren(...fresh.content.firstElementChild.childNodes);
+    for (const [n, key, value] of typed) $(`[name="${n}"]`, card)[key] = value;
+    if (focused) $(`[name="${focused}"]`, card).focus({ preventScroll: true });
+  }
+  bindVmCards(page);
 }

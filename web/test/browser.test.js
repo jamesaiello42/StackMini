@@ -60,6 +60,8 @@ let lastCommand = '';
 let updateScript = false; // the last command looked for updates
 const checks = []; // file checks
 const sandboxRuns = [];
+const usbDevices = []; // plugged into the Mac
+const folder = { missing: false, truncated: false }; // what the folder picker is told
 const refused = new Set(); // ids of tests the runner won't delete
 function runnerAnswer(url, method, body) {
   const [, execId, pid] = url.pathname.match(/^\/api\/vms\/(\w+)\/exec(?:\/(\d+))?$/) || [];
@@ -84,11 +86,11 @@ function runnerAnswer(url, method, body) {
   if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }] };
   if (url.pathname === '/api/power') return { supported: true, source: 'ups', percent: 80, present: true };
   if (url.pathname.endsWith('/health')) return health;
-  if (url.pathname === '/api/usb/devices') return { available: true, devices: [] };
+  if (url.pathname === '/api/usb/devices') return { available: true, devices: usbDevices };
   if (url.pathname === '/api/ports/busy') return { busy: [] };
   if (url.pathname === '/api/storage') return { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false } };
   if (url.pathname === '/api/appliances/inspect') return { name: 'From VirtualBox', os: 'linux', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
-  if (url.pathname === '/api/fs/list') return { path: dataDir, parent: '/tmp', dirs: ['vms', 'isos'], files: [], truncated: false, writable: true, missing: false, sep: '/', roots: [{ label: 'Home', path: '/Users/me' }] };
+  if (url.pathname === '/api/fs/list') return { path: dataDir, parent: '/tmp', dirs: ['vms', 'isos'], files: [], writable: true, ...folder, sep: '/', roots: [{ label: 'Home', path: '/Users/me' }] };
   if (url.pathname === '/api/trash') return { days: 7, items: [], totalBytes: 0 };
   const [, testId] = (method === 'DELETE' && url.pathname.match(/^\/api\/(?:filechecks|sandbox\/runs)\/(\w+)$/)) || [];
   if (testId) {
@@ -464,6 +466,66 @@ check('Save sends only what was changed: ports that changed elsewhere stay, and 
   assert.equal(await elsewhere({ portForwards: [], tags: [], notes: notes || '' }), 200);
   st.running = true;
   await open('#/', 'Machines');
+});
+
+check("a VM's cards follow when it starts and stops, and what is typed on the page stays", async () => {
+  const linux = VMS.find((v) => v[0] === 'aaaa0001')[2], windows = VMS.find((v) => v[0] === 'aaaa0002')[2];
+  const saved = (id) => JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms.find((v) => v.id === id);
+  usbDevices.push({ vendorId: '2341', productId: '0043', name: 'Arduino Uno', vendor: 'Arduino', bus: 1, addr: 5 });
+  try {
+    linux.running = false;
+    await open('#/', 'Machines');
+    await open('#/vm/aaaa0001', 'Small Linux');
+    await page.until('its USB devices', () => /Arduino Uno/.test(document.querySelector('#usb-rows').textContent));
+    assert.equal(await page.run(() => !!document.querySelector('[data-usb-live]')), false, 'nothing to attach it to');
+    await page.fill('#settings [name=notes]', 'not saved yet');
+    await page.fill('[name=share-tag]', 'projects');
+    await page.fill('[name=share-path]', dataDir);
+    await page.click('#share-add');
+    await page.until('the shared folder in the list', () => !!document.querySelector('[data-mount=projects]'));
+    assert.deepEqual(saved('aaaa0001').shares.map((x) => x.tag), ['projects']);
+    assert.deepEqual(await page.run(() => [document.querySelector('[data-mount]').disabled, document.querySelector('[name=share-tag]').value, document.querySelector('#settings [name=notes]').value]),
+      [true, '', 'not saved yet']);
+    await page.fill('[name=share-tag]', 'half');
+    linux.running = true;
+    await page.until('the buttons of a VM that is on', () => !document.querySelector('[data-mount]').disabled && !!document.querySelector('[data-usb-live]'));
+    assert.deepEqual(await page.run(() => [document.querySelector('[name=share-tag]').value, document.querySelector('#settings [name=notes]').value]), ['half', 'not saved yet']);
+
+    windows.running = false;
+    await open('#/vm/aaaa0002', 'Windows with');
+    await page.fill('#settings [name=notes]', 'also not saved');
+    await page.click('#rdp-on');
+    await page.until('Remote Desktop to be on', () => !!document.querySelector('#rdp-enable'));
+    assert.deepEqual(await page.run(() => [document.querySelector('#rdp-enable').disabled, document.querySelector('#settings [name=notes]').value]), [true, 'also not saved']);
+    windows.running = true;
+    await page.until('its buttons to work', () => !document.querySelector('#rdp-enable').disabled && document.querySelector('#rdp-off').disabled);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    usbDevices.length = 0;
+    linux.running = false;
+    windows.running = false;
+    await api('aaaa0001', { shares: [] });
+    await api('aaaa0002', { rdp: { enabled: false } });
+    linux.running = true;
+    windows.running = true;
+    await open('#/', 'Machines');
+  }
+});
+
+check('the folder picker says when a typed folder is not there yet, and when it shows only a part', async () => {
+  await open('#/', 'Machines');
+  await page.run(() => document.querySelector('#new-vm').click());
+  await page.until('the Browse button', () => !!document.querySelector('.modal .browse-btn'));
+  Object.assign(folder, { missing: '/Volumes/External/VMs', truncated: true });
+  try {
+    await page.run(() => document.querySelector('.modal .browse-btn').click());
+    await page.until('the folders', () => /isos/.test(document.querySelector('.picker-list')?.textContent || ''));
+    const text = await page.run(() => document.querySelector('.picker-list').textContent);
+    assert.match(text, /\/Volumes\/External\/VMs doesn't exist yet[^]*isos[^]*Only the first 2000/);
+  } finally {
+    Object.assign(folder, { missing: false, truncated: false });
+    await page.run(() => { document.querySelector('[data-pk=cancel]')?.click(); document.querySelector('.modal [data-close]')?.click(); });
+  }
 });
 
 check('the dialogs open without script errors and fit the screen, on a phone and a desktop', async () => {

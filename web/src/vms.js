@@ -131,7 +131,7 @@ vmsRoutes.post('/api/vms/:id/deploy', wrap(async (req, res) => {
   const used = await takenPorts((tpl.portForwards || []).map((f) => f.host + 1));
   const { autostart: _on, notes: _notes, ...rest } = copyOf(tpl); // the template's notes are about the template
   const overrides = {
-    name: b.name || `${tpl.name}-${Math.random().toString(36).slice(2, 6)}`,
+    name: b.name || `${tpl.name.slice(0, 59)}-${Math.random().toString(36).slice(2, 6)}`,
     cpus: b.cpus, memoryMB: b.memoryMB, diskGB: b.diskGB, autostart: b.autostart, network: b.network,
   };
   if (tpl.cloudInit || b.cloudInit) overrides.cloudInit = { ...(tpl.cloudInit || {}), ...(b.cloudInit || {}) };

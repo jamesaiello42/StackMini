@@ -47,8 +47,8 @@ export function pickPath({ start = '', mode = 'dir', ext = '', title = '', extra
       q('.picker-roots').innerHTML = r.roots.map((x) => `<button type="button" class="pk-root ${r.path === x.path || r.path.startsWith(x.path + '/') && x.path !== '/' ? 'on' : ''}" data-path="${esc(x.path)}" title="${esc(x.path)}">${x.drive ? '💽' : x.path === '/' ? '🖥' : '🏠'} ${esc(x.name)}</button>`).join('');
       const rows = r.dirs.map((d) => `<button type="button" class="pk-row" data-dir="${esc(d)}">📁 ${esc(d)}</button>`)
         .concat((r.files || []).map((f) => `<button type="button" class="pk-row pk-file" data-file="${esc(f.name)}">📄 ${esc(f.name)}<span class="hint">${f.size != null ? fmtBytes(f.size) : ''}</span></button>`));
-      q('.picker-list').innerHTML = rows.join('') || `<div class="hint u-p10">${mode === 'file' ? 'No folders or matching files here.' : 'No folders inside this one.'}</div>`
-        + (r.missing ? `<div class="hint u-p10">${esc(r.missing)} doesn't exist yet. ${mode === 'dir' ? 'Choosing it creates it when it\u2019s used, or make it with New folder.' : ''}</div>` : '')
+      q('.picker-list').innerHTML = (r.missing ? `<div class="hint u-p10">${esc(r.missing)} doesn't exist yet. ${mode === 'dir' ? 'Choosing it creates it when it\u2019s used, or make it with New folder.' : ''}</div>` : '')
+        + (rows.join('') || `<div class="hint u-p10">${mode === 'file' ? 'No folders or matching files here.' : 'No folders inside this one.'}</div>`)
         + (r.truncated ? '<div class="hint u-p10">Only the first 2000 entries are shown.</div>' : '');
       syncOk();
     };

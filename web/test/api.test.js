@@ -98,6 +98,10 @@ test('a port forward that is half filled in is refused, not dropped', async () =
     assert.equal(r.status, 400, JSON.stringify(wrong));
     assert.match((await r.json()).error, /host port and a guest port/);
   }
+  const twice = await save([good, { proto: 'tcp', host: 2222, guest: 80 }]);
+  assert.equal(twice.status, 400, "QEMU can't listen on one port twice, so the VM wouldn't start");
+  assert.match((await twice.json()).error, /2222 \(tcp\) is in the list twice/);
+  assert.equal((await save([good, { proto: 'udp', host: 2222, guest: 22 }])).status, 200, 'TCP and UDP are apart');
   const r = await save([good, { proto: 'tcp', host: '', guest: '' }]);
   assert.deepEqual((await r.json()).portForwards, [good], 'an empty row is nothing');
 });
@@ -140,6 +144,11 @@ test('templates: lock, deploy linked clones, protect the base', async () => {
   assert.equal((await api('DELETE', `/api/vms/${base.id}`)).status, 409, 'cannot delete a template with linked VMs');
   assert.equal((await api('POST', `/api/vms/${base.id}/template`, { on: false })).status, 409, 'cannot un-template with linked VMs');
   assert.equal((await api('POST', `/api/vms/${base.id}/deploy`, { name: '../x' })).status, 400);
+  // without a name it gets the template's and four characters, also when that name is as long as names can be
+  assert.equal((await api('PATCH', `/api/vms/${base.id}`, { name: 'n'.repeat(64) })).status, 200);
+  const unnamed = await (await api('POST', `/api/vms/${base.id}/deploy`, { linked: false, start: false })).json();
+  assert.match(unnamed.name || unnamed.error, /^n{59}-\w{1,4}$/);
+  await api('PATCH', `/api/vms/${base.id}`, { name: base.name });
   await api('DELETE', `/api/vms/${child.id}`);
   assert.equal((await api('DELETE', `/api/vms/${base.id}`)).status, 200);
 });
