@@ -33,8 +33,8 @@ Do one problem at a time, and finish it before you start the next. Terminal comm
 4. **Read the result** at the bottom of `~/StackMiniLocalAI/REPORT.md`. Go on only if it has a commit and
    says ALL CHECKS PASSED.
    - **CUT OFF, with unfinished edits:** this happens, for example when the guard refuses a command. Let it
-     go on from its saved edits: run step 3 again without the `git fetch`, `add` and `mv` lines, and with
-     `'stash@{0}'` after the 60. That is the newest saved work, so do it before you run another task.
+     go on from its saved edits: the report shows the command. Remove `OFF` before it and create it
+     again afterwards, as in step 3.
    - **Checks failed, or no edits:** make the task smaller or clearer and start again at step 3.
 5. **Look at every changed line.** The report names the branch, which starts with `local-ai/`:
 
