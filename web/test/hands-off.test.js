@@ -33,6 +33,7 @@ const VMS = {
   bbbb0001: [{ order: { n: 2, wait: 0 } }, { running: false }],
   bbbb0002: [{ order: { n: 1, wait: 1 }, autostart: true }, { running: false }],
   bbbb0003: [{ autostart: true }, { running: false }],
+  bbbb0004: [{ autostart: true, template: true, order: { n: 1, wait: 0 } }, { running: false }], // made a template since
   cccc0001: [{ os: 'linux' }, { running: true }],
   cccc0002: [{ os: 'windows' }, { running: true }],
   cccc0004: [{ os: 'linux' }, { running: true }], // and it can't take a snapshot
@@ -153,6 +154,8 @@ test('the start order: by number, the rest last, and back to front when stopping
   // with the Mac: number 1, its wait, then the one without a number
   const [first, second] = await until('the machines that start with the Mac', () => { const s = calls.filter((c) => c[1] === 'start'); return s.length >= 2 && s; });
   assert.deepEqual([first[0], second[0]], ['bbbb0002', 'bbbb0003']);
+  assert.ok(!calls.some(([id, what]) => id === 'bbbb0004' && what === 'start'), "a template isn't started: linked VMs stand on its disk");
+  assert.equal((await (await api('PATCH', '/api/vms/bbbb0004', { autostart: true })).json()).autostart, false);
   assert.ok(second[2] - first[2] >= 950, `after ${second[2] - first[2]} ms`);
   // together: the last one stops first, and the next waits until it's off
   VMS.bbbb0001[1].running = true;

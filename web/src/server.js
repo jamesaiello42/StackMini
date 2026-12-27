@@ -381,7 +381,7 @@ async function onBoot() {
     delete vm.pending;
   }
   saveDb();
-  const auto = inOrder(db.vms.filter((v) => v.autostart && !v.pending));
+  const auto = inOrder(db.vms.filter((v) => v.autostart && !v.template && !v.pending));
   if (!auto.length) return;
   for (let i = 0; i < 60; i++) {
     try {

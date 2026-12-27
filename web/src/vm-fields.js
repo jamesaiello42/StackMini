@@ -119,7 +119,7 @@ export function validateVm(input, existing = {}) {
   }
   if (input.tpm !== undefined) vm.tpm = !!input.tpm;
   if (input.secureBoot !== undefined) vm.secureBoot = input.secureBoot === null || input.secureBoot === 'auto' ? undefined : !!input.secureBoot;
-  if (input.autostart !== undefined) vm.autostart = !!input.autostart;
+  if (input.autostart !== undefined) vm.autostart = !!input.autostart && !vm.template;
   if (input.restartOnCrash !== undefined) vm.restartOnCrash = input.restartOnCrash === true;
   if (input.favorite !== undefined) vm.favorite = input.favorite === true;
   if (input.protected !== undefined) {

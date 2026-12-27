@@ -279,6 +279,8 @@ vmsRoutes.delete('/api/vms/:id', wrap(async (req, res) => {
 
 /** Start a VM, from its page or on its schedule. Returns what the page should say about it. */
 export async function startVm(vm) {
+  // with the Mac, from a shared link…: whatever asks, it would write to the disk that linked VMs stand on
+  if (vm.template) throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (vm.exportJob?.state === 'running') throw bad('The VM is being exported. Wait for the export to finish before starting it.', 409);
   await refreshLibrary();
   if (vm.iso && library.known && !inLibrary(vm.iso)) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
@@ -303,7 +305,6 @@ vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'
   const a = req.params.action;
   if (vm.pending) throw bad('This VM is still being set up', 409);
   if (a === 'kill' || a === 'reset') refuseIfProtected(vm, a === 'kill' ? 'forced off' : 'reset');
-  if (vm.template && a === 'start') throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (a === 'start') {
     res.locals.startInfo = await startVm(vm);
   } else if (a === 'stop' || a === 'kill') {
