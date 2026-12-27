@@ -246,6 +246,8 @@ async function turnOffAndPutBack(id, { undo }) {
 export async function deleteSnapshot(id, name) {
   if (!SNAP_RE.test(name || '')) throw new Error('bad snapshot name');
   const p = paths(id);
+  // deleted already, on another page for one
+  if (!(await listSnapshots(id)).some((x) => x.name === name)) throw Object.assign(new Error('No such snapshot'), { status: 404 });
   if (status(id).running) {
     const s = await QmpSession.open(p.qmp);
     try {

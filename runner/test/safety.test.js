@@ -202,6 +202,24 @@ test("USB sound is out of the VM while its memory is saved, and back when it sta
   assert.deepEqual(did(), ['device_add']);
 });
 
+test("resetting a VM that is off and deleting a snapshot that isn't there say so", async (t) => {
+  const { deleteSnapshot } = await import('../src/qemu-snapshots.js');
+  const { reset } = await import('../src/qemu-live.js');
+  const { paths } = await import('../src/qemu-paths.js');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-img-'));
+  fs.writeFileSync(path.join(bin, 'qemu-img'), `#!/bin/sh\necho "$1" >> '${path.join(bin, 'log')}'\necho '{"snapshots":[{"name":"one","date-sec":1,"vm-state-size":0}]}'\n`, { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  const p = paths('offvm001');
+  t.after(() => { process.env.PATH = before; for (const d of [bin, p.dir]) fs.rmSync(d, { recursive: true, force: true }); });
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.disk, '');
+  await assert.rejects(reset('offvm001'), { status: 409, message: 'The VM is not running' });
+  await assert.rejects(deleteSnapshot('offvm001', 'two'), { status: 404, message: 'No such snapshot' });
+  assert.deepEqual(await deleteSnapshot('offvm001', 'one'), { ok: true });
+  assert.ok(fs.readFileSync(path.join(bin, 'log'), 'utf8').includes('snapshot'), 'the one that is there is deleted');
+});
+
 test("live snapshot: refused when the VM's memory doesn't fit on its drive", async () => {
   const { roomForMemory } = await import('../src/qemu-snapshots.js');
   const GB = 1024 ** 3;
