@@ -185,10 +185,15 @@ s=''; if command -v ss >/dev/null; then ss -Htanp 2>/dev/null | while read -r st
 printf '],"dns":[]}\\n'
 `;
 
+// The find of Alpine and other small systems (BusyBox) has no -newermt: there the times are asked for in minutes.
 export const LINUX_FILES_SCRIPT = `
 sample="$1"; b=$(awk '{print int($1)}' /proc/uptime); since=$(( $(date +%s) - b ))
 q() { printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | tr -d '\\000-\\037'; }
-list=$(find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f \\( -newermt "@$since" -o -newerct "@$since" \\) 2>/dev/null | grep -v -e '/\\.cache/' -e '^/etc/ld.so.cache$' | grep -vxF -e "$sample" -e "$sample.out")
+m=$(( b / 60 + 1 ))
+if find / -maxdepth 0 -newermt "@$since" >/dev/null 2>&1; then set -- -newermt "@$since" -o -newerct "@$since"
+elif find / -maxdepth 0 -cmin "-$m" >/dev/null 2>&1; then set -- -mmin "-$m" -o -cmin "-$m"
+else set -- -mmin "-$m"; fi
+list=$(find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f \\( "$@" \\) 2>/dev/null | grep -v -e '/\\.cache/' -e '^/etc/ld.so.cache$' | grep -vxF -e "$sample" -e "$sample.out")
 total=$(printf '%s' "$list" | grep -c . || true)
 printf '{"total":%s,"files":[' "\${total:-0}"
 s=''; printf '%s\\n' "$list" | head -n 200 | while IFS= read -r f; do [ -n "$f" ] || continue; printf '%s{"path":"%s","size":%s}' "$s" "$(q "$f")" "$(stat -c %s -- "$f" 2>/dev/null || echo 0)"; s=','; done

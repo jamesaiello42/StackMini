@@ -133,6 +133,16 @@ test('tar index reads what VM Manager writes (and long names)', async () => {
   assert.deepEqual(idx.map((e) => [e.name, e.size]), [['a.ovf', 4], [`${'d'.repeat(120)}.vmdk`, 1500]]);
   const buf = fs.readFileSync(`${dir}/x.ova`);
   assert.equal(buf.subarray(idx[1].offset, idx[1].offset + 1500).every((b) => b === 7), true);
+  // a file over 8 GB can have its size only in the pax header before it (Python's and other tar programs)
+  const whole = Buffer.from(execFileSync('tar', ['--format=ustar', '-cf', '-', '-C', `${dir}/in`, 'a.ovf']));
+  const pax = Buffer.alloc(1024);
+  whole.copy(pax, 0, 0, 512);
+  pax.write('00000000012\0', 124); // 10 bytes
+  pax.write('x', 156);
+  pax.write('10 size=4\n', 512);
+  whole.write('00000000000\0', 124);
+  fs.writeFileSync(`${dir}/pax.ova`, Buffer.concat([pax, whole]));
+  assert.deepEqual(readTarIndex(`${dir}/pax.ova`), [{ name: 'a.ovf', offset: 1536, size: 4 }]);
   fs.rmSync(dir, { recursive: true });
 });
 

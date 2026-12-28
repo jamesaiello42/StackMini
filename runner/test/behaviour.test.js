@@ -53,6 +53,16 @@ test('behaviour report: the Linux scripts run and print what the parser reads', 
   const dir = fs.mkdtempSync('/tmp/vmm-beh-');
   const files = b.parseFiles(execFileSync('/bin/sh', ['-c', b.LINUX_FILES_SCRIPT, 'sh', path.join(dir, 'sample')], { encoding: 'utf8' }));
   assert.ok(files && Number.isInteger(files.total));
+  // Alpine's find knows no -newermt: a file that was dropped there must not go unseen
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  const real = execFileSync('/bin/sh', ['-c', 'command -v find'], { encoding: 'utf8' }).trim();
+  fs.writeFileSync(path.join(bin, 'find'), `#!/bin/sh\nfor x; do case "$x" in -newer?t) echo "find: unrecognized: $x" >&2; exit 1;; esac; done\nexec ${real} "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'dropped.sh'), 'x');
+  const script = b.LINUX_FILES_SCRIPT.replace('find /home /root /tmp /var/tmp /etc /usr/local /opt', `find ${dir}`);
+  assert.notEqual(script, b.LINUX_FILES_SCRIPT);
+  const small = b.parseFiles(execFileSync('/bin/sh', ['-c', script, 'sh', path.join(dir, 'sample')], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }));
+  assert.ok(small.files.some((f) => f.path === path.join(dir, 'dropped.sh')), 'the new file is listed');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

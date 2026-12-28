@@ -66,6 +66,7 @@ export function readTarIndex(file) {
     const total = fs.fstatSync(fd).size;
     let off = 0;
     let longName = null;
+    let longSize = null; // what doesn't fit in a tar's own fields is in a pax header before the file
     let count = 0;
     const h = Buffer.alloc(512);
     while (off + 512 <= total) {
@@ -78,6 +79,7 @@ export function readTarIndex(file) {
         size = Number(size);
       } else size = parseInt(h.toString('latin1', 124, 136).replace(/\0.*$/, '').trim() || '0', 8);
       const type = String.fromCharCode(h[156] || 48);
+      if (longSize !== null && type !== 'L' && type !== 'x') { size = longSize; longSize = null; }
       if (!Number.isSafeInteger(size) || size < 0 || off + 512 + size > total) throw bad('This .ova is damaged or incomplete');
       if ((type === 'L' || type === 'x') && size > MAX_NAME_BYTES) throw bad('This .ova is damaged: a file name in it is too long');
       if (++count > MAX_ENTRIES) throw bad('This .ova has too many files in it');
@@ -92,8 +94,11 @@ export function readTarIndex(file) {
       } else if (type === 'x') {
         const b = Buffer.alloc(size);
         fs.readSync(fd, b, 0, size, data);
-        const m = b.toString('utf8').match(/\d+ path=([^\n]*)\n/);
+        const pax = b.toString('utf8');
+        const m = pax.match(/\d+ path=([^\n]*)\n/);
         if (m) longName = m[1];
+        const s = pax.match(/^\d+ size=(\d+)$/m);
+        if (s) longSize = Number(s[1]);
       } else if (type === '0' || type === '\0' || type === '7') {
         const entry = longName || name;
         // macOS tar adds AppleDouble "._name" entries holding file metadata: not part of the OVA
