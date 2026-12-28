@@ -316,6 +316,15 @@ test('import an appliance (.ova) from the library', async () => {
   await api('DELETE', `/api/vms/${vm.id}`);
 });
 
+test('import an appliance with an old Windows: the hardware it knows, and enough memory to start', async () => {
+  const r = await api('POST', '/api/appliances/import', { name: 'old.ova' });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  assert.deepEqual([vm.winVersion, vm.firmware, vm.memoryMB, vm.diskBus, vm.nic], ['xp', 'bios', 256, undefined, undefined]);
+  assert.ok(await waitFor(async () => !(await (await api('GET', `/api/vms/${vm.id}`)).json()).pending));
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
 test('export, move and compact a VM', async () => {
   const vm = await (await api('POST', '/api/vms', { name: 'Exp Me', os: 'linux', arch: 'aarch64' })).json();
   let r = await api('POST', `/api/vms/${vm.id}/export`, {});

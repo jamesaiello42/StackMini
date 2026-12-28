@@ -111,6 +111,12 @@ test('OVF: export descriptor reads back; VirtualBox and VMware descriptors parse
     .replace('<Description>Ubuntu</Description><vbox:OSType ovf:required="false">Ubuntu_64</vbox:OSType>', '').replace('ovf:id="94">', 'ovf:id="101" vmw:osType="arm-windows11-64">')
     .replace(/<vbox:Machine[\s\S]*<\/vbox:Machine>/, '');
   const w = parseOvf(vmw);
+  // an older Windows needs the older PC: its version is kept in our own files and read from others
+  const xp = buildOvf({ id: 'x', name: 'Old', os: 'windows', winVersion: 'xp', arch: 'x86_64', cpus: 1, memoryMB: 512, firmware: 'bios' }, []);
+  assert.equal(parseOvf(xp).winVersion, 'xp');
+  const named = (text) => { const o = parseOvf(vbox.replace('Ubuntu_64', text).replace('<Description>Ubuntu</Description>', '')); return [o.os, o.winVersion]; };
+  assert.deepEqual(['WindowsXP', 'Windows98', 'WindowsMe', 'Windows7_64', 'Windows10_64', 'windows9_64Guest', 'Windows11_64', 'MacOS_64 Darwin'].map(named),
+    [['windows', 'xp'], ['windows', '9x'], ['windows', '9x'], ['windows', '7'], ['windows', '10'], ['windows', '10'], ['windows', undefined], ['other', undefined]]);
   assert.deepEqual([w.os, w.arch, w.firmware, w.disks[0].capacity], ['windows', 'aarch64', 'uefi', 40 * 1024 ** 3]);
   assert.throws(() => parseOvf('<Envelope/>'), /no virtual machine/);
 });

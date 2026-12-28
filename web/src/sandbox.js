@@ -25,7 +25,7 @@ function adoptKept(run) {
   const tpl = findVm(run.template.id);
   db.vms.push({
     id: k.id, name: k.name, engine: 'qemu', os: k.spec.os || 'linux', arch: k.spec.arch, cpus: k.spec.cpus, memoryMB: k.spec.memoryMB,
-    diskGB: k.spec.diskGB, firmware: k.spec.firmware, tpm: k.spec.tpm, nic: k.spec.nic, display: k.spec.display,
+    diskGB: k.spec.diskGB, firmware: k.spec.firmware, tpm: k.spec.tpm, ...(typeof k.spec.secureBoot === 'boolean' ? { secureBoot: k.spec.secureBoot } : {}), nic: k.spec.nic, display: k.spec.display,
     diskBus: k.spec.diskBus, cdBus: k.spec.cdBus, disks: tpl?.disks || [], cloudInit: k.spec.cloudInit, portForwards: [], shares: [], usb: [],
     // it held untrusted code, so it stays without any network, also when its run had internet
     clipboard: false, audio: 'off', bootFromCd: false, autostart: false,

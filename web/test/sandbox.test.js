@@ -46,13 +46,14 @@ test('sandbox: needs a Linux template, resolves it by name, sends a locked-down 
 test('sandbox: a run that kept its VM puts it on the Machines page', async () => {
   const tpl = (await (await api('GET', '/api/sandbox/templates')).json())[0];
   sandboxRuns.push({ id: 'sbxkept0001', state: 'failed', final: true, command: 'pytest', network: 'internet', template: { id: tpl.id, name: tpl.name },
-    keptVm: { id: 'sbxkept0001', name: 'sandbox-kept0001', spec: { os: 'linux', arch: 'aarch64', cpus: 2, memoryMB: 2048, diskGB: 20, cloudInit: { username: 'coder' } } } });
+    keptVm: { id: 'sbxkept0001', name: 'sandbox-kept0001', spec: { os: 'linux', arch: 'aarch64', cpus: 2, memoryMB: 2048, diskGB: 20, secureBoot: true, cloudInit: { username: 'coder' } } } });
   await api('GET', '/api/sandbox/runs');
   const vms = await (await api('GET', '/api/vms')).json();
   const kept = vms.find((v) => v.id === 'sbxkept0001');
   assert.ok(kept, 'kept VM listed');
   assert.deepEqual(kept.tags, ['sandbox', 'isolated']);
   assert.deepEqual([kept.isolated, kept.network], [true, { mode: 'none' }], 'also when its run had internet');
+  assert.equal(kept.secureBoot, true, 'its disk was started with it');
   assert.equal(kept.baseTemplate, tpl.id, 'linked to the template, which then stays locked');
   await api('GET', '/api/sandbox/runs');
   assert.equal((await (await api('GET', '/api/vms')).json()).filter((v) => v.id === 'sbxkept0001').length, 1, 'added once');

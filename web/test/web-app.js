@@ -110,7 +110,7 @@ before(async () => {
         return res.end(JSON.stringify(out));
       }
       if (req.url.startsWith('/api/appliances/inspect')) {
-        out = { name: 'From VirtualBox', os: 'windows', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
+        out = { name: 'From VirtualBox', os: 'windows', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '', ...(/name=old/.test(req.url) ? { winVersion: 'xp', firmware: 'bios', memoryMB: 128 } : {}) };
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify(out));
       }

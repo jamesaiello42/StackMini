@@ -259,7 +259,7 @@ Start-Service qemu-ga
 - macOS guests are stored by Tart in `~/.tart` and don't use these folders.
 
 **Appliances (.ova)**
-- **Import:** put the `.ova` in the image library (upload it or download it from a URL), then **Import appliance…** on the Machines page, or **Import…** next to it in the library. StackMini reads the name, OS, CPUs, memory, firmware and disks, and converts the disks to qcow2 straight out of the `.ova`. Windows VMs get NVMe and Intel e1000e so they boot without VirtIO drivers.
+- **Import:** put the `.ova` in the image library (upload it or download it from a URL), then **Import appliance…** on the Machines page, or **Import…** next to it in the library. StackMini reads the name, OS, CPUs, memory, firmware and disks, and converts the disks to qcow2 straight out of the `.ova`. Windows VMs get NVMe and Intel e1000e so they boot without VirtIO drivers. Windows 7, XP, 98 and the like get the older PC they know, when the file names the version.
 - Most `.ova` files from VirtualBox and VMware on Intel PCs are x86-64 VMs, which an Apple Silicon Mac can only emulate (slowly). VMware Fusion on Apple Silicon exports ARM64 VMs, which run natively.
 - **Export:** on the VM's page, **Storage & export → Export…** (shut it down first). The `.ova` (OVF 1.0 with streamOptimized VMDK disks) lands in the image library, where you can download it with its download button. In VirtualBox, turn on **Enable EFI** under System after importing a VM that used UEFI.
 
