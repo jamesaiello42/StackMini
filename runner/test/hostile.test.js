@@ -152,6 +152,9 @@ test('a serial log that grows without end is emptied', async () => {
     trimSerial('serial01', 1 << 19);
     assert.equal(fs.statSync(serial).size, 0);
     trimSerial('nolog001');
+    fs.writeFileSync(serial, `${'\0'.repeat(5000)}Booting`); // QEMU writes on where it was
+    const { log } = await import('../src/qemu-live.js');
+    assert.equal(log('serial01').serial, 'Booting');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

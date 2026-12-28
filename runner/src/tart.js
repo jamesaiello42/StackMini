@@ -398,7 +398,7 @@ export async function stop(id, { force = false } = {}) {
     // `tart run` ask the guest to shut down (the power button), which syncs its disks first.
     try { process.kill(st.pid, 'SIGUSR2'); } catch {}
     for (let i = 0; i < 120 && pidAlive(st.pid); i++) await sleep(500);
-    if (pidAlive(st.pid)) await run(which('tart'), ['stop', vmName(id), '--timeout', '5']).catch(() => process.kill(st.pid, 'SIGTERM'));
+    if (pidAlive(st.pid)) await run(which('tart'), ['stop', vmName(id), '--timeout', '5']).catch(() => { try { process.kill(st.pid, 'SIGTERM'); } catch {} }); // it may have ended just now
   } else {
     // `tart stop` cuts a macOS VM's power too, and files saved seconds before are lost. The same
     // request makes macOS ask "Are you sure you want to shut down?" and wait for an answer, for as

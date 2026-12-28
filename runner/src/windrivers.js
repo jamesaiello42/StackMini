@@ -294,7 +294,8 @@ export async function windowsDriversDisc(spec, vmDirPath) {
   const out = path.join(vmDirPath, DRIVERS_ISO);
   const src = findVirtioIso(spec);
   if (!src) {
-    return { file: fs.existsSync(out) ? out : null,
+    if (fs.existsSync(out)) return { file: out }; // made at an earlier start: Setup still finds the drivers
+    return { file: null,
       warning: 'No VirtIO drivers ISO in the image library, so Windows Setup won\'t have network drivers. Download "VirtIO drivers for Windows" in the Image library, then restart the VM.' };
   }
   const st = fs.statSync(src);

@@ -16,6 +16,18 @@ test('Windows drivers disc: picks each VirtIO driver for the right CPU, newest W
   assert.deepEqual(pickDriverDirs(listing, 'x86_64'), ['Balloon/2k22/amd64', 'NetKVM/w11/amd64']);
 });
 
+test('Windows drivers disc: one made earlier is still used after the VirtIO ISO was deleted', async () => {
+  const { windowsDriversDisc, DRIVERS_ISO } = await import('../src/windrivers.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-drv-'));
+  const spec = { os: 'windows', arch: 'aarch64', iso: 'win11.iso' };
+  try {
+    assert.match((await windowsDriversDisc(spec, dir)).warning, /No VirtIO drivers ISO/);
+    const file = path.join(dir, DRIVERS_ISO);
+    fs.writeFileSync(file, 'x');
+    assert.deepEqual(await windowsDriversDisc(spec, dir), { file });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('Windows local account: answer file for OOBE only, per CPU, escaped, part of the disc cache key', async () => {
   const { unattendXml, localAccountProblem, saveUnattend, discStamp, UNATTEND } = await import('../src/windrivers.js');
   const arm = unattendXml('aarch64', { name: 'vmtest' });

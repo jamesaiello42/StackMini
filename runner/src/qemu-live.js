@@ -85,7 +85,7 @@ export function log(id) {
   const p = paths(id);
   return {
     command: tailFile(path.join(p.dir, 'last-command.txt'), 8192),
-    serial: tailFile(p.serial, 32 * 1024),
+    serial: tailFile(p.serial, 32 * 1024).replace(/^\0+/, ''), // the hole trimSerial leaves
   };
 }
 

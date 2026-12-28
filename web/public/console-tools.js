@@ -144,8 +144,8 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
     return d;
   }
 
-  async function loadGuest(force = false) {
-    if (state.guest && !force) return state.guest;
+  async function loadGuest() {
+    if (state.guest?.agent) return state.guest; // one that didn't answer may do so now: the VM was still starting
     state.guest = await api('GET', `${apiBase}/guest`).catch((e) => ({ agent: false, reason: e.message }));
     if (state.guest.agent && !state.dir) state.dir = state.guest.downloads;
     return state.guest;
@@ -276,7 +276,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
     if (state.panel !== 'files') return;
     if (!g.agent) {
       $('#files-body', drawer).innerHTML = `${noAgentHtml(g)}<button class="btn small u-mt10" id="files-retry">Try again</button>`;
-      $('#files-retry', drawer).onclick = async () => { await loadGuest(true); renderFiles(); };
+      $('#files-retry', drawer).onclick = renderFiles;
       return;
     }
     $('#files-body', drawer).innerHTML = `

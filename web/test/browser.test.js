@@ -808,6 +808,39 @@ check('console: a StackMini that restarts is tried again, two connects open one 
   }
 });
 
+check('console: files work once the guest agent answers, also when it did not at first', async () => {
+  try {
+    await page.goto(`${BASE}/console.html?id=aaaa0001`);
+    await page.until('the page', () => window.vmmConsole);
+    const got = await page.run(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const until = async (fn) => { for (let i = 0; i < 100 && !fn(); i++) await wait(100); return !!fn(); };
+      window.WebSocket = class { constructor() { Object.assign(this, { readyState: 0, protocol: '', binaryType: '', onopen: null, onmessage: null, onerror: null, onclose: null }); } send() {} close() {} };
+      const real = window.fetch;
+      const json = (o) => Promise.resolve(new Response(JSON.stringify(o), { headers: { 'content-type': 'application/json' } }));
+      let agent = false;
+      window.fetch = (url, o) => (/\/console$/.test(url) ? json({ ready: true, name: 'x', files: true })
+        : /\/guest$/.test(url) ? json(agent ? { agent, os: 'linux', user: 'me', downloads: '/home/me' } : { agent, reason: 'not answering' })
+          : /\/files\?/.test(url) ? json({ path: '/home/me', entries: [] }) : real(url, o));
+      document.querySelector('#reconnect').click();
+      const files = () => document.querySelector('#files-btn');
+      const out = [await until(() => files() && !files().disabled)];
+      files().click();
+      out.push(await until(() => document.querySelector('#files-retry')));
+      files().click(); // closed: the VM goes on starting
+      agent = true;
+      files().click();
+      out.push(await until(() => document.querySelector('#files-upload')));
+      window.fetch = real;
+      return out;
+    });
+    assert.deepEqual(got, [true, true, true]);
+  } finally {
+    await page.goto(BASE);
+    await page.until('the VM cards', () => document.querySelector('.vm-card'));
+  }
+});
+
 check('console: the keyboard comes back to the screen after the screenshot and record buttons', async () => {
   try {
     await page.goto(`${BASE}/console.html?id=aaaa0001`);
