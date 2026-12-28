@@ -115,6 +115,7 @@ test('CD drives always exist (empty if no disc), so discs can change while runni
   const x = args({ os: 'linux', arch: 'x86_64', cdBus: 'ide' });
   assert.match(x, /ide-cd,bus=ide\.1,drive=cd0/);
   assert.match(x, /ide-cd,bus=ide\.2,drive=cd1/);
+  assert.equal(args({ os: 'linux', arch: 'aarch64', cdBus: 'ide' }), a, 'an ARM machine has no IDE: the automatic choice');
 });
 
 test('extra disks: same controller as the boot disk, no boot index, validated ids', () => {
@@ -298,6 +299,7 @@ test('Windows 7 and XP get an older PC: i440FX, BIOS, IDE, USB 1.1 tablet, inbox
   assert.match(ten, /-machine q35/);
   assert.match(ten, /-cpu max,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff /);
   assert.match(args({ os: 'linux', arch: 'x86_64' }, { accel: 'tcg' }), /-cpu max /, 'no Hyper-V hints for Linux');
+  assert.match(args({ os: 'windows', arch: 'aarch64' }, { accel: 'tcg' }), /-cpu max /, 'nor for an ARM CPU, which has none');
   assert.match(ten, /usb-tablet,bus=xhci\.0/);
   assert.match(ten, /e1000e,netdev=net0/);
   const seven = args({ ...win, winVersion: '7', disks: [{ id: 'd1' }] }, { accel: 'tcg' });
@@ -328,6 +330,7 @@ test('Windows 7 and XP get an older PC: i440FX, BIOS, IDE, USB 1.1 tablet, inbox
 test('Windows 95, 98 and Me get only hardware they know, and a CPU that survives a restart', async () => {
   const { audioDevice, looseHashes } = await import('../src/qemu.js');
   const nine = { os: 'windows', arch: 'x86_64', firmware: 'bios', winVersion: '9x', cpus: 4, memoryMB: 4096, audio: 'auto' };
+  assert.match(args({ ...nine, nic: 'usb-net' }), /-device pcnet,netdev=net0/, 'it has no USB for a USB network card');
   const a = args(nine, { accel: 'tcg', vdagent: true });
   assert.match(a, /-machine pc,pcspk-audiodev=snd0/);
   assert.match(a, /-cpu pentium3,-apic /, 'with an APIC, Windows 98 hangs at its logo after a restart');
@@ -478,4 +481,13 @@ test('ports another program has are found', async () => {
   assert.deepEqual(await busyPorts([taken]), [taken]);
   await new Promise((r) => s.close(r));
   assert.deepEqual(await busyPorts([taken]), []);
+});
+
+test('a VM that can\'t be saved: says what is in the way and what to do', async () => {
+  const { whyNotSaved } = await import('../src/save-errors.js');
+  const blocked = (device) => whyNotSaved(`State blocked by non-migratable device '0000:00:04.0/${device}'`);
+  assert.match(blocked('nvme'), /QEMU 11\.1 or newer/);
+  assert.match(blocked('3/usb-net'), /another network card/);
+  assert.match(blocked('15/usb-audio'), /start it once/);
+  assert.equal(whyNotSaved('no space left'), 'no space left');
 });

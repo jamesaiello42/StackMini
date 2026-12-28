@@ -10,7 +10,8 @@ import { freeBytes } from './storage.js';
 import { start, stop } from './qemu.js';
 import { restoreCable } from './qemu-live.js';
 import { endAtRestart } from './freshrestart.js';
-import { unplugSound, plugSound, SOUND_BLOCKS, SOUND_BLOCKS_WHY } from './usbsound.js';
+import { unplugSound, plugSound } from './usbsound.js';
+import { whyNotSaved } from './save-errors.js';
 
 // ---------- snapshots (stored inside the qcow2 disks; UEFI vars saved alongside) ----------
 // Taken while the VM is shut down, a snapshot holds the disks. Taken while it runs (a "live"
@@ -57,15 +58,6 @@ async function runJob(s, cmd, args, { timeoutMs = 30 * 60e3 } = {}) {
   }
 }
 
-function friendlySaveError(e) {
-  let why = e.message;
-  if (/vdagent/i.test(why)) why = "this QEMU can't save the shared clipboard channel (QEMU 10.1 or newer can). Update QEMU, or turn off Shared clipboard under Advanced hardware";
-  else if (/virtfs|9p/i.test(why)) why = 'a shared folder is mounted in the VM. Unmount it in the guest first';
-  else if (/usb-host|host device/i.test(why)) why = 'a USB device from the host is attached. Detach it first';
-  else if (SOUND_BLOCKS.test(why)) why = SOUND_BLOCKS_WHY;
-  return why;
-}
-
 /**
  * A live snapshot puts the VM's memory into the boot disk's file, which never shrinks again by
  * itself: a drive that fills up halfway would stay full, and freeze every VM on it.
@@ -96,7 +88,7 @@ export async function createSnapshot(id, name) {
       sound = await unplugSound(s, p);
       await runJob(s, 'snapshot-save', { tag: name, vmstate: nodes[0].node, devices: nodes.map((n) => n.node) });
     } catch (e) {
-      throw err409(`Couldn't take a live snapshot: ${friendlySaveError(e)}. You can still take one while the VM is shut down.`);
+      throw err409(`Couldn't take a live snapshot: ${whyNotSaved(e.message)}. You can still take one while the VM is shut down.`);
     } finally {
       if (sound) await plugSound(s);
       s.close();
@@ -144,7 +136,7 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
         } catch (e) {
           const { said, back } = await turnOffAndPutBack(id, e);
           putBack();
-          throw Object.assign(err409(`Couldn't load the snapshot's memory (${friendlySaveError(e)}). Its hardware may have changed since. ${said}`), { again: !!e.undo && back });
+          throw Object.assign(err409(`Couldn't load the snapshot's memory (${whyNotSaved(e.message)}). Its hardware may have changed since. ${said}`), { again: !!e.undo && back });
         }
         return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };
       };
@@ -169,7 +161,7 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
   try {
     await loadLive(id, name);
   } catch (e) {
-    const why = `Couldn't restore the snapshot: ${friendlySaveError(e)}.`;
+    const why = `Couldn't restore the snapshot: ${whyNotSaved(e.message)}.`;
     if (!e.undo) throw err409(`${why} The VM goes on as it was.`);
     const { said } = await turnOffAndPutBack(id, e);
     fs.rmSync(p.paused, { force: true });

@@ -45,7 +45,3 @@ export async function restoreSound(p) {
   if (!s) return;
   try { await plugSound(s); } finally { s.close(); }
 }
-
-/** For a VM that was started by an older StackMini, whose sound device can't be unplugged. */
-export const SOUND_BLOCKS = /usb-audio/i;
-export const SOUND_BLOCKS_WHY = 'its USB sound device is in the way. Shut the VM down and start it once: from then on this works';

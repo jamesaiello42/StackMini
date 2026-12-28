@@ -24,7 +24,8 @@ import { roomCheck } from './imgconvert.js';
 import { onDisk } from './durable.js';
 import * as freshrestart from './freshrestart.js';
 import { startSlow } from './slowstart.js';
-import { USB_SOUND, hasUsbSound, withoutUsbSound, unplugSound, plugSound, restoreSound, SOUND_BLOCKS, SOUND_BLOCKS_WHY } from './usbsound.js';
+import { USB_SOUND, hasUsbSound, withoutUsbSound, unplugSound, plugSound, restoreSound } from './usbsound.js';
+import { whyNotSaved } from './save-errors.js';
 import { frontedForwards, withInnerPorts, withoutFronts, openFronts, frontsReady, closeFronts } from './fronts.js';
 import { setRdpLan, pressBootKey, restoreCable, applyCpuLimits } from './qemu-live.js';
 
@@ -159,7 +160,7 @@ export function buildArgs(spec, ctx) {
   // (32-bit Core Duo), whose kernels don't know today's CPU features. Same speed (TESTING.md)
   // Windows 7 and later also get Hyper-V hints (relaxed timing, virtual APIC, spinlock
   // yield), which save the emulated guest some work; XP doesn't know them
-  const hv = pc ? (isArm ? '' : ',-hypervisor') : isWin && legacy !== 'xp' && !win9x ? ',hv-relaxed,hv-vapic,hv-spinlocks=0x1fff' : '';
+  const hv = pc ? (isArm ? '' : ',-hypervisor') : isWin && !isArm && legacy !== 'xp' && !win9x ? ',hv-relaxed,hv-vapic,hv-spinlocks=0x1fff' : '';
   // 9x: a Pentium III even with a hypervisor (it can't start on today's CPUs), without an APIC:
   // it doesn't use one, and after a restart a leftover APIC setting blocks the timer interrupt,
   // which hangs Windows at its logo (TESTING.md)
@@ -242,7 +243,7 @@ export function buildArgs(spec, ctx) {
 
   // CD-ROMs. The installer (cd0) and extra (cd1) drives always exist, empty if no disc is in
   // them, so discs can be changed or ejected while the VM runs. cd2 is the cloud-init disc.
-  const cdBus = legacy ? 'ide' : spec.cdBus || (isWin ? 'usb' : isArm ? 'scsi' : 'ide');
+  const cdBus = legacy ? 'ide' : (isArm && spec.cdBus === 'ide' ? '' : spec.cdBus) || (isWin ? 'usb' : isArm ? 'scsi' : 'ide');
   const cds = [
     { file: spec.iso ? dataPath(spec.iso) : null, boot: cdFirst ? 0 : 2 },
     { file: spec.extraIso ? dataPath(spec.extraIso) : null, boot: null },
@@ -266,11 +267,12 @@ export function buildArgs(spec, ctx) {
   // network cards with drivers in the box: e1000e for 10/11, e1000 for 7, RTL8139 for XP,
   // AMD PCnet for 9x
   const defaultNic = win9x ? 'pcnet' : legacy === 'xp' ? 'rtl8139' : legacy ? 'e1000' : isWin && !isArm ? 'e1000e' : 'virtio-net-pci';
+  const known = (model) => NIC_MODELS.includes(model) && !(win9x && model === 'usb-net'); // 9x has no USB
   // network: NAT with port forwards, or bridged onto the LAN
   const netw = ctx.net || qemuNetwork(spec, forwardsString(spec));
   if (netw.netdev) {
     a.push('-netdev', netw.netdev);
-    const nic = NIC_MODELS.includes(spec.nic) ? spec.nic : defaultNic;
+    const nic = known(spec.nic) ? spec.nic : defaultNic;
     a.push('-device', `${nic},netdev=net0,mac=${pc ? pc.mac : macFor(spec.id)}`);
   } else if (!(spec.nics || []).length) {
     a.push('-nic', 'none'); // no network card at all
@@ -280,7 +282,7 @@ export function buildArgs(spec, ctx) {
   extra.forEach((n, i) => {
     if (!n.netdev) return;
     a.push('-netdev', n.netdev);
-    const model = NIC_MODELS.includes(spec.nics[i].model) ? spec.nics[i].model : NIC_MODELS.includes(spec.nic) ? spec.nic : defaultNic;
+    const model = known(spec.nics[i].model) ? spec.nics[i].model : known(spec.nic) ? spec.nic : defaultNic;
     a.push('-device', `${model},netdev=net${i + 1},mac=${macFor(`${spec.id}:${i + 1}`)}`);
   });
 
@@ -572,11 +574,7 @@ export async function suspend(id) {
       fs.rmSync(tmp, { force: true });
       if (sound) await plugSound(s);
       if (!fs.existsSync(p.paused)) await s.cmd('cont').catch(() => {});
-      let why = e.message;
-      if (/vdagent/i.test(why)) why = "this QEMU can't save the shared clipboard channel (QEMU 10.1 or newer can). Update QEMU, or turn off Shared clipboard under Advanced hardware";
-      else if (/virtfs|9p/i.test(why)) why = 'a shared folder is mounted in the VM. Unmount it in the guest first';
-      else if (SOUND_BLOCKS.test(why)) why = SOUND_BLOCKS_WHY;
-      throw Object.assign(new Error(`Couldn't suspend the VM: ${why.replace(/\.$/, '')}. It's still running.`), { status: 409 });
+      throw Object.assign(new Error(`Couldn't suspend the VM: ${whyNotSaved(e.message).replace(/\.$/, '')}. It's still running.`), { status: 409 });
     }
     fs.renameSync(tmp, p.state);
     fs.writeFileSync(p.stateInfo, JSON.stringify({ ...info, suspendedAt: new Date().toISOString() }));
