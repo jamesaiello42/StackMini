@@ -480,12 +480,18 @@ check("a VM's page says what is wrong while it is, and a discarded saved state l
     delete full.diskError;
     await page.until('it to be gone', () => !/Free some space on the drive/.test(document.querySelector('#view').textContent));
 
+    await page.run(() => { window.kept = document.querySelector('#vm-head button'); });
+    full.noAddress = true;
+    await page.until('the address', () => /has no network address/.test(document.querySelector('#state-notices').textContent));
+    assert.equal(await page.run(() => window.kept.isConnected), true, 'the buttons at the top stay while nothing about them changed, or a tap is lost');
+
     await open('#/vm/aaaa0004', 'Suspended');
     await page.until('its locked discs', () => document.querySelector('[data-slot=iso] [data-insert]')?.disabled && document.querySelector('#snap-take').disabled);
     suspended.suspended = false;
     await page.until('its discs and snapshots again', () => !document.querySelector('[data-slot=iso] [data-insert]').disabled && !document.querySelector('#snap-take').disabled);
     assert.deepEqual(page.problems, []);
   } finally {
+    delete full.noAddress;
     full.diskError = 'full';
     suspended.suspended = true;
     await open('#/', 'Machines');

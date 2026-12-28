@@ -30,7 +30,8 @@ import { dangerCard, bindDanger } from '/vm-danger.js';
 function drawHead(page) {
   const { id, vm } = page;
   const st = statusOf(vm);
-  $('#vm-head').innerHTML = `
+  const box = $('#vm-head');
+  const html = `
     <div class="u-flex u-gap14 u-items-center u-minw0">
       <div class="os-badge os-${vm.os}">${OS_ICON[vm.os]}</div>
       <div class="u-minw0"><h1 class="u-break-word">${esc(vm.name)}</h1>
@@ -45,8 +46,11 @@ function drawHead(page) {
       ${vm.status?.running && vm.engine === 'qemu' && (vm.network?.mode || 'nat') !== 'none' ? `<button class="btn small" id="cable" title="Plug the VM's network cable in or pull it out, without changing its settings">${vm.status.cableConnected === false ? '🔌 Plug in cable' : '✂️ Unplug cable'}</button>` : ''}</div>
     ${vm.status?.addressUnseen ? `<div class="hint u-basis-full">${esc(addressUnseenHint(vm))}</div>` : ''}
     ${vm.status?.suspended ? '<div class="hint u-basis-full">Suspended: its memory is saved on disk. <b>Resume</b> carries on exactly where it was. Hardware, disc and disk changes wait until it has been resumed and shut down.</div>' : ''}`;
-  bindVmActions($('#vm-head'), vm, page.refresh);
-  if ($('#head-deploy')) $('#head-deploy').onclick = () => deployModal(vm);
+  if (box.dataset.html === html) return; // the page refreshes itself: a button that is working stays as it is, and a tap isn't lost
+  box.dataset.html = html;
+  box.innerHTML = html;
+  bindVmActions(box, vm, page.refresh);
+  if ($('#head-deploy')) $('#head-deploy').onclick = () => deployModal(page.vm);
   if ($('#cable')) $('#cable').onclick = async (e) => {
     const connected = page.vm.status.cableConnected === false;
     const r = await act(e.target, () => api('POST', `/api/vms/${id}/cable`, { connected }), connected ? 'Network cable plugged in' : 'Network cable unplugged');

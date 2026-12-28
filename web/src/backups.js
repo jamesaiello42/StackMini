@@ -113,6 +113,7 @@ backupsRoutes.delete('/api/backups', wrap(async (req, res) => {
 backupsRoutes.post('/api/backups/restore', wrap(async (req, res) => {
   const dest = await ensureBackupDir();
   const rel = String(req.body?.path || '');
+  const location = cleanLocation(req.body?.location);
   if (!BACKUP_PATH_RE.test(rel)) throw bad('invalid backup path');
   const m = await runner('GET', `/api/backups/manifest?dest=${encodeURIComponent(dest)}&path=${encodeURIComponent(rel)}`);
   const saved = copyOf(m.vm);
@@ -128,7 +129,7 @@ backupsRoutes.post('/api/backups/restore', wrap(async (req, res) => {
   };
   db.vms.push(vm);
   saveDb();
-  provision(vm, { restoreFrom: rel, location: cleanLocation(req.body?.location) });
+  provision(vm, { restoreFrom: rel, location });
   res.json(await withStatus(vm));
 }));
 

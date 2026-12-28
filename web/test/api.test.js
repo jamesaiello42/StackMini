@@ -188,6 +188,11 @@ test('backups: settings, back up now, list, restore as new VM', async () => {
     assert.equal((await api('POST', '/api/backups/restore', { path: bad, name: 'x' })).status, 400, bad);
     assert.equal((await api('DELETE', `/api/backups?path=${encodeURIComponent(bad)}`)).status, 400, bad);
   }
+  // a folder that can't be one is said before anything is made: the VM would stay "Restoring" or "Cloning" for good
+  const before = (await (await api('GET', '/api/vms')).json()).map((v) => v.id);
+  assert.equal((await api('POST', '/api/backups/restore', { path: list.backups[0].path, location: 'VMs' })).status, 400);
+  assert.equal((await api('POST', `/api/vms/${before[0]}/clone`, { location: '~/VMs' })).status, 400);
+  assert.deepEqual((await (await api('GET', '/api/vms')).json()).map((v) => v.id), before);
 });
 
 test('file transfer: proxied to the runner, QEMU VMs only, CSRF protected', async () => {

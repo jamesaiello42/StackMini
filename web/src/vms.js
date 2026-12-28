@@ -75,6 +75,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   await refuseIfLocked(src);
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
+  const location = cleanLocation(req.body?.location);
   const used = await takenPorts([...(src.portForwards || []).map((f) => f.host + 1), ...(src.rdp?.port ? [33890] : [])]);
   const vm = {
     ...copyOf(src), name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
@@ -87,7 +88,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   };
   db.vms.push(vm);
   saveDb();
-  provision(vm, { cloneFrom: src.id, location: cleanLocation(req.body?.location) });
+  provision(vm, { cloneFrom: src.id, location });
   res.json(await withStatus(vm));
 }));
 
