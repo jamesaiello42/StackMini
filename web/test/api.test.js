@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { WEB_SOURCE, BASE, calls, cloneBusy, uploads, bodies, startFails, locked, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
+import { WEB_SOURCE, BASE, calls, cloneBusy, uploads, bodies, startFails, noFiles, trashed, locked, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
 
 test('rejects anonymous requests and bad passwords', async () => {
   assert.equal((await fetch(`${BASE}/api/vms`)).status, 401);
@@ -500,6 +500,24 @@ test("restore from Recently deleted: ports that another VM has now are moved", a
   assert.notEqual(back.rdp.port, old.rdp.port);
   assert.deepEqual(back.movedPorts, [{ from: 24680, to: 24681 }, { from: old.rdp.port, to: back.rdp.port }]);
   for (const vm of [old, now]) await api('DELETE', `/api/vms/${vm.id}?permanent=1`);
+});
+
+test('delete: a copy that failed, and a VM whose first delete lost its answer, leave the list', async () => {
+  const src = await (await api('POST', '/api/vms', { name: 'half-gone', os: 'linux', diskGB: 4 })).json();
+  noFiles.add(src.id);
+  const copy = await (await api('POST', `/api/vms/${src.id}/clone`, { name: 'failed-copy' })).json();
+  assert.ok(await waitFor(async () => (await (await api('GET', `/api/vms/${copy.id}`)).json()).pending?.stage === 'error'));
+  noFiles.add(copy.id);
+  assert.equal((await api('DELETE', `/api/vms/${copy.id}`)).status, 200);
+  assert.equal((await api('GET', `/api/vms/${copy.id}`)).status, 404);
+  // the files of a VM that worked: not dropped silently
+  const r = await api('DELETE', `/api/vms/${src.id}`);
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /files are gone/);
+  trashed.push({ key: `${src.id}-1767225600001`, id: src.id, name: 'half-gone', deletedAt: '2026-01-01T00:00:00.000Z', available: true, bytes: 1, entry: {} });
+  assert.equal((await api('DELETE', `/api/vms/${src.id}`)).status, 200);
+  assert.equal((await api('GET', `/api/vms/${src.id}`)).status, 404);
+  trashed.length = 0;
 });
 
 test('delete: to Recently deleted by default, restore, permanent delete, empty, all in the audit log', async () => {

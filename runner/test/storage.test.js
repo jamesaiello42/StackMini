@@ -312,6 +312,13 @@ echo disk > "$out"
   assert.equal(inspect(long).disks.length, 1);
 });
 
+test('a VM whose folder is gone is refused by name, and copying it leaves no folder behind', async () => {
+  const qemu = await import('../src/qemu.js');
+  const { vmDir } = await import('../src/util.js');
+  await assert.rejects(qemu.clone('nofolder1', { id: 'nofolder2', name: 'copy', diskGB: 1 }), (e) => e.status === 409 && /folder isn't there/.test(e.message));
+  assert.equal(fs.existsSync(vmDir('nofolder2')), false);
+});
+
 test('Recently deleted: a VM from before folders had a marker can be erased; a template waits for its linked clones', async () => {
   const { createVmDir } = await import('../src/storage.js');
   const { moveToTrash, purge, purgeExpired } = await import('../src/trash.js');

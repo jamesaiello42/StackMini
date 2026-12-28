@@ -776,6 +776,7 @@ test('a live backup lets go of the monitor while QEMU copies, and hears how it e
   let error = null;
   const { p, asked } = await fakeQemu('livecopy', {
     'query-named-block-nodes': [],
+    'query-block': [{ device: 'hd0' }, { device: 'cd0' }],
     transaction: () => { job = { status: 'running', len: 100, offset: 50 }; looks = 0; },
     'query-block-jobs': () => {
       if (job && ++looks === 2) job = { ...job, status: 'concluded', offset: 100, ...(error ? { error } : {}) };
@@ -796,7 +797,8 @@ test('a live backup lets go of the monitor while QEMU copies, and hears how it e
   });
   t.after(() => seen.mock.restore());
 
-  const copies = [{ disk: { drive: 'hd0', file: p.disk }, target: path.join(p.dir, 'copy') }];
+  const copies = [{ disk: { drive: 'hd0', file: p.disk }, target: path.join(p.dir, 'copy') },
+    { disk: { drive: 'hd-d1', file: path.join(p.dir, 'disk-d1.qcow2') }, target: path.join(p.dir, 'copy1') }];
   const pct = [];
   const copying = liveCopy('livecopy', copies, (x) => pct.push(x));
   assert.throws(() => refuseWhileCopying('livecopy'), (e) => e.status === 409 && /^This VM is busy/.test(e.message));
@@ -806,6 +808,7 @@ test('a live backup lets go of the monitor while QEMU copies, and hears how it e
   await qmp(p.qmp, 'system_powerdown');
   await copying;
   assert.deepEqual(pct, [50]);
+  assert.deepEqual(copies.map((c) => c.disk.drive), ['hd0'], "a file that isn't one of the VM's disks is left out");
   assert.deepEqual(asked.map((x) => x[0]).slice(-3), ['block-job-dismiss', 'query-block-jobs', 'blockdev-del']);
   refuseWhileCopying('livecopy');
 

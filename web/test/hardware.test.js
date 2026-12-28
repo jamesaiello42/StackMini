@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { calls, bodies, api, dataDir, running } from './web-app.js';
+import { calls, bodies, api, dataDir, running, diskFiles } from './web-app.js';
 
 test('x86 apps (Rosetta): a Linux VM on Tart, with its limits', async () => {
   // the fake runner has no Tart, so Quick create says what's missing
@@ -198,6 +198,14 @@ test('extra disks: add, grow, remove; sent to the runner at start; QEMU only', a
   assert.equal((await api('DELETE', `/api/vms/${vm.id}/disks/d2`)).status, 200);
   assert.ok(calls.includes(`DELETE /api/vms/${vm.id}/disks/d2`));
   assert.equal((await api('DELETE', `/api/vms/${vm.id}/disks/d7`)).status, 404);
+  // left by an "add disk" that was cut off: it doesn't keep its place taken for good
+  diskFiles.add(`${vm.id} d2`);
+  r = await (await api('POST', `/api/vms/${vm.id}/disks`, { sizeGB: 3 })).json();
+  assert.deepEqual(r.disks.map((d) => [d.id, d.sizeGB]), [['d1', 30], ['d3', 3]]);
+  for (let i = 3; i <= 8; i++) diskFiles.add(`${vm.id} d${i}`);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/disks`, { sizeGB: 3 })).status, 409);
+  diskFiles.clear();
+  assert.equal((await api('DELETE', `/api/vms/${vm.id}/disks/d3`)).status, 200);
   await api('POST', `/api/vms/${vm.id}/start`);
   assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/start`]).disks, [{ id: 'd1', sizeGB: 30 }]);
   await api('POST', `/api/vms/${vm.id}/stop`);

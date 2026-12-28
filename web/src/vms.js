@@ -269,7 +269,13 @@ vmsRoutes.delete('/api/vms/:id', wrap(async (req, res) => {
     audit(req, 'delete-permanent', vm);
   } else {
     const { status, timer, ...entry } = vm;
-    const r = await runner('POST', `/api/vms/${vm.id}/trash`, { engine: vm.engine, entry }, LONG);
+    const r = await runner('POST', `/api/vms/${vm.id}/trash`, { engine: vm.engine, entry }, LONG).catch(async (e) => {
+      if (e.status !== 404) throw e;
+      // no files: a copy that failed has none, and those of a delete whose answer got lost are in Recently deleted
+      const trash = (await runner('GET', '/api/trash')).items.find((i) => i.id === vm.id && i.available);
+      if (!trash && !vm.pending) throw bad("This VM's files are gone. To take it off the list, tick Delete permanently.", 409);
+      return { trash };
+    });
     const deletedAt = Date.parse(r?.trash?.deletedAt || '') || Date.now();
     audit(req, 'delete', vm, { trash: r?.trash?.key || null, restorableUntil: new Date(deletedAt + 7 * 86400000).toISOString() });
   }
