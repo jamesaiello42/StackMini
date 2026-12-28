@@ -44,10 +44,12 @@ try { $r.dns = @(Get-DnsClientCache -ErrorAction Stop | ForEach-Object { [string
 $r | ConvertTo-Json -Compress -Depth 4
 `;
 
-// One line of JSON: files written since the VM booted in the places programs drop things.
-export function windowsFilesScript(sample) {
+// One line of JSON: files written since the "before" snapshot (since: its time on the guest's own
+// clock) in the places programs drop things. Without that time, since the VM booted, which also
+// counts what the system itself wrote while it started.
+export function windowsFilesScript(sample, since = null) {
   return `$sample = ${psString(sample)}
-$since = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+$since = ${since ? `[datetime]::Parse(${psString(since)})` : '(Get-CimInstance Win32_OperatingSystem).LastBootUpTime'}
 $dirs = @('C:\\ProgramData', 'C:\\Windows\\Temp', 'C:\\Users\\Public')
 Get-ChildItem 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { foreach ($s in @('Desktop', 'Documents', 'Downloads', 'AppData\\Roaming', 'AppData\\Local\\Temp')) { $dirs += (Join-Path $_.FullName $s) } }
 # Windows' own busy folders are skipped, but a program file in a user's folder counts even there (malware hides in AppData\\Roaming\\Microsoft)
@@ -168,11 +170,12 @@ export function addStarted(w, started, sample) {
 }
 
 // ---------- Linux ----------
-// Prints the same JSON, built by hand with the tools every distro has. $1: the sample's path.
+// Prints the same JSON, built by hand with the tools every distro has. The kernel's own threads
+// (kworker and others, children of process 2) aren't programs, and get another name all the time.
 export const LINUX_SNAPSHOT = `
 q() { printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | tr -d '\\000-\\037'; }
-printf '{"agent":%s,"self":%s,"processes":[' "$PPID" "$$"
-s=''; for d in /proc/[0-9]*; do n=$(cat "$d/comm" 2>/dev/null) || continue; e=$(readlink "$d/exe" 2>/dev/null); pp=$(awk '/^PPid:/{print $2}' "$d/status" 2>/dev/null); c=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null | cut -c1-400)
+printf '{"now":"%s","agent":%s,"self":%s,"processes":[' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PPID" "$$"
+s=''; for d in /proc/[0-9]*; do n=$(cat "$d/comm" 2>/dev/null) || continue; e=$(readlink "$d/exe" 2>/dev/null); pp=$(awk '/^PPid:/{print $2}' "$d/status" 2>/dev/null); [ "$pp" != 2 ] || [ -n "$e" ] || continue; c=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null | cut -c1-400)
   printf '%s{"pid":%s,"name":"%s","path":"%s","parent":%s,"cmd":"%s"}' "$s" "\${d#/proc/}" "$(q "$n")" "$(q "$e")" "\${pp:-0}" "$(q "$c")"; s=','; done
 printf '],"autoruns":['
 s=''; for f in /etc/crontab /etc/cron.d/* /var/spool/cron/crontabs/* /var/spool/cron/* /etc/systemd/system/*.service /etc/systemd/system/*/*.service /home/*/.config/systemd/user/*.service /home/*/.config/systemd/user/*/*.service /etc/xdg/autostart/* /home/*/.config/autostart/* /etc/rc.local /etc/profile.d/* /home/*/.bashrc /home/*/.profile /root/.bashrc /root/.profile; do
@@ -185,15 +188,20 @@ s=''; if command -v ss >/dev/null; then ss -Htanp 2>/dev/null | while read -r st
 printf '],"dns":[]}\\n'
 `;
 
-// The find of Alpine and other small systems (BusyBox) has no -newermt: there the times are asked for in minutes.
+// $1: the sample's path, $2: the time to count from, in seconds since 1970 (else since the VM booted). The
+// find of Alpine and other small systems (BusyBox) has no -newermt: there a file with that time is compared with.
 export const LINUX_FILES_SCRIPT = `
-sample="$1"; b=$(awk '{print int($1)}' /proc/uptime); since=$(( $(date +%s) - b ))
+sample="$1"; now=$(date +%s); since=\${2:-$(( now - $(awk '{print int($1)}' /proc/uptime) ))}
 q() { printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | tr -d '\\000-\\037'; }
-m=$(( b / 60 + 1 ))
+ref=; m=$(( (now - since) / 60 ))
 if find / -maxdepth 0 -newermt "@$since" >/dev/null 2>&1; then set -- -newermt "@$since" -o -newerct "@$since"
-elif find / -maxdepth 0 -cmin "-$m" >/dev/null 2>&1; then set -- -mmin "-$m" -o -cmin "-$m"
-else set -- -mmin "-$m"; fi
-list=$(find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f \\( "$@" \\) 2>/dev/null | grep -v -e '/\\.cache/' -e '^/etc/ld.so.cache$' | grep -vxF -e "$sample" -e "$sample.out")
+else
+  ref=$(mktemp) && touch -d "@$since" "$ref"; set -- -newer "$ref"
+  # a copy that kept its old time; -cmin counts whole minutes, so none from just before
+  if [ "$m" -gt 0 ] && find / -maxdepth 0 -cmin "-$m" >/dev/null 2>&1; then set -- "$@" -o -cmin "-$m"; fi
+fi
+list=$(find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f \\( "$@" \\) 2>/dev/null | grep -v -e '/\\.cache/' -e '^/etc/ld.so.cache$' | grep -vxF -e "$sample" -e "$sample.out" -e "\${ref:-$sample}")
+[ -z "$ref" ] || rm -f "$ref"
 total=$(printf '%s' "$list" | grep -c . || true)
 printf '{"total":%s,"files":[' "\${total:-0}"
 s=''; printf '%s\\n' "$list" | head -n 200 | while IFS= read -r f; do [ -n "$f" ] || continue; printf '%s{"path":"%s","size":%s}' "$s" "$(q "$f")" "$(stat -c %s -- "$f" 2>/dev/null || echo 0)"; s=','; done

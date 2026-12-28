@@ -533,11 +533,11 @@ async function startLog(qga, since, after = 0) {
   }
 }
 
-async function newFiles(qga, info, sample) {
+async function newFiles(qga, info, sample, since) {
   try {
     const res = await withAgent(qga, (a) => (info.os === 'windows'
-      ? powershell(a, behaviour.windowsFilesScript(sample), { timeoutMs: 180000 })
-      : exec(a, '/bin/sh', ['-c', behaviour.LINUX_FILES_SCRIPT, 'sh', sample], { timeoutMs: 120000 })));
+      ? powershell(a, behaviour.windowsFilesScript(sample, since), { timeoutMs: 180000 })
+      : exec(a, '/bin/sh', ['-c', behaviour.LINUX_FILES_SCRIPT, 'sh', sample, ...(since ? [String(Math.floor(Date.parse(since) / 1000))] : [])], { timeoutMs: 120000 })));
     return behaviour.parseFiles(res.out);
   } catch {
     return null;
@@ -602,7 +602,7 @@ async function lookAgain(r, ctl, qga, info, watch, look) {
     show();
   }
   if (due(look.filesAt)) {
-    look.files = await newFiles(qga, info, r.guestPath) || look.files;
+    look.files = await newFiles(qga, info, r.guestPath, watch.before?.now) || look.files;
     look.filesAt = Date.now() + FILES_EVERY_MS;
     show();
   }
@@ -818,7 +818,7 @@ async function execute(r, ctl) {
       behaviour.addStarted(watch, started, put.path);
       const probes = info.os === 'windows' && watch.before?.now ? await probeLog(p.qga, watch.before.now) : [];
       const lookups = info.os === 'windows' && watch.before?.now ? await lookupLog(p.qga, watch.before.now) || look.lookups : [];
-      const files = await newFiles(p.qga, info, put.path);
+      const files = await newFiles(p.qga, info, put.path, watch.before?.now);
       const fakenet = r.network === 'fakenet' ? behaviour.fakenetSince(await fakenetLog(r, p.qga), netBefore) : undefined;
       report(r, stamp(behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet, probes, defenderWasOn, lookups })), !!watch.before && !!last && !!files && (info.os !== 'windows' || !!started));
     } else {

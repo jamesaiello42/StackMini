@@ -61,8 +61,16 @@ test('behaviour report: the Linux scripts run and print what the parser reads', 
   fs.writeFileSync(path.join(dir, 'dropped.sh'), 'x');
   const script = b.LINUX_FILES_SCRIPT.replace('find /home /root /tmp /var/tmp /etc /usr/local /opt', `find ${dir}`);
   assert.notEqual(script, b.LINUX_FILES_SCRIPT);
-  const small = b.parseFiles(execFileSync('/bin/sh', ['-c', script, 'sh', path.join(dir, 'sample')], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }));
-  assert.ok(small.files.some((f) => f.path === path.join(dir, 'dropped.sh')), 'the new file is listed');
+  // what the system wrote while it started, before the file came, isn't the file's
+  fs.writeFileSync(path.join(dir, 'boot.sh'), 'x');
+  const began = Math.floor(Date.now() / 1000) - 30;
+  fs.utimesSync(path.join(dir, 'boot.sh'), began - 60, began - 60);
+  const listed = (env) => b.parseFiles(execFileSync('/bin/sh', ['-c', script, 'sh', path.join(dir, 'sample'), String(began)], { encoding: 'utf8', env })).files.map((f) => path.basename(f.path));
+  const small = listed({ ...process.env, PATH: `${bin}:${process.env.PATH}` });
+  assert.ok(small.includes('dropped.sh') && !small.includes('boot.sh'), `only the new file is listed: ${small}`);
+  assert.ok(listed(process.env).includes('dropped.sh'));
+  assert.ok(snap.now && Math.abs(Date.parse(snap.now) - Date.now()) < 60e3, 'the snapshot says when it was');
+  assert.match(b.windowsFilesScript('C:\\a.exe', '2026-12-22T09:03:10.1234567-08:00'), /\$since = \[datetime\]::Parse\(/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
