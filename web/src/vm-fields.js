@@ -36,6 +36,9 @@ export function cleanLocalAccount(input) {
   return { name, password };
 }
 
+const NIC_MODELS = ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'pcnet', 'usb-net'];
+
+/** The VM with a request's fields put in, each one checked. existing: the VM as it is. Throws what is wrong. */
 export function validateVm(input, existing = {}) {
   const vm = { ...existing };
   const str = (k, re) => {
@@ -66,57 +69,15 @@ export function validateVm(input, existing = {}) {
   str('iso', ISO_RE);
   str('extraIso', ISO_RE);
   oneOf('firmware', ['uefi', 'bios']);
-  oneOf('nic', ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'pcnet', 'usb-net']);
+  oneOf('nic', NIC_MODELS);
   oneOf('display', ['virtio', 'ramfb', 'std']);
-  if (input.screen !== undefined) {
-    // the screen size at start: "1920x1080", or "1440x900@2x" (Retina, macOS VMs only)
-    if (input.screen === null || input.screen === '') vm.screen = null;
-    else {
-      const m = /^(\d{3,4})x(\d{3,4})(@2x)?$/.exec(String(input.screen));
-      if (!m || +m[1] < 640 || +m[1] > 5120 || +m[2] < 480 || +m[2] > 2880) throw bad('Screen size must look like 1920x1080 (640x480 to 5120x2880)');
-      if (m[3] && (input.os || vm.os) !== 'macos') throw bad('Retina (HiDPI) sizes are for macOS VMs');
-      vm.screen = m[0];
-    }
-  }
+  if (input.screen !== undefined) vm.screen = cleanScreen(input.screen, input.os || vm.os);
   oneOf('diskBus', ['virtio', 'nvme']);
   oneOf('cdBus', ['scsi', 'usb', 'ide']);
   oneOf('audio', ['off', 'auto', 'hda', 'usb', 'ac97']);
   if (input.clipboard !== undefined) vm.clipboard = !!input.clipboard;
-  if (input.usb !== undefined) {
-    // USB devices that attach whenever the VM starts (matched by vendor:product)
-    if (!Array.isArray(input.usb) || input.usb.length > 8) throw bad('up to 8 USB devices');
-    vm.usb = input.usb.map((d) => {
-      const vendorId = String(d?.vendorId || '').toLowerCase();
-      const productId = String(d?.productId || '').toLowerCase();
-      if (!/^[0-9a-f]{4}$/.test(vendorId) || !/^[0-9a-f]{4}$/.test(productId)) throw bad('USB devices need a 4-digit hex vendor and product ID');
-      return { vendorId, productId, name: String(d.name || 'USB device').slice(0, 80) };
-    }).filter((d, i, all) => all.findIndex((x) => x.vendorId === d.vendorId && x.productId === d.productId) === i);
-  }
-  if (input.shares !== undefined) {
-    if (!Array.isArray(input.shares) || input.shares.length > 8) throw bad('up to 8 shared folders');
-    const tags = new Set();
-    vm.shares = input.shares.map((sh) => {
-      const tag = String(sh?.tag || '');
-      const p = String(sh?.path || '').trim();
-      if (!/^[A-Za-z0-9_-]{1,31}$/.test(tag)) throw bad('Share names use letters, digits, - and _ (up to 31)');
-      if (tags.has(tag)) throw bad(`Two shared folders are named ${tag}`);
-      tags.add(tag);
-      if (!p.startsWith('/') || p.length > 1024 || p.split('/').includes('..') || /[\u0000-\u001f]/.test(p)) throw bad(`Shared folder path must be absolute: ${p || '(empty)'}`);
-      return { tag, path: p, readonly: !!sh.readonly };
-    });
-    // each share keeps its PCI slot (0-7) for as long as it exists, so the others never move
-    // (that is what lets a running VM add or remove one: see runner/src/liveshares.js)
-    const prev = new Map((existing.shares || []).filter((o) => Number.isInteger(o.slot)).map((o) => [o.tag, o.slot]));
-    const used = new Set();
-    for (const sh of vm.shares) if (prev.has(sh.tag) && !used.has(prev.get(sh.tag))) { sh.slot = prev.get(sh.tag); used.add(sh.slot); }
-    for (const sh of vm.shares) {
-      if (Number.isInteger(sh.slot)) continue;
-      let k = 0;
-      while (used.has(k)) k++;
-      sh.slot = k;
-      used.add(k);
-    }
-  }
+  if (input.usb !== undefined) vm.usb = cleanUsb(input.usb);
+  if (input.shares !== undefined) vm.shares = cleanShares(input.shares, existing.shares);
   if (input.tpm !== undefined) vm.tpm = !!input.tpm;
   if (input.secureBoot !== undefined) vm.secureBoot = input.secureBoot === null || input.secureBoot === 'auto' ? undefined : !!input.secureBoot;
   if (input.autostart !== undefined) vm.autostart = !!input.autostart && !vm.template;
@@ -134,18 +95,7 @@ export function validateVm(input, existing = {}) {
     vm.idle = input.idle && { hours: input.idle.hours, savedAt: new Date().toISOString() };
   }
   if (input.network !== undefined) vm.network = cleanNetwork(input.network);
-  if (input.nics !== undefined) {
-    // network cards 2-4
-    if (input.nics !== null && (!Array.isArray(input.nics) || input.nics.length > 3)) throw bad('up to 3 extra network cards');
-    vm.nics = (input.nics || []).map((n) => {
-      const c = cleanNetwork(n, { extra: true });
-      if (n?.model) {
-        if (!['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'pcnet', 'usb-net'].includes(n.model)) throw bad('invalid network card model');
-        c.model = n.model;
-      }
-      return c;
-    });
-  }
+  if (input.nics !== undefined) vm.nics = cleanNics(input.nics);
   if (input.bootMenu !== undefined) vm.bootMenu = !!input.bootMenu;
   if (input.reachMac !== undefined) vm.reachMac = input.reachMac === true;
   // Windows 7 and older run on an older emulated PC (BIOS, IDE; see runner/src/qemu.js)
@@ -169,14 +119,7 @@ export function validateVm(input, existing = {}) {
   int('cpuCap', 10, 100);
   oneOf('cpuPriority', ['normal', 'low']);
   if (input.backup !== undefined) {
-    const b = input.backup || {};
-    if (!['off', 'daily', 'weekly'].includes(b.schedule || 'off')) throw bad('backup.schedule must be off, daily or weekly');
-    if (b.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) throw bad('backup.time must be HH:MM');
-    vm.backup = {
-      schedule: b.schedule || 'off', time: b.time || '03:00',
-      weekday: Math.min(6, Math.max(0, parseInt(b.weekday ?? 0, 10) || 0)),
-      keep: Math.min(365, Math.max(1, parseInt(b.keep ?? 7, 10) || 7)),
-    };
+    vm.backup = cleanBackup(input.backup || {});
     // since when these times count (schedule.js); "keep" alone doesn't start them anew
     const old = existing.backup || {};
     if (['schedule', 'time', 'weekday'].some((k) => old[k] !== vm.backup[k])) vm.backupSetAt = new Date().toISOString();
@@ -189,16 +132,7 @@ export function validateVm(input, existing = {}) {
   if (input.bootFromCd !== undefined) vm.bootFromCd = !!input.bootFromCd;
   if (input.notes !== undefined) vm.notes = String(input.notes ?? '').slice(0, 10000);
   if (input.tags !== undefined) vm.tags = cleanTags(input.tags);
-  if (input.portForwards !== undefined) {
-    if (!Array.isArray(input.portForwards) || input.portForwards.length > 20) throw bad('invalid portForwards');
-    vm.portForwards = input.portForwards.filter((f) => f?.host || f?.guest).map((f) => ({ // not the rows left empty
-      proto: f.proto === 'udp' ? 'udp' : 'tcp',
-      host: parseInt(f.host, 10), guest: parseInt(f.guest, 10),
-    }));
-    if (vm.portForwards.some((f) => [f.host, f.guest].some((p) => !(p > 0 && p < 65536)))) throw bad('A port forward needs a host port and a guest port, both from 1 to 65535');
-    const twice = vm.portForwards.find((f, i, all) => all.findIndex((x) => x.proto === f.proto && x.host === f.host) !== i);
-    if (twice) throw bad(`Host port ${twice.host} (${twice.proto}) is in the list twice: each forward needs its own`);
-  }
+  if (input.portForwards !== undefined) vm.portForwards = cleanForwards(input.portForwards);
   if (input.tart !== undefined) {
     const t = input.tart || {};
     vm.tart = {
@@ -218,19 +152,7 @@ export function validateVm(input, existing = {}) {
   }
   if (vm.os === 'macos') vm.engine = 'tart';
   if (vm.engine === 'tart' && vm.power?.how === 'suspend') throw bad("macOS and Rosetta VMs (Tart) can't be suspended: pick Shut down for the schedule");
-  if (vm.engine === 'tart') {
-    const what = vm.rosetta ? 'Linux VMs with Rosetta' : 'macOS VMs';
-    vm.arch = 'aarch64';
-    if (!vm.rosetta) vm.os = 'macos';
-    if (['internal', 'none'].includes(vm.network?.mode)) throw bad(`${what} support NAT and bridged networking`);
-    if ((vm.nics || []).length) throw bad(`${what} have one network card`);
-    if (vm.rosetta) {
-      if ((vm.portForwards || []).length) throw bad('Linux VMs with Rosetta have no port forwards: reach them at their own address from this Mac, or use bridged networking');
-      if ((vm.shares || []).length) throw bad('Shared folders are not available yet for Linux VMs with Rosetta');
-      if ((vm.disks || []).length) throw bad('Linux VMs with Rosetta have one disk');
-      if (vm.tpm) throw bad('Linux VMs with Rosetta have no TPM');
-    }
-  }
+  if (vm.engine === 'tart') checkTart(vm);
   if (input.rdp !== undefined) {
     const on = typeof input.rdp === 'object' && input.rdp !== null ? !!input.rdp.enabled : !!input.rdp;
     // "from my network" is changed only by POST /api/vms/:id/rdp/lan (audited), never here
@@ -255,14 +177,7 @@ export function validateVm(input, existing = {}) {
       vm.nics = (vm.nics || []).filter((n) => n.mode === 'internal');
     }
   }
-  if (vm.isolated) {
-    if ([vm.network || { mode: 'nat' }, ...(vm.nics || [])].some((n) => !['none', 'internal'].includes(n.mode || 'nat'))) {
-      throw bad('An isolated VM can only have "No network" or an internal network');
-    }
-    const loose = [(vm.shares || []).length && 'shared folders', (vm.usb || []).length && 'USB devices', (vm.portForwards || []).length && 'port forwards',
-      vm.clipboard !== false && 'a shared clipboard', (vm.audio || 'off') !== 'off' && 'sound', vm.rdp?.enabled && 'Remote Desktop'].filter(Boolean);
-    if (loose.length) throw bad(`An isolated VM can't have ${loose.join(', ')}`);
-  }
+  if (vm.isolated) checkIsolated(vm);
   // checked against the library as last read (refreshLibrary() first); skipped if it couldn't be read
   for (const k of ['iso', 'extraIso', ...(vm.pending ? [] : ['sourceImage'])]) {
     if (input[k] !== undefined && vm[k] && vm[k] !== existing[k] && library.known && !inLibrary(vm[k])) throw bad(`ISO not found: ${vm[k]}`);
@@ -284,6 +199,77 @@ export function validateSaved(record) {
   if (saved.containers !== undefined && !(Array.isArray(saved.containers) && saved.containers.length <= 20 && saved.containers.every((c) => typeof c?.name === 'string' && NAME_OF_CONTAINER.test(c.name) && Array.isArray(c.ports) && c.ports.every(okPort)))) throw bad('invalid containers');
   // a backup made elsewhere doesn't get to open the Mac: turn it on again in Settings
   return { ...validateVm(saved, saved), reachMac: false, iso: iso || null, extraIso: extraIso || null };
+}
+
+/** The screen size at start: "1920x1080", or "1440x900@2x" (Retina, macOS VMs only). Null for none. */
+function cleanScreen(input, os) {
+  if (input === null || input === '') return null;
+  const m = /^(\d{3,4})x(\d{3,4})(@2x)?$/.exec(String(input));
+  if (!m || +m[1] < 640 || +m[1] > 5120 || +m[2] < 480 || +m[2] > 2880) throw bad('Screen size must look like 1920x1080 (640x480 to 5120x2880)');
+  if (m[3] && os !== 'macos') throw bad('Retina (HiDPI) sizes are for macOS VMs');
+  return m[0];
+}
+
+/** USB devices that attach whenever the VM starts (matched by vendor:product). */
+function cleanUsb(input) {
+  if (!Array.isArray(input) || input.length > 8) throw bad('up to 8 USB devices');
+  return input.map((d) => {
+    const vendorId = String(d?.vendorId || '').toLowerCase();
+    const productId = String(d?.productId || '').toLowerCase();
+    if (!/^[0-9a-f]{4}$/.test(vendorId) || !/^[0-9a-f]{4}$/.test(productId)) throw bad('USB devices need a 4-digit hex vendor and product ID');
+    return { vendorId, productId, name: String(d.name || 'USB device').slice(0, 80) };
+  }).filter((d, i, all) => all.findIndex((x) => x.vendorId === d.vendorId && x.productId === d.productId) === i);
+}
+
+/** Shared folders. before: the ones the VM has, whose places are kept. */
+function cleanShares(input, before) {
+  if (!Array.isArray(input) || input.length > 8) throw bad('up to 8 shared folders');
+  const tags = new Set();
+  const shares = input.map((sh) => {
+    const tag = String(sh?.tag || '');
+    const p = String(sh?.path || '').trim();
+    if (!/^[A-Za-z0-9_-]{1,31}$/.test(tag)) throw bad('Share names use letters, digits, - and _ (up to 31)');
+    if (tags.has(tag)) throw bad(`Two shared folders are named ${tag}`);
+    tags.add(tag);
+    if (!p.startsWith('/') || p.length > 1024 || p.split('/').includes('..') || /[\u0000-\u001f]/.test(p)) throw bad(`Shared folder path must be absolute: ${p || '(empty)'}`);
+    return { tag, path: p, readonly: !!sh.readonly };
+  });
+  // each share keeps its PCI slot (0-7) for as long as it exists, so the others never move
+  // (that is what lets a running VM add or remove one: see runner/src/liveshares.js)
+  const prev = new Map((before || []).filter((o) => Number.isInteger(o.slot)).map((o) => [o.tag, o.slot]));
+  const used = new Set();
+  for (const sh of shares) if (prev.has(sh.tag) && !used.has(prev.get(sh.tag))) { sh.slot = prev.get(sh.tag); used.add(sh.slot); }
+  for (const sh of shares) {
+    if (Number.isInteger(sh.slot)) continue;
+    let k = 0;
+    while (used.has(k)) k++;
+    sh.slot = k;
+    used.add(k);
+  }
+  return shares;
+}
+
+function cleanForwards(input) {
+  if (!Array.isArray(input) || input.length > 20) throw bad('invalid portForwards');
+  const forwards = input.filter((f) => f?.host || f?.guest).map((f) => ({ // not the rows left empty
+    proto: f.proto === 'udp' ? 'udp' : 'tcp',
+    host: parseInt(f.host, 10), guest: parseInt(f.guest, 10),
+  }));
+  if (forwards.some((f) => [f.host, f.guest].some((p) => !(p > 0 && p < 65536)))) throw bad('A port forward needs a host port and a guest port, both from 1 to 65535');
+  const twice = forwards.find((f, i, all) => all.findIndex((x) => x.proto === f.proto && x.host === f.host) !== i);
+  if (twice) throw bad(`Host port ${twice.host} (${twice.proto}) is in the list twice: each forward needs its own`);
+  return forwards;
+}
+
+/** The backup schedule: { schedule: off, daily or weekly, time, weekday, keep }. */
+function cleanBackup(b) {
+  if (!['off', 'daily', 'weekly'].includes(b.schedule || 'off')) throw bad('backup.schedule must be off, daily or weekly');
+  if (b.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) throw bad('backup.time must be HH:MM');
+  return {
+    schedule: b.schedule || 'off', time: b.time || '03:00',
+    weekday: Math.min(6, Math.max(0, parseInt(b.weekday ?? 0, 10) || 0)),
+    keep: Math.min(365, Math.max(1, parseInt(b.keep ?? 7, 10) || 7)),
+  };
 }
 
 /** The power schedule: { start, stop, how, days }, or null for none. Times are HH:MM or null. */
@@ -333,6 +319,43 @@ function cleanNetwork(input, { extra = false } = {}) {
   const name = n.mode === 'internal' ? String(n.name || 'intnet').trim() : null;
   if (name !== null && !/^[\w.\-]{1,32}$/.test(name)) throw bad('Internal network names use letters, numbers, . _ - (up to 32)');
   return { mode: n.mode || 'nat', iface: n.mode === 'bridged' ? n.iface || null : null, ...(name ? { name } : {}) };
+}
+
+/** Network cards 2 to 4. */
+function cleanNics(input) {
+  if (input !== null && (!Array.isArray(input) || input.length > 3)) throw bad('up to 3 extra network cards');
+  return (input || []).map((n) => {
+    const c = cleanNetwork(n, { extra: true });
+    if (n?.model) {
+      if (!NIC_MODELS.includes(n.model)) throw bad('invalid network card model');
+      c.model = n.model;
+    }
+    return c;
+  });
+}
+
+/** What Tart's VMs (macOS, and Linux with Rosetta) are and can't have. */
+function checkTart(vm) {
+  const what = vm.rosetta ? 'Linux VMs with Rosetta' : 'macOS VMs';
+  vm.arch = 'aarch64';
+  if (!vm.rosetta) vm.os = 'macos';
+  if (['internal', 'none'].includes(vm.network?.mode)) throw bad(`${what} support NAT and bridged networking`);
+  if ((vm.nics || []).length) throw bad(`${what} have one network card`);
+  if (vm.rosetta) {
+    if ((vm.portForwards || []).length) throw bad('Linux VMs with Rosetta have no port forwards: reach them at their own address from this Mac, or use bridged networking');
+    if ((vm.shares || []).length) throw bad('Shared folders are not available yet for Linux VMs with Rosetta');
+    if ((vm.disks || []).length) throw bad('Linux VMs with Rosetta have one disk');
+    if (vm.tpm) throw bad('Linux VMs with Rosetta have no TPM');
+  }
+}
+
+function checkIsolated(vm) {
+  if ([vm.network || { mode: 'nat' }, ...(vm.nics || [])].some((n) => !['none', 'internal'].includes(n.mode || 'nat'))) {
+    throw bad('An isolated VM can only have "No network" or an internal network');
+  }
+  const loose = [(vm.shares || []).length && 'shared folders', (vm.usb || []).length && 'USB devices', (vm.portForwards || []).length && 'port forwards',
+    vm.clipboard !== false && 'a shared clipboard', (vm.audio || 'off') !== 'off' && 'sound', vm.rdp?.enabled && 'Remote Desktop'].filter(Boolean);
+  if (loose.length) throw bad(`An isolated VM can't have ${loose.join(', ')}`);
 }
 
 function validateCloudInit(ci) {
