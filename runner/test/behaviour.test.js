@@ -45,6 +45,8 @@ test('behaviour report: the Linux scripts run and print what the parser reads', 
   const b = await import('../src/behaviour.js');
   const { execFileSync } = await import('node:child_process');
   const snap = b.parseSnapshot(execFileSync('/bin/sh', ['-c', b.LINUX_SNAPSHOT, 'sh'], { encoding: 'utf8' }));
+  // checked right away: looking through a full drive, below, can take minutes
+  assert.ok(snap.now && Math.abs(Date.parse(snap.now) - Date.now()) < 60e3, 'the snapshot says when it was');
   // the script's parent (here this test, in a check the guest agent) and what it runs are left out
   assert.ok(snap && snap.processes.length > 0);
   assert.equal(snap.agent, process.pid);
@@ -69,7 +71,6 @@ test('behaviour report: the Linux scripts run and print what the parser reads', 
   const small = listed({ ...process.env, PATH: `${bin}:${process.env.PATH}` });
   assert.ok(small.includes('dropped.sh') && !small.includes('boot.sh'), `only the new file is listed: ${small}`);
   assert.ok(listed(process.env).includes('dropped.sh'));
-  assert.ok(snap.now && Math.abs(Date.parse(snap.now) - Date.now()) < 60e3, 'the snapshot says when it was');
   assert.match(b.windowsFilesScript('C:\\a.exe', '2026-12-22T09:03:10.1234567-08:00'), /\$since = \[datetime\]::Parse\(/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
