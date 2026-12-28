@@ -1,6 +1,6 @@
 // Automatic snapshots: taken at the time chosen on a VM's page, keeping only the last few.
 // Only snapshots that were made here are ever deleted here.
-import { LONG, db, saveDb, findVm, runner, isBusy, audit } from './core.js';
+import { LONG, db, saveDb, findVm, runner, isBusy, audit, statusOf } from './core.js';
 import { snapDue, SNAP_WINDOW_MS } from './schedule.js';
 import { alertOwner } from './alerts.js';
 
@@ -33,7 +33,7 @@ async function runDue(vm, slot) {
   };
   const name = nameFor(slot);
   try {
-    const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+    const st = await statusOf(vm);
     if (st.running && vm.engine === 'tart') throw new Error('It was on. This kind of VM can only take a snapshot while it is off');
     // the runner takes no snapshot of a saved memory; that's no failure, night after night
     if (st.suspended) return done({ ok: true, suspended: true });

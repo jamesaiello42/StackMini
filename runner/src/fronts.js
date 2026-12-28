@@ -11,7 +11,7 @@ import { sleep, vmProcessAlive } from './util.js';
 
 const KEEP = 64 * 1024; // of what a visitor sent first, for another try
 const WAITS = [20, 50, 100, 200, 400]; // ms before each new try
-const validPort = (p) => Number.isInteger(p) && p > 0 && p < 65536;
+export const validPort = (p) => Number.isInteger(p) && p > 0 && p < 65536;
 
 /** The forwards of a VM that get a front: an app server's TCP ports, except SSH. */
 export function frontedForwards(spec) {

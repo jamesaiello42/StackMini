@@ -4,7 +4,7 @@ import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { RfbInputFilter } from './shares.js';
 import { SizeOwners, CLIENT_RE } from './sizeowner.js';
-import { RUNNER_URL, RUNNER_TOKEN, findVm, runner, canResize, vncPassword, mouseParam, sameOrigin, wrap, bad } from './core.js';
+import { RUNNER_URL, RUNNER_TOKEN, findVm, runner, canResize, vncPassword, mouseParam, sameOrigin, wrap, bad, statusOf } from './core.js';
 import { shareGuestRoutes, shares, shareSockets, shareFor, shareRoute, shareRdpAllowed } from './share-links.js';
 
 export const consoleRoutes = express.Router();
@@ -45,7 +45,7 @@ shareGuestRoutes.post('/api/share/:token/console-size', shareRoute(async (req, r
 consoleRoutes.get('/api/vms/:id/console', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
-  const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+  const st = await statusOf(vm);
   const password = await vncPassword(vm);
   // an emulated VM (x86-64 on Apple Silicon) is slow to take typed keys: the console types slower
   const hostArch = vm.engine === 'qemu' ? (await runner('GET', '/api/info').catch(() => ({}))).hostArch : null;

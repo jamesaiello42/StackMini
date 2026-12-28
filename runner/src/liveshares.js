@@ -14,8 +14,8 @@ import fs from 'node:fs';
 import * as qemu from './qemu.js';
 import * as ga from './guestagent.js';
 import * as crypt from './crypt.js';
+import { err } from './util.js';
 
-const bad = (status, message) => Object.assign(new Error(message), { status });
 const key = (s) => `${s.tag}\0${s.path}\0${!!s.readonly}`;
 const sh = (a, script, values = [], opts) => ga.exec(a, '/bin/sh', ['-c', script, 'sh', ...values.map(String)], opts);
 
@@ -85,7 +85,7 @@ export function planSlots(newShares = [], oldShares = [], ghostsBefore = []) {
       k = 0;
       while (k < qemu.MAX_SHARES && !fits(k)) k++;
     }
-    if (k >= qemu.MAX_SHARES) throw bad(409, 'This VM has no free place for another shared folder until it restarts (removed folders keep theirs until then). Restart the VM, then add it.');
+    if (k >= qemu.MAX_SHARES) throw err(409, 'This VM has no free place for another shared folder until it restarts (removed folders keep theirs until then). Restart the VM, then add it.');
     sh.slot = k;
     used.add(k);
   }
@@ -109,12 +109,12 @@ export async function sharesLive(spec, oldShares, agentDo) {
   const st = qemu.status(spec.id);
   if (!st.running) return { ok: true, live: false };
   const why = cannotChangeLive(spec);
-  if (why) throw bad(409, why);
+  if (why) throw err(409, why);
   for (const s of spec.shares || []) qemu.checkSharePath(s.path);
   const p = qemu.paths(spec.id);
   let next = null;
   try { next = JSON.parse(fs.readFileSync(p.stateInfo + '.next', 'utf8')); } catch {}
-  if (!next?.baseHash) throw bad(409, 'This VM was started by an older StackMini. Restart it once, then its shared folders can change while it runs.');
+  if (!next?.baseHash) throw err(409, 'This VM was started by an older StackMini. Restart it once, then its shared folders can change while it runs.');
   const now = new Set((spec.shares || []).map(key));
   const removed = (oldShares || []).filter((o) => !now.has(key(o)));
   const before = new Set((oldShares || []).map(key));
@@ -124,13 +124,13 @@ export async function sharesLive(spec, oldShares, agentDo) {
 
   // 1. guest side, before the VM is saved
   const mounted = await agentDo(spec.id, async (a, info) => {
-    if (info.os === 'windows') throw bad(409, cannotChangeLive({ os: 'windows' }));
+    if (info.os === 'windows') throw err(409, cannotChangeLive({ os: 'windows' }));
     const r = await sh(a, PREPARE, removed.map((s) => s.tag), { timeoutMs: 60000 });
-    if (r.code === 3) throw bad(409, `A program in the VM is using ${(r.err.match(/BUSY (.*)/) || [])[1] || 'a shared folder'}. Close it (or leave that folder in the terminal), then try again.`);
-    if (r.code !== 0) throw bad(500, `Couldn't prepare the VM: ${(r.err || r.out).trim()}`);
+    if (r.code === 3) throw err(409, `A program in the VM is using ${(r.err.match(/BUSY (.*)/) || [])[1] || 'a shared folder'}. Close it (or leave that folder in the terminal), then try again.`);
+    if (r.code !== 0) throw err(500, `Couldn't prepare the VM: ${(r.err || r.out).trim()}`);
     return r.out.split('\n').filter(Boolean).map((l) => l.split('\t')).filter((x) => x.length === 3);
   }).catch((e) => {
-    if (e.status === 503) throw bad(409, "The VM's guest agent isn't answering, so StackMini can't unmount the shared folders safely. Install qemu-guest-agent in the VM, or shut it down to change them.");
+    if (e.status === 503) throw err(409, "The VM's guest agent isn't answering, so StackMini can't unmount the shared folders safely. Install qemu-guest-agent in the VM, or shut it down to change them.");
     throw e;
   });
   const removedTags = new Set(removed.map((s) => s.tag));
@@ -162,7 +162,7 @@ export async function sharesLive(spec, oldShares, agentDo) {
     qemu.setRemovedShares(spec.id, ghostsBefore);
     const back = await qemu.start({ ...spec, shares: oldShares }, { shareChange: true }).then(() => true, () => false);
     if (back) { await untilAgent(); await mountAsBefore(); }
-    throw bad(500, `Couldn't change the shared folders: ${e.message}. ${back ? 'The VM carries on as it was.' : 'Its memory is saved: start it to carry on.'}`);
+    throw err(500, `Couldn't change the shared folders: ${e.message}. ${back ? 'The VM carries on as it was.' : 'Its memory is saved: start it to carry on.'}`);
   }
 
   // 4. guest side, after

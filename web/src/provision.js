@@ -1,7 +1,7 @@
 // Makes a new VM (new, cloned, imported or restored) and shows a VM with its live status.
 import crypto from 'node:crypto';
 import { PROFILES, CLOUD_IMAGES, resolveCloudImage } from './catalog.js';
-import { LONG, db, saveDb, runner, isBusy, specFor, bad, backupDir, rememberSizes } from './core.js';
+import { LONG, db, saveDb, runner, isBusy, specFor, bad, backupDir, rememberSizes, statusOf } from './core.js';
 import { healthWatch } from './health-watch.js';
 import { cleanLocation, cleanName } from './names.js';
 import { library, refreshLibrary, inLibrary } from './library.js';
@@ -95,7 +95,7 @@ export async function withStatus(vm) {
   vm = publicVm(vm);
   if (vm.pending) return { ...vm, status: { running: false, pending: vm.pending } };
   try {
-    const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+    const st = await statusOf(vm);
     if (vm.startError && !st.running) st.startError = vm.startError;
     if (vm.health && st.running && healthWatch.isDown(vm.id)) st.notAnswering = true;
     return { ...vm, status: st };

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { PROFILES } from './catalog.js';
 import {
   RUNNER_URL, RUNNER_TOKEN, LONG, OLD_WINDOWS, db, saveDb, findVm, runner, specFor, actionOf, wrap, bad,
-  audit, qemuVmFor, refuseIfLocked, isBusy, SUSPEND_MS,
+  audit, qemuVmFor, refuseIfLocked, isBusy, SUSPEND_MS, statusOf,
 } from './core.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { library, refreshLibrary, inLibrary, ensureVirtioDrivers, VIRTIO_WAIT } from './library.js';
@@ -69,7 +69,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   const src = findVm(req.params.id);
   if (!src) throw bad('not found', 404);
   if (src.pending) throw bad('That VM is still being set up', 409);
-  const st = await runner('GET', `/api/vms/${src.id}/status?engine=${src.engine}`);
+  const st = await statusOf(src);
   if (st.running) throw bad('Shut the VM down before you clone it', 409);
   if (st.install && st.install !== 'ready') throw bad('That VM is still being set up', 409); // macOS that is being installed
   await refuseIfLocked(src);

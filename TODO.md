@@ -25,12 +25,12 @@ cut, suspend when idle, a real phone.
 - [ ] Timer and automatic snapshots on a real Mac: a timer that ends, and a snapshot of a VM that's on, with how long it stops
 - [ ] Power cut with a real battery or UPS, the health check with a real Windows VM, and network and drive numbers from Windows
 - [ ] Attach a USB drive to a VM: needs a spare drive in the Mac
+- [ ] Start order on a real Mac: a tag's machines that start by number with a wait, and shut down in reverse
 
 ## Feature ideas (not started, from a brainstorm on 2026-12-21)
 
 Ranked, best first. Nothing here is being built yet; pick one before starting it.
 
-- [ ] Stacks: a tag's machines can be started, suspended or shut down together; still open: an order with delays, stopping in reverse. High value, medium effort
 - [ ] Incremental backups: after the first full backup, copy only changed blocks (QEMU dirty bitmaps). High value, large effort
 - [ ] VM names on the network: reach VMs as `name.local` instead of an IP and port, announced with the Mac's built-in `dns-sd`. Medium value, small effort
 - [ ] Passkey or two-factor sign-in (a gap the README names against Proxmox). Medium value, medium effort; touches locked security files, so James must unlock them

@@ -32,6 +32,8 @@ export function hostArch() {
 
 /** An error with the HTTP status the runner's API answers it with. */
 export const err = (status, message) => Object.assign(new Error(message), { status });
+/** The same for a request that can't be done as asked: 400, unless another status says it better. */
+export const bad = (message, status = 400) => err(status, message);
 
 export function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {

@@ -1,7 +1,7 @@
 // The health check: asks a VM once a minute whether it still answers, and tells the owner or
 // restarts it when it doesn't for a while. Off until it's turned on, on a VM's page.
 import express from 'express';
-import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit } from './core.js';
+import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit, statusOf } from './core.js';
 import { alertOwner } from './alerts.js';
 import { healthWatch as watch } from './health-watch.js';
 import { RestartLimit, MAX_RESTARTS } from './alert-watch.js';
@@ -33,7 +33,7 @@ function clean(vm, h) {
 
 async function look(vm) {
   const h = vm.health;
-  const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+  const st = await statusOf(vm);
   if (!st.running || st.paused || st.backup) return watch.forget(vm.id);
   const forward = h.kind === 'web' && needsForward(vm) ? forwardOf(vm, h.port) : undefined;
   const r = h.kind === 'web' && needsForward(vm) && !forward ? { ok: null, why: `Its port forward to port ${h.port} is gone` }

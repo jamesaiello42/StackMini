@@ -2,13 +2,12 @@
 // Kept in memory only: the command and its output can hold secrets.
 import express from 'express';
 import crypto from 'node:crypto';
-import { findVm, runner, wrap, bad, audit } from './core.js';
+import { findVm, runner, wrap, bad, audit, sleep } from './core.js';
 
 const MAX_VMS = 50, MAX_COMMAND = 4000, KEEP_RUNS = 5, AT_ONCE = 4;
 const WAIT_MS = 10 * 60e3;
 const runs = []; // newest first
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function vmForRun(id) {
   const vm = findVm(id);

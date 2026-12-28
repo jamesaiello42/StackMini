@@ -207,3 +207,9 @@ export function opt(...args) {
   const selected = args.pop();
   return args.map(([v, l]) => `<option value="${v}" ${v === selected ? 'selected' : ''}>${l}</option>`).join('');
 }
+
+/** For a card that keeps asking and drawing: current() is false once it left the page or was drawn by a later call. */
+export function lastCall(box) {
+  const turn = (box.dataset.turn = String(Number(box.dataset.turn || 0) + 1));
+  return () => box.isConnected && box.dataset.turn === turn;
+}

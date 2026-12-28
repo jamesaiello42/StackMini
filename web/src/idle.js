@@ -1,5 +1,5 @@
 // Suspends a machine that did nothing for the hours chosen on its page. Off until it's chosen.
-import { db, saveDb, findVm, runner, isBusy, audit, SUSPEND_MS } from './core.js';
+import { db, saveDb, findVm, runner, isBusy, audit, SUSPEND_MS, statusOf } from './core.js';
 import { historyOf } from './history.js';
 import { consoleOpen } from './console.js';
 import { alertOwner } from './alerts.js';
@@ -10,7 +10,7 @@ const TICK_MS = 60_000;
 
 async function check(vm) {
   if (!isIdle(vm, historyOf(vm.id)) || consoleOpen(vm.id)) return;
-  const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+  const st = await statusOf(vm);
   if (!st.running || st.paused || stopBlocker(vm, st)) return;
   // someone may have opened it or turned this off while the runner was asked
   if (!findVm(vm.id) || !isIdle(vm, historyOf(vm.id)) || consoleOpen(vm.id)) return;

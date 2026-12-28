@@ -1,5 +1,5 @@
 // A Linux machine's updates: a card on its page that looks for them and installs them.
-import { $, esc, api, act } from '/common.js';
+import { $, esc, api, act, lastCall } from '/common.js';
 
 const DOING = { checking: 'Looking for updates…', snapshot: 'Taking a snapshot first…', installing: 'Installing updates… It goes on if you leave.' };
 
@@ -27,7 +27,7 @@ function body(vm, { updates: u, job }) {
 export async function drawUpdates(vm) {
   const box = $('#updates-now');
   if (!box) return;
-  const turn = (box.dataset.turn = String(Number(box.dataset.turn || 0) + 1)); // the last call draws
+  const current = lastCall(box);
   const url = `/api/vms/${vm.id}/updates`;
   const draw = (now) => {
     box.innerHTML = body(vm, now);
@@ -42,12 +42,12 @@ export async function drawUpdates(vm) {
     try { now = await api('GET', url); } catch (e) {
       if (!e.offline) { box.innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
     }
-    if (!box.isConnected || box.dataset.turn !== turn) return;
+    if (!current()) return;
     if (now) {
       draw(now);
       if (!DOING[now.job?.state]) return;
     }
     await new Promise((r) => setTimeout(r, 2000));
-    if (!box.isConnected || box.dataset.turn !== turn) return;
+    if (!current()) return;
   }
 }

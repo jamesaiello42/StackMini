@@ -4,7 +4,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
-import { saveDb, findVm, runner, wrap, bad, audit } from './core.js';
+import { saveDb, findVm, runner, wrap, bad, audit, statusOf, sleep } from './core.js';
 import { vmForRun, runInVm } from './run-command.js';
 import { usedHostPorts, freePort } from './vm-fields.js';
 import { appById } from './app-catalog.js';
@@ -18,7 +18,6 @@ const MAX = 20, MAX_FILE = 64 * 1024, MAX_FORWARDS = 20;
 const jobs = new Map(); // VM id -> { name, state: waiting | installing | done | failed, log?, error? }
 const BUSY = ['waiting', 'installing'];
 const opening = new Map(); // VM id -> the promise of its ports being opened
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const key = (p) => `${p.proto}:${p.port ?? p.guest}`;
 
 // ---------- what was asked for ----------
@@ -257,7 +256,7 @@ containersRoutes.post('/api/vms/:id/containers', wrap(async (req, res) => {
   const old = (vm.containers || []).find((c) => c.name === name);
   if (old && b.replace !== true) throw bad(`This machine already has a container called ${name}. Choose another name, or use Edit… on it.`, 409);
   if (!old && (vm.containers || []).length >= MAX) throw bad(`Up to ${MAX} of your own containers on one machine`);
-  if (!vm.pending && !(await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`)).running) throw bad('Start the machine first', 409);
+  if (!vm.pending && !(await statusOf(vm)).running) throw bad('Start the machine first', 409);
   if (BUSY.includes(jobs.get(vm.id)?.state)) throw bad('This machine is busy with another container', 409); // asked twice at once
   const entry = old || { name, ports: [] };
   Object.assign(entry, { kind, port, deploying: 'waiting' });

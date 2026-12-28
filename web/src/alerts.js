@@ -1,7 +1,7 @@
 // Alerts: a message to a phone (through ntfy) or to a webhook when something goes wrong while
 // nobody is looking. Off until it's turned on in Settings.
 import express from 'express';
-import { db, saveDb, findVm, runner, wrap, bad, audit } from './core.js';
+import { db, saveDb, findVm, runner, wrap, bad, audit, statusOf } from './core.js';
 import { AlertWatch, askedToStop, wantsRestart } from './alert-watch.js';
 import { restartAfterCrash } from './crash-restart.js';
 import { isQuiet, quietWindow } from './schedule.js';
@@ -115,7 +115,7 @@ async function tick() {
   if (!on && !watched.length) { restartWatch = new AlertWatch(); return; }
   const free = await runner('GET', '/api/info').then((i) => Object.values(i.storage?.freeBytes || {}), () => null);
   const vms = free ? await Promise.all(watched.map(async (vm) => ({
-    vm, status: await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`).catch(() => null) }))) : [];
+    vm, status: await statusOf(vm).catch(() => null) }))) : [];
   const crashed = restartWatch.check({ runnerOk: !!free, vms: vms.filter((x) => wantsRestart(x.vm)), free: [] }).filter((a) => a.event === 'crash');
   if (on && w === watch) {
     for (const a of w.check({ runnerOk: !!free, vms, free: free || [] })) {
