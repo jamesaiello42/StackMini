@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { BASE, running, crashed, autoSignIns, sandboxRuns, uploads, bodies, api, waitFor, dataDir, cookie, answers, fileChecks } from './web-app.js';
 
@@ -347,4 +348,34 @@ test('sandbox command line: no internet unless asked for, and --git says it need
   const git = await cli('--git', 'https://github.com/a/b.git', '--', 'make', 'test');
   assert.equal(git.code, 125);
   assert.match(git.stderr, /add --internet/);
+});
+
+test('sandbox command line: all output of a long log, also to a slow reader and past a StackMini restart', async () => {
+  const { spawn } = await import('node:child_process');
+  const lines = Array.from({ length: 6000 }, (_, i) => `line ${i} ${'x'.repeat(40)}\n`).join('');
+  const log = Buffer.from(`▸ Running as root\n${lines}1 test failed\n`);
+  let polls = 0;
+  const server = http.createServer((req, res) => {
+    const json = (o) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(o));
+    if (req.method === 'POST') return json({ id: 'r1', template: { name: 't' } });
+    const from = new URL(req.url, 'http://x').searchParams.get('from');
+    if (from !== null) {
+      const next = Math.min(log.length, Number(from) + 100_000);
+      return json({ text: log.toString('utf8', Number(from), next), next, size: log.length });
+    }
+    if (++polls === 1) return req.socket.destroy();
+    if (polls === 2) return res.writeHead(502).end();
+    json({ id: 'r1', state: 'failed', final: true, exitCode: 3, network: 'internet', durationSec: 1 });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const child = spawn(process.execPath, [path.join(import.meta.dirname, '../../scripts/vmm-sandbox.mjs'), '--', 'npm', 'test'],
+      { env: { ...process.env, VMM_URL: `http://127.0.0.1:${server.address().port}`, VMM_TOKEN: 'x' }, stdio: ['ignore', 'pipe', 'ignore'] });
+    const ended = new Promise((r) => child.once('close', r));
+    await new Promise((r) => setTimeout(r, 6000)); // nobody reads it yet
+    let out = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
+    assert.equal(await ended, 3);
+    assert.equal(out, `${lines}1 test failed\n`);
+  } finally { server.close(); server.closeAllConnections(); }
 });
