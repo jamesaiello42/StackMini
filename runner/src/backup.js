@@ -174,7 +174,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
     const src = vmDir(id);
     let live = false;
     if (spec.engine === 'tart') {
-      if (tart.status(id).running) throw new Error('Shut down macOS VMs before backing them up');
+      if (tart.status(id).running) throw new Error('Shut the VM down before you back it up: macOS and Rosetta VMs can only be backed up while they are off');
       job.phase = 'exporting';
       await run(which('tart'), ['export', `vmm-${id}`, path.join(partial, 'vm.tvm')]);
     } else {

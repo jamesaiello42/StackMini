@@ -67,7 +67,7 @@ function nudgeArp(iface) {
   for (const ip of list) sock.send(msg, 9, ip, () => { if (--left === 0) sock.close(); }); // 9 = discard
 }
 
-/** The host name a Linux VM got from its cloud-init seed; a clone has no seed but keeps the name. */
+/** The host name a Linux VM got from its cloud-init seed. Clones made by older versions have no seed and kept the name. */
 export function guestHostname(id) {
   const p = paths(id);
   try {
@@ -483,8 +483,9 @@ async function cloneFrom(id, spec) {
   try {
     await spawnLogged(which('tart'), ['clone', vmName(id), vmName(spec.id)], p.createLog);
     await applySettings(spec);
-    const hostname = guestHostname(id);
-    writeState(p, { state: 'ready', ...(hostname ? { hostname } : {}) });
+    // as for QEMU VMs: a new cloud-init instance, so the copy gets its own host name, SSH host keys and the user it was given
+    if (isLinux(spec) && spec.cloudInit) fs.writeFileSync(p.seed, linuxSeed(spec));
+    writeState(p, { state: 'ready' });
   } catch (e) {
     writeState(p, { state: 'error', error: e.message });
     throw e;

@@ -259,3 +259,25 @@ test('bridged Linux VM: its address from the router by host name, when the ARP t
   assert.equal(hostnameShared('ipname1', 'my-ip-box'), true);
   for (const id of ['ipname1', 'ipname2']) fs.rmSync(vmDir(id), { recursive: true });
 });
+
+test('Rosetta (Tart): a VM made from a template gets its own user, password and host name', async (t) => {
+  const tart = await import('../src/tart.js');
+  const { vmDir } = await import('../src/util.js');
+  const home = fs.mkdtempSync('/tmp/vmm-tart-');
+  const before = { PATH: process.env.PATH, TART_HOME: process.env.TART_HOME };
+  Object.assign(process.env, { PATH: `${home}:${before.PATH}`, TART_HOME: home });
+  t.after(() => {
+    process.env.PATH = before.PATH;
+    if (before.TART_HOME === undefined) delete process.env.TART_HOME; else process.env.TART_HOME = before.TART_HOME;
+    for (const d of [home, vmDir('tarttpl1'), vmDir('tartnew1')]) fs.rmSync(d, { recursive: true, force: true });
+  });
+  fs.writeFileSync(`${home}/tart`, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fs.mkdirSync(vmDir('tarttpl1'), { recursive: true });
+  fs.writeFileSync(`${vmDir('tarttpl1')}/tart-state.json`, JSON.stringify({ state: 'ready', hostname: 'the-template' }));
+  await tart.clone('tarttpl1', { id: 'tartnew1', name: 'New box', os: 'linux', rosetta: true, cpus: 2, memoryMB: 2048, cloudInit: { username: 'sam', passwordHash: '$6$salt$hash' } });
+  const seed = fs.readFileSync(`${vmDir('tartnew1')}/seed.iso`, 'latin1');
+  assert.match(seed, /instance-id: vmm-tartnew1-/);
+  assert.match(seed, /name: "sam"[\s\S]*passwd: "\$6\$salt\$hash"/);
+  assert.match(seed, /What=rosetta/);
+  assert.equal(guestHostname('tartnew1'), 'new-box');
+});
