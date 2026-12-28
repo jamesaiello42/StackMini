@@ -469,6 +469,29 @@ check('Save sends only what was changed: ports that changed elsewhere stay, and 
   await open('#/', 'Machines');
 });
 
+check("a VM's page says what is wrong while it is, and a discarded saved state lets go of its discs", async () => {
+  const full = VMS.find((v) => v[0] === 'aaaa0008')[2], suspended = VMS.find((v) => v[0] === 'aaaa0004')[2];
+  try {
+    delete full.diskError;
+    await open('#/vm/aaaa0008', 'On a full drive');
+    // the page stays open from here on
+    full.diskError = 'full';
+    await page.until('the full drive', () => /Free some space on the drive/.test(document.querySelector('#view').textContent));
+    delete full.diskError;
+    await page.until('it to be gone', () => !/Free some space on the drive/.test(document.querySelector('#view').textContent));
+
+    await open('#/vm/aaaa0004', 'Suspended');
+    await page.until('its locked discs', () => document.querySelector('[data-slot=iso] [data-insert]')?.disabled && document.querySelector('#snap-take').disabled);
+    suspended.suspended = false;
+    await page.until('its discs and snapshots again', () => !document.querySelector('[data-slot=iso] [data-insert]').disabled && !document.querySelector('#snap-take').disabled);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    full.diskError = 'full';
+    suspended.suspended = true;
+    await open('#/', 'Machines');
+  }
+});
+
 check("a VM's cards follow when it starts and stops, and what is typed on the page stays", async () => {
   const linux = VMS.find((v) => v[0] === 'aaaa0001')[2], windows = VMS.find((v) => v[0] === 'aaaa0002')[2];
   const saved = (id) => JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms.find((v) => v.id === id);

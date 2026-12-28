@@ -54,15 +54,27 @@ function drawHead(page) {
   };
 }
 
-/** What to know first: an install that goes on or failed, a template, how to connect. */
-const notices = (vm) => `
+/** What to know now: an install that goes on or failed, a full drive, a start that failed. */
+const stateNotices = (vm) => `
     ${vm.os === 'macos' && vm.status?.install === 'creating' ? `<div class="info u-mb16">macOS is being installed. Progress is shown in the log below.</div>` : ''}
     ${vm.status?.diskError ? `<div class="warn u-mb16">${esc(diskErrorHint(vm.status))}</div>` : ''}
     ${vm.status?.noAddress ? `<div class="warn u-mb16">${esc(noAddressHint(vm))}</div>` : ''}
     ${vm.os === 'macos' && vm.status?.install === 'error' ? `<div class="warn u-mb16">Install failed: ${esc(vm.status.installError)}. Delete this VM and try again.</div>` : ''}
     ${vm.status?.pending && vm.status.pending.stage !== 'error' ? `<div class="info u-mb16">Setting up: ${esc(statusOf(vm).label)}. This page updates automatically.</div>` : ''}
     ${vm.status?.pending?.stage === 'error' ? `<div class="warn u-mb16">Setup failed: ${esc(vm.status.pending.error)}</div>` : ''}
-    ${vm.status?.startError ? `<div class="warn u-mb16">The last start failed: ${esc(vm.status.startError)}</div>` : ''}
+    ${vm.status?.startError ? `<div class="warn u-mb16">The last start failed: ${esc(vm.status.startError)}</div>` : ''}`;
+
+function drawStateNotices(vm) {
+  const box = $('#state-notices');
+  const html = stateNotices(vm);
+  if (!box || box.dataset.html === html) return;
+  box.dataset.html = html;
+  box.innerHTML = html;
+}
+
+/** What stays the same while the page is open: what kind of VM it is, and how to connect. */
+const notices = (vm) => `
+    <div id="state-notices"></div>
     ${vm.rosetta ? `<div class="info u-mb16"><b>x86 apps (Rosetta).</b> This ARM64 Linux VM runs x86_64 programs and <span class="mono">linux/amd64</span> containers (for example <span class="mono">docker run --platform linux/amd64 …</span>) through Apple's Rosetta, at close to native speed.
       It runs on Virtualization.framework, so it has no snapshots while running, USB, shared folders, port forwards, extra disks or network cards, file copy or sound. SSH to it from this Mac at its own address${vm.status?.ip ? ` (<span class="mono">${esc(vm.status.ip)}</span>)` : ''}. A VPN app on the Mac can keep it off the network (NAT); bridged networking avoids that.</div>` : ''}
     ${vm.template ? `<div class="info u-mb16"><b>This is a template.</b> It can't be started; deploy new VMs from it instead. Its disk is locked read-only so linked VMs stay valid.
@@ -161,10 +173,13 @@ export async function viewVm(id) {
     if (now.lastBackup?.at !== lastBackup || (before?.backup && !now.status?.backup)) { loadBackups(id); drawLastBackup(now); }
     if (now.lastAutoSnap?.at !== lastSnap) loadSnaps(page);
     if ($('#vm-head')) drawHead(page);
+    drawStateNotices(now);
     drawSsh(now);
     drawVmCards(page);
     if (!!before?.paused !== !!now.status?.paused) drawUpdates(now);
-    if (!!before?.running !== !!now.status?.running) { drawApps(now); drawContainers(now, portsChanged); drawUpdates(now); loadSnaps(page); drawDrives(page); }
+    if (!!before?.running !== !!now.status?.running) { drawApps(now); drawContainers(now, portsChanged); drawUpdates(now); }
+    // a saved state that is discarded lets go of the discs and snapshots too
+    if (!!before?.running !== !!now.status?.running || !!before?.suspended !== !!now.status?.suspended) { loadSnaps(page); drawDrives(page); }
   };
 
   v.innerHTML = `
@@ -198,6 +213,7 @@ export async function viewVm(id) {
       </div>
     </div>`;
   drawHead(page);
+  drawStateNotices(vm);
   drawSsh(vm);
   addPort = setupPortForwards(v, vm.portForwards);
   setupNics(v, vm.nics);
