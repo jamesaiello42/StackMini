@@ -11,6 +11,7 @@ import { LoginLimiter, minutesText, tlsOptions } from './security.js';
 import { RateLimiter } from './shares.js';
 import { DeviceCodes } from './devicelogin.js';
 import { contentSecurityPolicy } from './csp.js';
+import { writeWhole } from './whole-file.js';
 import {
   DATA_DIR, RUNNER_URL, RUNNER_TOKEN, ADMIN_USER, db, saveDb, findVm, runner, isBusy, parseCookies,
   sameOrigin, wrap, bad, audit, deviceLoginOn,
@@ -97,7 +98,7 @@ function validSession(req) {
 }
 // ---------- API tokens (for scripts, CI, Home Assistant, …) ----------
 let tokens = (() => { try { return JSON.parse(fs.readFileSync(TOKENS_FILE, 'utf8')); } catch { return []; } })();
-const saveTokens = () => fs.writeFileSync(TOKENS_FILE, JSON.stringify(tokens, null, 2), { mode: 0o600 });
+const saveTokens = () => writeWhole(TOKENS_FILE, JSON.stringify(tokens, null, 2), { mode: 0o600 });
 const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
 function tokenAuth(req) {
   const m = (req.headers.authorization || '').match(/^Bearer\s+(vmm_[\w-]+)$/);
@@ -107,7 +108,7 @@ function tokenAuth(req) {
   if (t) {
     t.lastUsedAt = new Date().toISOString();
     clearTimeout(tokenAuth.saveTimer);
-    tokenAuth.saveTimer = setTimeout(saveTokens, 5000);
+    tokenAuth.saveTimer = setTimeout(() => { try { saveTokens(); } catch (e) { console.error(`API tokens: ${e.message}`); } }, 5000);
   }
   return t || null;
 }

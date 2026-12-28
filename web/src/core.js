@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sha512crypt } from './sha512crypt.js';
 import { appSetup } from './app-setup.js';
+import { writeWhole } from './whole-file.js';
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || '/data');
 export const RUNNER_URL = (process.env.RUNNER_URL || 'http://host.docker.internal:7070').replace(/\/$/, '');
@@ -53,17 +54,24 @@ export function hashStoredPassword(ci) {
   delete ci.password;
   return true;
 }
+const SAVE_AGAIN_MS = parseInt(process.env.SAVE_AGAIN_MS, 10) || 10_000;
+let saveAgain = null;
+/**
+ * Saves the list. When that can't be done, on a full drive for one, StackMini goes on with the list it
+ * has in memory and tries again: it is what makes room, by deleting a VM or a backup.
+ */
 export function saveDb() {
-  // on the disk before it replaces the old one, or a power cut could leave an empty file
-  const fd = fs.openSync(DB_FILE + '.tmp', 'w');
   try {
-    fs.writeFileSync(fd, JSON.stringify(db, null, 2));
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
+    writeWhole(DB_FILE, JSON.stringify(db, null, 2), {
+      before: () => { try { readDb(DB_FILE); fs.copyFileSync(DB_FILE, BACKUP_FILE); } catch {} }, // never keep a damaged one as the copy
+    });
+    clearTimeout(saveAgain);
+    saveAgain = null;
+  } catch (e) {
+    if (!saveAgain) console.error(`The list of VMs can't be saved now: ${e.message}. Trying again every ${SAVE_AGAIN_MS / 1000} seconds.`);
+    clearTimeout(saveAgain);
+    saveAgain = setTimeout(saveDb, SAVE_AGAIN_MS).unref();
   }
-  try { readDb(DB_FILE); fs.copyFileSync(DB_FILE, BACKUP_FILE); } catch {} // never keep a damaged one as the copy
-  fs.renameSync(DB_FILE + '.tmp', DB_FILE);
 }
 export const findVm = (id) => db.vms.find((v) => v.id === id);
 if (db.vms.map((v) => hashStoredPassword(v.cloudInit)).some(Boolean)) {
