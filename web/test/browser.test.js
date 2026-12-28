@@ -84,7 +84,7 @@ function runnerAnswer(url, method, body) {
     return { host: { cpuPct: 12, memoryMB: 65536, usedMemoryMB: 40000, freeMemoryMB: 25536, cachedMemoryMB: 9000, load: [1.2, 1.1, 1] },
       vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], { running: v[2].running, ...v[3] }])) };
   }
-  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }] };
+  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'Win11_25H2_English_Arm64.iso', size: 5 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }] };
   if (url.pathname === '/api/power') return { supported: true, source: 'ups', percent: 80, present: true };
   if (url.pathname.endsWith('/health')) return health;
   if (url.pathname === '/api/usb/devices') return { available: true, devices: usbDevices };
@@ -1088,9 +1088,24 @@ check('Windows 95, 98 and Me: a choice in New machine, and in the settings of a 
     pick.dispatchEvent(new Event('change'));
     const val = (n) => document.querySelector(`#wizard [name=${n}]`).value;
     const box = document.querySelector('#wizard');
-    return { name: val('name'), version: val('winVersion'), arch: val('arch'), firmware: val('firmware'), cpus: val('cpus'), memoryGB: val('memoryGB'), wide: box.scrollWidth - box.clientWidth };
+    const appliances = [...document.querySelectorAll('#wizard [name=iso] option')].filter((o) => /\.ova$/.test(o.value)).length; // these are imported, not put in a drive
+    return { name: val('name'), version: val('winVersion'), arch: val('arch'), iso: val('iso'), appliances, firmware: val('firmware'), cpus: val('cpus'), memoryGB: val('memoryGB'), wide: box.scrollWidth - box.clientWidth };
   });
-  assert.deepEqual(picked, { name: 'Old games', version: '9x', arch: 'x86_64', firmware: 'bios', cpus: '1', memoryGB: '0.5', wide: 0 });
+  const disc = (version) => page.run((v) => {
+    const pick = document.querySelector('#wizard [name=winVersion]');
+    pick.value = v;
+    pick.dispatchEvent(new Event('change'));
+    return document.querySelector('#wizard [name=iso]').value;
+  }, version);
+  assert.deepEqual([await disc('11'), await disc('10')], ['Win11_25H2_English_Arm64.iso', ''], 'no disc of another version');
+  const imported = await page.run(() => {
+    document.querySelector('#wizard [name=winVersion]').value = '11';
+    document.querySelector('#wizard [name=winVersion]').dispatchEvent(new Event('change'));
+    document.querySelector('[data-src=disk]').click();
+    return document.querySelector('#wizard [name=iso]').value;
+  });
+  assert.equal(imported, '', 'a disc in the library has no say in the processor of an imported disk');
+  assert.deepEqual(picked, { name: 'Old games', version: '9x', arch: 'x86_64', iso: '', appliances: 0, firmware: 'bios', cpus: '1', memoryGB: '0.5', wide: 0 });
   await page.run(() => { document.querySelector('#modal-root').innerHTML = ''; });
 
   await open('#/vm/aaaa0007', 'Imported');
