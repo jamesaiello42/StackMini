@@ -994,6 +994,14 @@ test('image library: nothing new while it is being moved, a finished download ne
   fs.rmSync(to, { recursive: true, force: true });
 });
 
+test('sandbox: a clone that is cut off at the limit of the run is a timeout, not an error', async () => {
+  const { howItEnded } = await import('../src/sandbox.js');
+  const late = Object.assign(new Error('/bin/sh took too long in the guest'), { status: 504 });
+  assert.deepEqual([[late, 0], [late, 5000], [Object.assign(new Error('x'), { timedOut: true }), 9], [new Error('git failed'), 0]]
+    .map(([e, msLeft]) => howItEnded(e, { cancelled: false, msLeft })), ['timeout', 'error', 'timeout', 'error']);
+  assert.equal(howItEnded(late, { cancelled: true, msLeft: 0 }), 'cancelled');
+});
+
 test("a sandbox run goes on when the VM's agent is silent for a moment, and keeps the exit code it was told", async () => {
   const { runCommand } = await import('../src/sandbox.js');
   const { p } = await fakeQemu('sbx0000ddd1', {});

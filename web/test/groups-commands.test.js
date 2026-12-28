@@ -14,8 +14,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const SECRET = 'hunter2-in-a-command';
-const STATUS = { dddd0001: { running: true }, dddd0002: { running: true, backup: { phase: 'copying', progress: 5 } }, dddd0003: { running: true, paused: true }, dddd0004: { running: false }, dddd0005: { running: false } };
+const STATUS = { dddd0001: { running: true }, dddd0002: { running: true, backup: { phase: 'copying', progress: 5 } }, dddd0003: { running: true, paused: true }, dddd0004: { running: false }, dddd0005: { running: false, encryption: { encrypted: true, locked: true } } };
 const VMS = { ...Object.fromEntries(Object.keys(STATUS).map((id) => [id, {}])), cccc0001: {}, cccc0002: {}, cccc0003: {}, cccc0004: { isolated: true, network: { mode: 'none' } }, cccc0005: { template: true }, cccc0006: { engine: 'tart', os: 'macos' } };
+VMS.dddd0005.encrypted = true;
 const started = [];
 const actions = [];
 let runner, web, dataDir, cookie, polls = 0;
@@ -37,6 +38,7 @@ before(async () => {
       if (what === 'status') out = STATUS[on];
       else if (on) {
         actions.push([on, what, JSON.parse(body || '{}').force]);
+        if (on === 'dddd0004' && what === 'start') out = { ok: true, warning: 'It started without its TPM' };
         if (on === 'dddd0005') { status = 423; out = { error: 'locked' }; }
       }
       if (req.url === '/api/isos') out = { isos: [], downloads: [] };
@@ -131,6 +133,10 @@ test('a group: each VM as it is now, one after another, and never forced off', a
   assert.deepEqual(start.map((x) => x[0]), ['done', 'done', 'done', 'done', 'failed']);
   assert.match(start[4][1], /encrypted and locked/);
   assert.deepEqual(actions.map((a) => a.slice(0, 2)), [['dddd0004', 'start'], ['dddd0005', 'start']]);
+  const log = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.group);
+  assert.deepEqual(log.map((l) => [l.action, l.vmId]), [['stop', 'dddd0001'], ['start', 'dddd0004']], 'only what was done, also with a warning');
+  await api('PUT', '/api/settings', { backupDir: '/Volumes/Backup' });
+  assert.match((await group('backup'))[4][1] || '', /locked/, 'a locked machine is not called done');
   for (const body of [{ action: 'kill', ids }, { action: 'stop', ids: [] }, { action: 'stop', ids: [5] }, {}]) assert.equal((await api('POST', '/api/groups', body)).status, 400);
   assert.equal((await api('POST', '/api/groups', { action: 'stop', ids: ['nope'] })).status, 404);
   assert.equal((await api('POST', '/api/groups', { action: 'stop', ids }, {})).status, 401);

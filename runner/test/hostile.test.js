@@ -59,6 +59,12 @@ test('guest agent: a guest that never stops talking is cut off, a long answer st
   await serve((c) => sync(c, () => flood('A'.repeat(1 << 20))(c)),
     () => assert.rejects(withAgent(sock, (a) => a.cmd('guest-ping', null, 60_000)), { status: 503 }));
   assert.ok(Date.now() - started < 30_000, 'it did not wait for the time limit');
+  // an answer that comes too late is not taken for the next command's
+  await serve((c) => sync(c, () => c.once('data', () => setTimeout(() => c.write('{"return":"late"}\n'), 80))), () => withAgent(sock, async (a) => {
+    await assert.rejects(a.cmd('guest-get-osinfo', null, 40), { status: 504 });
+    await new Promise((r) => setTimeout(r, 80));
+    await assert.rejects(a.cmd('guest-get-users', null, 500), { status: 503 });
+  }));
   const long = 'x'.repeat(5 << 20);
   await serve((c) => sync(c, () => c.once('data', () => c.write(`${JSON.stringify({ return: long })}\n`))),
     async () => assert.equal((await withAgent(sock, (a) => a.cmd('guest-exec-status'))).length, long.length));

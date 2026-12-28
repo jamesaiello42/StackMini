@@ -139,7 +139,14 @@ class Agent {
 
   async cmd(execute, args, timeoutMs = 15000) {
     this.sock.write(JSON.stringify(args ? { execute, arguments: args } : { execute }) + '\n');
-    const res = JSON.parse(await this.nextLine(timeoutMs));
+    let line;
+    try {
+      line = await this.nextLine(timeoutMs);
+    } catch (e) {
+      this.closed = true; // its answer may still come, and the next command would take it for its own
+      throw e;
+    }
+    const res = JSON.parse(line);
     if (res.error) {
       const d = res.error.desc || res.error.class || 'error';
       throw err(/disabled|not found|unsupported/i.test(d) ? 501 : 500, `guest agent: ${d}`);

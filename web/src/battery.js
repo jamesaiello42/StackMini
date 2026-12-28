@@ -87,10 +87,10 @@ async function tick() {
     left = inOrder(on.filter(Boolean).map(findVm), 'suspend').map((vm) => vm.id);
     if (left.length) alertOwner('power', 'The Mac runs on battery', `StackMini is suspending ${left.length === 1 ? 'the VM that is on' : `the ${left.length} VMs that are on`}${p.percent != null ? ` (${p.percent}% left)` : ''}.${cfg.resume ? ' They start again when the power is back.' : ''}`);
   }
-  if (p.source === 'mains' && news !== 'back') left = []; // the power is back before all were put away
-  if (left.length) await putAllAway();
+  if (news === 'back') left = [];
+  // the power may be back for a moment only: then the rest is still to be put away
+  if (left.length && p.source !== 'mains') await putAllAway();
   if (news === 'back' && away().length) {
-    left = [];
     if (cfg.resume) bringing = { since: Date.now(), started: 0, failed: [] };
     else {
       db.settings.batteryAway = [];

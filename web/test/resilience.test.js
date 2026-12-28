@@ -20,6 +20,7 @@ let runner;
 const lost = {}; // address -> [ms, status, body] for each time it's asked; without a status there is never an answer
 const asked = [];
 let vmStatus = { running: true };
+let bootedAt; // when the Mac started, as the runner says it
 let backupAnswers = []; // [status, body] for each backup request and each question about it
 
 before(async () => {
@@ -41,7 +42,7 @@ before(async () => {
         return res.end(JSON.stringify(body));
       }
       const out = /\/status/.test(req.url) ? vmStatus
-          : req.url === '/api/info' ? { hostArch: 'aarch64', hostname: 'here', engines: {}, dataDir: '/x' } : { ok: true };
+          : req.url === '/api/info' ? { hostArch: 'aarch64', hostname: 'here', engines: {}, dataDir: '/x', bootedAt } : { ok: true };
       res.end(JSON.stringify(out));
     });
   });
@@ -123,6 +124,28 @@ test('started with StackMini: a machine that the runner is still busy with is tr
     assert.equal(saved().startError, undefined);
     assert.equal(asked.filter((a) => a === `POST ${url}`).length, 2);
   } finally { vmStatus = { running: true }; }
+});
+
+test('started with the Mac, not each time StackMini restarts: what was shut down since stays off', async () => {
+  vmStatus = { running: false };
+  bootedAt = 1_800_000_000_000;
+  const url = '/api/vms/auto0002/start';
+  const starts = () => asked.filter((a) => a === `POST ${url}`).length;
+  const begin = async (settings) => {
+    const w = await webWith({ 'vms.json': { settings, vms: [vm('auto0002', { autostart: true })] } });
+    return () => JSON.parse(fs.readFileSync(path.join(w.dir, 'vms.json'), 'utf8')).settings;
+  };
+  try {
+    const first = await begin({});
+    for (let i = 0; i < 100 && !first().bootedAt; i++) await wait(100);
+    assert.deepEqual([starts(), first().bootedAt], [1, bootedAt]);
+    await begin({ bootedAt: bootedAt + 5000 }); // the Mac's clock was set
+    await wait(700);
+    assert.equal(starts(), 1);
+    await begin({ bootedAt: bootedAt - 3_600_000 });
+    for (let i = 0; i < 100 && starts() < 2; i++) await wait(100);
+    assert.equal(starts(), 2, 'the Mac restarted');
+  } finally { vmStatus = { running: true }; bootedAt = undefined; }
 });
 
 test('a broken WebSocket frame never stops the web app', async () => {

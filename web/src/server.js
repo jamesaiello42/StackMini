@@ -183,7 +183,7 @@ app.post('/api/device-login/start', deviceRoute(async (req, res) => {
 app.post('/api/device-login/poll', deviceRoute(async (req, res) => {
   const poll = String(req.body?.poll || '');
   let gone = false;
-  req.on('close', () => { gone = true; });
+  res.on('close', () => { gone = true; }); // the request itself is "closed" as soon as its body was read
   for (let i = 0; i < 25 && !gone; i++) {
     const st = deviceCodes.status(poll);
     if (st === 'approved') {
@@ -361,6 +361,9 @@ async function startWhenFree(vm) {
   }
 }
 
+/** The Mac works this out from its clock, which can be set a little meanwhile. */
+const sameBoot = (a, b) => !!a && !!b && Math.abs(a - b) < 60_000;
+
 async function onBoot() {
   for (const vm of db.vms) {
     // a move changes nothing about the VM itself, and the runner finishes it on its own
@@ -382,15 +385,17 @@ async function onBoot() {
   }
   saveDb();
   const auto = inOrder(db.vms.filter((v) => v.autostart && !v.template && !v.pending));
-  if (!auto.length) return;
+  let bootedAt = null;
   for (let i = 0; i < 60; i++) {
     try {
-      await runner('GET', '/api/info');
+      ({ bootedAt } = await runner('GET', '/api/info'));
       break;
     } catch {
       await new Promise((r) => setTimeout(r, 5000));
     }
   }
+  // only StackMini restarted (an update, for one): what is off now was shut down by someone
+  if (sameBoot(bootedAt, db.settings.bootedAt)) return;
   for (const [i, vm] of auto.entries()) {
     try {
       const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
@@ -404,6 +409,9 @@ async function onBoot() {
       console.error(`autostart: ${vm.name}: ${e.message}`);
     }
   }
+  if (!bootedAt) return;
+  db.settings.bootedAt = bootedAt;
+  saveDb();
 }
 
 server.listen(PORT, LISTEN_HOST, () => {
