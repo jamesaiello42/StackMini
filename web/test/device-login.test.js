@@ -35,6 +35,12 @@ test('sign in with a code: off by default, one use, approved by a signed-in admi
   // single use
   assert.equal((await (await anon('POST', '/api/device-login/poll', { poll: start.poll })).json()).state, 'expired');
   assert.equal((await api('POST', '/api/device-login/lookup', { code: start.code })).status, 404);
+  // a device that is still waiting gets its answer a second after the approval, not with the next question
+  const s3 = await (await anon('POST', '/api/device-login/start', {})).json();
+  const waiting = anon('POST', '/api/device-login/poll', { poll: s3.poll }).then((r) => r.json());
+  await new Promise((r) => setTimeout(r, 1300));
+  await api('POST', '/api/device-login/approve', { code: s3.code, approve: true });
+  assert.equal((await waiting).state, 'approved');
   // deny
   const s2 = await (await anon('POST', '/api/device-login/start', {})).json();
   assert.equal((await api('POST', '/api/device-login/approve', { code: s2.code, approve: false })).status, 200);

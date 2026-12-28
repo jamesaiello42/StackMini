@@ -100,8 +100,14 @@ export function restoreFromTrash(key) {
   if (lexists(vmDir(r.id))) throw bad('A VM with the same id exists again; it can\'t be restored over it', 409);
   if (r.original?.target) {
     if (lexists(r.original.target)) throw bad(`${r.original.target} exists again; move it away first`, 409);
-    fs.renameSync(r.path, r.original.target);
+    // the link first: on a full drive it can fail, and a folder that moved without it can't be found again
     fs.symlinkSync(r.original.target, vmDir(r.id));
+    try {
+      fs.renameSync(r.path, r.original.target);
+    } catch (e) {
+      fs.unlinkSync(vmDir(r.id));
+      throw e;
+    }
   } else {
     fs.mkdirSync(path.dirname(vmDir(r.id)), { recursive: true });
     fs.renameSync(r.path, vmDir(r.id));

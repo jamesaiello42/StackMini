@@ -121,6 +121,7 @@ function pullToRefresh(refresh) {
     ind.classList.toggle('ready', dy > THRESHOLD);
     ind.style.top = `calc(env(safe-area-inset-top) + ${Math.min(dy / 2, 60)}px)`;
   }, { passive: true });
+  window.addEventListener('touchcancel', () => { y0 = null; if (!busy) ind.classList.remove('on', 'ready'); });
   window.addEventListener('touchend', async () => {
     if (y0 == null) return;
     y0 = null;

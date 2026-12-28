@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { WEB_SOURCE, BASE, calls, cloneBusy, uploads, bodies, startFails, locked, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
+import { WEB_SOURCE, BASE, calls, cloneBusy, uploads, bodies, startFails, noFiles, trashed, locked, api, waitFor, dataDir, cookie, busyPorts } from './web-app.js';
 
 test('rejects anonymous requests and bad passwords', async () => {
   assert.equal((await fetch(`${BASE}/api/vms`)).status, 401);
@@ -188,6 +188,11 @@ test('backups: settings, back up now, list, restore as new VM', async () => {
     assert.equal((await api('POST', '/api/backups/restore', { path: bad, name: 'x' })).status, 400, bad);
     assert.equal((await api('DELETE', `/api/backups?path=${encodeURIComponent(bad)}`)).status, 400, bad);
   }
+  // a folder that can't be one is said before anything is made: the VM would stay "Restoring" or "Cloning" for good
+  const before = (await (await api('GET', '/api/vms')).json()).map((v) => v.id);
+  assert.equal((await api('POST', '/api/backups/restore', { path: list.backups[0].path, location: 'VMs' })).status, 400);
+  assert.equal((await api('POST', `/api/vms/${before[0]}/clone`, { location: '~/VMs' })).status, 400);
+  assert.deepEqual((await (await api('GET', '/api/vms')).json()).map((v) => v.id), before);
 });
 
 test('file transfer: proxied to the runner, QEMU VMs only, CSRF protected', async () => {
@@ -313,6 +318,15 @@ test('import an appliance (.ova) from the library', async () => {
   assert.deepEqual([done.os, done.arch, done.firmware, done.cpus, done.memoryMB, done.diskGB, done.diskBus, done.nic], ['windows', 'x86_64', 'uefi', 2, 4096, 40, 'nvme', 'e1000e']);
   assert.deepEqual(done.disks.map((d) => [d.id, d.sizeGB]), [['d1', 10]]);
   assert.deepEqual(JSON.parse(bodies[`POST /api/vms/${vm.id}/import-appliance`]), { name: 'vbox.ova', location: '/Volumes/X', vmName: 'From VirtualBox' });
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('import an appliance with an old Windows: the hardware it knows, and enough memory to start', async () => {
+  const r = await api('POST', '/api/appliances/import', { name: 'old.ova' });
+  const vm = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(vm));
+  assert.deepEqual([vm.winVersion, vm.firmware, vm.memoryMB, vm.diskBus, vm.nic], ['xp', 'bios', 256, undefined, undefined]);
+  assert.ok(await waitFor(async () => !(await (await api('GET', `/api/vms/${vm.id}`)).json()).pending));
   await api('DELETE', `/api/vms/${vm.id}`);
 });
 
@@ -491,6 +505,24 @@ test("restore from Recently deleted: ports that another VM has now are moved", a
   assert.notEqual(back.rdp.port, old.rdp.port);
   assert.deepEqual(back.movedPorts, [{ from: 24680, to: 24681 }, { from: old.rdp.port, to: back.rdp.port }]);
   for (const vm of [old, now]) await api('DELETE', `/api/vms/${vm.id}?permanent=1`);
+});
+
+test('delete: a copy that failed, and a VM whose first delete lost its answer, leave the list', async () => {
+  const src = await (await api('POST', '/api/vms', { name: 'half-gone', os: 'linux', diskGB: 4 })).json();
+  noFiles.add(src.id);
+  const copy = await (await api('POST', `/api/vms/${src.id}/clone`, { name: 'failed-copy' })).json();
+  assert.ok(await waitFor(async () => (await (await api('GET', `/api/vms/${copy.id}`)).json()).pending?.stage === 'error'));
+  noFiles.add(copy.id);
+  assert.equal((await api('DELETE', `/api/vms/${copy.id}`)).status, 200);
+  assert.equal((await api('GET', `/api/vms/${copy.id}`)).status, 404);
+  // the files of a VM that worked: not dropped silently
+  const r = await api('DELETE', `/api/vms/${src.id}`);
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /files are gone/);
+  trashed.push({ key: `${src.id}-1767225600001`, id: src.id, name: 'half-gone', deletedAt: '2026-01-01T00:00:00.000Z', available: true, bytes: 1, entry: {} });
+  assert.equal((await api('DELETE', `/api/vms/${src.id}`)).status, 200);
+  assert.equal((await api('GET', `/api/vms/${src.id}`)).status, 404);
+  trashed.length = 0;
 });
 
 test('delete: to Recently deleted by default, restore, permanent delete, empty, all in the audit log', async () => {

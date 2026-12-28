@@ -97,18 +97,22 @@ const ENCODINGS = [0, -223, -308]; // Raw, DesktopSize, ExtendedDesktopSize
 export function vncScreenshot({ host, port, password }, { timeoutMs = 8000 } = {}) {
   return new Promise((resolve, reject) => {
     const sock = net.createConnection({ host, port });
-    let buf = Buffer.alloc(0);
+    let parts = []; // joined only when all of what is waited for is there: a Retina screen is 60 MB
+    let have = 0;
     let waiting = null;
     const fail = (e) => { sock.destroy(); reject(e instanceof Error ? e : new Error(String(e))); };
     const timer = setTimeout(() => fail(new Error('VNC screenshot timed out')), timeoutMs);
     const pump = () => {
-      if (waiting && buf.length >= waiting.n) {
-        const out = buf.subarray(0, waiting.n); buf = buf.subarray(waiting.n);
+      if (waiting && have >= waiting.n) {
+        const buf = parts.length === 1 ? parts[0] : Buffer.concat(parts, have);
+        const out = buf.subarray(0, waiting.n);
+        parts = [buf.subarray(waiting.n)];
+        have -= waiting.n;
         const w = waiting; waiting = null; w.resolve(out);
       }
     };
     const read = (n) => new Promise((res) => { waiting = { n, resolve: res }; pump(); });
-    sock.on('data', (d) => { buf = Buffer.concat([buf, d]); pump(); });
+    sock.on('data', (d) => { parts.push(d); have += d.length; pump(); });
     sock.on('error', fail);
     sock.on('close', () => fail(new Error('VNC server closed the connection')));
     (async () => {

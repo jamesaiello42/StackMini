@@ -254,6 +254,10 @@ export async function moveVm(id, location, { name = null } = {}) {
 
   const staging = path.join(base, `.${path.basename(to)}.moving`);
   fs.rmSync(staging, { recursive: true, force: true });
+  // made now: on a full drive, which a VM is moved away from, it could fail once the files have moved
+  const newLink = `${link}.new`;
+  fs.rmSync(newLink, { force: true });
+  if (!intoDefault) fs.symlinkSync(to, newLink);
   if (renameOk) fs.renameSync(from, staging);
   else {
     try {
@@ -261,6 +265,7 @@ export async function moveVm(id, location, { name = null } = {}) {
       await onDisk(staging); // the original is deleted below
     } catch (e) {
       fs.rmSync(staging, { recursive: true, force: true });
+      fs.rmSync(newLink, { force: true });
       throw bad(`Copying the VM failed: ${e.message}`, 500);
     }
   }
@@ -268,7 +273,7 @@ export async function moveVm(id, location, { name = null } = {}) {
   if (loc.external) fs.unlinkSync(link);
   else if (!renameOk) fs.renameSync(link, `${link}.old`);
   fs.renameSync(staging, to);
-  if (!intoDefault) fs.symlinkSync(to, link);
+  if (!intoDefault) fs.renameSync(newLink, link);
   writeMarker(id, to);
   // remove the old copy
   if (!renameOk) {

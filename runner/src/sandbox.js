@@ -202,6 +202,9 @@ export async function packFolder({ path: folder, exclude }, tgz) {
 
 const sh = (a, script, values = [], timeoutMs = 60000) => exec(a, '/bin/sh', ['-c', script, 'sh', ...values.map(String)], { timeoutMs });
 
+/** A clone or a setup in the VM that is cut off at the run's limit is a timeout too, not an error. */
+export const howItEnded = (e, { cancelled, msLeft }) => (e.cancelled || cancelled ? 'cancelled' : e.timedOut || (e.status === 504 && msLeft <= 0) ? 'timeout' : 'error');
+
 async function execute(r, ctl) {
   const id = vmIdOf(r.id);
   const spec = vmSpec(r);
@@ -306,16 +309,14 @@ async function execute(r, ctl) {
     outcome = result.code === 0 ? 'passed' : 'failed';
     setState(r, outcome, { exitCode: result.code });
   } catch (e) {
-    if (e.cancelled || ctl.cancel) {
-      outcome = 'cancelled';
+    outcome = howItEnded(e, { cancelled: ctl.cancel, msLeft: remaining() });
+    if (outcome === 'cancelled') {
       note(r, 'Cancelled.');
       setState(r, 'cancelled');
-    } else if (e.timedOut) {
-      outcome = 'timeout';
-      note(r, e.message);
+    } else if (outcome === 'timeout') {
+      note(r, timeoutErr().message);
       setState(r, 'timeout');
     } else {
-      outcome = 'error';
       note(r, `Error: ${e.message}`);
       setState(r, 'error', { error: e.message.slice(0, 1000) });
     }

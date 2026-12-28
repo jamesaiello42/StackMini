@@ -51,7 +51,7 @@ export function setupNetworkToggle(root) {
 }
 
 export function isoOptions(selected, { none = 'None', kind = 'iso' } = {}) {
-  const list = state.isos.filter((i) => (kind === 'disk' ? i.kind === 'disk' : i.kind !== 'disk' || /\.img$/i.test(i.name)));
+  const list = state.isos.filter((i) => (kind === 'disk' ? i.kind === 'disk' : i.kind === 'iso' || /\.img$/i.test(i.name)));
   // one that isn't there (its drive isn't connected) stays chosen, or saving another setting would take it out
   const gone = selected && !list.some((i) => i.name === selected) ? `<option value="${esc(selected)}" selected>${esc(selected)} (not in the library now)</option>` : '';
   return `<option value="">${esc(none)}</option>${gone}` + list.map((i) =>

@@ -107,6 +107,7 @@ export function status(id) {
 }
 
 export function requireStopped(id, what, { allowSuspended = false } = {}) {
+  if (!fs.existsSync(vmDir(id))) throw Object.assign(new Error("This VM's folder isn't there. Is its drive connected?"), { status: 409 });
   const st = status(id);
   if (st.running) throw Object.assign(new Error(`Shut the VM down before you ${what}`), { status: 409 });
   if (st.suspended && !allowSuspended) {

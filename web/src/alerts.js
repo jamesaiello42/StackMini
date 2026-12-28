@@ -30,11 +30,6 @@ function persistWaiting() {
   saveDb();
 }
 
-/** The same, where a full drive must not stop the alert itself. */
-function tryPersist() {
-  try { persistWaiting(); } catch (e) { console.error(`alerts: couldn't save what is waiting: ${e.message}`); }
-}
-
 let waiting = loadWaiting();
 
 const settings = () => ({ on: false, kind: 'ntfy', url: '', events: ALERT_EVENTS, quiet: null, ...(db.settings.alerts || {}) });
@@ -95,7 +90,7 @@ async function flush() {
         console.error(`alert not sent: ${a.title}: ${e.message}`);
       }
       waiting = waiting.filter((x) => x !== a);
-      tryPersist(); // after each one: a restart now must not send it again
+      persistWaiting(); // after each one: a restart now must not send it again
     }
   } finally { sending = false; }
 }
@@ -107,7 +102,7 @@ export function alertOwner(event, title, message, { vm = null, good = false } = 
   console.log(`alert: ${title}`);
   waiting.push({ event, title, message, good, vm: vm && { id: vm.id, name: vm.name }, at: new Date().toISOString(), since: null });
   waiting = waiting.slice(-MAX_WAITING);
-  tryPersist();
+  persistWaiting();
   // during quiet hours it is held; the tick sends it the moment the window is over
   if (!isQuiet(s.quiet?.from, s.quiet?.to)) flush();
 }

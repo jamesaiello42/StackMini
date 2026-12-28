@@ -14,6 +14,10 @@ test('macOS (Tart): an install cut off by a runner restart shows as failed, not 
   const st = tart.status(id);
   assert.equal(st.install, 'error');
   assert.match(st.installError, /runner restarted/);
+  await assert.rejects(tart.start({ id, os: 'macos' }), (e) => e.status === 409 && e.message === 'VM is not ready');
+  await assert.rejects(tart.setTemplate(id, true), /not ready/);
+  await assert.rejects(tart.clone(id, { id: 'tartcut2' }), /not ready/);
+  assert.ok(!fs.existsSync(vmDir('tartcut2')));
   fs.writeFileSync(`${vmDir(id)}/tart-state.json`, JSON.stringify({ state: 'ready' }));
   assert.equal(tart.status(id).install, 'ready');
   fs.rmSync(vmDir(id), { recursive: true, force: true });
@@ -32,6 +36,7 @@ test('VNC screenshot client: DES, the VNC password answer and PNG output', async
   // client announces the ExtendedDesktopSize pseudo-encoding
   const net = await import('node:net');
   const password = 'pw-123';
+  let size = [2, 1];
   const server = net.createServer((sock) => {
     let buf = Buffer.alloc(0); let stage = 0; const challenge = Buffer.alloc(16, 7);
     sock.write('RFB 003.008\n');
@@ -46,7 +51,7 @@ test('VNC screenshot client: DES, the VNC password answer and PNG output', async
         }
         if (stage === 3 && buf.length >= 1) {
           buf = buf.subarray(1);
-          const init = Buffer.alloc(24); init.writeUInt16BE(2, 0); init.writeUInt16BE(1, 2);
+          const init = Buffer.alloc(24); init.writeUInt16BE(size[0], 0); init.writeUInt16BE(size[1], 2);
           Buffer.from('2018000100ff00ff00ff100800000000', 'hex').copy(init, 4); init.writeUInt32BE(0, 20);
           sock.write(init); stage = 4; continue;
         }
@@ -58,8 +63,8 @@ test('VNC screenshot client: DES, the VNC password answer and PNG output', async
         }
         if (stage === 5 && buf.length >= 10) {
           buf = buf.subarray(10);
-          const head = Buffer.from([0, 0, 0, 1]); const rect = Buffer.alloc(12); rect.writeUInt16BE(2, 4); rect.writeUInt16BE(1, 6);
-          sock.write(Buffer.concat([head, rect, Buffer.from([0, 0, 255, 0, 255, 0, 0, 0])])); // red, blue (BGRX little-endian)
+          const head = Buffer.from([0, 0, 0, 1]); const rect = Buffer.alloc(12); rect.writeUInt16BE(size[0], 4); rect.writeUInt16BE(size[1], 6);
+          sock.write(Buffer.concat([head, rect, size[0] === 2 ? Buffer.from([0, 0, 255, 0, 255, 0, 0, 0]) : Buffer.alloc(size[0] * size[1] * 4)])); // red, blue (BGRX little-endian)
           stage = 6; continue;
         }
         break;
@@ -77,6 +82,17 @@ test('VNC screenshot client: DES, the VNC password answer and PNG output', async
   const rows = zlib.inflateSync(shot.subarray(idat + 4, idat + 4 + shot.readUInt32BE(idat - 4)));
   assert.deepEqual([...rows], [0, 255, 0, 0, 0, 0, 255], 'red then blue');
   await assert.rejects(vncScreenshot({ host: '127.0.0.1', port, password: 'wrong' }), /password rejected/);
+
+  // a Retina screen is 60 MB in thousands of pieces: they are joined once, not at every piece
+  size = [5120, 2880];
+  const { concat } = Buffer;
+  let copied = 0;
+  Buffer.concat = (list, n) => { const b = concat(list, n); copied += b.length; return b; };
+  try {
+    const big = await vncScreenshot({ host: '127.0.0.1', port, password }, { timeoutMs: 60000 });
+    assert.equal(big.readUInt32BE(16), 5120);
+  } finally { Buffer.concat = concat; }
+  assert.ok(copied < 5120 * 2880 * 4 * 4, `${copied} bytes copied`);
 });
 
 test('macOS (Tart): Shut down asks macOS and never pulls the plug', async () => {
@@ -242,4 +258,26 @@ test('bridged Linux VM: its address from the router by host name, when the ARP t
   assert.equal(guestHostname('ipname2'), 'my-ip-box');
   assert.equal(hostnameShared('ipname1', 'my-ip-box'), true);
   for (const id of ['ipname1', 'ipname2']) fs.rmSync(vmDir(id), { recursive: true });
+});
+
+test('Rosetta (Tart): a VM made from a template gets its own user, password and host name', async (t) => {
+  const tart = await import('../src/tart.js');
+  const { vmDir } = await import('../src/util.js');
+  const home = fs.mkdtempSync('/tmp/vmm-tart-');
+  const before = { PATH: process.env.PATH, TART_HOME: process.env.TART_HOME };
+  Object.assign(process.env, { PATH: `${home}:${before.PATH}`, TART_HOME: home });
+  t.after(() => {
+    process.env.PATH = before.PATH;
+    if (before.TART_HOME === undefined) delete process.env.TART_HOME; else process.env.TART_HOME = before.TART_HOME;
+    for (const d of [home, vmDir('tarttpl1'), vmDir('tartnew1')]) fs.rmSync(d, { recursive: true, force: true });
+  });
+  fs.writeFileSync(`${home}/tart`, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fs.mkdirSync(vmDir('tarttpl1'), { recursive: true });
+  fs.writeFileSync(`${vmDir('tarttpl1')}/tart-state.json`, JSON.stringify({ state: 'ready', hostname: 'the-template' }));
+  await tart.clone('tarttpl1', { id: 'tartnew1', name: 'New box', os: 'linux', rosetta: true, cpus: 2, memoryMB: 2048, cloudInit: { username: 'sam', passwordHash: '$6$salt$hash' } });
+  const seed = fs.readFileSync(`${vmDir('tartnew1')}/seed.iso`, 'latin1');
+  assert.match(seed, /instance-id: vmm-tartnew1-/);
+  assert.match(seed, /name: "sam"[\s\S]*passwd: "\$6\$salt\$hash"/);
+  assert.match(seed, /What=rosetta/);
+  assert.equal(guestHostname('tartnew1'), 'new-box');
 });

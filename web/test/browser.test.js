@@ -84,7 +84,7 @@ function runnerAnswer(url, method, body) {
     return { host: { cpuPct: 12, memoryMB: 65536, usedMemoryMB: 40000, freeMemoryMB: 25536, cachedMemoryMB: 9000, load: [1.2, 1.1, 1] },
       vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], { running: v[2].running, ...v[3] }])) };
   }
-  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }] };
+  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'Win11_25H2_English_Arm64.iso', size: 5 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }] };
   if (url.pathname === '/api/power') return { supported: true, source: 'ups', percent: 80, present: true };
   if (url.pathname.endsWith('/health')) return health;
   if (url.pathname === '/api/usb/devices') return { available: true, devices: usbDevices };
@@ -469,6 +469,35 @@ check('Save sends only what was changed: ports that changed elsewhere stay, and 
   await open('#/', 'Machines');
 });
 
+check("a VM's page says what is wrong while it is, and a discarded saved state lets go of its discs", async () => {
+  const full = VMS.find((v) => v[0] === 'aaaa0008')[2], suspended = VMS.find((v) => v[0] === 'aaaa0004')[2];
+  try {
+    delete full.diskError;
+    await open('#/vm/aaaa0008', 'On a full drive');
+    // the page stays open from here on
+    full.diskError = 'full';
+    await page.until('the full drive', () => /Free some space on the drive/.test(document.querySelector('#view').textContent));
+    delete full.diskError;
+    await page.until('it to be gone', () => !/Free some space on the drive/.test(document.querySelector('#view').textContent));
+
+    await page.run(() => { window.kept = document.querySelector('#vm-head button'); });
+    full.noAddress = true;
+    await page.until('the address', () => /has no network address/.test(document.querySelector('#state-notices').textContent));
+    assert.equal(await page.run(() => window.kept.isConnected), true, 'the buttons at the top stay while nothing about them changed, or a tap is lost');
+
+    await open('#/vm/aaaa0004', 'Suspended');
+    await page.until('its locked discs', () => document.querySelector('[data-slot=iso] [data-insert]')?.disabled && document.querySelector('#snap-take').disabled);
+    suspended.suspended = false;
+    await page.until('its discs and snapshots again', () => !document.querySelector('[data-slot=iso] [data-insert]').disabled && !document.querySelector('#snap-take').disabled);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    delete full.noAddress;
+    full.diskError = 'full';
+    suspended.suspended = true;
+    await open('#/', 'Machines');
+  }
+});
+
 check("a VM's cards follow when it starts and stops, and what is typed on the page stays", async () => {
   const linux = VMS.find((v) => v[0] === 'aaaa0001')[2], windows = VMS.find((v) => v[0] === 'aaaa0002')[2];
   const saved = (id) => JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms.find((v) => v.id === id);
@@ -808,6 +837,39 @@ check('console: a StackMini that restarts is tried again, two connects open one 
   }
 });
 
+check('console: files work once the guest agent answers, also when it did not at first', async () => {
+  try {
+    await page.goto(`${BASE}/console.html?id=aaaa0001`);
+    await page.until('the page', () => window.vmmConsole);
+    const got = await page.run(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const until = async (fn) => { for (let i = 0; i < 100 && !fn(); i++) await wait(100); return !!fn(); };
+      window.WebSocket = class { constructor() { Object.assign(this, { readyState: 0, protocol: '', binaryType: '', onopen: null, onmessage: null, onerror: null, onclose: null }); } send() {} close() {} };
+      const real = window.fetch;
+      const json = (o) => Promise.resolve(new Response(JSON.stringify(o), { headers: { 'content-type': 'application/json' } }));
+      let agent = false;
+      window.fetch = (url, o) => (/\/console$/.test(url) ? json({ ready: true, name: 'x', files: true })
+        : /\/guest$/.test(url) ? json(agent ? { agent, os: 'linux', user: 'me', downloads: '/home/me' } : { agent, reason: 'not answering' })
+          : /\/files\?/.test(url) ? json({ path: '/home/me', entries: [] }) : real(url, o));
+      document.querySelector('#reconnect').click();
+      const files = () => document.querySelector('#files-btn');
+      const out = [await until(() => files() && !files().disabled)];
+      files().click();
+      out.push(await until(() => document.querySelector('#files-retry')));
+      files().click(); // closed: the VM goes on starting
+      agent = true;
+      files().click();
+      out.push(await until(() => document.querySelector('#files-upload')));
+      window.fetch = real;
+      return out;
+    });
+    assert.deepEqual(got, [true, true, true]);
+  } finally {
+    await page.goto(BASE);
+    await page.until('the VM cards', () => document.querySelector('.vm-card'));
+  }
+});
+
 check('console: the keyboard comes back to the screen after the screenshot and record buttons', async () => {
   try {
     await page.goto(`${BASE}/console.html?id=aaaa0001`);
@@ -1055,9 +1117,24 @@ check('Windows 95, 98 and Me: a choice in New machine, and in the settings of a 
     pick.dispatchEvent(new Event('change'));
     const val = (n) => document.querySelector(`#wizard [name=${n}]`).value;
     const box = document.querySelector('#wizard');
-    return { name: val('name'), version: val('winVersion'), arch: val('arch'), firmware: val('firmware'), cpus: val('cpus'), memoryGB: val('memoryGB'), wide: box.scrollWidth - box.clientWidth };
+    const appliances = [...document.querySelectorAll('#wizard [name=iso] option')].filter((o) => /\.ova$/.test(o.value)).length; // these are imported, not put in a drive
+    return { name: val('name'), version: val('winVersion'), arch: val('arch'), iso: val('iso'), appliances, firmware: val('firmware'), cpus: val('cpus'), memoryGB: val('memoryGB'), wide: box.scrollWidth - box.clientWidth };
   });
-  assert.deepEqual(picked, { name: 'Old games', version: '9x', arch: 'x86_64', firmware: 'bios', cpus: '1', memoryGB: '0.5', wide: 0 });
+  const disc = (version) => page.run((v) => {
+    const pick = document.querySelector('#wizard [name=winVersion]');
+    pick.value = v;
+    pick.dispatchEvent(new Event('change'));
+    return document.querySelector('#wizard [name=iso]').value;
+  }, version);
+  assert.deepEqual([await disc('11'), await disc('10')], ['Win11_25H2_English_Arm64.iso', ''], 'no disc of another version');
+  const imported = await page.run(() => {
+    document.querySelector('#wizard [name=winVersion]').value = '11';
+    document.querySelector('#wizard [name=winVersion]').dispatchEvent(new Event('change'));
+    document.querySelector('[data-src=disk]').click();
+    return document.querySelector('#wizard [name=iso]').value;
+  });
+  assert.equal(imported, '', 'a disc in the library has no say in the processor of an imported disk');
+  assert.deepEqual(picked, { name: 'Old games', version: '9x', arch: 'x86_64', iso: '', appliances: 0, firmware: 'bios', cpus: '1', memoryGB: '0.5', wide: 0 });
   await page.run(() => { document.querySelector('#modal-root').innerHTML = ''; });
 
   await open('#/vm/aaaa0007', 'Imported');

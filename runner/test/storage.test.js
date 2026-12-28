@@ -111,6 +111,12 @@ test('OVF: export descriptor reads back; VirtualBox and VMware descriptors parse
     .replace('<Description>Ubuntu</Description><vbox:OSType ovf:required="false">Ubuntu_64</vbox:OSType>', '').replace('ovf:id="94">', 'ovf:id="101" vmw:osType="arm-windows11-64">')
     .replace(/<vbox:Machine[\s\S]*<\/vbox:Machine>/, '');
   const w = parseOvf(vmw);
+  // an older Windows needs the older PC: its version is kept in our own files and read from others
+  const xp = buildOvf({ id: 'x', name: 'Old', os: 'windows', winVersion: 'xp', arch: 'x86_64', cpus: 1, memoryMB: 512, firmware: 'bios' }, []);
+  assert.equal(parseOvf(xp).winVersion, 'xp');
+  const named = (text) => { const o = parseOvf(vbox.replace('Ubuntu_64', text).replace('<Description>Ubuntu</Description>', '')); return [o.os, o.winVersion]; };
+  assert.deepEqual(['WindowsXP', 'Windows98', 'WindowsMe', 'Windows7_64', 'Windows10_64', 'windows9_64Guest', 'Windows11_64', 'MacOS_64 Darwin'].map(named),
+    [['windows', 'xp'], ['windows', '9x'], ['windows', '9x'], ['windows', '7'], ['windows', '10'], ['windows', '10'], ['windows', undefined], ['other', undefined]]);
   assert.deepEqual([w.os, w.arch, w.firmware, w.disks[0].capacity], ['windows', 'aarch64', 'uefi', 40 * 1024 ** 3]);
   assert.throws(() => parseOvf('<Envelope/>'), /no virtual machine/);
 });
@@ -127,6 +133,16 @@ test('tar index reads what VM Manager writes (and long names)', async () => {
   assert.deepEqual(idx.map((e) => [e.name, e.size]), [['a.ovf', 4], [`${'d'.repeat(120)}.vmdk`, 1500]]);
   const buf = fs.readFileSync(`${dir}/x.ova`);
   assert.equal(buf.subarray(idx[1].offset, idx[1].offset + 1500).every((b) => b === 7), true);
+  // a file over 8 GB can have its size only in the pax header before it (Python's and other tar programs)
+  const whole = Buffer.from(execFileSync('tar', ['--format=ustar', '-cf', '-', '-C', `${dir}/in`, 'a.ovf']));
+  const pax = Buffer.alloc(1024);
+  whole.copy(pax, 0, 0, 512);
+  pax.write('00000000012\0', 124); // 10 bytes
+  pax.write('x', 156);
+  pax.write('10 size=4\n', 512);
+  whole.write('00000000000\0', 124);
+  fs.writeFileSync(`${dir}/pax.ova`, Buffer.concat([pax, whole]));
+  assert.deepEqual(readTarIndex(`${dir}/pax.ova`), [{ name: 'a.ovf', offset: 1536, size: 4 }]);
   fs.rmSync(dir, { recursive: true });
 });
 
@@ -175,7 +191,7 @@ test('folder browser: lists folders (and files on request), falls back to the ne
   }
 });
 
-test('Recently deleted: trash, list, restore and purge, in the default folder and on another drive', async () => {
+test('Recently deleted: trash, list, restore and purge, in the default folder and on another drive', async (t) => {
   const { createVmDir } = await import('../src/storage.js');
   const { moveToTrash, listTrash, restoreFromTrash, purge, purgeExpired, TRASH_DIR } = await import('../src/trash.js');
   const { vmDir, DATA_DIR } = await import('../src/util.js');
@@ -208,6 +224,11 @@ test('Recently deleted: trash, list, restore and purge, in the default folder an
   const rb = moveToTrash('trashb2', { entry: { id: 'trashb2', name: 'Beta' }, now: t0 });
   assert.equal(rb.path, `${fs.realpathSync(ext)}/.trash/trashb2-${t0}`);
   assert.equal(fs.existsSync(vmDir('trashb2')), false);
+  // the data drive is full: it stays in Recently deleted
+  const full = t.mock.method(fs, 'symlinkSync', () => { throw new Error('ENOSPC: no space left on device'); });
+  assert.throws(() => restoreFromTrash(rb.key), /ENOSPC/);
+  full.mock.restore();
+  assert.equal(listTrash({ now: t0 + 1000 }).items.find((i) => i.key === rb.key).available, true);
   restoreFromTrash(rb.key);
   assert.ok(fs.lstatSync(vmDir('trashb2')).isSymbolicLink());
   assert.equal(fs.realpathSync(vmDir('trashb2')), extTarget);
@@ -306,6 +327,13 @@ echo disk > "$out"
   assert.equal(inspect(long).disks.length, 1);
 });
 
+test('a VM whose folder is gone is refused by name, and copying it leaves no folder behind', async () => {
+  const qemu = await import('../src/qemu.js');
+  const { vmDir } = await import('../src/util.js');
+  await assert.rejects(qemu.clone('nofolder1', { id: 'nofolder2', name: 'copy', diskGB: 1 }), (e) => e.status === 409 && /folder isn't there/.test(e.message));
+  assert.equal(fs.existsSync(vmDir('nofolder2')), false);
+});
+
 test('Recently deleted: a VM from before folders had a marker can be erased; a template waits for its linked clones', async () => {
   const { createVmDir } = await import('../src/storage.js');
   const { moveToTrash, purge, purgeExpired } = await import('../src/trash.js');
@@ -365,4 +393,27 @@ ${last}
   await assert.rejects(addDisk('adddisk1', { diskId: 'd1', sizeGB: 1 }), /No space left/);
   qemuImg('exit 0');
   assert.deepEqual(await addDisk('adddisk1', { diskId: 'd1', sizeGB: 1 }), { ok: true, sizeGB: 1 });
+});
+
+test('moving a VM to another folder: when the new place can\'t be linked, the VM stays where it was', async (t) => {
+  const { createVmDir, moveVm, vmLocation, removeVmDir } = await import('../src/storage.js');
+  const { vmDir } = await import('../src/util.js');
+  const ext = fs.realpathSync(fs.mkdtempSync('/tmp/vmm-move-'));
+  createVmDir('movea1', { name: 'Mover' });
+  fs.writeFileSync(`${vmDir('movea1')}/notes.txt`, 'mine');
+  const full = t.mock.method(fs, 'symlinkSync', () => { throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); });
+  await assert.rejects(moveVm('movea1', ext, { name: 'Mover' }), /ENOSPC/);
+  full.mock.restore();
+  assert.equal(vmLocation('movea1').external, false);
+  assert.equal(fs.readFileSync(`${vmDir('movea1')}/notes.txt`, 'utf8'), 'mine');
+  assert.deepEqual(fs.readdirSync(ext), []);
+
+  assert.equal((await moveVm('movea1', ext, { name: 'Mover' })).path, `${ext}/Mover-movea1`);
+  assert.equal(fs.readFileSync(`${vmDir('movea1')}/notes.txt`, 'utf8'), 'mine');
+  await moveVm('movea1', null);
+  assert.equal(vmLocation('movea1').external, false);
+  assert.equal(fs.readFileSync(`${vmDir('movea1')}/notes.txt`, 'utf8'), 'mine');
+  assert.deepEqual([...fs.readdirSync(ext), ...fs.readdirSync(`${vmDir('movea1')}/..`).filter((n) => n.startsWith('movea1.'))], []);
+  removeVmDir('movea1');
+  fs.rmSync(ext, { recursive: true });
 });

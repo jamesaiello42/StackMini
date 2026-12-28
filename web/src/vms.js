@@ -71,9 +71,11 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   if (src.pending) throw bad('That VM is still being set up', 409);
   const st = await runner('GET', `/api/vms/${src.id}/status?engine=${src.engine}`);
   if (st.running) throw bad('Shut the VM down before you clone it', 409);
+  if (st.install && st.install !== 'ready') throw bad('That VM is still being set up', 409); // macOS that is being installed
   await refuseIfLocked(src);
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);
+  const location = cleanLocation(req.body?.location);
   const used = await takenPorts([...(src.portForwards || []).map((f) => f.host + 1), ...(src.rdp?.port ? [33890] : [])]);
   const vm = {
     ...copyOf(src), name, id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), clonedFrom: src.id,
@@ -86,7 +88,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   };
   db.vms.push(vm);
   saveDb();
-  provision(vm, { cloneFrom: src.id, location: cleanLocation(req.body?.location) });
+  provision(vm, { cloneFrom: src.id, location });
   res.json(await withStatus(vm));
 }));
 
@@ -268,7 +270,13 @@ vmsRoutes.delete('/api/vms/:id', wrap(async (req, res) => {
     audit(req, 'delete-permanent', vm);
   } else {
     const { status, timer, ...entry } = vm;
-    const r = await runner('POST', `/api/vms/${vm.id}/trash`, { engine: vm.engine, entry }, LONG);
+    const r = await runner('POST', `/api/vms/${vm.id}/trash`, { engine: vm.engine, entry }, LONG).catch(async (e) => {
+      if (e.status !== 404) throw e;
+      // no files: a copy that failed has none, and those of a delete whose answer got lost are in Recently deleted
+      const trash = (await runner('GET', '/api/trash')).items.find((i) => i.id === vm.id && i.available);
+      if (!trash && !vm.pending) throw bad("This VM's files are gone. To take it off the list, tick Delete permanently.", 409);
+      return { trash };
+    });
     const deletedAt = Date.parse(r?.trash?.deletedAt || '') || Date.now();
     audit(req, 'delete', vm, { trash: r?.trash?.key || null, restorableUntil: new Date(deletedAt + 7 * 86400000).toISOString() });
   }

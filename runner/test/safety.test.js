@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ensureVars } from '../src/qemu-firmware.js';
+import { copyWhole } from '../src/durable.js';
 import { withVm, busyWith } from '../src/vmlock.js';
 import { checkImage, checkIsImage, filesNamedBy } from '../src/imagecheck.js';
 import { vmDir, isoDir, vmProcessAlive, which } from '../src/util.js';
@@ -634,6 +636,40 @@ esac
   }
 });
 
+/** The drive is full: half of a file whose name has `part` in it gets there. */
+function fullDrive(part, how = 'writeFileSync') {
+  const real = fs[how];
+  return mock.method(fs, how, (a, b, ...rest) => {
+    const file = how === 'copyFileSync' ? b : a;
+    if (!String(file).includes(part)) return real(a, b, ...rest);
+    fs.closeSync(fs.openSync(file, 'w'));
+    throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+  });
+}
+
+test('a full drive leaves no half UEFI variables, with which a VM would never start again', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-vars-'));
+  const p = { dir, vars: path.join(dir, 'efi-vars.fd') };
+  const fw = { code: path.join(dir, 'code'), vars: path.join(dir, 'template') };
+  fs.writeFileSync(fw.code, 'code');
+  fs.writeFileSync(fw.vars, 'vars');
+  try {
+    const full = fullDrive('efi-vars.fd', 'copyFileSync');
+    assert.throws(() => ensureVars(p, fw), /ENOSPC/);
+    full.mock.restore();
+    assert.ok(!fs.existsSync(p.vars));
+    ensureVars(p, fw);
+    assert.equal(fs.readFileSync(p.vars, 'utf8'), 'vars');
+
+    // going back to a snapshot copies over the variables that are there
+    const again = fullDrive('efi-vars.fd', 'copyFileSync');
+    assert.throws(() => copyWhole(fw.code, p.vars), /ENOSPC/);
+    again.mock.restore();
+    assert.equal(fs.readFileSync(p.vars, 'utf8'), 'vars');
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['code', 'efi-firmware.txt', 'efi-vars.fd', 'template']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("macOS VMs: a restore never leaves you without the VM, and a disk Tart couldn't delete isn't forgotten", async () => {
   const tart = await import('../src/tart.js');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tart-'));
@@ -678,6 +714,12 @@ esac
     assert.equal(disk(), 'first');
     assert.equal(JSON.parse(fs.readFileSync(at('vmm-tartsafe1', 'config.json'), 'utf8')).macAddress, 'bb', 'keeps its network address');
     assert.deepEqual(names(), ['vmm-tartsafe1', 'vmm-tartsafe1.snap.one', 'vmm-tartsafe1.snap.two']);
+
+    const full = fullDrive('snapshots.json');
+    await assert.rejects(tart.createSnapshot('tartsafe1', 'three'), /ENOSPC/);
+    full.mock.restore();
+    assert.deepEqual((await tart.listSnapshots('tartsafe1')).map((x) => x.name), ['one', 'two'], 'the list is whole');
+    assert.ok(!names().includes('vmm-tartsafe1.snap.three'), 'no copy that no one can see');
 
     failOn('delete vmm-tartsafe1.snap.two');
     await assert.rejects(tart.deleteSnapshot('tartsafe1', 'two'), /still there/);
@@ -776,6 +818,7 @@ test('a live backup lets go of the monitor while QEMU copies, and hears how it e
   let error = null;
   const { p, asked } = await fakeQemu('livecopy', {
     'query-named-block-nodes': [],
+    'query-block': [{ device: 'hd0' }, { device: 'cd0' }],
     transaction: () => { job = { status: 'running', len: 100, offset: 50 }; looks = 0; },
     'query-block-jobs': () => {
       if (job && ++looks === 2) job = { ...job, status: 'concluded', offset: 100, ...(error ? { error } : {}) };
@@ -796,7 +839,8 @@ test('a live backup lets go of the monitor while QEMU copies, and hears how it e
   });
   t.after(() => seen.mock.restore());
 
-  const copies = [{ disk: { drive: 'hd0', file: p.disk }, target: path.join(p.dir, 'copy') }];
+  const copies = [{ disk: { drive: 'hd0', file: p.disk }, target: path.join(p.dir, 'copy') },
+    { disk: { drive: 'hd-d1', file: path.join(p.dir, 'disk-d1.qcow2') }, target: path.join(p.dir, 'copy1') }];
   const pct = [];
   const copying = liveCopy('livecopy', copies, (x) => pct.push(x));
   assert.throws(() => refuseWhileCopying('livecopy'), (e) => e.status === 409 && /^This VM is busy/.test(e.message));
@@ -806,6 +850,7 @@ test('a live backup lets go of the monitor while QEMU copies, and hears how it e
   await qmp(p.qmp, 'system_powerdown');
   await copying;
   assert.deepEqual(pct, [50]);
+  assert.deepEqual(copies.map((c) => c.disk.drive), ['hd0'], "a file that isn't one of the VM's disks is left out");
   assert.deepEqual(asked.map((x) => x[0]).slice(-3), ['block-job-dismiss', 'query-block-jobs', 'blockdev-del']);
   refuseWhileCopying('livecopy');
 
@@ -992,6 +1037,14 @@ test('image library: nothing new while it is being moved, a finished download ne
   await setStorage({ isoDir: null, moveIsos: true });
   fs.rmSync(path.join(from, 'raced.iso'));
   fs.rmSync(to, { recursive: true, force: true });
+});
+
+test('sandbox: a clone that is cut off at the limit of the run is a timeout, not an error', async () => {
+  const { howItEnded } = await import('../src/sandbox.js');
+  const late = Object.assign(new Error('/bin/sh took too long in the guest'), { status: 504 });
+  assert.deepEqual([[late, 0], [late, 5000], [Object.assign(new Error('x'), { timedOut: true }), 9], [new Error('git failed'), 0]]
+    .map(([e, msLeft]) => howItEnded(e, { cancelled: false, msLeft })), ['timeout', 'error', 'timeout', 'error']);
+  assert.equal(howItEnded(late, { cancelled: true, msLeft: 0 }), 'cancelled');
 });
 
 test("a sandbox run goes on when the VM's agent is silent for a moment, and keeps the exit code it was told", async () => {

@@ -105,6 +105,8 @@ const VMS = ['aaaa0001', 'aaaa0002', 'aaaa0003', 'aaaa0004'];
 const on = { aaaa0001: true, aaaa0002: true, aaaa0003: false, aaaa0004: true };
 let healthy = YES;
 let busyStarts = 0;
+let cantSuspendNow = false; // aaaa0004 is in another job
+const flicker = []; // what the next questions about the power hear instead
 let stopping = false; // aaaa0002 takes its time to shut down
 
 before(async () => {
@@ -123,10 +125,10 @@ before(async () => {
       let out = { ok: true };
       if (what === 'status') out = { running: on[id] };
       if (what === 'health') out = healthy;
-      if (what === 'suspend') { if (id === 'aaaa0002') { status = 400; out = { error: 'has a USB device' }; } else on[id] = false; }
+      if (what === 'suspend') { if (id === 'aaaa0002') { status = 400; out = { error: 'has a USB device' }; } else if (id === 'aaaa0004' && cantSuspendNow) { status = 409; out = { error: "This VM is busy: it's being cloned. Try again when that has finished." }; } else on[id] = false; }
       if (what === 'stop') stopping = true;
       if (what === 'start' && id === 'aaaa0001' && busyStarts++ < 2) { status = 409; out = { error: "This VM is busy: it's being cloned. Try again when that has finished." }; } else if (what === 'start') on[id] = true;
-      if (req.url === '/api/power') out = power;
+      if (req.url === '/api/power') out = { ...power, source: flicker.shift() || power.source };
       if (req.url === '/api/isos') out = { isos: [], downloads: [] };
       if (req.url === '/api/info') out = { storage: { freeBytes: { vmsDir: 500 * GB } } };
       if (req.url.startsWith('/api/stats')) out = { host: { cpuPct: 12.5, usedMemoryMB: 1024, memoryMB: 4096 }, vms: {
@@ -175,6 +177,20 @@ test('a UPS that runs low: the VMs are suspended, or shut down without force', a
   on.aaaa0002 = false;
   for (let i = 0; i < 80 && saved().length; i++) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual([starts('aaaa0002'), on.aaaa0002, starts('aaaa0003'), saved()], [1, true, 0, []]);
+  // out again: the power that comes back for a moment doesn't make it forget a VM that was busy
+  cantSuspendNow = true;
+  power.source = 'ups';
+  for (let i = 0; i < 80 && saved().length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+  flicker.push('mains');
+  for (let i = 0; i < 80 && flicker.length; i++) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 100));
+  cantSuspendNow = false;
+  for (let i = 0; i < 30 && saved().length < 3; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([saved().map((x) => x.id), on.aaaa0004], [['aaaa0001', 'aaaa0002', 'aaaa0004'], false]);
+  on.aaaa0002 = false;
+  power.source = 'mains';
+  for (let i = 0; i < 80 && saved().length; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([on.aaaa0001, on.aaaa0002, on.aaaa0004], [true, true, true]);
   const put = (b) => api('PUT', '/api/host/battery', { on: false, minutes: 5, percent: 30, resume: true, ...b });
   for (const b of [{ on: 1 }, { minutes: -1 }, { minutes: 241 }, { percent: 5 }, { percent: '30' }, { resume: null }]) assert.equal((await put(b)).status, 400, JSON.stringify(b));
   assert.equal((await put({})).status, 200);

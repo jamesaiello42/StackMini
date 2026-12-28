@@ -399,8 +399,9 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
   const tailLog = async () => {
     if (!logRun) return;
     const id = logRun;
-    const r = await api('GET', `/api/sandbox/runs/${id}/log?from=${logFrom}`).catch(() => null);
-    if (!r || id !== logRun || !r.text) return;
+    const from = logFrom;
+    const r = await api('GET', `/api/sandbox/runs/${id}/log?from=${from}`).catch(() => null);
+    if (!r || id !== logRun || from !== logFrom || !r.text) return; // another answer may have been first
     const pre = $('#sbx-log');
     const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
     pre.textContent += r.text;

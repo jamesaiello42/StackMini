@@ -100,6 +100,7 @@ const awake = new Awake();
 function info() {
   return {
     hostname: os.hostname(),
+    bootedAt: Math.round(Date.now() - os.uptime() * 1000), // so that the web app starts VMs once after the Mac did
     platform: process.platform,
     hostArch: hostArch(),
     cpus: os.cpus().length,

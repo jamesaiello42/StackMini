@@ -66,6 +66,7 @@ export function readTarIndex(file) {
     const total = fs.fstatSync(fd).size;
     let off = 0;
     let longName = null;
+    let longSize = null; // what doesn't fit in a tar's own fields is in a pax header before the file
     let count = 0;
     const h = Buffer.alloc(512);
     while (off + 512 <= total) {
@@ -78,6 +79,7 @@ export function readTarIndex(file) {
         size = Number(size);
       } else size = parseInt(h.toString('latin1', 124, 136).replace(/\0.*$/, '').trim() || '0', 8);
       const type = String.fromCharCode(h[156] || 48);
+      if (longSize !== null && type !== 'L' && type !== 'x') { size = longSize; longSize = null; }
       if (!Number.isSafeInteger(size) || size < 0 || off + 512 + size > total) throw bad('This .ova is damaged or incomplete');
       if ((type === 'L' || type === 'x') && size > MAX_NAME_BYTES) throw bad('This .ova is damaged: a file name in it is too long');
       if (++count > MAX_ENTRIES) throw bad('This .ova has too many files in it');
@@ -92,8 +94,11 @@ export function readTarIndex(file) {
       } else if (type === 'x') {
         const b = Buffer.alloc(size);
         fs.readSync(fd, b, 0, size, data);
-        const m = b.toString('utf8').match(/\d+ path=([^\n]*)\n/);
+        const pax = b.toString('utf8');
+        const m = pax.match(/\d+ path=([^\n]*)\n/);
         if (m) longName = m[1];
+        const s = pax.match(/^\d+ size=(\d+)$/m);
+        if (s) longSize = Number(s[1]);
       } else if (type === '0' || type === '\0' || type === '7') {
         const entry = longName || name;
         // macOS tar adds AppleDouble "._name" entries holding file metadata: not part of the OVA
@@ -166,7 +171,7 @@ ${disks.map((d, i) => `    <Disk ovf:capacity="${d.capacity}" ovf:diskId="vmdisk
 ${items.join('\n')}
       <vmw:Config ovf:required="false" vmw:key="firmware" vmw:value="${efi ? 'efi' : 'bios'}"/>
     </VirtualHardwareSection>
-    <vmm:Settings ovf:required="false" vmm:os="${xmlEsc(spec.os || 'other')}" vmm:arch="${spec.arch === 'aarch64' ? 'aarch64' : 'x86_64'}" vmm:firmware="${efi ? 'uefi' : 'bios'}" vmm:tpm="${spec.tpm ? 'true' : 'false'}"/>${spec.notes ? `
+    <vmm:Settings ovf:required="false" vmm:os="${xmlEsc(spec.os || 'other')}" vmm:arch="${spec.arch === 'aarch64' ? 'aarch64' : 'x86_64'}" vmm:firmware="${efi ? 'uefi' : 'bios'}" vmm:tpm="${spec.tpm ? 'true' : 'false'}"${spec.winVersion ? ` vmm:winVersion="${xmlEsc(spec.winVersion)}"` : ''}/>${spec.notes ? `
     <AnnotationSection ovf:required="false">
       <Info>Notes</Info>
       <Annotation>${xmlEsc(String(spec.notes).slice(0, 4000))}</Annotation>
@@ -191,6 +196,14 @@ const unitBytes = (units) => {
   if (/kilo/i.test(u)) return 2 ** 10;
   return 1;
 };
+
+/** The Windows version in an OVF's name for the system: "WindowsXP", "windows7_64Guest", "Microsoft Windows 98"… */
+const WIN_NAMES = [
+  ['9x', /win(dows)? ?(95|98|me(guest)?\b)/i],
+  ['xp', /win(dows)? ?xp/i],
+  ['7', /win(dows)? ?7(?!\d)/i],
+  ['10', /win(dows)? ?10(?!\d)|windows9(_64)?guest/i], // VMware calls 10 "windows9"
+];
 
 /** Read the settings that matter out of an OVF descriptor. */
 export function parseOvf(xml) {
@@ -225,19 +238,22 @@ export function parseOvf(xml) {
   const osTag = (body.match(/<(?:\w+:)?OperatingSystemSection\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?OperatingSystemSection>/) || []);
   const osText = `${attr(osTag[1] || '', 'osType') || ''} ${(String(osTag[2] || '').match(/<(?:\w+:)?(?:Description|OSType)\b[^>]*>([^<]*)</g) || []).join(' ')}`;
   const vmm = (body.match(/<vmm:Settings\b([^>]*)\/?>/) || [])[1];
-  let os = /win/i.test(osText) ? 'windows' : /linux|ubuntu|debian|fedora|centos|rhel|red ?hat|suse|alma|rocky|arch|mint|kali|oracle|gentoo|mandriva|turbolinux|xandros/i.test(osText) ? 'linux' : 'other';
+  let os = /(?<!dar)win/i.test(osText) ? 'windows' : /linux|ubuntu|debian|fedora|centos|rhel|red ?hat|suse|alma|rocky|arch|mint|kali|oracle|gentoo|mandriva|turbolinux|xandros/i.test(osText) ? 'linux' : 'other';
   let arch = /\barm|aarch64/i.test(osText) ? 'aarch64' : 'x86_64';
   let firmware = /vmw:key="firmware"\s+vmw:value="efi"|vmw:value="efi"\s+vmw:key="firmware"|<Firmware\b[^>]*type="EFI/i.test(body) ? 'uefi' : 'bios';
   let tpm = false;
+  let winVersion = WIN_NAMES.find(([, re]) => re.test(osText))?.[0] || null;
   if (vmm) {
     os = ['linux', 'windows', 'other'].includes(attr(vmm, 'os')) ? attr(vmm, 'os') : os;
     arch = attr(vmm, 'arch') === 'aarch64' ? 'aarch64' : attr(vmm, 'arch') === 'x86_64' ? 'x86_64' : arch;
     firmware = attr(vmm, 'firmware') === 'uefi' ? 'uefi' : firmware;
     tpm = attr(vmm, 'tpm') === 'true';
+    winVersion = WIN_NAMES.find(([v]) => v === attr(vmm, 'winVersion'))?.[0] || null;
   }
   if (arch === 'aarch64') firmware = 'uefi';
+  if (os !== 'windows' || arch !== 'x86_64') winVersion = null;
   const notes = (body.match(/<(?:\w+:)?Annotation>([\s\S]*?)<\/(?:\w+:)?Annotation>/) || [])[1] || '';
-  return { name: name.trim().slice(0, 64), os, arch, firmware, tpm, cpus, memoryMB, disks, notes: unxml(notes).trim() };
+  return { name: name.trim().slice(0, 64), os, ...(winVersion ? { winVersion } : {}), arch, firmware, tpm, cpus, memoryMB, disks, notes: unxml(notes).trim() };
 }
 
 // ---------- import ----------

@@ -4,6 +4,7 @@
 // console checks the share again: expired, used-up or revoked links stop working at once.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import { writeWhole } from './whole-file.js';
 
 export const PERMS = ['view', 'use', 'power']; // look only · use the console · also start/stop/restart
 export const MAX_MINUTES = 30 * 24 * 60;
@@ -19,7 +20,7 @@ export class ShareStore {
     try { this.list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { this.list = []; }
   }
 
-  save() { fs.writeFileSync(this.file, JSON.stringify(this.list, null, 2), { mode: 0o600 }); }
+  save() { writeWhole(this.file, JSON.stringify(this.list, null, 2), { mode: 0o600 }); }
 
   /** New link for a VM. Returns the token once; it is never stored. */
   create(vmId, { minutes, maxOpens = null, perm = 'use', label = '', files = false } = {}) {

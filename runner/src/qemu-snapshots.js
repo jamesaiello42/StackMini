@@ -10,7 +10,9 @@ import { freeBytes } from './storage.js';
 import { start, stop } from './qemu.js';
 import { restoreCable } from './qemu-live.js';
 import { endAtRestart } from './freshrestart.js';
-import { unplugSound, plugSound, SOUND_BLOCKS, SOUND_BLOCKS_WHY } from './usbsound.js';
+import { unplugSound, plugSound } from './usbsound.js';
+import { whyNotSaved } from './save-errors.js';
+import { copyWhole, writeWhole } from './durable.js';
 
 // ---------- snapshots (stored inside the qcow2 disks; UEFI vars saved alongside) ----------
 // Taken while the VM is shut down, a snapshot holds the disks. Taken while it runs (a "live"
@@ -57,15 +59,6 @@ async function runJob(s, cmd, args, { timeoutMs = 30 * 60e3 } = {}) {
   }
 }
 
-function friendlySaveError(e) {
-  let why = e.message;
-  if (/vdagent/i.test(why)) why = "this QEMU can't save the shared clipboard channel (QEMU 10.1 or newer can). Update QEMU, or turn off Shared clipboard under Advanced hardware";
-  else if (/virtfs|9p/i.test(why)) why = 'a shared folder is mounted in the VM. Unmount it in the guest first';
-  else if (/usb-host|host device/i.test(why)) why = 'a USB device from the host is attached. Detach it first';
-  else if (SOUND_BLOCKS.test(why)) why = SOUND_BLOCKS_WHY;
-  return why;
-}
-
 /**
  * A live snapshot puts the VM's memory into the boot disk's file, which never shrinks again by
  * itself: a drive that fills up halfway would stay full, and freeze every VM on it.
@@ -82,6 +75,11 @@ export async function createSnapshot(id, name) {
   const st = status(id);
   if (st.suspended) throw err409('The VM is suspended. Start it first, then take the snapshot');
   if ((await listSnapshots(id)).some((s) => s.name === name)) throw err409('A snapshot with that name exists');
+  // first: with no room for it, there is no snapshot either
+  const keepVars = () => {
+    fs.mkdirSync(p.snapDir, { recursive: true });
+    if (fs.existsSync(p.vars)) copyWhole(p.vars, path.join(p.snapDir, `${name}.vars.fd`));
+  };
   if (st.running) {
     // the memory would be saved unencrypted, and QEMU can't write it into an encrypted disk
     if (crypt.isEncrypted(id)) throw err409("Encrypted VMs can't take live snapshots (their memory would be saved unencrypted). Shut it down and take the snapshot then.");
@@ -92,17 +90,19 @@ export async function createSnapshot(id, name) {
       if (!nodes.length) throw new Error('no disks found');
       const mem = await s.cmd('query-memory-size-summary');
       roomForMemory(mem['base-memory'] + (mem['plugged-memory'] || 0), freeBytes(p.dir));
+      keepVars();
       await endAtRestart(s, id);
       sound = await unplugSound(s, p);
       await runJob(s, 'snapshot-save', { tag: name, vmstate: nodes[0].node, devices: nodes.map((n) => n.node) });
     } catch (e) {
-      throw err409(`Couldn't take a live snapshot: ${friendlySaveError(e)}. You can still take one while the VM is shut down.`);
+      throw err409(`Couldn't take a live snapshot: ${whyNotSaved(e.message)}. You can still take one while the VM is shut down.`);
     } finally {
       if (sound) await plugSound(s);
       s.close();
     }
   } else {
     await crypt.withKey(id, async (k) => {
+      keepVars();
       const snap = (what, d) => run(which('qemu-img'), ['snapshot', ...(k ? k.objects : []), what, name, ...crypt.imgArgs(k, d.file)]);
       const done = [];
       try {
@@ -114,8 +114,6 @@ export async function createSnapshot(id, name) {
       }
     });
   }
-  fs.mkdirSync(p.snapDir, { recursive: true });
-  if (fs.existsSync(p.vars)) fs.copyFileSync(p.vars, path.join(p.snapDir, `${name}.vars.fd`));
   return { ok: true, live: st.running };
 }
 
@@ -135,8 +133,8 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
   if (!st.running) {
     if (snap.live && spec) {
       const before = fs.existsSync(p.vars) ? fs.readFileSync(p.vars) : null;
-      const putBack = () => { if (before) fs.writeFileSync(p.vars, before); };
-      if (fs.existsSync(vars)) fs.copyFileSync(vars, p.vars);
+      const putBack = () => { if (before) writeWhole(p.vars, before); };
+      if (fs.existsSync(vars)) copyWhole(vars, p.vars);
       const startAndLoad = async (withSpec) => {
         const started = await start(withSpec, { paused: true }).catch((e) => { putBack(); throw e; });
         try {
@@ -144,14 +142,14 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
         } catch (e) {
           const { said, back } = await turnOffAndPutBack(id, e);
           putBack();
-          throw Object.assign(err409(`Couldn't load the snapshot's memory (${friendlySaveError(e)}). Its hardware may have changed since. ${said}`), { again: !!e.undo && back });
+          throw Object.assign(err409(`Couldn't load the snapshot's memory (${whyNotSaved(e.message)}). Its hardware may have changed since. ${said}`), { again: !!e.undo && back });
         }
         return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };
       };
       return await startAndLoad(spec).catch((e) => {
         // ARM VMs had no shared clipboard for a while, and a snapshot from then only loads without it
         if (!e.again || spec.clipboard === false) throw e;
-        if (fs.existsSync(vars)) fs.copyFileSync(vars, p.vars);
+        if (fs.existsSync(vars)) copyWhole(vars, p.vars);
         return startAndLoad({ ...spec, clipboard: false }).catch(() => { throw e; });
       });
     }
@@ -162,14 +160,14 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
         await run(which('qemu-img'), ['snapshot', ...(k ? k.objects : []), '-a', name, ...crypt.imgArgs(k, d.file)]);
       }
     });
-    if (fs.existsSync(vars)) fs.copyFileSync(vars, p.vars);
+    if (fs.existsSync(vars)) copyWhole(vars, p.vars);
     return { ok: true, live: false };
   }
   // running: load memory and disks in place (the firmware's variables come back with memory)
   try {
     await loadLive(id, name);
   } catch (e) {
-    const why = `Couldn't restore the snapshot: ${friendlySaveError(e)}.`;
+    const why = `Couldn't restore the snapshot: ${whyNotSaved(e.message)}.`;
     if (!e.undo) throw err409(`${why} The VM goes on as it was.`);
     const { said } = await turnOffAndPutBack(id, e);
     fs.rmSync(p.paused, { force: true });

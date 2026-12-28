@@ -62,7 +62,14 @@ if (!token) {
 if (process.env.VMM_INSECURE === '1') process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'; // self-signed HTTPS
 
 const info = (msg) => { if (!opts.quiet) process.stderr.write(`\x1b[2m[sandbox] ${msg}\x1b[0m\n`); };
-async function api(method, url, body) {
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Ends only when whoever reads the output has all of it: process.exit alone cuts it off at 64 KB. */
+async function finish(code) {
+  for (const s of [process.stdout, process.stderr]) await new Promise((r) => s.write('', r));
+  process.exit(code);
+}
+
+async function ask(method, url, body) {
   let res;
   try {
     res = await fetch(base + url, {
@@ -71,11 +78,21 @@ async function api(method, url, body) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (e) {
-    throw new Error(`can't reach StackMini at ${base}: ${e.cause?.message || e.message}`);
+    throw Object.assign(new Error(`can't reach StackMini at ${base}: ${e.cause?.message || e.message}`), { away: true });
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { away: res.status >= 502 });
   return data;
+}
+/** Asks about the run. It goes on while StackMini restarts, so that alone doesn't end this. */
+async function api(method, url, body) {
+  for (let tries = 1; ; tries++) {
+    try { return await ask(method, url, body); } catch (e) {
+      if (method !== 'GET' || !e.away || tries === 30) throw e;
+      if (tries === 1) info(`${e.message}; trying again`);
+      await wait(2000);
+    }
+  }
 }
 
 let run = null;
@@ -96,6 +113,7 @@ try {
   info(`run ${run.id} on template "${run.template.name}" (${base}/#/sandbox)`);
   let from = 0;
   let inCommand = false;
+  let ended = false;
   for (;;) {
     const log = await api('GET', `/api/sandbox/runs/${run.id}/log?from=${from}`);
     if (log.text) {
@@ -108,25 +126,19 @@ try {
       if (log.next < log.size) continue;
     }
     run = await api('GET', `/api/sandbox/runs/${run.id}`);
-    if (run.final) {
-      const rest = await api('GET', `/api/sandbox/runs/${run.id}/log?from=${from}`);
-      for (const line of (rest.text || '').split(/(?<=\n)/)) {
-        if (line.startsWith('▸ ')) info(line.slice(2).trimEnd());
-        else if (line && inCommand) process.stdout.write(line);
-      }
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 1000));
+    if (run.final && ended) break; // what was written until its end has been read too
+    if (run.final) ended = true;
+    else await wait(1000);
   }
   info(`${run.state}${run.exitCode != null ? ` (exit ${run.exitCode})` : ''} in ${run.durationSec ?? '?'} s`);
   if (run.state === 'failed' && run.network === 'none') info('this run had no internet; if the command downloads something, add --internet');
-  if (run.state === 'passed') process.exit(0);
-  if (run.state === 'failed') process.exit(run.exitCode || 1);
-  if (run.state === 'timeout') process.exit(124);
-  if (run.state === 'cancelled') process.exit(130);
+  if (run.state === 'passed') await finish(0);
+  if (run.state === 'failed') await finish(run.exitCode || 1);
+  if (run.state === 'timeout') await finish(124);
+  if (run.state === 'cancelled') await finish(130);
   process.stderr.write(`vmm-sandbox: ${run.error || run.state}\n`);
-  process.exit(125);
+  await finish(125);
 } catch (e) {
   process.stderr.write(`vmm-sandbox: ${e.message}\n`);
-  process.exit(125);
+  await finish(125);
 }

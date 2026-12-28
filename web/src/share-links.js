@@ -145,7 +145,9 @@ function closeShareSockets(id, reason) {
   shareSockets.delete(id);
 }
 // links end on time even while someone is connected
-setInterval(() => {
+/** What comes by itself: a full drive that keeps the links from being saved must not end the web app. */
+const every = (ms, fn) => setInterval(() => { try { fn(); } catch (e) { console.error(`share links: ${e.message}`); } }, ms).unref();
+every(5000, () => {
   for (const s of shares.newlyExpired()) {
     closeShareSockets(s.id, 'link expired');
     audit(null, 'share-expire', findVm(s.vmId), { shareId: s.id, label: s.label });
@@ -155,8 +157,8 @@ setInterval(() => {
     const why = shares.problem(s);
     if (why) closeShareSockets(id, why);
   }
-}, 5000).unref();
-setInterval(() => shares.prune(), 3600_000).unref();
+});
+every(3600_000, () => shares.prune());
 
 // ---------- share links (owner side) ----------
 shareOwnerRoutes.get('/api/shares', (req, res) => {

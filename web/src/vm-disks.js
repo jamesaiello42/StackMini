@@ -1,6 +1,6 @@
 // A VM's disks: snapshots, extra disks, moving and compacting.
 import express from 'express';
-import { LONG, db, saveDb, findVm, runner, specFor, wrap, bad, audit, qemuVmFor, rememberSizes } from './core.js';
+import { LONG, OLD_WINDOWS, db, saveDb, findVm, runner, specFor, wrap, bad, audit, qemuVmFor, rememberSizes } from './core.js';
 import { ISO_RE, cleanLocation, DISK_RE } from './names.js';
 import { refreshLibrary, inLibrary } from './library.js';
 import { withStatus } from './provision.js';
@@ -73,8 +73,9 @@ vmDisksRoutes.delete('/api/vms/:id/snapshots/:name', wrap(async (req, res) => {
 vmDisksRoutes.post('/api/vms/:id/disks', wrap(async (req, res) => {
   const vm = qemuVmFor(req);
   const disks = vm.disks || [];
-  const diskId = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'].find((x) => !disks.some((d) => d.id === x));
-  if (!diskId) throw bad('A VM can have up to 8 extra disks', 409);
+  const free = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'].filter((x) => !disks.some((d) => d.id === x));
+  if (!free.length) throw bad('A VM can have up to 8 extra disks', 409);
+  if (disks.length && vm.os === 'windows' && OLD_WINDOWS.includes(vm.winVersion)) throw bad('Windows 7 and older VMs use IDE, which has room for one extra disk', 409);
   const b = req.body || {};
   const sizeGB = parseInt(b.sizeGB ?? 16, 10);
   if (!(sizeGB >= 1 && sizeGB <= 4096)) throw bad('sizeGB must be between 1 and 4096');
@@ -85,7 +86,15 @@ vmDisksRoutes.post('/api/vms/:id/disks', wrap(async (req, res) => {
     if (!inLibrary(b.source)) throw bad(`Image not found: ${b.source}`, 404);
     source = `isos/${b.source}`;
   }
-  const r = await runner('POST', `/api/vms/${vm.id}/disks`, { diskId, sizeGB, source }, LONG);
+  let diskId;
+  let r;
+  while (!r) {
+    diskId = free.shift();
+    r = await runner('POST', `/api/vms/${vm.id}/disks`, { diskId, sizeGB, source }, LONG).catch((e) => {
+      // a disk that was being added while StackMini stopped left its file: take the next place
+      if (!free.length || !/^That disk already exists/.test(e.message)) throw e;
+    });
+  }
   vm.disks = [...(vm.disks || []), { id: diskId, sizeGB: r.sizeGB || sizeGB, ...(b.source ? { source: b.source } : {}), addedAt: new Date().toISOString() }];
   saveDb();
   res.json(await withStatus(vm));

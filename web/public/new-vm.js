@@ -50,6 +50,12 @@ function isoArchFromName(name) {
   return null;
 }
 
+// The Windows version an ISO is, from its file name (Win11_25H2_…, en_windows_xp_…), or null
+function winVersionFromName(name) {
+  const m = /win(?:dows)?[ _.-]*((?:11|10|7|95|98)(?!\d)|(?:xp|me)(?![a-z]))/i.exec(name)?.[1].toLowerCase();
+  return !m ? null : ['95', '98', 'me'].includes(m) ? '9x' : m;
+}
+
 function archHint(root, os) {
   const el = $('[name=arch]', root), hint = $('#arch-hint', root), iso = $('[name=iso]', root);
   if (!el || !hint) return;
@@ -162,11 +168,13 @@ export async function newVmModal(presetOs = 'linux') {
     setupPortForwards(m.root, vm.portForwards);
     setupNics(m.root, vm.nics);
     setupNetworkToggle(m.root);
+    if (legacyWin) $('[name=arch] option[value=aarch64]', m.root).disabled = true; // an ARM ISO doesn't change it
     archHint(m.root, os);
     // pick a matching ISO automatically
     const isoSel = $('[name=iso]', m.root);
-    if (isoSel && !isoSel.value) {
-      const fits = state.isos.filter((i) => /\.iso$/i.test(i.name) && /win/i.test(i.name) === (os === 'windows') && !/virtio/i.test(i.name));
+    if (isoSel && !isoSel.value && src === 'iso') {
+      const fits = state.isos.filter((i) => /\.iso$/i.test(i.name) && /win/i.test(i.name) === (os === 'windows') && !/virtio/i.test(i.name)
+        && (os !== 'windows' || [null, winVer].includes(winVersionFromName(i.name))) && !(legacyWin && isoArchFromName(i.name) === 'aarch64'));
       // prefer an ISO for this Mac's own CPU, so the VM runs natively
       const guess = fits.find((i) => isoArchFromName(i.name) === (host.hostArch || 'aarch64')) || fits[0];
       if (guess) { isoSel.value = guess.name; isoSel.dispatchEvent(new Event('change')); }

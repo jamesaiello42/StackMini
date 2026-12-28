@@ -11,6 +11,7 @@ import { LoginLimiter, minutesText, tlsOptions } from './security.js';
 import { RateLimiter } from './shares.js';
 import { DeviceCodes } from './devicelogin.js';
 import { contentSecurityPolicy } from './csp.js';
+import { writeWhole } from './whole-file.js';
 import {
   DATA_DIR, RUNNER_URL, RUNNER_TOKEN, ADMIN_USER, db, saveDb, findVm, runner, isBusy, parseCookies,
   sameOrigin, wrap, bad, audit, deviceLoginOn,
@@ -97,7 +98,7 @@ function validSession(req) {
 }
 // ---------- API tokens (for scripts, CI, Home Assistant, …) ----------
 let tokens = (() => { try { return JSON.parse(fs.readFileSync(TOKENS_FILE, 'utf8')); } catch { return []; } })();
-const saveTokens = () => fs.writeFileSync(TOKENS_FILE, JSON.stringify(tokens, null, 2), { mode: 0o600 });
+const saveTokens = () => writeWhole(TOKENS_FILE, JSON.stringify(tokens, null, 2), { mode: 0o600 });
 const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
 function tokenAuth(req) {
   const m = (req.headers.authorization || '').match(/^Bearer\s+(vmm_[\w-]+)$/);
@@ -107,7 +108,7 @@ function tokenAuth(req) {
   if (t) {
     t.lastUsedAt = new Date().toISOString();
     clearTimeout(tokenAuth.saveTimer);
-    tokenAuth.saveTimer = setTimeout(saveTokens, 5000);
+    tokenAuth.saveTimer = setTimeout(() => { try { saveTokens(); } catch (e) { console.error(`API tokens: ${e.message}`); } }, 5000);
   }
   return t || null;
 }
@@ -183,7 +184,7 @@ app.post('/api/device-login/start', deviceRoute(async (req, res) => {
 app.post('/api/device-login/poll', deviceRoute(async (req, res) => {
   const poll = String(req.body?.poll || '');
   let gone = false;
-  req.on('close', () => { gone = true; });
+  res.on('close', () => { gone = true; }); // the request itself is "closed" as soon as its body was read
   for (let i = 0; i < 25 && !gone; i++) {
     const st = deviceCodes.status(poll);
     if (st === 'approved') {
@@ -361,6 +362,9 @@ async function startWhenFree(vm) {
   }
 }
 
+/** The Mac works this out from its clock, which can be set a little meanwhile. */
+const sameBoot = (a, b) => !!a && !!b && Math.abs(a - b) < 60_000;
+
 async function onBoot() {
   for (const vm of db.vms) {
     // a move changes nothing about the VM itself, and the runner finishes it on its own
@@ -382,15 +386,17 @@ async function onBoot() {
   }
   saveDb();
   const auto = inOrder(db.vms.filter((v) => v.autostart && !v.template && !v.pending));
-  if (!auto.length) return;
+  let bootedAt = null;
   for (let i = 0; i < 60; i++) {
     try {
-      await runner('GET', '/api/info');
+      ({ bootedAt } = await runner('GET', '/api/info'));
       break;
     } catch {
       await new Promise((r) => setTimeout(r, 5000));
     }
   }
+  // only StackMini restarted (an update, for one): what is off now was shut down by someone
+  if (sameBoot(bootedAt, db.settings.bootedAt)) return;
   for (const [i, vm] of auto.entries()) {
     try {
       const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
@@ -404,6 +410,9 @@ async function onBoot() {
       console.error(`autostart: ${vm.name}: ${e.message}`);
     }
   }
+  if (!bootedAt) return;
+  db.settings.bootedAt = bootedAt;
+  saveDb();
 }
 
 server.listen(PORT, LISTEN_HOST, () => {

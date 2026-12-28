@@ -259,7 +259,7 @@ Start-Service qemu-ga
 - macOS guests are stored by Tart in `~/.tart` and don't use these folders.
 
 **Appliances (.ova)**
-- **Import:** put the `.ova` in the image library (upload it or download it from a URL), then **Import appliance…** on the Machines page, or **Import…** next to it in the library. StackMini reads the name, OS, CPUs, memory, firmware and disks, and converts the disks to qcow2 straight out of the `.ova`. Windows VMs get NVMe and Intel e1000e so they boot without VirtIO drivers.
+- **Import:** put the `.ova` in the image library (upload it or download it from a URL), then **Import appliance…** on the Machines page, or **Import…** next to it in the library. StackMini reads the name, OS, CPUs, memory, firmware and disks, and converts the disks to qcow2 straight out of the `.ova`. Windows VMs get NVMe and Intel e1000e so they boot without VirtIO drivers. Windows 7, XP, 98 and the like get the older PC they know, when the file names the version.
 - Most `.ova` files from VirtualBox and VMware on Intel PCs are x86-64 VMs, which an Apple Silicon Mac can only emulate (slowly). VMware Fusion on Apple Silicon exports ARM64 VMs, which run natively.
 - **Export:** on the VM's page, **Storage & export → Export…** (shut it down first). The `.ova` (OVF 1.0 with streamOptimized VMDK disks) lands in the image library, where you can download it with its download button. In VirtualBox, turn on **Enable EFI** under System after importing a VM that used UEFI.
 
@@ -300,7 +300,7 @@ Start-Service qemu-ga
 - **Suspend** (on the VM's page) saves the VM's memory to `suspend-state.bin` in its folder and stops it. **Resume** (the Start button) loads it, and the guest carries on where it was. Autostart resumes suspended VMs too. **Discard saved state** throws it away and the next start boots fresh, like after a power cut.
 - A VM's clock stands still while it's paused or suspended, in a live snapshot, and while the Mac sleeps. StackMini sets it right when the VM goes on (needs the guest agent). A date you chose yourself in the VM stays.
 - While a VM is suspended, its hardware, discs and disks can't change, because QEMU can only load the state into the same hardware. Notes and tags can.
-- Suspend needs QEMU 10.1 or newer when the shared clipboard is on (Homebrew's QEMU is newer). It isn't available while a shared folder is mounted in the guest; the error says which. macOS VMs can't be paused or suspended.
+- Suspend needs QEMU 10.1 or newer when the shared clipboard is on (Homebrew's QEMU is newer). A VM with an NVMe disk, which is what Windows gets, needs QEMU 11.1 or newer, also for a live snapshot. A USB network card can't be saved at all. It isn't available while a shared folder is mounted in the guest; the error says which. macOS VMs can't be paused or suspended.
 - A VM with USB sound (Windows on ARM) loses its sound card for a moment while it's suspended or a live snapshot is taken or loaded, because QEMU can't save it. A sound that is playing can stop; play it again.
 
 **Schedule** (a VM's page, off by default): start the VM at one time and stop it at another, on the days you pick. Use either time or both.

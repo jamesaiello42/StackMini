@@ -20,6 +20,7 @@ let runner;
 const lost = {}; // address -> [ms, status, body] for each time it's asked; without a status there is never an answer
 const asked = [];
 let vmStatus = { running: true };
+let bootedAt; // when the Mac started, as the runner says it
 let backupAnswers = []; // [status, body] for each backup request and each question about it
 
 before(async () => {
@@ -41,7 +42,7 @@ before(async () => {
         return res.end(JSON.stringify(body));
       }
       const out = /\/status/.test(req.url) ? vmStatus
-          : req.url === '/api/info' ? { hostArch: 'aarch64', hostname: 'here', engines: {}, dataDir: '/x' } : { ok: true };
+          : req.url === '/api/info' ? { hostArch: 'aarch64', hostname: 'here', engines: {}, dataDir: '/x', bootedAt } : { ok: true };
       res.end(JSON.stringify(out));
     });
   });
@@ -59,10 +60,10 @@ const vm = (id, more = {}) => ({ id, name: id, engine: 'qemu', os: 'linux', arch
 
 async function webWith(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-res-'));
-  for (const [n, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), typeof text === 'string' ? text : JSON.stringify(text));
+  for (const [n, text] of Object.entries(files)) if (text === null) fs.mkdirSync(path.join(dir, n)); else fs.writeFileSync(path.join(dir, n), typeof text === 'string' ? text : JSON.stringify(text));
   const port = await freePort();
   const child = spawn(process.execPath, ['src/server.js'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...process.env, PORT: String(port), DATA_DIR: dir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: TOKEN, ADMIN_PASSWORD: 'secret', BACKUP_TICK_MS: '100' } });
+    env: { ...process.env, PORT: String(port), DATA_DIR: dir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: TOKEN, ADMIN_PASSWORD: 'secret', BACKUP_TICK_MS: '100', SAVE_AGAIN_MS: '100' } });
   const w = { dir, port, child, err: '', exited: null };
   child.stderr.on('data', (d) => { w.err += d; });
   child.on('exit', (code) => { w.exited = code; });
@@ -90,6 +91,22 @@ test("a damaged VM list with no copy is never overwritten: StackMini doesn't sta
   assert.notEqual(w.exited, null);
   assert.match(w.err, /saved list of VMs .* can't be read/);
   assert.equal(fs.readFileSync(path.join(w.dir, 'vms.json'), 'utf8'), '');
+});
+
+test("a list that can't be saved, as on a full drive: StackMini starts, goes on, and saves it once there is room", async () => {
+  // a folder where the new list is written first is as good as a full drive
+  const w = await webWith({ 'vms.json': { vms: [vm('aaaa1111'), vm('bbbb2222')] }, 'vms.json.tmp': null });
+  backupAnswers = [[500, { error: 'No space left on device' }]];
+  assert.equal((await w.api('POST', '/api/vms/aaaa1111/backup')).ok, true);
+  assert.equal((await w.api('DELETE', '/api/vms/bbbb2222?permanent=1')).ok, true, 'what makes room works');
+  await wait(300);
+  assert.equal(w.exited, null);
+  const saved = () => JSON.parse(fs.readFileSync(path.join(w.dir, 'vms.json'), 'utf8')).vms;
+  assert.equal(saved().length, 2, 'the old list is still whole');
+  assert.match(w.err, /can't be saved now/);
+  fs.rmdirSync(path.join(w.dir, 'vms.json.tmp'));
+  for (let i = 0; i < 50 && saved().length === 2; i++) await wait(50);
+  assert.deepEqual(saved().map((v) => [v.id, v.lastBackup?.ok]), [['aaaa1111', false]]);
 });
 
 test('a restart during a move leaves a normal VM, not one to delete', async () => {
@@ -123,6 +140,28 @@ test('started with StackMini: a machine that the runner is still busy with is tr
     assert.equal(saved().startError, undefined);
     assert.equal(asked.filter((a) => a === `POST ${url}`).length, 2);
   } finally { vmStatus = { running: true }; }
+});
+
+test('started with the Mac, not each time StackMini restarts: what was shut down since stays off', async () => {
+  vmStatus = { running: false };
+  bootedAt = 1_800_000_000_000;
+  const url = '/api/vms/auto0002/start';
+  const starts = () => asked.filter((a) => a === `POST ${url}`).length;
+  const begin = async (settings) => {
+    const w = await webWith({ 'vms.json': { settings, vms: [vm('auto0002', { autostart: true })] } });
+    return () => JSON.parse(fs.readFileSync(path.join(w.dir, 'vms.json'), 'utf8')).settings;
+  };
+  try {
+    const first = await begin({});
+    for (let i = 0; i < 100 && !first().bootedAt; i++) await wait(100);
+    assert.deepEqual([starts(), first().bootedAt], [1, bootedAt]);
+    await begin({ bootedAt: bootedAt + 5000 }); // the Mac's clock was set
+    await wait(700);
+    assert.equal(starts(), 1);
+    await begin({ bootedAt: bootedAt - 3_600_000 });
+    for (let i = 0; i < 100 && starts() < 2; i++) await wait(100);
+    assert.equal(starts(), 2, 'the Mac restarted');
+  } finally { vmStatus = { running: true }; bootedAt = undefined; }
 });
 
 test('a broken WebSocket frame never stops the web app', async () => {

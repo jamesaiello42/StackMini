@@ -2,12 +2,14 @@
 // goes on when a phone locks or the page is closed. Nothing is ever forced off.
 import express from 'express';
 import crypto from 'node:crypto';
-import { LONG, findVm, saveDb, runner, wrap, bad, audit, ensureBackupDir, SUSPEND_MS } from './core.js';
+import { LONG, findVm, saveDb, runner, wrap, bad, audit, ensureBackupDir, refuseIfLocked, SUSPEND_MS } from './core.js';
 import { stamp } from './schedule.js';
 import { startVm } from './vms.js';
 import { queueBackup } from './backups.js';
 import { inOrder, nextWaits, pauseAfter } from './start-order.js';
 
+const WAS_ON = 'It was already on.';
+const WAS_OFF = 'It was already off.';
 const ACTIONS = ['start', 'stop', 'suspend', 'backup', 'snapshot'];
 const MAX_VMS = 100;
 let job = null; // the one that runs, or the last one
@@ -22,12 +24,13 @@ export async function runOne(action, vm, { snapshot } = {}) {
   if (vm.template) throw bad("It's a template");
   if (action === 'backup') {
     await ensureBackupDir();
+    await refuseIfLocked(vm);
     queueBackup(vm, 'manual');
     return null;
   }
   const st = await statusOf(vm);
   if (action === 'start') {
-    if (st.running) return 'It was already on.';
+    if (st.running) return WAS_ON;
     try {
       return (await startVm(vm)).warning;
     } catch (e) {
@@ -39,7 +42,7 @@ export async function runOne(action, vm, { snapshot } = {}) {
     await runner('POST', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`, { name: snapshot }, LONG);
     return null;
   }
-  if (!st.running) return 'It was already off.';
+  if (!st.running) return WAS_OFF;
   if (st.backup) throw bad("It's being backed up, so it was left on");
   if (st.paused) throw bad("It's paused, so it was left as it is");
   let note = null;
@@ -69,10 +72,11 @@ async function runJob(j, req) {
     try {
       if (!vm) throw bad('It no longer exists');
       const note = await runOne(j.action, vm, j);
-      if (note !== 'It was already on.' && note !== 'It was already off.') await giveTime(j.action, vm, findVm(j.vms[i + 1]?.id));
+      const did = note !== WAS_ON && note !== WAS_OFF;
+      if (did) await giveTime(j.action, vm, findVm(j.vms[i + 1]?.id));
       Object.assign(r, { state: 'done', ...(note ? { note } : {}) });
       saveDb();
-      if (!note || j.action === 'stop') audit(req, j.action === 'backup' ? 'backup-ask' : j.action, vm, { group: true, ...(j.snapshot ? { snapshot: j.snapshot } : {}) });
+      if (did) audit(req, j.action === 'backup' ? 'backup-ask' : j.action, vm, { group: true, ...(j.snapshot ? { snapshot: j.snapshot } : {}) });
     } catch (e) {
       Object.assign(r, { state: 'failed', error: e.message });
     }

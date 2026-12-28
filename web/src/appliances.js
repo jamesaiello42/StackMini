@@ -2,7 +2,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { PROFILES } from './catalog.js';
-import { LONG, db, saveDb, findVm, runner, wrap, bad, qemuVmFor, refuseIfLocked } from './core.js';
+import { LONG, OLD_WINDOWS, db, saveDb, findVm, runner, wrap, bad, qemuVmFor, refuseIfLocked } from './core.js';
 import { cleanLocation, cleanName } from './names.js';
 import { refreshLibrary, inLibrary } from './library.js';
 import { validateVm } from './vm-fields.js';
@@ -53,12 +53,13 @@ appliancesRoutes.post('/api/appliances/import', wrap(async (req, res) => {
   const name = String(b.vmName || info.name || file.replace(/\.ova$/i, '')).replace(/[^\w .\-()]+/g, '_').trim().slice(0, 64) || 'Imported VM';
   const base = { ...(PROFILES[os] || PROFILES.other), os, bootFromCd: false, portForwards: [] };
   const vm = validateVm({
-    name, arch: info.arch, firmware: info.firmware, tpm: info.tpm,
-    cpus: b.cpus ?? info.cpus, memoryMB: b.memoryMB ?? info.memoryMB, diskGB: Math.min(4096, Math.max(1, info.disks?.[0]?.sizeGB || 1)),
+    name, arch: info.arch, winVersion: info.winVersion, firmware: info.firmware, tpm: info.tpm,
+    cpus: b.cpus ?? info.cpus, memoryMB: b.memoryMB ?? Math.min(262144, Math.max(256, info.memoryMB)), diskGB: Math.min(4096, Math.max(1, info.disks?.[0]?.sizeGB || 1)),
     notes: info.notes ? String(info.notes).slice(0, 10000) : undefined,
   }, base);
   // VirtualBox and VMware guests have drivers for these, not for VirtIO (Windows)
-  if (os === 'windows') Object.assign(vm, { diskBus: 'nvme', nic: 'e1000e' });
+  if (os === 'windows' && !OLD_WINDOWS.includes(vm.winVersion)) Object.assign(vm, { diskBus: 'nvme', nic: 'e1000e' });
+  if (vm.winVersion === '9x') vm.display = 'std'; // like any imported disk with 95, 98 or Me
   Object.assign(vm, { engine: 'qemu', id: crypto.randomBytes(4).toString('hex'), createdAt: new Date().toISOString(), importedFrom: file, pending: { stage: 'importing' } });
   db.vms.push(vm);
   saveDb();

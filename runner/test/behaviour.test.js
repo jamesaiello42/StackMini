@@ -45,6 +45,8 @@ test('behaviour report: the Linux scripts run and print what the parser reads', 
   const b = await import('../src/behaviour.js');
   const { execFileSync } = await import('node:child_process');
   const snap = b.parseSnapshot(execFileSync('/bin/sh', ['-c', b.LINUX_SNAPSHOT, 'sh'], { encoding: 'utf8' }));
+  // checked right away: looking through a full drive, below, can take minutes
+  assert.ok(snap.now && Math.abs(Date.parse(snap.now) - Date.now()) < 60e3, 'the snapshot says when it was');
   // the script's parent (here this test, in a check the guest agent) and what it runs are left out
   assert.ok(snap && snap.processes.length > 0);
   assert.equal(snap.agent, process.pid);
@@ -53,6 +55,23 @@ test('behaviour report: the Linux scripts run and print what the parser reads', 
   const dir = fs.mkdtempSync('/tmp/vmm-beh-');
   const files = b.parseFiles(execFileSync('/bin/sh', ['-c', b.LINUX_FILES_SCRIPT, 'sh', path.join(dir, 'sample')], { encoding: 'utf8' }));
   assert.ok(files && Number.isInteger(files.total));
+  // Alpine's find knows no -newermt: a file that was dropped there must not go unseen
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  const real = execFileSync('/bin/sh', ['-c', 'command -v find'], { encoding: 'utf8' }).trim();
+  fs.writeFileSync(path.join(bin, 'find'), `#!/bin/sh\nfor x; do case "$x" in -newer?t) echo "find: unrecognized: $x" >&2; exit 1;; esac; done\nexec ${real} "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'dropped.sh'), 'x');
+  const script = b.LINUX_FILES_SCRIPT.replace('find /home /root /tmp /var/tmp /etc /usr/local /opt', `find ${dir}`);
+  assert.notEqual(script, b.LINUX_FILES_SCRIPT);
+  // what the system wrote while it started, before the file came, isn't the file's
+  fs.writeFileSync(path.join(dir, 'boot.sh'), 'x');
+  const began = Math.floor(Date.now() / 1000) - 30;
+  fs.utimesSync(path.join(dir, 'boot.sh'), began - 60, began - 60);
+  const listed = (env) => b.parseFiles(execFileSync('/bin/sh', ['-c', script, 'sh', path.join(dir, 'sample'), String(began)], { encoding: 'utf8', env })).files.map((f) => path.basename(f.path));
+  const small = listed({ ...process.env, PATH: `${bin}:${process.env.PATH}` });
+  assert.ok(small.includes('dropped.sh') && !small.includes('boot.sh'), `only the new file is listed: ${small}`);
+  assert.ok(listed(process.env).includes('dropped.sh'));
+  assert.match(b.windowsFilesScript('C:\\a.exe', '2026-12-22T09:03:10.1234567-08:00'), /\$since = \[datetime\]::Parse\(/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

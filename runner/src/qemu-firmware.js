@@ -1,5 +1,6 @@
 // UEFI firmware, Secure Boot and the TPM.
 import * as crypt from './crypt.js';
+import { copyWhole, writeWhole } from './durable.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, which, run, vmProcessAlive, readPid, pidAlive, sleep } from './util.js';
@@ -95,9 +96,9 @@ export function ensureVars(p, fw, kind = 'standard') {
     const back = path.join(p.dir, `efi-vars.${kind}.fd`);
     if (fs.existsSync(back)) fs.renameSync(back, p.vars);
   }
-  if (fs.existsSync(p.vars)) { if (have !== kind) fs.writeFileSync(fwKindFile(p), kind); return; }
-  fs.writeFileSync(fwKindFile(p), kind);
-  if (fw.vars) fs.copyFileSync(fw.vars, p.vars);
+  if (fs.existsSync(p.vars)) { if (have !== kind) writeWhole(fwKindFile(p), kind); return; }
+  writeWhole(fwKindFile(p), kind);
+  if (fw.vars) copyWhole(fw.vars, p.vars);
   else fs.writeFileSync(p.vars, '');
   const codeSize = fs.statSync(fw.code).size;
   // aarch64 "virt" pflash devices need both images padded to the same size (64 MiB)
@@ -106,7 +107,7 @@ export function ensureVars(p, fw, kind = 'standard') {
   if (codeSize < SIXTY_FOUR_MB && /aarch64|AAVMF|QEMU_EFI/.test(fw.code)) {
     // unpadded aarch64 code image: copy and pad it next to the VM
     const padded = path.join(p.dir, 'efi-code.fd');
-    fs.copyFileSync(fw.code, padded);
+    copyWhole(fw.code, padded);
     fs.truncateSync(padded, SIXTY_FOUR_MB);
     fs.truncateSync(p.vars, SIXTY_FOUR_MB);
   }

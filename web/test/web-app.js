@@ -33,9 +33,11 @@ export const sandboxRuns = [];
 export const fileChecks = [];
 export const uploads = [];
 export const bodies = {};
-const trashed = [];
+export const trashed = [];
 export const cloneBusy = new Map(); // VM id -> how many more times the runner says it's busy when it is cloned
 export const lanFails = new Set(); // VMs whose Remote Desktop the runner can't open to the network
+export const diskFiles = new Set(); // "<VM id> <disk id>" of disk files that the VM list doesn't know
+export const noFiles = new Set(); // VM ids whose folder isn't there
 export const startFails = new Map(); // VM id -> status the runner answers a start with
 
 before(async () => {
@@ -110,7 +112,7 @@ before(async () => {
         return res.end(JSON.stringify(out));
       }
       if (req.url.startsWith('/api/appliances/inspect')) {
-        out = { name: 'From VirtualBox', os: 'windows', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
+        out = { name: 'From VirtualBox', os: 'windows', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '', ...(/name=old/.test(req.url) ? { winVersion: 'xp', firmware: 'bios', memoryMB: 128 } : {}) };
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify(out));
       }
@@ -127,6 +129,7 @@ before(async () => {
       else if (m && m[2] === 'prepare' && JSON.parse(body).name === 'big image') out = { ok: true, sizes: { boot: 12 } };
       else if (m && m[2] === 'backup') out = { id: 'j1', state: 'running' };
       else if (m && m[2] === 'files') out = req.method === 'PUT' ? { path: '/tmp/a.txt', bytes: body.length } : { dir: '/home', sep: '/', entries: [] };
+      else if (m && ['trash', 'clone'].includes(m[2]) && noFiles.has(m[1])) { res.writeHead(404, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'VM not found' })); }
       else if (m && m[2] === 'trash' && req.method === 'POST') {
         const entry = JSON.parse(body).entry;
         const t = { key: `${m[1]}-${1767225600000 + trashed.length}`, id: m[1], name: entry?.name, deletedAt: '2026-01-01T00:00:00.000Z', available: true, bytes: 1000, entry };
@@ -146,6 +149,7 @@ before(async () => {
       else if (m && m[2] === 'resume') paused.delete(m[1]);
       else if (m && m[2] === 'suspend' && req.method === 'POST') { running.delete(m[1]); paused.delete(m[1]); suspended.add(m[1]); out = { ok: true, bytes: 1234 }; }
       else if (m && m[2] === 'suspend' && req.method === 'DELETE') suspended.delete(m[1]);
+      else if (m && m[2] === 'disks' && req.method === 'POST' && diskFiles.has(`${m[1]} ${JSON.parse(body).diskId}`)) { res.writeHead(409, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'That disk already exists' })); }
       else if (m && m[2] === 'disks' && req.method === 'POST') out = { ok: true, sizeGB: JSON.parse(body).sizeGB };
       else if (req.method === 'POST' && req.url === '/api/filechecks') out = { id: 'fck00000001', state: 'uploading' };
       else if (req.url.endsWith('/check-readiness')) out = answers.readiness;

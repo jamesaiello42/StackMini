@@ -16,6 +16,7 @@ import { withVm } from './vmlock.js';
 import { checkImage, checkIsImage } from './imagecheck.js';
 import { autoInterface } from './network.js';
 import { vncScreenshot } from './vncshot.js';
+import { writeWhole } from './durable.js';
 import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR } from './util.js';
 
 const jobs = new Map(); // id -> the promise of its setup
@@ -67,7 +68,7 @@ function nudgeArp(iface) {
   for (const ip of list) sock.send(msg, 9, ip, () => { if (--left === 0) sock.close(); }); // 9 = discard
 }
 
-/** The host name a Linux VM got from its cloud-init seed; a clone has no seed but keeps the name. */
+/** The host name a Linux VM got from its cloud-init seed. Clones made by older versions have no seed and kept the name. */
 export function guestHostname(id) {
   const p = paths(id);
   try {
@@ -285,9 +286,13 @@ async function growDisk(spec) {
 
 export async function start(spec) {
   const p = paths(spec.id);
-  const st = readState(p);
-  if (!st || st.state !== 'ready') throw new Error(st?.state === 'creating' ? (isLinux(spec) ? 'The VM is still being set up' : 'macOS is still being installed') : 'VM is not ready');
-  if (status(spec.id).running) return { ok: true, already: true };
+  const { install, running } = status(spec.id);
+  if (install === 'creating') { // "This VM is busy" is not a failed start: the page doesn't keep it as one
+    const what = isLinux(spec) ? "it's still being set up" : 'macOS is still being installed';
+    throw Object.assign(new Error(`This VM is busy: ${what}. Try again when that has finished.`), { status: 409 });
+  }
+  if (install !== 'ready') throw Object.assign(new Error('VM is not ready'), { status: 409 });
+  if (running) return { ok: true, already: true };
   if (!which('tart')) throw new Error('tart not found. Install it with: brew install openai/tools/tart');
   await undoCutOffRestore(spec.id);
   await applySettings(spec).catch((e) => console.error(`VM ${spec.id}: its settings weren't all applied: ${e.message}`));
@@ -398,7 +403,7 @@ export async function stop(id, { force = false } = {}) {
     // `tart run` ask the guest to shut down (the power button), which syncs its disks first.
     try { process.kill(st.pid, 'SIGUSR2'); } catch {}
     for (let i = 0; i < 120 && pidAlive(st.pid); i++) await sleep(500);
-    if (pidAlive(st.pid)) await run(which('tart'), ['stop', vmName(id), '--timeout', '5']).catch(() => process.kill(st.pid, 'SIGTERM'));
+    if (pidAlive(st.pid)) await run(which('tart'), ['stop', vmName(id), '--timeout', '5']).catch(() => { try { process.kill(st.pid, 'SIGTERM'); } catch {} }); // it may have ended just now
   } else {
     // `tart stop` cuts a macOS VM's power too, and files saved seconds before are lost. The same
     // request makes macOS ask "Are you sure you want to shut down?" and wait for an answer, for as
@@ -410,7 +415,7 @@ export async function stop(id, { force = false } = {}) {
 }
 
 export async function reset() {
-  throw new Error('Reset is not supported for VMs run by Virtualization.framework; stop and start instead');
+  throw Object.assign(new Error('Reset is not supported for VMs run by Virtualization.framework; stop and start instead'), { status: 400 });
 }
 
 /** Deletes a VM from Tart's storage. One that isn't there is fine; one that stays there isn't. */
@@ -462,14 +467,15 @@ export function log(id) {
   return { install: tailFile(p.createLog, 16 * 1024), run: tailFile(p.runLog, 16 * 1024), previous: tailFile(p.lastRunLog, 16 * 1024) };
 }
 
-export async function setTemplate() {
+export async function setTemplate(id, on) {
+  if (on) requireReady(id, 'make it a template');
   return { ok: true }; // Tart clones are copy-on-write (APFS), so templates need no special handling
 }
 
 export const clone = (id, spec) => withVm(id, 'being cloned', () => cloneFrom(id, spec), { shared: true });
 
 async function cloneFrom(id, spec) {
-  if (status(id).running) throw Object.assign(new Error('Shut the VM down before you clone it'), { status: 409 });
+  requireReady(id, 'clone it');
   await undoCutOffRestore(id);
   const p = paths(spec.id);
   fs.mkdirSync(p.dir, { recursive: true });
@@ -478,8 +484,9 @@ async function cloneFrom(id, spec) {
   try {
     await spawnLogged(which('tart'), ['clone', vmName(id), vmName(spec.id)], p.createLog);
     await applySettings(spec);
-    const hostname = guestHostname(id);
-    writeState(p, { state: 'ready', ...(hostname ? { hostname } : {}) });
+    // as for QEMU VMs: a new cloud-init instance, so the copy gets its own host name, SSH host keys and the user it was given
+    if (isLinux(spec) && spec.cloudInit) fs.writeFileSync(p.seed, linuxSeed(spec));
+    writeState(p, { state: 'ready' });
   } catch (e) {
     writeState(p, { state: 'error', error: e.message });
     throw e;
@@ -497,7 +504,7 @@ const restoring = (id) => `${vmName(id)}.restoring`;
 const beforeRestore = (id) => `${vmName(id)}.before-restore`;
 const snapFile = (id) => path.join(paths(id).dir, 'snapshots.json');
 const readSnaps = (id) => { try { return JSON.parse(fs.readFileSync(snapFile(id), 'utf8')); } catch { return []; } };
-const writeSnaps = (id, list) => fs.writeFileSync(snapFile(id), JSON.stringify(list, null, 2));
+const writeSnaps = (id, list) => writeWhole(snapFile(id), JSON.stringify(list, null, 2));
 const err = (m, status = 400) => Object.assign(new Error(m), { status });
 
 /** A restore that was cut off between its two renames left no VM under the VM's name: put the old one back. */
@@ -529,7 +536,12 @@ export async function createSnapshot(id, name) {
   const list = readSnaps(id);
   if (list.some((x) => x.name === name)) throw err('A snapshot with that name exists');
   await run(which('tart'), ['clone', vmName(id), snapName(id, name)]);
-  writeSnaps(id, [...list, { name, created: new Date().toISOString() }]);
+  try {
+    writeSnaps(id, [...list, { name, created: new Date().toISOString() }]);
+  } catch (e) {
+    await deleteFromTart(snapName(id, name)).catch(() => {}); // not in the list, nobody could delete it
+    throw e;
+  }
   return { ok: true, live: false };
 }
 

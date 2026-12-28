@@ -102,7 +102,10 @@ async function withMonitor(id, fn) {
   }
 }
 
-/** Copies all disks of a running VM as they are at one moment. copies: [{ disk, target }] */
+/**
+ * Copies all disks of a running VM as they are at one moment. copies: [{ disk, target }]; one whose
+ * disk the VM doesn't have is taken out of the list.
+ */
 export async function liveCopy(id, copies, onPct, room = () => {}) {
   copyingLive.add(id);
   const nodes = [];
@@ -133,6 +136,10 @@ async function beginCopies(s, id, copies, nodes) {
   // a backup that was cut off by a restart of the runner still goes on in QEMU
   const old = (await s.cmd('query-named-block-nodes', { flat: true })).map((n) => n['node-name']).filter((n) => NODE_RE.test(n));
   if (old.length) await dropCopies(s, old);
+  // A disk that was being added while StackMini stopped leaves a file that isn't one of the VM's disks.
+  // Asked to copy a drive that it doesn't have together with others, QEMU never answers again.
+  const drives = (await s.cmd('query-block')).map((b) => b.device);
+  copies.splice(0, copies.length, ...copies.filter((c) => drives.includes(c.disk.drive)));
   for (const { disk, target } of copies) {
     const { stdout } = await run(which('qemu-img'), ['info', '-U', '--output=json', disk.file]);
     const size = JSON.parse(stdout)['virtual-size'];
@@ -174,7 +181,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
     const src = vmDir(id);
     let live = false;
     if (spec.engine === 'tart') {
-      if (tart.status(id).running) throw new Error('Shut down macOS VMs before backing them up');
+      if (tart.status(id).running) throw new Error('Shut the VM down before you back it up: macOS and Rosetta VMs can only be backed up while they are off');
       job.phase = 'exporting';
       await run(which('tart'), ['export', `vmm-${id}`, path.join(partial, 'vm.tvm')]);
     } else {
