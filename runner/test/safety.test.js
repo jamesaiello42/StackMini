@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ensureVars } from '../src/qemu-firmware.js';
+import { copyWhole } from '../src/durable.js';
 import { withVm, busyWith } from '../src/vmlock.js';
 import { checkImage, checkIsImage, filesNamedBy } from '../src/imagecheck.js';
 import { vmDir, isoDir, vmProcessAlive, which } from '../src/util.js';
@@ -634,6 +636,40 @@ esac
   }
 });
 
+/** The drive is full: half of a file whose name has `part` in it gets there. */
+function fullDrive(part, how = 'writeFileSync') {
+  const real = fs[how];
+  return mock.method(fs, how, (a, b, ...rest) => {
+    const file = how === 'copyFileSync' ? b : a;
+    if (!String(file).includes(part)) return real(a, b, ...rest);
+    fs.closeSync(fs.openSync(file, 'w'));
+    throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+  });
+}
+
+test('a full drive leaves no half UEFI variables, with which a VM would never start again', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-vars-'));
+  const p = { dir, vars: path.join(dir, 'efi-vars.fd') };
+  const fw = { code: path.join(dir, 'code'), vars: path.join(dir, 'template') };
+  fs.writeFileSync(fw.code, 'code');
+  fs.writeFileSync(fw.vars, 'vars');
+  try {
+    const full = fullDrive('efi-vars.fd', 'copyFileSync');
+    assert.throws(() => ensureVars(p, fw), /ENOSPC/);
+    full.mock.restore();
+    assert.ok(!fs.existsSync(p.vars));
+    ensureVars(p, fw);
+    assert.equal(fs.readFileSync(p.vars, 'utf8'), 'vars');
+
+    // going back to a snapshot copies over the variables that are there
+    const again = fullDrive('efi-vars.fd', 'copyFileSync');
+    assert.throws(() => copyWhole(fw.code, p.vars), /ENOSPC/);
+    again.mock.restore();
+    assert.equal(fs.readFileSync(p.vars, 'utf8'), 'vars');
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['code', 'efi-firmware.txt', 'efi-vars.fd', 'template']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("macOS VMs: a restore never leaves you without the VM, and a disk Tart couldn't delete isn't forgotten", async () => {
   const tart = await import('../src/tart.js');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tart-'));
@@ -678,6 +714,12 @@ esac
     assert.equal(disk(), 'first');
     assert.equal(JSON.parse(fs.readFileSync(at('vmm-tartsafe1', 'config.json'), 'utf8')).macAddress, 'bb', 'keeps its network address');
     assert.deepEqual(names(), ['vmm-tartsafe1', 'vmm-tartsafe1.snap.one', 'vmm-tartsafe1.snap.two']);
+
+    const full = fullDrive('snapshots.json');
+    await assert.rejects(tart.createSnapshot('tartsafe1', 'three'), /ENOSPC/);
+    full.mock.restore();
+    assert.deepEqual((await tart.listSnapshots('tartsafe1')).map((x) => x.name), ['one', 'two'], 'the list is whole');
+    assert.ok(!names().includes('vmm-tartsafe1.snap.three'), 'no copy that no one can see');
 
     failOn('delete vmm-tartsafe1.snap.two');
     await assert.rejects(tart.deleteSnapshot('tartsafe1', 'two'), /still there/);

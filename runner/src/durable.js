@@ -20,3 +20,17 @@ export async function onDisk(p) {
     await h.close();
   }
 }
+
+/** Puts a small file in place in one step: on a full drive the one that was there stays, never half a new one. */
+function inOneStep(file, make) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    make(tmp);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+export const writeWhole = (file, data) => inOneStep(file, (tmp) => fs.writeFileSync(tmp, data));
+export const copyWhole = (src, file) => inOneStep(file, (tmp) => fs.copyFileSync(src, tmp));

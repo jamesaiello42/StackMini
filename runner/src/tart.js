@@ -16,6 +16,7 @@ import { withVm } from './vmlock.js';
 import { checkImage, checkIsImage } from './imagecheck.js';
 import { autoInterface } from './network.js';
 import { vncScreenshot } from './vncshot.js';
+import { writeWhole } from './durable.js';
 import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR } from './util.js';
 
 const jobs = new Map(); // id -> the promise of its setup
@@ -503,7 +504,7 @@ const restoring = (id) => `${vmName(id)}.restoring`;
 const beforeRestore = (id) => `${vmName(id)}.before-restore`;
 const snapFile = (id) => path.join(paths(id).dir, 'snapshots.json');
 const readSnaps = (id) => { try { return JSON.parse(fs.readFileSync(snapFile(id), 'utf8')); } catch { return []; } };
-const writeSnaps = (id, list) => fs.writeFileSync(snapFile(id), JSON.stringify(list, null, 2));
+const writeSnaps = (id, list) => writeWhole(snapFile(id), JSON.stringify(list, null, 2));
 const err = (m, status = 400) => Object.assign(new Error(m), { status });
 
 /** A restore that was cut off between its two renames left no VM under the VM's name: put the old one back. */
@@ -535,7 +536,12 @@ export async function createSnapshot(id, name) {
   const list = readSnaps(id);
   if (list.some((x) => x.name === name)) throw err('A snapshot with that name exists');
   await run(which('tart'), ['clone', vmName(id), snapName(id, name)]);
-  writeSnaps(id, [...list, { name, created: new Date().toISOString() }]);
+  try {
+    writeSnaps(id, [...list, { name, created: new Date().toISOString() }]);
+  } catch (e) {
+    await deleteFromTart(snapName(id, name)).catch(() => {}); // not in the list, nobody could delete it
+    throw e;
+  }
   return { ok: true, live: false };
 }
 
