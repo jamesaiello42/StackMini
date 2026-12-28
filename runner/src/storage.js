@@ -6,13 +6,13 @@
 // Everything else in the runner keeps using <data>/vms/<id>, so it works the same either way.
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, DEFAULT_VMS_DIR, DEFAULT_ISO_DIR, LIBRARY_RE, readStorage, writeStorage, isoDir, vmsDir, vmDir, run, which } from './util.js';
+import { DATA_DIR, DEFAULT_VMS_DIR, DEFAULT_ISO_DIR, LIBRARY_RE, readStorage, writeStorage, isoDir, vmsDir, vmDir, run, which, bad } from './util.js';
 import { onDisk } from './durable.js';
 
 const MARKER = 'vm-manager-vm.json';
 const SYSTEM_DIRS = ['/System', '/bin', '/sbin', '/usr', '/etc', '/private/etc', '/dev', '/proc', '/sys', '/boot', '/var/run', '/private/var/run'];
-const bad = (m, status = 400) => Object.assign(new Error(m), { status });
-const inside = (child, parent) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
+/** Is this path the folder itself, or somewhere in it? */
+export const inside = (child, parent) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 
 /** Free space of the drive a folder is on, in bytes (null if unknown). */

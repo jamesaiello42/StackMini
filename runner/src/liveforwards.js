@@ -3,9 +3,8 @@
 import fs from 'node:fs';
 import { qmp } from './qmp.js';
 import { paths, status, err409 } from './qemu-paths.js';
-import { addFront, dropFront, withInnerPorts } from './fronts.js';
+import { addFront, dropFront, withInnerPorts, validPort } from './fronts.js';
 
-const validPort = (p) => Number.isInteger(p) && p > 0 && p < 65536;
 /** { proto, host, guest } with nothing else in it: these end up in a monitor command. */
 function clean(list) {
   if (!Array.isArray(list ?? [])) throw Object.assign(new Error('bad ports'), { status: 400 });

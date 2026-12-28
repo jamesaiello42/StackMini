@@ -4,14 +4,14 @@ import * as cpulimit from './cpulimit.js';
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readPid, sleep } from './util.js';
+import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readPid, sleep, bad } from './util.js';
 import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
 import { persistentUsbArgs } from './usb.js';
 import { identity } from './disguise.js';
 import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub } from './network.js';
 import { hostBlock } from './hostblock.js';
-import { removeVmDir } from './storage.js';
+import { removeVmDir, inside } from './storage.js';
 import { windowsDriversDisc, legacyWindows, LEGACY_NAME } from './windrivers.js';
 import { rdpForward, rdpPort } from './rdp.js';
 import { moveToTrash } from './trash.js';
@@ -725,7 +725,6 @@ export function audioDevice(spec) {
 
 /** A host folder that may be shared with a VM. Throws with a readable message otherwise. */
 export function checkSharePath(p) {
-  const bad = (m) => Object.assign(new Error(m), { status: 400 });
   if (typeof p !== 'string' || !path.isAbsolute(p) || p.split(/[\\/]/).includes('..')) throw bad('Shared folder must be an absolute path, e.g. /Users/you/Shared');
   let real;
   try {
@@ -736,7 +735,6 @@ export function checkSharePath(p) {
   if (!fs.statSync(real).isDirectory()) throw bad(`${p} is not a folder`);
   if (real === '/') throw bad("Don't share the whole disk; pick a folder");
   const data = fs.realpathSync(DATA_DIR);
-  const inside = (child, parent) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
   if (inside(data, real) || inside(real, data)) throw bad(`Can't share ${p}: it contains (or is inside) StackMini's data folder, which holds every VM's disk. Pick another folder.`);
   // VM folders elsewhere (the VM folder from Settings, VMs moved to other drives)
   const vmFolders = [vmsDir()];

@@ -6,11 +6,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { isoDir, libraryPath, LIBRARY_RE } from './util.js';
+import { isoDir, libraryPath, LIBRARY_RE, bad } from './util.js';
 import { libraryMoving } from './storage.js';
 import { roomCheck, roomStream } from './imgconvert.js';
 
-const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const downloads = new Map(); // id -> { id, name, url, received, total, state, error, controller }
 const uploads = new Set(); // names being uploaded
 

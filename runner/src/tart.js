@@ -17,7 +17,7 @@ import { checkImage, checkIsImage } from './imagecheck.js';
 import { autoInterface } from './network.js';
 import { vncScreenshot } from './vncshot.js';
 import { writeWhole } from './durable.js';
-import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR } from './util.js';
+import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR, bad } from './util.js';
 
 const jobs = new Map(); // id -> the promise of its setup
 const setups = new Map(); // id -> { child, cancelled }: a setup that is going on, so deleting the VM can stop it
@@ -446,7 +446,7 @@ export async function remove(id) {
   await sleep(500);
   const bin = which('tart');
   // without Tart nothing can be deleted, but its files may well be there
-  if (!bin && fs.existsSync(tartVmDir(vmName(id)))) throw err("Tart isn't installed any more, so StackMini can't delete this VM's disk. Install Tart again, then delete the VM.", 409);
+  if (!bin && fs.existsSync(tartVmDir(vmName(id)))) throw bad("Tart isn't installed any more, so StackMini can't delete this VM's disk. Install Tart again, then delete the VM.", 409);
   if (bin) {
     // the VM's folder here goes last: without it nothing shows that Tart still has these
     for (const sn of readSnaps(id)) await deleteFromTart(snapName(id, sn.name));
@@ -505,7 +505,6 @@ const beforeRestore = (id) => `${vmName(id)}.before-restore`;
 const snapFile = (id) => path.join(paths(id).dir, 'snapshots.json');
 const readSnaps = (id) => { try { return JSON.parse(fs.readFileSync(snapFile(id), 'utf8')); } catch { return []; } };
 const writeSnaps = (id, list) => writeWhole(snapFile(id), JSON.stringify(list, null, 2));
-const err = (m, status = 400) => Object.assign(new Error(m), { status });
 
 /** A restore that was cut off between its two renames left no VM under the VM's name: put the old one back. */
 async function undoCutOffRestore(id) {
@@ -514,9 +513,9 @@ async function undoCutOffRestore(id) {
 }
 
 function requireReady(id, what) {
-  if (status(id).running) throw err(`Shut the VM down before you ${what}`, 409);
+  if (status(id).running) throw bad(`Shut the VM down before you ${what}`, 409);
   const st = readState(paths(id));
-  if (!st || st.state !== 'ready') throw err('The VM is not ready', 409);
+  if (!st || st.state !== 'ready') throw bad('The VM is not ready', 409);
 }
 
 /** The VM's config.json in Tart's storage (for keeping its MAC address across a restore). */
@@ -530,11 +529,11 @@ export async function listSnapshots(id) {
 }
 
 export async function createSnapshot(id, name) {
-  if (!SNAP_RE.test(name || '')) throw err('Snapshot names: letters, numbers, . _ - (max 40)');
+  if (!SNAP_RE.test(name || '')) throw bad('Snapshot names: letters, numbers, . _ - (max 40)');
   requireReady(id, 'take a snapshot');
   await undoCutOffRestore(id);
   const list = readSnaps(id);
-  if (list.some((x) => x.name === name)) throw err('A snapshot with that name exists');
+  if (list.some((x) => x.name === name)) throw bad('A snapshot with that name exists');
   await run(which('tart'), ['clone', vmName(id), snapName(id, name)]);
   try {
     writeSnaps(id, [...list, { name, created: new Date().toISOString() }]);
@@ -546,9 +545,9 @@ export async function createSnapshot(id, name) {
 }
 
 export async function restoreSnapshot(id, name) {
-  if (!SNAP_RE.test(name || '')) throw err('bad snapshot name');
+  if (!SNAP_RE.test(name || '')) throw bad('bad snapshot name');
   requireReady(id, 'restore a snapshot');
-  if (!readSnaps(id).some((x) => x.name === name)) throw err('No such snapshot', 404);
+  if (!readSnaps(id).some((x) => x.name === name)) throw bad('No such snapshot', 404);
   const bin = which('tart');
   const tmp = restoring(id);
   const old = beforeRestore(id);
@@ -581,7 +580,7 @@ export async function restoreSnapshot(id, name) {
 }
 
 export async function deleteSnapshot(id, name) {
-  if (!SNAP_RE.test(name || '')) throw err('bad snapshot name');
+  if (!SNAP_RE.test(name || '')) throw bad('bad snapshot name');
   await deleteFromTart(snapName(id, name));
   writeSnaps(id, readSnaps(id).filter((x) => x.name !== name));
   return { ok: true };

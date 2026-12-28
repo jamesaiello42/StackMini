@@ -17,16 +17,23 @@ const MAX_REGISTRY = 32 * 1024 * 1024;
 const RECORD = Buffer.concat([Buffer.from([10, 0, 4, 0]), Buffer.from('SetupFlags', 'latin1'), Buffer.from([DONE & 0xff, DONE >> 8, 0, 0])]);
 const FLAG_AT = RECORD.length - 4;
 
-/** The FAT16 or FAT32 file system in the disk's first FAT partition, or null. read(offset, length) → Buffer */
-async function openFat(read) {
+/** The first partition whose 16-byte entry in the partition table is wanted, with where it starts and its boot sector. Or null. */
+async function firstPartition(read, wanted) {
   const mbr = await read(0, SECTOR);
   if (mbr.length < SECTOR || mbr.readUInt16LE(510) !== 0xaa55) return null;
-  const entries = [0, 1, 2, 3].map((i) => mbr.subarray(446 + i * 16, 462 + i * 16));
-  const part = entries.find((e) => [0x04, 0x06, 0x0b, 0x0c, 0x0e].includes(e[4]));
+  const entry = [0, 1, 2, 3].map((i) => mbr.subarray(446 + i * 16, 462 + i * 16)).find(wanted);
+  if (!entry) return null;
+  const start = entry.readUInt32LE(8) * SECTOR;
+  const boot = await read(start, SECTOR);
+  if (boot.length < SECTOR || boot.readUInt16LE(510) !== 0xaa55 || boot.readUInt16LE(11) !== SECTOR) return null;
+  return { entry, start, boot };
+}
+
+/** The FAT16 or FAT32 file system in the disk's first FAT partition, or null. read(offset, length) → Buffer */
+async function openFat(read) {
+  const part = await firstPartition(read, (e) => [0x04, 0x06, 0x0b, 0x0c, 0x0e].includes(e[4]));
   if (!part) return null;
-  const start = part.readUInt32LE(8) * SECTOR;
-  const b = await read(start, SECTOR);
-  if (b.length < SECTOR || b.readUInt16LE(510) !== 0xaa55 || b.readUInt16LE(11) !== SECTOR) return null;
+  const { start, boot: b } = part;
   const perCluster = b[13];
   const fats = b[16];
   const rootEntries = b.readUInt16LE(17);
@@ -80,18 +87,14 @@ async function openFat(read) {
  * Hard Disk...". Only an answer that the partition table and the boot sector agree on counts.
  */
 export async function diskGeometry(read) {
-  const mbr = await read(0, SECTOR);
-  if (mbr.length < SECTOR || mbr.readUInt16LE(510) !== 0xaa55) return null;
-  const entries = [0, 1, 2, 3].map((i) => mbr.subarray(446 + i * 16, 462 + i * 16));
-  const part = entries.find((e) => e[0] === 0x80 && [0x01, 0x04, 0x06, 0x0b, 0x0c, 0x0e].includes(e[4]));
+  const part = await firstPartition(read, (e) => e[0] === 0x80 && [0x01, 0x04, 0x06, 0x0b, 0x0c, 0x0e].includes(e[4]));
   if (!part) return null;
-  const b = await read(part.readUInt32LE(8) * SECTOR, SECTOR);
-  if (b.length < SECTOR || b.readUInt16LE(510) !== 0xaa55 || b.readUInt16LE(11) !== SECTOR) return null;
-  const sectors = b.readUInt16LE(24);
-  const heads = b.readUInt16LE(26);
+  const { entry, boot } = part;
+  const sectors = boot.readUInt16LE(24);
+  const heads = boot.readUInt16LE(26);
   if (sectors < 1 || sectors > 63 || heads < 1 || heads > 255) return null;
   // the partition ends on the last head and sector of a cylinder
-  return part[5] === heads - 1 && (part[6] & 63) === sectors ? { heads, sectors } : null;
+  return entry[5] === heads - 1 && (entry[6] & 63) === sectors ? { heads, sectors } : null;
 }
 
 /** The entry with this 8.3 name ('SYSTEM  DAT') in a folder's data. */

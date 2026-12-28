@@ -8,13 +8,12 @@
 // copy. `entry` is the web app's saved settings for the VM, so a restore brings everything back.
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, vmDir } from './util.js';
+import { DATA_DIR, vmDir, bad } from './util.js';
 import { vmLocation, markerId, writeMarker, lexists } from './storage.js';
 
 export const TRASH_DAYS = 7;
 export const TRASH_DIR = path.join(DATA_DIR, '.trash');
 const KEY_RE = /^[a-z0-9]{4,32}-\d{13}$/;
-const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 
 /** One line in <data>/audit.log (the web app writes there too). */
 export function audit(action, fields = {}) {

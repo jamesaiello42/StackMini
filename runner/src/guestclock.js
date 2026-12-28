@@ -3,10 +3,10 @@
 // service looks again, and until then web sites' certificates can look wrong. So StackMini sets it.
 import * as qemu from './qemu.js';
 import { withAgent, exec, isWindows } from './guestagent.js';
+import { sleep } from './util.js';
 
 const SLACK_MS = 60 * 60e3;
 const SMALL_MS = 1500;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Sets the VM's clock to this Mac's. Linux: with date, because the agent's own command needs hwclock, which small systems don't have. */
 export async function setClock(a, os) {

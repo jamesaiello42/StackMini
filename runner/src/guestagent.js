@@ -7,6 +7,7 @@
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
+import { err } from './util.js';
 
 const CHUNK = 1 << 20; // 1 MiB per guest-file-read/write
 
@@ -15,7 +16,6 @@ const CHUNK = 1 << 20; // 1 MiB per guest-file-read/write
 const MAX_HELD = 64 * 1024 ** 2;
 const MAX_LINES = 10_000;
 
-const err = (status, message) => Object.assign(new Error(message), { status });
 const NO_AGENT = 'The guest agent is not answering. Install it in the VM: Windows: virtio-win guest tools; Linux: the qemu-guest-agent package';
 
 const locks = new Map();

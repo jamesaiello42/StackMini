@@ -5,14 +5,13 @@ import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { which, run, libraryPath, isoDir } from './util.js';
+import { which, run, libraryPath, isoDir, bad } from './util.js';
 import { allDisks, paths, extraDiskFile, status } from './qemu.js';
 import { ensureVmDir, removeVmDir } from './storage.js';
 import { withVm } from './vmlock.js';
 import { checkImage } from './imagecheck.js';
 import { convert, roomCheck, roomStream } from './imgconvert.js';
 
-const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const xmlEsc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 
 // ---------- tar (ustar) ----------
