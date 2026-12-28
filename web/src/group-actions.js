@@ -2,7 +2,7 @@
 // goes on when a phone locks or the page is closed. Nothing is ever forced off.
 import express from 'express';
 import crypto from 'node:crypto';
-import { LONG, findVm, saveDb, runner, wrap, bad, audit, ensureBackupDir, refuseIfLocked, SUSPEND_MS } from './core.js';
+import { LONG, findVm, saveDb, runner, wrap, bad, audit, ensureBackupDir, refuseIfLocked, SUSPEND_MS, statusOf, sleep } from './core.js';
 import { stamp } from './schedule.js';
 import { startVm } from './vms.js';
 import { queueBackup } from './backups.js';
@@ -15,8 +15,6 @@ const MAX_VMS = 100;
 let job = null; // the one that runs, or the last one
 
 const OFF_WAIT_MS = parseInt(process.env.ORDER_OFF_WAIT_MS, 10) || 2 * 60_000;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const statusOf = (vm) => runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
 
 /** Does it to one VM as it is now, which can differ from when the page was drawn. Returns a note or null. */
 export async function runOne(action, vm, { snapshot } = {}) {

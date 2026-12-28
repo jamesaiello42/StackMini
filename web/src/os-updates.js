@@ -1,6 +1,6 @@
 // A Linux machine's own updates: how many are waiting, and installing them, through the guest agent.
 import express from 'express';
-import { LONG, saveDb, findVm, runner, wrap, bad, audit } from './core.js';
+import { LONG, saveDb, findVm, runner, wrap, bad, audit, sleep } from './core.js';
 import { stamp } from './schedule.js';
 import { vmForRun, runInVm } from './run-command.js';
 import { setNote } from './snap-notes.js';
@@ -11,7 +11,6 @@ const POLL_MS = parseInt(process.env.UPDATES_POLL_MS, 10) || 4000;
 const LONGEST_MS = 2 * 3600e3;
 const jobs = new Map(); // VM id -> { state: checking | snapshot | installing | done | failed, log?, error?, did? }
 const BUSY = ['checking', 'snapshot', 'installing'];
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function look(vm) {
   const found = readCheck(await runInVm(vm.id, CHECK));

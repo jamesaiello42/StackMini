@@ -72,13 +72,7 @@ export async function resolveEntry(entry) {
     return { url: new URL(filename, res.url || r.listing).href, filename };
   }
   if (r.fedora) {
-    const res = await fetch('https://fedoraproject.org/releases.json');
-    if (!res.ok) throw new Error(`Could not read Fedora release list (${res.status})`);
-    const list = (await res.json()).filter((x) => x.arch === r.fedora.arch && x.variant === r.fedora.variant
-      && /\.iso$/.test(x.link) && /^\d+$/.test(String(x.version)));
-    if (!list.length) throw new Error('No Fedora ISO found');
-    list.sort((a, b) => Number(b.version) - Number(a.version) || (a.link.includes('dvd') ? -1 : 1));
-    return { url: list[0].link, filename: list[0].link.split('/').pop() };
+    return newestFedora({ ...r.fedora, type: '.iso', what: 'ISO', better: (a) => (a.link.includes('dvd') ? -1 : 1) });
   }
   throw new Error('bad catalog entry');
 }
@@ -114,6 +108,17 @@ export const CLOUD_IMAGES = [
             x86_64: 'https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2' } },
 ];
 
+/** The file of the newest Fedora release that matches. better: which of two files of one release goes first. */
+async function newestFedora({ arch, variant, type, what, better }) {
+  const res = await fetch('https://fedoraproject.org/releases.json');
+  if (!res.ok) throw new Error(`Could not read Fedora release list (${res.status})`);
+  const list = (await res.json()).filter((x) => x.arch === arch && x.variant === variant
+    && String(x.link).endsWith(type) && /^\d+$/.test(String(x.version)));
+  if (!list.length) throw new Error(`No Fedora ${what} found`);
+  list.sort((a, b) => Number(b.version) - Number(a.version) || better(a, b));
+  return { url: list[0].link, filename: list[0].link.split('/').pop() };
+}
+
 export async function resolveCloudImage(entry, arch) {
   if (entry.urls) {
     const url = entry.urls[arch];
@@ -121,13 +126,7 @@ export async function resolveCloudImage(entry, arch) {
     return { url, filename: url.split('/').pop() };
   }
   if (entry.fedora) {
-    const res = await fetch('https://fedoraproject.org/releases.json');
-    if (!res.ok) throw new Error(`Could not read Fedora release list (${res.status})`);
-    const list = (await res.json()).filter((x) => x.arch === arch && x.variant === 'Cloud'
-      && /\.qcow2$/.test(x.link) && /^\d+$/.test(String(x.version)));
-    if (!list.length) throw new Error('No Fedora cloud image found');
-    list.sort((a, b) => Number(b.version) - Number(a.version) || (/Generic/.test(b.link) - /Generic/.test(a.link)));
-    return { url: list[0].link, filename: list[0].link.split('/').pop() };
+    return newestFedora({ arch, variant: 'Cloud', type: '.qcow2', what: 'cloud image', better: (a, b) => /Generic/.test(b.link) - /Generic/.test(a.link) });
   }
   throw new Error('bad cloud image entry');
 }

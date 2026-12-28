@@ -2,7 +2,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { FAKENET, fakenetUserData } from './fakenet.js';
-import { db, saveDb, findVm, runner, specFor, wrap, bad, audit } from './core.js';
+import { db, saveDb, findVm, runner, specFor, wrap, bad, audit, statusOf } from './core.js';
 import { validateVm } from './vm-fields.js';
 import { withStatus, quickCreate } from './provision.js';
 
@@ -17,7 +17,6 @@ const STOPPING_MS = 60_000; // how long shutting down may take
 const SLOW_MS = 20 * 60_000; // setting up normally takes a few minutes
 
 const fakenetVm = () => db.vms.find((v) => v.fakenet);
-const statusOf = (vm) => runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
 
 /** From now on the helper only ever sees the fakenet network. */
 function finish(vm) {

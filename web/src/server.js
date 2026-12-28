@@ -14,7 +14,7 @@ import { contentSecurityPolicy } from './csp.js';
 import { writeWhole } from './whole-file.js';
 import {
   DATA_DIR, RUNNER_URL, RUNNER_TOKEN, ADMIN_USER, db, saveDb, findVm, runner, isBusy, parseCookies,
-  sameOrigin, wrap, bad, audit, deviceLoginOn,
+  sameOrigin, wrap, bad, audit, deviceLoginOn, statusOf,
 } from './core.js';
 import { consoleRoutes, refuseUpgrade, consoleUpgrade, checkUpgrade, rdpUpgrade, shareUpgrade, shareRdpUpgrade } from './console.js';
 import { libraryRoutes } from './library.js';
@@ -399,7 +399,7 @@ async function onBoot() {
   if (sameBoot(bootedAt, db.settings.bootedAt)) return;
   for (const [i, vm] of auto.entries()) {
     try {
-      const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+      const st = await statusOf(vm);
       if (!st.running) {
         await startWhenFree(vm);
         saveDb();

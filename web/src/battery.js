@@ -1,7 +1,7 @@
 // Suspends the running VMs when the Mac has been on a battery or UPS for a while, before it runs
 // empty, and starts them again when the power is back. Off until it's turned on, on the Host page.
 import express from 'express';
-import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit } from './core.js';
+import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit, statusOf } from './core.js';
 import { alertOwner } from './alerts.js';
 import { runOne } from './group-actions.js';
 import { inOrder } from './start-order.js';
@@ -50,7 +50,7 @@ async function bringBack() {
     let step = 'drop';
     try {
       if (vm) {
-        const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+        const st = await statusOf(vm);
         step = nextStep({ how: x.how, running: st.running, touched: vm.lastAction?.at !== x.at, waited });
       }
       if (step === 'start') {
@@ -81,7 +81,7 @@ async function tick() {
   const news = watch.check(p, cfg);
   if (news === 'out') {
     const on = await Promise.all(db.vms.filter((v) => !v.pending && !v.template).map(async (vm) => {
-      const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`).catch(() => null);
+      const st = await statusOf(vm).catch(() => null);
       return st?.running && !st.paused ? vm.id : null;
     }));
     left = inOrder(on.filter(Boolean).map(findVm), 'suspend').map((vm) => vm.id);

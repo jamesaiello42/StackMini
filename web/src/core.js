@@ -279,6 +279,10 @@ export function qemuVmFor(req, { template = false } = {}) {
   return vm;
 }
 
+/** Whether the VM runs, and more, as the runner sees it now. */
+export const statusOf = (vm) => runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 /** Keeps the disks' real sizes, when the runner tells them ({ boot, d1, … } in GB). */
 export function rememberSizes(vm, sizes) {
   if (sizes?.boot) vm.diskGB = sizes.boot;
@@ -288,7 +292,7 @@ export function rememberSizes(vm, sizes) {
 /** Copies, backups and exports need the password: said at once (the page then asks for it), not by a job that fails later. */
 export async function refuseIfLocked(vm) {
   if (!vm.encrypted) return;
-  const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+  const st = await statusOf(vm);
   if (st.encryption?.locked) throw bad('This VM is encrypted and locked. Unlock it with its password first.', 423);
 }
 

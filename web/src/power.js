@@ -1,6 +1,6 @@
 // The power schedule and the timer: start VMs, and suspend or shut them down, at the times chosen on their page.
 import express from 'express';
-import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit, SUSPEND_MS } from './core.js';
+import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit, SUSPEND_MS, statusOf } from './core.js';
 import { powerDue, timerDue, POWER_WINDOW_MS } from './schedule.js';
 import { alertOwner } from './alerts.js';
 import { startVm } from './vms.js';
@@ -37,7 +37,7 @@ async function runDue(vm, { action, at, how = vm.power?.how, timer = null, late 
   if (late) return done({ ok: false, error: 'The Mac was asleep or off when the timer ended, so it was skipped' });
   let st;
   try {
-    st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+    st = await statusOf(vm);
   } catch (e) {
     return later(e.message);
   }

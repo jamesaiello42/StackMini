@@ -4,22 +4,25 @@ import { saveDb, runner, actionOf, wrap, bad, audit, qemuVm, runnerStream } from
 
 export const guestRoutes = express.Router();
 
+// Files in and out of a running VM, for the owner here and for a share link in share-links.js.
+export const guestInfo = (vm) => runner('GET', `/api/vms/${vm.id}/guest`, null, 30000);
+export const listFiles = (vm, req) => runner('GET', `/api/vms/${vm.id}/files?path=${encodeURIComponent(req.query.path || '')}`, null, 60000);
+/** Where an upload goes: the folder and the name in its address. */
+export const uploadPlace = (req) => ({ dir: String(req.query.dir || ''), name: String(req.query.name || 'file') });
+export const uploadFile = (vm, req, res) => runnerStream('PUT', `/api/vms/${vm.id}/files?${new URLSearchParams(uploadPlace(req))}`, req, res);
+export const downloadFile = (vm, req, res) => runnerStream('GET', `/api/vms/${vm.id}/files/download?path=${encodeURIComponent(req.query.path || '')}`, null, res);
+
 guestRoutes.get('/api/vms/:id/guest', wrap(async (req, res) => {
-  const vm = qemuVm(req);
-  res.json(await runner('GET', `/api/vms/${vm.id}/guest`, null, 30000));
+  res.json(await guestInfo(qemuVm(req)));
 }));
 guestRoutes.get('/api/vms/:id/files', wrap(async (req, res) => {
-  const vm = qemuVm(req);
-  res.json(await runner('GET', `/api/vms/${vm.id}/files?path=${encodeURIComponent(req.query.path || '')}`, null, 60000));
+  res.json(await listFiles(qemuVm(req), req));
 }));
 guestRoutes.put('/api/vms/:id/files', wrap(async (req, res) => {
-  const vm = qemuVm(req);
-  const q = new URLSearchParams({ dir: String(req.query.dir || ''), name: String(req.query.name || 'file') });
-  await runnerStream('PUT', `/api/vms/${vm.id}/files?${q}`, req, res);
+  await uploadFile(qemuVm(req), req, res);
 }));
 guestRoutes.get('/api/vms/:id/files/download', wrap(async (req, res) => {
-  const vm = qemuVm(req);
-  await runnerStream('GET', `/api/vms/${vm.id}/files/download?path=${encodeURIComponent(req.query.path || '')}`, null, res);
+  await downloadFile(qemuVm(req), req, res);
 }));
 guestRoutes.post('/api/vms/:id/shares/:tag/mount', wrap(async (req, res) => {
   const vm = qemuVm(req);

@@ -1,6 +1,6 @@
 // Your own containers on a Linux machine: the Containers card on its page, and the form for a Compose
 // file or Dockerfile, which the App server dialog has too.
-import { $, $$, esc, state, api, act, toast, modal } from '/common.js';
+import { $, $$, esc, state, api, act, toast, modal, lastCall } from '/common.js';
 import { linkTarget } from '/links.js';
 
 const SAYS = { running: ['Running', 'ok-tag'], partly: ['Partly running', 'warn-tag'], restarting: ['Keeps restarting', 'err-tag'], stopped: ['Not running', 'warn-tag'] };
@@ -157,7 +157,7 @@ function row(vm, c, { job, answers }) {
 export async function drawContainers(vm, ports = () => {}) {
   const box = $('#containers-now');
   if (!box) return;
-  const turn = (box.dataset.turn = String(Number(box.dataset.turn || 0) + 1)); // the last call draws
+  const current = lastCall(box);
   const url = `/api/vms/${vm.id}/containers`;
   const again = () => drawContainers(vm, ports);
   $('#container-new').onclick = () => deployContainerModal(vm, null, again);
@@ -196,12 +196,12 @@ export async function drawContainers(vm, ports = () => {}) {
   draw(last);
   for (;;) {
     const now = await api('GET', url).catch(() => null);
-    if (!box.isConnected || box.dataset.turn !== turn) return;
+    if (!current()) return;
     // the same answer again changes nothing, so a tap at that moment isn't swallowed
     if (now && JSON.stringify(now) !== JSON.stringify(last)) { last = now; draw(now); }
     if (!vm.status?.running && !DOING[last?.job?.state]) return;
     const busy = DOING[last?.job?.state] || (last?.containers.length && !last.answers);
     await new Promise((r) => setTimeout(r, busy ? 3000 : 30000));
-    if (!box.isConnected || box.dataset.turn !== turn) return;
+    if (!current()) return;
   }
 }

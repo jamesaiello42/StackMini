@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { ShareStore, RateLimiter } from './shares.js';
 import { refuseIfProtected } from './protect.js';
 import { startVm } from './vms.js';
+import { guestInfo, listFiles, uploadPlace, uploadFile, downloadFile } from './guest.js';
 import {
   DATA_DIR, saveDb, findVm, runner, canResize, vncPassword, parseCookies, actionOf, wrap, bad, audit, clientIp,
-  runnerStream,
+  statusOf,
 } from './core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -67,7 +68,7 @@ shareGuestRoutes.get('/share/:token', (req, res) => {
 
 shareGuestRoutes.get('/api/share/:token', shareRoute(async (req, res, vm, share) => {
   let st = {};
-  try { st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`); } catch (e) { st = { error: e.message }; }
+  try { st = await statusOf(vm); } catch (e) { st = { error: e.message }; }
   // Tart's VNC server only listens on the Mac itself; without an answer there is no console yet
   const password = st.running ? await vncPassword(vm).catch(() => null) : null;
   const qemu = vm.engine === 'qemu';
@@ -104,26 +105,25 @@ const shareFiles = (fn) => shareRoute(async (req, res, vm, share) => {
   return fn(req, res, vm, share);
 });
 shareGuestRoutes.get('/api/share/:token/guest', shareFiles(async (req, res, vm) => {
-  res.json(await runner('GET', `/api/vms/${vm.id}/guest`, null, 30000));
+  res.json(await guestInfo(vm));
 }));
 shareGuestRoutes.get('/api/share/:token/files', shareFiles(async (req, res, vm) => {
-  res.json(await runner('GET', `/api/vms/${vm.id}/files?path=${encodeURIComponent(req.query.path || '')}`, null, 60000));
+  res.json(await listFiles(vm, req));
 }));
 shareGuestRoutes.put('/api/share/:token/files', shareFiles(async (req, res, vm, share) => {
-  const q = new URLSearchParams({ dir: String(req.query.dir || ''), name: String(req.query.name || 'file') });
-  audit(req, 'share-upload', vm, { shareId: share.id, dir: q.get('dir'), name: q.get('name') });
-  await runnerStream('PUT', `/api/vms/${vm.id}/files?${q}`, req, res);
+  audit(req, 'share-upload', vm, { shareId: share.id, ...uploadPlace(req) });
+  await uploadFile(vm, req, res);
 }));
 shareGuestRoutes.get('/api/share/:token/files/download', shareFiles(async (req, res, vm, share) => {
   audit(req, 'share-download', vm, { shareId: share.id, path: String(req.query.path || '') });
-  await runnerStream('GET', `/api/vms/${vm.id}/files/download?path=${encodeURIComponent(req.query.path || '')}`, null, res);
+  await downloadFile(vm, req, res);
 }));
 
 shareGuestRoutes.post('/api/share/:token/:action', actionOf('start', 'stop', 'reset'), shareRoute(async (req, res, vm, share) => {
   if (share.perm !== 'power') return res.status(403).json({ error: 'This link can\'t start or stop the machine.' });
   const a = req.params.action;
   if (vm.pending || vm.template) throw bad('This machine can\'t be started or stopped right now.', 409);
-  const st = await runner('GET', `/api/vms/${vm.id}/status?engine=${vm.engine}`);
+  const st = await statusOf(vm);
   if (a === 'start') {
     if (st.encryption?.locked) throw bad('This machine is locked. Ask its owner to unlock it.', 423);
     if (!st.running) { await startVm(vm); saveDb(); }

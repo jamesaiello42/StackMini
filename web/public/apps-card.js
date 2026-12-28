@@ -1,5 +1,5 @@
 // The Apps card on an app server's page: how far each app is, its address, first password and log.
-import { $, $$, esc, state, api, act, copyText, modal } from '/common.js';
+import { $, $$, esc, state, api, act, copyText, modal, lastCall } from '/common.js';
 import { linkTarget } from '/links.js';
 
 const SAYS = { waiting: ['Waiting', ''], installing: ['Installing…', 'warn-tag'], running: ['Running', 'ok-tag'], stopped: ['Not running', 'warn-tag'], failed: ['Failed, tries again', 'err-tag'] };
@@ -42,7 +42,7 @@ function showPassword(vm, app, { user, password }) {
 export async function drawApps(vm) {
   const box = $('#apps-now');
   if (!box) return;
-  const turn = (box.dataset.turn = String(Number(box.dataset.turn || 0) + 1)); // the last call draws
+  const current = lastCall(box);
   const url = `/api/vms/${vm.id}/apps`;
   const draw = (now) => {
     box.innerHTML = body(vm, now);
@@ -65,11 +65,11 @@ export async function drawApps(vm) {
   if (!vm.status?.running) return;
   for (;;) {
     const now = await api('GET', url).catch(() => null);
-    if (!box.isConnected || box.dataset.turn !== turn) return;
+    if (!current()) return;
     // the same answer again changes nothing, so a tap at that moment isn't swallowed
     if (now && JSON.stringify(now) !== JSON.stringify(last)) { last = now; draw(now); }
     const busy = !last?.answers || Object.values(last.apps).some((s) => s !== 'running');
     await new Promise((r) => setTimeout(r, busy ? 5000 : 30000));
-    if (!box.isConnected || box.dataset.turn !== turn) return;
+    if (!current()) return;
   }
 }
