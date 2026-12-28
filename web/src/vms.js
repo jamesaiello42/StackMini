@@ -71,6 +71,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
   if (src.pending) throw bad('That VM is still being set up', 409);
   const st = await runner('GET', `/api/vms/${src.id}/status?engine=${src.engine}`);
   if (st.running) throw bad('Shut the VM down before you clone it', 409);
+  if (st.install && st.install !== 'ready') throw bad('That VM is still being set up', 409); // macOS that is being installed
   await refuseIfLocked(src);
   const name = String(req.body?.name || `${src.name} copy`).slice(0, 64);
   if (!NAME_RE.test(name)) throw bad(NAME_MSG);

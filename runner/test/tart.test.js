@@ -14,6 +14,10 @@ test('macOS (Tart): an install cut off by a runner restart shows as failed, not 
   const st = tart.status(id);
   assert.equal(st.install, 'error');
   assert.match(st.installError, /runner restarted/);
+  await assert.rejects(tart.start({ id, os: 'macos' }), (e) => e.status === 409 && e.message === 'VM is not ready');
+  await assert.rejects(tart.setTemplate(id, true), /not ready/);
+  await assert.rejects(tart.clone(id, { id: 'tartcut2' }), /not ready/);
+  assert.ok(!fs.existsSync(vmDir('tartcut2')));
   fs.writeFileSync(`${vmDir(id)}/tart-state.json`, JSON.stringify({ state: 'ready' }));
   assert.equal(tart.status(id).install, 'ready');
   fs.rmSync(vmDir(id), { recursive: true, force: true });
