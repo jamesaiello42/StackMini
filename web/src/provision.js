@@ -144,6 +144,7 @@ async function makeQuick(b, req, extra) {
     const pk = Array.isArray(ci.packages) ? ci.packages : String(ci.packages || '').split(/[\s,]+/).filter(Boolean);
     ci.packages = [...new Set([...pk, 'qemu-guest-agent'])];
   }
+  if (b.portForwards && !Array.isArray(b.portForwards)) throw bad('invalid portForwards');
   const forwards = noForward ? [] : [{ proto: 'tcp', host: sshPort, guest: 22 }, ...(b.portForwards || [])];
   if (apps.length && !noForward) forwards.push(...await appForwards(apps, new Set([...used, ...forwards.map((f) => `tcp:${f.host}`)])));
   const base = { ...PROFILES.linux, os: 'linux', arch, cpus: 2, memoryMB: 2048, diskGB: 20, bootFromCd: false };

@@ -115,6 +115,18 @@ test('Quick create: two at the same moment get different SSH ports', async () =>
   for (const vm of both) await api('DELETE', `/api/vms/${vm.id}`);
 });
 
+test('uploads: a .json file that is sent as application/json arrives whole', async () => {
+  const text = '{"a": 1}\n';
+  const put = (p) => fetch(BASE + p, { method: 'PUT', headers: { cookie, 'x-vmm': '1', 'content-type': 'application/json' }, body: text, signal: AbortSignal.timeout(5000) });
+  assert.equal((await put('/api/isos/upload?name=from-a-script.img')).status, 200);
+  assert.equal(bodies['PUT /api/isos/upload'], text);
+  assert.equal((await api('DELETE', '/api/isos/from-a-script.img')).status, 200);
+  const vm = await (await api('POST', '/api/vms', { name: 'takes-files', os: 'linux', arch: 'aarch64' })).json();
+  assert.equal((await put(`/api/vms/${vm.id}/files?dir=/tmp&name=a.json`)).status, 200);
+  assert.equal(bodies[`PUT /api/vms/${vm.id}/files`], text);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
 test('Quick create validates cloud-init input', async () => {
   let r = await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', cloudInit: { username: 'dev' } });
   assert.equal(r.status, 400, 'needs a key or a password');
@@ -122,6 +134,9 @@ test('Quick create validates cloud-init input', async () => {
   assert.equal(r.status, 400);
   r = await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', cloudInit: { username: 'dev', sshKeys: ['not a key'] } });
   assert.equal(r.status, 400);
+  r = await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', cloudInit: { username: 'dev', password: 'x' }, portForwards: 1 });
+  assert.equal(r.status, 400);
+  assert.match((await r.json()).error, /portForwards/);
 });
 
 test('importing a disk image provisions in the background', async () => {

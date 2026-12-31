@@ -1814,3 +1814,23 @@ check("a machine's settings can be saved with any amount of memory it can have",
   }
   assert.equal(await api('aaaa0005', { memoryMB: 4096 }), 200);
 });
+
+check('a disc is the same under Drives & disks as in Settings, whichever changed it', async () => {
+  await open('#/', 'Machines');
+  await open('#/vm/aaaa0005', 'Stopped');
+  await page.until('its drives', () => document.querySelector('[data-slot=iso] [data-insert]'));
+  const disc = await page.run(() => [...document.querySelectorAll('[data-slot=iso] option')].map((o) => o.value).find(Boolean));
+  assert.ok(disc, 'the library has a disc');
+  const saved = async () => (await (await fetch('/api/vms/aaaa0005')).json()).iso || '';
+  const pick = (sel, value) => page.run((q, v) => { const el = document.querySelector(q); el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }, sel, value);
+  await pick('[data-slot=iso] select', disc);
+  await page.click('[data-slot=iso] [data-insert]');
+  await page.until('the disc in Settings', (d) => document.querySelector('#settings [name=iso]').value === d, disc);
+  await pick('#settings [name=iso]', '');
+  await page.until('the change to be noticed', () => document.querySelector('#settings.changed'));
+  await page.click('#settings [type=submit]');
+  await page.until('it to be saved', () => !document.querySelector('#settings.changed'));
+  assert.equal(await page.run(saved), '', 'taken out in Settings');
+  await page.until('an empty drive on the card', () => document.querySelector('[data-slot=iso] [data-eject]').disabled);
+  assert.deepEqual(page.problems, []);
+});

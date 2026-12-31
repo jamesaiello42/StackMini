@@ -128,7 +128,9 @@ app.use((req, res, next) => {
   res.set('Content-Security-Policy', CSP);
   next();
 });
-app.use('/api', express.json({ limit: '1mb' }));
+// a file that is sent up goes on to the runner as it is, also a .json one that a script calls application/json
+const UPLOAD = /^\/(isos\/upload|filechecks|(vms|share)\/[^/]+\/files)\/?$/;
+app.use('/api', express.json({ limit: '1mb', type: (req) => !(req.method === 'PUT' && UPLOAD.test(req.path)) && !!req.is('application/json') }));
 // Express 5 leaves req.body undefined when a request has no JSON body; handlers expect an object.
 app.use('/api', (req, _res, next) => { if (req.body === undefined) req.body = {}; next(); });
 
