@@ -415,6 +415,16 @@ test('shared folders, live: every folder that stays is mounted again, and one th
   assert.deepEqual(finish('a', 'b'), { mounted: ['a', 'b'], said: '' });
   assert.deepEqual(finish('a', 'gone'), { mounted: ['a'], said: 'FAILED gone\n' });
   assert.deepEqual(finish(), { mounted: [], said: '' });
+  // /proc/mounts writes a space as \040, and digits can follow it
+  const { PREPARE } = await import('../src/liveshares.js');
+  fs.writeFileSync(`${dir}/umount`, `#!/bin/sh\necho "$1" >> '${dir}/unmounted'\n`, { mode: 0o755 });
+  fs.writeFileSync(`${dir}/mounts`, 'a /mnt/My\\0402024 9p rw 0 0\nb /mnt/c\\134d 9p ro,x 0 0\n');
+  const r = spawnSync('/bin/sh', ['-c', PREPARE.replaceAll('/proc/mounts', `${dir}/mounts`), 'sh'], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.readFileSync(`${dir}/unmounted`, 'utf8'), '/mnt/My 2024\n/mnt/c\\d\n');
+  fs.writeFileSync(`${dir}/mkdir`, `#!/bin/sh\necho "$2" >> '${dir}/made'\n`, { mode: 0o755 });
+  spawnSync('/bin/sh', ['-c', FINISH.replaceAll('/sys/bus', `${dir}/bus`), 'sh', 'a\t/mnt/My\\0402024\trw'], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+  assert.equal(fs.readFileSync(`${dir}/made`, 'utf8'), '/mnt/My 2024\n');
 });
 
 test('mounting a shared folder in a VM: at every boot, and again when Read-only was switched', async (t) => {

@@ -55,6 +55,33 @@ test('behaviour report: on Linux, every place that cron, systemd, the desktop an
   assert.deepEqual(snap.autoruns.filter((x) => x.startsWith(dir)).map((x) => x.split(' ')[0].slice(dir.length + 1)).sort(), [...files].sort());
 });
 
+test('behaviour report: connections are also seen on Alpine, which has no ss', async (t) => {
+  const b = await import('../src/behaviour.js');
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync('/tmp/vmm-conns-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // only the part about connections, with the commands that this system has
+  const part = `${/^q\(\) .*$/m.exec(b.LINUX_SNAPSHOT)[0]}\nprintf '{"now":"","agent":0,"self":0,"processes":[],"autoruns":[${b.LINUX_SNAPSHOT.slice(b.LINUX_SNAPSHOT.indexOf('],"connections":['))}`;
+  for (const tool of ['awk', 'sed', 'tr']) fs.symlinkSync(execFileSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim(), path.join(dir, tool));
+  const seen = () => b.parseSnapshot(execFileSync('/bin/sh', ['-c', part], { encoding: 'utf8', env: { PATH: dir } })).connections;
+  assert.deepEqual(seen(), [], 'neither of them: none, and no error');
+  const says = (name, text) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\nwhile IFS= read -r l; do echo "$l"; done <<'E'\n${text}\nE\n`, { mode: 0o755 });
+  says('netstat', `Active Internet connections (servers and established)
+Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name
+tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      301/sshd
+tcp        0      1 10.0.2.15:41000         203.0.113.7:4444        SYN_SENT    412/sample x
+tcp        0      0 127.0.0.1:5000          127.0.0.1:41002         ESTABLISHED -
+tcp        0      0 :::22                   :::*                    LISTEN      301/sshd
+tcp        0      0 ::1:5000                ::1:41003               ESTABLISHED -
+tcp        0      0 fec0::15:41004          2001:db8::7:443         ESTABLISHED -`);
+  const both = [{ remote: '203.0.113.7', port: 4444, state: 'SYN_SENT', pid: 412 }, { remote: '2001:db8::7', port: 443, state: 'ESTABLISHED', pid: 0 }];
+  assert.deepEqual(seen(), both);
+  says('ss', `LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=301,fd=3))
+SYN-SENT 0 1 10.0.2.15:41000 203.0.113.7:4444 users:(("sample",pid=412,fd=3))
+ESTAB 0 0 [::1]:5000 [::1]:41003`);
+  assert.deepEqual(seen(), [{ ...both[0], state: 'SYN-SENT' }]);
+});
+
 test('behaviour report: the Linux scripts run and print what the parser reads', async (t) => {
   if (process.platform !== 'linux') return t.skip('Linux only');
   const b = await import('../src/behaviour.js');

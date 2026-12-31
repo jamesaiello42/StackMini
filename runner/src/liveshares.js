@@ -19,14 +19,18 @@ import { err } from './util.js';
 const key = (s) => `${s.tag}\0${s.path}\0${!!s.readonly}`;
 const sh = (a, script, values = [], opts) => ga.exec(a, '/bin/sh', ['-c', script, 'sh', ...values.map(String)], opts);
 
+// A path from /proc/mounts ("\040" is a space) as it is. printf's %b wants \0040: from \0402024, "My 2024", it would take \0402
+const REAL = `real() { printf '%b' "$(printf '%s' "$1" | sed 's/\\\\\\([0-7][0-7][0-7]\\)/\\\\0\\1/g')"; }`;
+
 // Step 1: list the 9p mounts ("tag<TAB>mountpoint<TAB>ro|rw"), unmount them, unplug removed shares
-const PREPARE = `set -u
+export const PREPARE = `set -u
+${REAL}
 mounts=$(awk '$3=="9p" { ro = ($4 ~ /(^|,)ro(,|$)/) ? "ro" : "rw"; print $1 "\\t" $2 "\\t" ro }' /proc/mounts)
 printf '%s\\n' "$mounts"
-undo() { printf '%s\\n' "$mounts" | while IFS="$(printf '\\t')" read -r t m r; do [ -n "$t" ] && mount -t 9p -o "trans=virtio,version=9p2000.L,msize=524288,$r" "$t" "$(printf '%b' "$m")" 2>/dev/null; done; }
+undo() { printf '%s\\n' "$mounts" | while IFS="$(printf '\\t')" read -r t m r; do [ -n "$t" ] && mount -t 9p -o "trans=virtio,version=9p2000.L,msize=524288,$r" "$t" "$(real "$m")" 2>/dev/null; done; }
 for m in $(awk '$3=="9p" {print $2}' /proc/mounts); do
-  if ! umount "$(printf '%b' "$m")" 2>/dev/null; then
-    echo "BUSY $(printf '%b' "$m")" >&2
+  if ! umount "$(real "$m")" 2>/dev/null; then
+    echo "BUSY $(real "$m")" >&2
     undo
     exit 3
   fi
@@ -44,7 +48,8 @@ exit 0`;
 // Step 4: find the new devices, mount the shares that were mounted before
 // (sysfs mount_tag ends in a NUL byte, hence the tr). The line end after the list matters: without it,
 // read skips the last line, and that folder stays unmounted
-export const FINISH = `echo 1 > /sys/bus/pci/rescan
+export const FINISH = `${REAL}
+echo 1 > /sys/bus/pci/rescan
 modprobe 9pnet_virtio 2>/dev/null
 sleep 1
 printf '%s\\n' "$1" | while IFS="$(printf '\\t')" read -r t m r; do
@@ -52,7 +57,7 @@ printf '%s\\n' "$1" | while IFS="$(printf '\\t')" read -r t m r; do
   ok=
   for d in /sys/bus/virtio/devices/*; do
     [ "$(tr -d '\\000' < "$d/mount_tag" 2>/dev/null)" = "$t" ] || continue
-    mp=$(printf '%b' "$m")
+    mp=$(real "$m")
     mkdir -p "$mp"
     mount -t 9p -o "trans=virtio,version=9p2000.L,msize=524288,$r" "$t" "$mp" && ok=1
   done

@@ -185,10 +185,15 @@ s=''; for f in /etc/crontab /etc/cron.d/* /etc/cron.hourly/* /etc/cron.daily/* /
   /etc/profile /etc/profile.d/* /etc/bash.bashrc /etc/bashrc /home/*/.bashrc /home/*/.profile /home/*/.bash_profile /home/*/.bash_login /home/*/.zshrc /home/*/.zprofile /root/.bashrc /root/.profile /root/.bash_profile /root/.bash_login /root/.zshrc /root/.zprofile; do
   [ -f "$f" ] || continue; printf '%s"%s %s"' "$s" "$(q "$f")" "$(sha256sum "$f" 2>/dev/null | cut -c1-12)"; s=','; done
 printf '],"connections":['
-s=''; if command -v ss >/dev/null; then ss -Htanp 2>/dev/null | while read -r st rq sq loc rem rest; do
-  case "$rem" in 127.*|'[::1]'*|'*:*'|0.0.0.0:*|'[::]:'*) continue;; esac
+# Alpine and other small systems have no ss, but BusyBox's netstat: its lines are put in the same order
+conns() {
+  if command -v ss >/dev/null; then ss -Htanp 2>/dev/null
+  else { netstat -Wtanp 2>/dev/null || netstat -tanp 2>/dev/null; } | awk '$1 ~ /^tcp/ { split($7, p, "/"); print $6, $2, $3, $4, $5, "pid=" p[1] "," }'; fi
+}
+s=''; conns | while read -r st rq sq loc rem rest; do
+  case "$rem" in 127.*|'[::1]'*|::1:*|'[::ffff:127.'*|::ffff:127.*|'*:*'|0.0.0.0:*|'[::]:'*|:::*) continue;; esac
   p=\${rest#*pid=}; p=\${p%%,*}; case "$p" in ''|*[!0-9]*) p=0;; esac
-  printf '%s{"remote":"%s","port":%s,"state":"%s","pid":%s}' "$s" "$(q "\${rem%:*}")" "\${rem##*:}" "$(q "$st")" "$p"; s=','; done; fi
+  printf '%s{"remote":"%s","port":%s,"state":"%s","pid":%s}' "$s" "$(q "\${rem%:*}")" "\${rem##*:}" "$(q "$st")" "$p"; s=','; done
 printf '],"dns":[]}\\n'
 `;
 
