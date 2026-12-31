@@ -57,7 +57,7 @@ export function monitorsOf(spec) {
 }
 
 /** The VirtIO GPU's size at start ("1920x1080" -> ",xres=1920,yres=1080"); the console can change it later. */
-export function screenProps(spec) {
+function screenProps(spec) {
   const m = /^(\d{3,4})x(\d{3,4})$/.exec(String(spec.screen || ''));
   return m ? `,xres=${m[1]},yres=${m[2]}` : '';
 }

@@ -7,7 +7,7 @@ const READ_BYTES = 2 * 1024 * 1024; // of the end: thousands of entries, however
 const MAX = 200;
 
 /** The last entries, newest first. */
-export async function readActivity(file, { vm = null, limit = 100 } = {}) {
+async function readActivity(file, { vm = null, limit = 100 } = {}) {
   let fd;
   try { fd = await fs.promises.open(file, 'r'); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
   let text;

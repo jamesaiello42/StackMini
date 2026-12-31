@@ -83,7 +83,7 @@ export function findFirmware(arch, bin) {
 
 const fwKindFile = (p) => path.join(p.dir, 'efi-firmware.txt');
 /** Which firmware the VM's UEFI variables belong to: 'secure' or 'standard'. */
-export function varsKind(p) {
+function varsKind(p) {
   try { return fs.readFileSync(fwKindFile(p), 'utf8').trim() || 'standard'; } catch { return 'standard'; }
 }
 

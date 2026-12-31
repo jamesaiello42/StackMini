@@ -8,7 +8,7 @@ import { containerFields, bindContainerFields, readContainer, startingApps } fro
 const IMAGE = 'ubuntu-26.04';
 
 /** The apps that have every word of the search in their name, description or category. The name counts first. */
-export function findApps(apps, search, category = '') {
+function findApps(apps, search, category = '') {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const found = apps.filter((a) => (!category || a.category === category)
     && words.every((w) => `${a.name} ${a.id} ${a.about} ${a.category}`.toLowerCase().includes(w)));
@@ -17,7 +17,7 @@ export function findApps(apps, search, category = '') {
 }
 
 /** The hardware these apps need together. */
-export function hardwareFor(apps) {
+function hardwareFor(apps) {
   const memory = 1024 + apps.reduce((n, a) => n + a.memoryMB, 0);
   return { memoryGB: Math.max(2, Math.ceil(memory / 1024)), cpus: apps.length > 4 || memory > 5120 ? 4 : 2, diskGB: 64 + apps.reduce((n, a) => n + (a.diskGB || 0), 0) };
 }

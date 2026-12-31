@@ -3,7 +3,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import { PROFILES } from './catalog.js';
 import {
-  RUNNER_URL, RUNNER_TOKEN, LONG, OLD_WINDOWS, db, saveDb, findVm, runner, specFor, actionOf, wrap, bad,
+  RUNNER_URL, RUNNER_TOKEN, LONG, OLD_WINDOWS, db, saveDb, vmOf, runner, specFor, actionOf, wrap, bad,
   audit, qemuVmFor, refuseIfLocked, isBusy, SUSPEND_MS, statusOf,
 } from './core.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
@@ -23,8 +23,7 @@ vmsRoutes.get('/api/vms', wrap(async (req, res) => {
 }));
 
 vmsRoutes.get('/api/vms/:id', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   res.json(await withStatus(vm));
 }));
 
@@ -66,8 +65,7 @@ vmsRoutes.post('/api/vms', wrap(async (req, res) => {
 vmsRoutes.post('/api/vms/quick', wrap(async (req, res) => res.json(await quickCreate(req.body || {}, req))));
 
 vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
-  const src = findVm(req.params.id);
-  if (!src) throw bad('not found', 404);
+  const src = vmOf(req);
   if (src.pending) throw bad('That VM is still being set up', 409);
   const st = await statusOf(src);
   if (st.running) throw bad('Shut the VM down before you clone it', 409);
@@ -94,8 +92,7 @@ vmsRoutes.post('/api/vms/:id/clone', wrap(async (req, res) => {
 
 // ---------- templates ----------
 vmsRoutes.post('/api/vms/:id/template', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   if (vm.pending) throw bad('This VM is still being set up', 409);
   const on = req.body?.on !== false;
   if (!on) {
@@ -124,8 +121,7 @@ vmsRoutes.post('/api/vms/:id/template', wrap(async (req, res) => {
 }));
 
 vmsRoutes.post('/api/vms/:id/deploy', wrap(async (req, res) => {
-  const tpl = findVm(req.params.id);
-  if (!tpl) throw bad('not found', 404);
+  const tpl = vmOf(req);
   if (!tpl.template) throw bad('That VM is not a template', 400);
   await refuseIfLocked(tpl);
   const b = req.body || {};
@@ -154,8 +150,7 @@ vmsRoutes.post('/api/vms/:id/deploy', wrap(async (req, res) => {
 
 // ---------- live screen thumbnail & stats ----------
 vmsRoutes.get('/api/vms/:id/screenshot', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   const r = await fetch(`${RUNNER_URL}/api/vms/${vm.id}/screenshot?engine=${vm.engine}`, {
     headers: { authorization: `Bearer ${RUNNER_TOKEN}` }, signal: AbortSignal.timeout(8000),
   }).catch(() => null);
@@ -179,8 +174,7 @@ const asText = (value) => JSON.stringify(value, (k, v) => (v === null ? undefine
 const orDefault = (vm, k, value) => value ?? (k === 'secureBoot' ? vm.os === 'windows' : HARDWARE_DEFAULTS[k] ?? null);
 
 vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   if (vm.pending) throw bad('This VM is still being set up', 409);
   // the engine (and with it Rosetta) is chosen when the VM is made
   const { engine, arch, os, sourceImage, cloudInit, rosetta, ...changes } = req.body || {};
@@ -256,8 +250,7 @@ vmsRoutes.delete('/api/vms/:id/suspend', wrap(async (req, res) => {
 }));
 
 vmsRoutes.delete('/api/vms/:id', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   refuseIfProtected(vm, 'deleted');
   if (vm.pending && !['error'].includes(vm.pending.stage)) throw bad('Wait for setup to finish before deleting', 409);
   const children = db.vms.filter((v) => v.baseTemplate === vm.id);
@@ -308,8 +301,7 @@ export async function startVm(vm) {
 }
 
 vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'), wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   const a = req.params.action;
   if (vm.pending) throw bad('This VM is still being set up', 409);
   if (a === 'kill' || a === 'reset') refuseIfProtected(vm, a === 'kill' ? 'forced off' : 'reset');
@@ -329,8 +321,7 @@ vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'
 }));
 
 vmsRoutes.get('/api/vms/:id/log', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   res.json(await runner('GET', `/api/vms/${vm.id}/log?engine=${vm.engine}`));
 }));
 

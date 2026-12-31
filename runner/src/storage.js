@@ -234,7 +234,7 @@ const WHOLE = 'move-complete'; // in the folder of a VM that is being moved, onc
  * While the VM is still where it was, that copy is deleted. When the VM's entry is gone already and the copy
  * is whole, the move is finished. Returns what was done, or null.
  */
-export function settleMove(id) {
+function settleMove(id) {
   const link = vmDir(id);
   const newLink = `${link}.new`;
   const oldDir = `${link}.old`;

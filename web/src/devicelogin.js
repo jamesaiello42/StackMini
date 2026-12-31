@@ -8,7 +8,7 @@
 import crypto from 'node:crypto';
 
 export const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-export const CODE_TTL_MS = 5 * 60 * 1000;
+const CODE_TTL_MS = 5 * 60 * 1000;
 const hash = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
 /** "abcd efgh", "ABCD-EFGH" -> "ABCDEFGH", or null when it can't be a code. */
@@ -29,7 +29,7 @@ export function newCode() {
 }
 
 /** A short "Safari on an iPhone" from a user agent (shown to the person approving). */
-export function describeDevice(ua = '') {
+function describeDevice(ua = '') {
   ua = String(ua);
   const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'A browser';
   const os = /iPhone/.test(ua) ? 'an iPhone' : /iPad/.test(ua) ? 'an iPad' : /Android/.test(ua) ? 'Android' : /Macintosh/.test(ua) ? 'a Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'an unknown system';

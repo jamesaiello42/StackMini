@@ -11,7 +11,7 @@ import path from 'node:path';
 import { DATA_DIR, vmDir, bad } from './util.js';
 import { vmLocation, markerId, writeMarker, lexists } from './storage.js';
 
-export const TRASH_DAYS = 7;
+const TRASH_DAYS = 7;
 export const TRASH_DIR = path.join(DATA_DIR, '.trash');
 const KEY_RE = /^[a-z0-9]{4,32}-\d{13}$/;
 
@@ -29,7 +29,7 @@ function readRecord(key) {
 }
 
 /** Disk space a folder really uses (sparse disk images count by their used blocks). */
-export function folderBytes(dir) {
+function folderBytes(dir) {
   let total = 0;
   const walk = (d) => {
     let names;

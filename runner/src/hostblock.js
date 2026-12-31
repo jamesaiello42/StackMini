@@ -16,7 +16,7 @@ const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 const openNat = (n) => (n?.mode || 'nat') === 'nat' && !n?.restrict;
 
 /** Does this VM have a network card that could reach the Mac? */
-export const reachesHost = (spec) => [spec.network || {}, ...(spec.nics || [])].some(openNat);
+const reachesHost = (spec) => [spec.network || {}, ...(spec.nics || [])].some(openNat);
 
 /**
  * The rules. `hubs`: ports of the internal networks this VM is on, which QEMU itself sends to.

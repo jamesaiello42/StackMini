@@ -9,7 +9,7 @@ import { isQuiet, quietWindow } from './schedule.js';
 const TICK_MS = 30_000;
 const KEEP_MS = 3600_000; // an alert that can't be sent (no internet) is tried again for an hour
 const MAX_WAITING = 20;
-export const ALERT_EVENTS = ['crash', 'failed', 'disk', 'space', 'health', 'power', 'runner'];
+const ALERT_EVENTS = ['crash', 'failed', 'disk', 'space', 'health', 'power', 'runner'];
 export const alertsRoutes = express.Router();
 
 let watch = new AlertWatch();
@@ -35,7 +35,7 @@ let waiting = loadWaiting();
 const settings = () => ({ on: false, kind: 'ntfy', url: '', events: ALERT_EVENTS, quiet: null, ...(db.settings.alerts || {}) });
 
 /** The address alerts go to. Its text is a secret (whoever knows an ntfy topic can read it), so errors never repeat it. */
-export function cleanAlertUrl(kind, raw) {
+function cleanAlertUrl(kind, raw) {
   let u;
   try { u = new URL(String(raw || '').trim()); } catch { throw bad('Enter the whole address, starting with https://'); }
   if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password || u.href.length > 1000) throw bad("That address can't be used. It must start with https:// (or http://) and have no user name or password in it.");
@@ -44,7 +44,7 @@ export function cleanAlertUrl(kind, raw) {
 }
 
 /** What is sent for an alert: ntfy takes JSON at the server's own address, with the topic in it. */
-export function alertRequest(kind, url, a) {
+function alertRequest(kind, url, a) {
   if (kind !== 'ntfy') return { url, body: { app: 'StackMini', event: a.event, title: a.title, message: a.message, vm: a.vm || null, at: a.at } };
   const u = new URL(url);
   const cut = u.pathname.lastIndexOf('/');

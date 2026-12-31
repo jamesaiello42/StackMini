@@ -11,7 +11,7 @@ const TIMEOUT_MS = 20000;
 const CACHE_MS = 60 * 60 * 1000; // a file's results change slowly: ask again after an hour
 const cache = new Map(); // sha256 -> { at, result }
 
-export const virusTotalKey = () => String(process.env.VIRUSTOTAL_API_KEY || '').trim();
+const virusTotalKey = () => String(process.env.VIRUSTOTAL_API_KEY || '').trim();
 export const isSha256 = (s) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
 export const reportLink = (sha256) => `https://www.virustotal.com/gui/file/${sha256}`;
 

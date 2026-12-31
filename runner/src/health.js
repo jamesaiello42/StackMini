@@ -7,7 +7,7 @@ const TIMEOUT_MS = 10_000;
 const FREE_MS = 20_000;
 
 /** GET a page: any answer below 500 counts, a redirect or a sign-in page too. */
-export function checkWeb(host, port, path = '/') {
+function checkWeb(host, port, path = '/') {
   return new Promise((resolve) => {
     const done = (r) => { clearTimeout(timer); req.destroy(); resolve(r); };
     const req = http.get({ host, port, path, agent: false, headers: { 'user-agent': 'StackMini' } }, (res) => {

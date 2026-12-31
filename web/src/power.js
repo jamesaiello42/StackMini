@@ -1,6 +1,6 @@
 // The power schedule and the timer: start VMs, and suspend or shut them down, at the times chosen on their page.
 import express from 'express';
-import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit, SUSPEND_MS, statusOf } from './core.js';
+import { db, saveDb, findVm, vmOf, runner, isBusy, wrap, bad, audit, SUSPEND_MS, statusOf } from './core.js';
 import { powerDue, timerDue, POWER_WINDOW_MS } from './schedule.js';
 import { alertOwner } from './alerts.js';
 import { startVm } from './vms.js';
@@ -94,8 +94,7 @@ export function startPowerSchedule() {
 
 export const powerRoutes = express.Router();
 powerRoutes.put('/api/vms/:id/timer', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   const { action, minutes } = req.body || {};
   if (action === null) vm.timer = null;
   else {

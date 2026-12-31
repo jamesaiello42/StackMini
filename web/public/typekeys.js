@@ -47,7 +47,7 @@ export function keyEvents(ch) {
 // QEMU's USB keyboard takes one key event every 8 ms and queues only 16: sent faster, a text of
 // more than about 150 characters lost keys, or left one held down and repeating. So every event,
 // Shift included, waits its turn.
-export const PACE = { normal: { eventMs: 11, holdMs: 0, gapMs: 0 }, slow: { eventMs: 11, holdMs: 30, gapMs: 50 } };
+const PACE = { normal: { eventMs: 11, holdMs: 0, gapMs: 0 }, slow: { eventMs: 11, holdMs: 30, gapMs: 50 } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Sends [keysym, code, down] events, each in its turn, through a noVNC RFB connection. */

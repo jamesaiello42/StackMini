@@ -12,7 +12,7 @@ const EVERY_MS = { linux: 15_000, windows: 60_000 }; // Windows has to start Pow
 const RETRY_MS = 60_000; // no agent (yet)
 const KEEP_MS = 180_000; // an older answer isn't shown
 
-export const WIN_MEMORY_SCRIPT = '$o = Get-CimInstance Win32_OperatingSystem; "$($o.TotalVisibleMemorySize) $($o.FreePhysicalMemory)"';
+const WIN_MEMORY_SCRIPT = '$o = Get-CimInstance Win32_OperatingSystem; "$($o.TotalVisibleMemorySize) $($o.FreePhysicalMemory)"';
 
 /** Total and available kB -> used MB, or null when they make no sense */
 function usedMB(totalKB, availableKB) {
@@ -33,7 +33,7 @@ export function parseWindowsMemory(text) {
 }
 
 /** Ask the guest: { os, usedMB } */
-export async function readGuestMemory(a) {
+async function readGuestMemory(a) {
   if (isWindows(await a.cmd('guest-get-osinfo'))) {
     return { os: 'windows', usedMB: parseWindowsMemory((await powershell(a, WIN_MEMORY_SCRIPT)).out) };
   }

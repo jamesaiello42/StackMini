@@ -8,7 +8,7 @@ import { refuseIfProtected } from './protect.js';
 import { startVm } from './vms.js';
 import { guestInfo, listFiles, uploadPlace, uploadFile, downloadFile } from './guest.js';
 import {
-  DATA_DIR, saveDb, findVm, runner, canResize, vncPassword, parseCookies, actionOf, wrap, bad, audit, clientIp,
+  DATA_DIR, saveDb, findVm, vmOf, runner, canResize, vncPassword, parseCookies, actionOf, wrap, bad, audit, clientIp,
   statusOf,
 } from './core.js';
 
@@ -166,8 +166,7 @@ shareOwnerRoutes.get('/api/shares', (req, res) => {
   res.json(shares.active(vmId).map((s) => ({ ...s, vmName: findVm(s.vmId)?.name ?? null, live: [...(shareSockets.get(s.id) || [])].filter((ws) => !ws.vmmAudio).length })));
 });
 shareOwnerRoutes.post('/api/vms/:id/shares', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   if (vm.template) throw bad('Templates can\'t be shared. Deploy a VM from it first.', 409);
   let made;
   try { made = shares.create(vm.id, req.body || {}); } catch (e) { throw bad(e.message); }

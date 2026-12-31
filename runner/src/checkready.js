@@ -23,7 +23,7 @@ $r | ConvertTo-Json -Compress -Depth 3
 `;
 
 // Linux: which of the tools a check uses are installed (one name per line)
-export const LINUX_TOOLS = ['strace', 'file', 'python3', 'sha256sum'];
+const LINUX_TOOLS = ['strace', 'file', 'python3', 'sha256sum'];
 const LINUX_SCRIPT = `for t in ${LINUX_TOOLS.join(' ')}; do command -v "$t" >/dev/null 2>&1 && echo "$t"; done; exit 0`;
 
 const item = (id, ok, label, hint = null, { blocking = false } = {}) => ({ id, ok: !!ok, blocking, label, ...(hint && !ok ? { hint } : {}) });

@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const NET_MODES = ['none', 'internal'];
+const NET_MODES = ['none', 'internal'];
 
 const refuse = (message) => Object.assign(new Error(message), { status: 409 });
 
@@ -60,7 +60,7 @@ export function mark(dir, on) {
   if (on) fs.writeFileSync(marker(dir), 'This VM is isolated: no network to the Mac, LAN or internet, no shared folders, USB or clipboard.\n');
   else try { fs.unlinkSync(marker(dir)); } catch {}
 }
-export const isMarked = (dir) => fs.existsSync(marker(dir));
+const isMarked = (dir) => fs.existsSync(marker(dir));
 export function refuseIfIsolated(dir, what) {
   if (isMarked(dir)) throw refuse(`This VM is isolated, so it can't have ${what}.`);
 }
