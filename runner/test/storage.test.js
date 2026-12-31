@@ -395,6 +395,57 @@ ${last}
   assert.deepEqual(await addDisk('adddisk1', { diskId: 'd1', sizeGB: 1 }), { ok: true, sizeGB: 1 });
 });
 
+test('moving a VM that was cut off by a restart: half a copy is deleted, a whole one is finished', async (t) => {
+  const { createVmDir, moveVm, settleMoves, vmLocation } = await import('../src/storage.js');
+  const { vmDir } = await import('../src/util.js');
+  const ext = fs.realpathSync(fs.mkdtempSync('/tmp/vmm-cut-'));
+  const made = [];
+  t.after(() => { for (const d of [ext, ...made.flatMap((id) => ['', '.new', '.old'].map((x) => vmDir(id) + x))]) fs.rmSync(d, { recursive: true, force: true }); });
+  const vm = (id) => { createVmDir(id, { name: 'Cut' }); fs.writeFileSync(`${vmDir(id)}/disk`, 'whole'); made.push(id); return vmDir(id); };
+  const left = () => [...fs.readdirSync(ext), ...fs.readdirSync(path.dirname(vmDir('cuta0001'))).filter((n) => /\.(new|old|moving)$|^\./.test(n))].sort();
+  const disk = (id) => fs.readFileSync(`${vmDir(id)}/disk`, 'utf8');
+  const partial = (dir, files) => { fs.mkdirSync(dir); for (const [n, x] of Object.entries(files)) fs.writeFileSync(`${dir}/${n}`, x); };
+  const mark = (id) => ({ 'vm-manager-vm.json': JSON.stringify({ id }) });
+
+  // while it was copied: to another folder, and back into the default one
+  let link = vm('cuta0001');
+  fs.symlinkSync(`${ext}/Cut-cuta0001`, `${link}.new`);
+  partial(`${ext}/.Cut-cuta0001.moving`, { ...mark('cuta0001'), disk: 'wh' });
+  assert.deepEqual(settleMoves(), [['cuta0001', 'cleaned up']]);
+  assert.deepEqual([left(), disk('cuta0001')], [[], 'whole']);
+  await moveVm('cuta0001', ext, { name: 'Cut' });
+  partial(`${path.dirname(link)}/.cuta0001.moving`, { ...mark('cuta0001'), disk: 'wh' });
+  assert.deepEqual(settleMoves(), [['cuta0001', 'cleaned up']]);
+  assert.deepEqual([left(), disk('cuta0001')], [['Cut-cuta0001'], 'whole']);
+  assert.deepEqual(settleMoves(), []);
+
+  // while the places were switched: the copy was whole, and the entry was gone
+  link = vm('cuta0002');
+  fs.symlinkSync(`${ext}/Cut-cuta0002`, `${link}.new`);
+  partial(`${ext}/.Cut-cuta0002.moving`, { ...mark('cuta0002'), disk: 'whole', 'move-complete': '' });
+  fs.renameSync(link, `${link}.old`);
+  assert.deepEqual(settleMoves(), [['cuta0002', 'finished']]);
+  assert.deepEqual([left(), disk('cuta0002')], [['Cut-cuta0001', 'Cut-cuta0002'], 'whole']);
+  assert.equal(vmLocation('cuta0002').path, `${ext}/Cut-cuta0002`);
+  assert.ok(!fs.existsSync(`${link}/move-complete`));
+
+  // the VM was deleted since, or its drive isn't connected: half a copy never becomes the VM, and nothing is deleted
+  link = `${path.dirname(link)}/cuta0003`;
+  made.push('cuta0003');
+  fs.symlinkSync(`${ext}/Cut-cuta0003`, `${link}.new`);
+  partial(`${ext}/.Cut-cuta0003.moving`, { ...mark('cuta0003'), disk: 'wh' });
+  fs.symlinkSync(`${ext}/gone/Cut-cuta0003`, link);
+  assert.deepEqual(settleMoves(), [], 'no drive');
+  fs.rmSync(link);
+  assert.deepEqual(settleMoves(), [], 'deleted');
+  assert.equal(fs.readFileSync(`${ext}/.Cut-cuta0003.moving/disk`, 'utf8'), 'wh');
+  fs.rmSync(`${link}.new`);
+  link = vm('cuta0004');
+  fs.symlinkSync(`${ext}/unplugged/Cut-cuta0004`, `${link}.new`);
+  assert.deepEqual(settleMoves(), [], 'the new place is away: next time');
+  assert.equal(disk('cuta0004'), 'whole');
+});
+
 test('moving a VM to another folder: when the new place can\'t be linked, the VM stays where it was', async (t) => {
   const { createVmDir, moveVm, vmLocation, removeVmDir } = await import('../src/storage.js');
   const { vmDir } = await import('../src/util.js');

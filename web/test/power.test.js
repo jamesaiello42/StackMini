@@ -30,6 +30,7 @@ const VMS = {
   bbbb0004: [{ name: 'Backing up', power: plan({ stop: minutesAgo(2) }) }, { running: true, backup: { phase: 'copying', progress: 5 } }],
   bbbb0005: [{ name: 'Locked', power: plan({ start: minutesAgo(2) }) }, { running: false }],
   bbbb0006: [{ name: 'Already on', power: plan({ start: minutesAgo(2) }) }, { running: true }],
+  bbbb000a: [{ name: 'Paused', power: plan({ start: minutesAgo(2) }) }, { running: true, paused: true }],
   bbbb0007: [{ name: 'Missed', power: plan({ stop: minutesAgo(30) }) }, { running: true }],
   bbbb0009: [{ name: 'Busy', power: plan({ start: minutesAgo(2) }) }, { running: false }],
   bbbb0008: [{ name: 'No schedule' }, { running: true }],
@@ -105,10 +106,10 @@ test('when a start or stop is due', () => {
 
 test('the web app starts, suspends and shuts down VMs on their schedule, and nothing else', async () => {
   const saved = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'vms.json'), 'utf8')).vms;
-  const handled = ['bbbb0001', 'bbbb0002', 'bbbb0003', 'bbbb0005', 'bbbb0006'];
+  const handled = ['bbbb0001', 'bbbb0002', 'bbbb0003', 'bbbb0005', 'bbbb0006', 'bbbb000a'];
   for (let i = 0; i < 80 && !handled.every((id) => saved().find((v) => v.id === id).lastPower); i++) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual(calls.map(([m, id, what]) => `${m} ${id} ${what}`).sort(), [
-    'POST bbbb0001 start', 'POST bbbb0002 suspend', 'POST bbbb0003 stop', 'POST bbbb0005 start', 'POST bbbb0009 start']);
+    'POST bbbb0001 start', 'POST bbbb0002 suspend', 'POST bbbb0003 stop', 'POST bbbb0005 start', 'POST bbbb0009 start', 'POST bbbb000a resume']);
   assert.deepEqual(JSON.parse(calls.find((c) => c[2] === 'stop')[3]), { force: false }, 'never forced');
   const last = async (id) => { const { ok, did, error } = (await getVm(id)).lastPower; return ok ? did : error; };
   assert.equal(await last('bbbb0001'), 'started');
@@ -116,6 +117,7 @@ test('the web app starts, suspends and shuts down VMs on their schedule, and not
   assert.equal(await last('bbbb0003'), 'asked to shut down');
   assert.match(await last('bbbb0005'), /locked/);
   assert.equal(await last('bbbb0006'), 'already running');
+  assert.equal(await last('bbbb000a'), 'resumed', 'paused is not running');
   assert.equal((await getVm('bbbb0004')).lastPower, undefined, 'a backup is running: it tries again later');
   const busy = await getVm('bbbb0009');
   assert.equal(busy.lastPower, undefined, 'another job has it: it tries again later');

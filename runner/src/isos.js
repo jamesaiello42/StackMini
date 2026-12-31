@@ -101,12 +101,12 @@ export async function upload(name, req, { room = roomCheck(isoDir()) } = {}) {
   return { ok: true, name, size: fs.statSync(file).size };
 }
 
-/** When the runner starts: delete half-made downloads, uploads and exports that its last stop left behind. */
+/** When the runner starts: delete half-made downloads, uploads, copies and exports that its last stop left behind. */
 export function cleanParts() {
   const dir = isoDir();
   let names = [];
   try { names = fs.readdirSync(dir); } catch {}
-  const gone = names.filter((n) => LIBRARY_RE.test((/^\.(.+)\.(part|upload)$/.exec(n) || [])[1] || '') || /^\.[\w.\-]+\.export$/.test(n));
+  const gone = names.filter((n) => LIBRARY_RE.test((/^\.(.+)\.(part|upload|moving)$/.exec(n) || [])[1] || '') || /^\.[\w.\-]+\.export$/.test(n));
   for (const n of gone) fs.rmSync(path.join(dir, n), { recursive: true, force: true });
   return gone;
 }

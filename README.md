@@ -308,6 +308,7 @@ Start-Service qemu-ga
 - **Shut down** only asks the system in the VM. A VM that ignores it keeps running; nothing is ever forced off. macOS waits for a click in its console.
 - A VM is left running while it's being backed up. If that lasts more than about 10 minutes, the stop is skipped that day.
 - If the Mac was asleep or off at the time, or StackMini wasn't running, a start or stop up to 10 minutes late still happens. After that it's skipped until the next time.
+- A start also resumes a VM that is paused.
 - A locked encrypted VM can't start by itself: unlock it first. The card shows what the last run did, and the Machines page shows a tag when it failed.
 - Times use the time zone in `.env` (`TZ`), like backups. A clone, a restored VM and a template have no schedule.
 - API: `PATCH /api/vms/:id` with `{"power": {"start": "08:00", "stop": "23:00", "how": "suspend", "days": [1,2,3,4,5]}}` (0 is Sunday), or `{"power": null}` to turn it off.

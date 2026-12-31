@@ -43,8 +43,13 @@ async function runDue(vm, { action, at, how = vm.power?.how, timer = null, late 
   }
   if (timer && vm.timer !== timer) return; // cancelled while the runner was asked
   if (action === 'start') {
-    if (st.running) return done({ ok: true, did: 'already running' });
+    if (st.running && !st.paused) return done({ ok: true, did: 'already running' });
     try {
+      if (st.paused) { // on, but nothing in it runs
+        await runner('POST', `/api/vms/${vm.id}/resume`, {});
+        vm.lastAction = { action: 'resume', at: new Date().toISOString() };
+        return done({ ok: true, did: 'resumed' });
+      }
       await startVm(vm);
       return done({ ok: true, did: 'started' });
     } catch (e) {

@@ -614,9 +614,9 @@ test('image library: stops before filling the drive, one upload per name, and ti
   cleanups.push(() => fs.rmSync(at('safelib3.iso'), { force: true }));
   assert.equal(fs.readFileSync(at('safelib3.iso'), 'utf8'), 'one two');
 
-  for (const n of ['.safelib4.iso.part', '.safelib4.iso.upload', '.safelib-notes.txt.part']) fs.writeFileSync(at(n), 'x');
+  for (const n of ['.safelib4.iso.part', '.safelib4.iso.upload', '.safelib5.iso.moving', '.safelib-notes.txt.part']) fs.writeFileSync(at(n), 'x');
   cleanups.push(() => fs.rmSync(at('.safelib-notes.txt.part'), { force: true }));
-  assert.deepEqual(isos.cleanParts().sort(), ['.safelib4.iso.part', '.safelib4.iso.upload']);
+  assert.deepEqual(isos.cleanParts().sort(), ['.safelib4.iso.part', '.safelib4.iso.upload', '.safelib5.iso.moving']);
   assert.deepEqual(left().sort(), ['.safelib-notes.txt.part', 'safelib3.iso'], "only the library's own unfinished files go");
 });
 

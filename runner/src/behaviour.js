@@ -188,7 +188,7 @@ printf '],"connections":['
 # Alpine and other small systems have no ss, but BusyBox's netstat: its lines are put in the same order
 conns() {
   if command -v ss >/dev/null; then ss -Htanp 2>/dev/null
-  else { netstat -Wtanp 2>/dev/null || netstat -tanp 2>/dev/null; } | awk '$1 ~ /^tcp/ { split($7, p, "/"); print $6, $2, $3, $4, $5, "pid=" p[1] "," }'; fi
+  else { netstat -Wtanp 2>/dev/null || netstat -tanp 2>/dev/null || netstat -tan 2>/dev/null; } | awk '$1 ~ /^tcp/ { split($7, p, "/"); print $6, $2, $3, $4, $5, "pid=" p[1] "," }'; fi
 }
 s=''; conns | while read -r st rq sq loc rem rest; do
   case "$rem" in 127.*|'[::1]'*|::1:*|'[::ffff:127.'*|::ffff:127.*|'*:*'|0.0.0.0:*|'[::]:'*|:::*) continue;; esac
