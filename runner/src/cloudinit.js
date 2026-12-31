@@ -195,7 +195,7 @@ const ROSETTA_FILES = {
 
 // netplan's default DHCP client ID is a DUID, so macOS's DHCP server (Virtualization.framework
 // NAT) records no MAC address and `tart ip` can't find the VM. Ask for the lease by MAC instead.
-export const NETWORK_BY_MAC = 'version: 2\nethernets:\n  all:\n    match:\n      name: "en*"\n    dhcp4: true\n    dhcp-identifier: mac\n';
+const NETWORK_BY_MAC = 'version: 2\nethernets:\n  all:\n    match:\n      name: "en*"\n    dhcp4: true\n    dhcp-identifier: mac\n';
 
 export function buildSeed(ci, { id, hostname, shares, rosetta = false, dhcpByMac = false }) {
   const host = String(hostname || id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, '').slice(0, 63).replace(/-+$/, '') || `vm-${id}`;

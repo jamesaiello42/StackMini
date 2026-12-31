@@ -241,7 +241,7 @@ async function drawFileChecks(force = false) {
 // a program copied out of the system folders and started, a new autostart entry, a name lookup
 // and (on Windows) a connection attempt. Nothing they touch matters to the VM, which is
 // deleted after the check anyway.
-export const TEST_FILES = {
+const TEST_FILES = {
   windows: { name: 'stackmini-behaviour-test.bat', text: [
     '@echo off',
     'rem StackMini behaviour test: harmless. It copies ping.exe, starts it, adds a Run key for it,',

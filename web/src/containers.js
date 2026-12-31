@@ -4,7 +4,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
-import { saveDb, findVm, runner, wrap, bad, audit, statusOf, sleep } from './core.js';
+import { saveDb, findVm, vmOf, runner, wrap, bad, audit, statusOf, sleep } from './core.js';
 import { vmForRun, runInVm } from './run-command.js';
 import { usedHostPorts, freePort } from './vm-fields.js';
 import { appById } from './app-catalog.js';
@@ -30,7 +30,7 @@ function text(input, what, max = MAX_FILE) {
 }
 
 /** The Compose file around a Dockerfile: its ports are the ones given, or those it says it EXPOSEs. */
-export function composeFor(name, dockerfile, port) {
+function composeFor(name, dockerfile, port) {
   const given = String(port ?? '').trim();
   const found = given ? given.split(/[\s,]+/) : [...dockerfile.matchAll(/^\s*EXPOSE\s+(.+)$/gim)].flatMap((m) => m[1].trim().split(/\s+/)).filter((p) => /^\d+(\/(tcp|udp))?$/i.test(p));
   const ports = [...new Set(found)].map((p) => {
@@ -227,8 +227,7 @@ containersRoutes.get('/api/apps/:app/compose', wrap(async (req, res) => {
 }));
 
 containersRoutes.get('/api/vms/:id/containers', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   pickUp(vm);
   const list = vm.containers || [];
   const job = jobs.get(vm.id) || null;

@@ -53,7 +53,7 @@ export const GA_FIRST_LOGON = `powershell.exe -NoProfile -ExecutionPolicy Bypass
 const tarBin = () => which('bsdtar') || (process.platform === 'darwin' ? '/usr/bin/tar' : null);
 
 /** The virtio-win ISO to take drivers from: the VM's drivers disc, else one in the library. */
-export function findVirtioIso(spec) {
+function findVirtioIso(spec) {
   const looksVirtio = (f) => /virtio-win/i.test(path.basename(f));
   if (spec.extraIso) {
     const f = dataPath(spec.extraIso);
@@ -118,7 +118,7 @@ async function clearDir(dir) {
 // Names Windows refuses or keeps for itself, and characters it doesn't allow in user names.
 const RESERVED_USERS = ['administrator', 'guest', 'defaultaccount', 'wdagutilityaccount', 'system', 'none', 'user$',
   'everyone', 'users', 'administrators', 'guests', 'local', 'network', 'service', 'batch', 'interactive', 'defaultuser0', 'defaultuser100000'];
-export const LOCAL_USER_RE = /^[^/\\[\]:;|=,+*?<>@"\u0000-\u001f]{1,20}$/;
+const LOCAL_USER_RE = /^[^/\\[\]:;|=,+*?<>@"\u0000-\u001f]{1,20}$/;
 
 /** Why a Windows local account name won't work, or null when it's fine. */
 export function localAccountProblem(name) {

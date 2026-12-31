@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 
-export const RDP_GUEST_PORT = 3389;
+const RDP_GUEST_PORT = 3389;
 const validPort = (p) => Number.isInteger(p) && p > 1023 && p < 65536;
 
 /** The forward's host port, when this VM should get one (Windows, RDP on, NAT network). */

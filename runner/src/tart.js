@@ -351,7 +351,7 @@ export async function start(spec) {
 }
 
 /** Parse "vnc://:password@127.0.0.1:5900" from tart's output. */
-export function vncInfo(id) {
+function vncInfo(id) {
   const text = tailFile(paths(id).runLog, 16 * 1024);
   const m = text.match(/vnc:\/\/([^@\s]*)@([\w.\-]+):(\d+)/);
   if (!m) return null;

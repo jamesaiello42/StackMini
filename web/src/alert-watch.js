@@ -1,7 +1,7 @@
 // Decides when something is worth an alert (alerts.js sends them). It is given what the runner says
 // every half minute and remembers only what it needs to tell each thing once.
 const GB = 1024 ** 3;
-export const DISK_LOW = 20 * GB;
+const DISK_LOW = 20 * GB;
 const DISK_FINE = 25 * GB; // enough space again: only then can the next warning come
 const RUNNER_MISSES = 4; // in a row, about 2 minutes: an update restarts the runner in less
 const STOPS = ['kill', 'stop', 'suspend'];

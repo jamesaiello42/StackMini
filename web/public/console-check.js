@@ -11,7 +11,7 @@ const POLL_MS = 1500;
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /** The programs as a tree: what the file started, and what else started meanwhile. */
-export function processTree(processes) {
+function processTree(processes) {
   const kids = new Map();
   const byPid = new Map(processes.map((p) => [p.pid, p]));
   for (const p of processes) {

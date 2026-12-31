@@ -56,7 +56,7 @@ libraryRoutes.get('/api/isos', wrap(async (req, res) => {
 }));
 
 /** The file's name at the end of an address, as people read it: My%20disk.iso is "My disk.iso" */
-export function nameInUrl(url) {
+function nameInUrl(url) {
   if (!URL.canParse(url)) throw bad("That address isn't complete");
   const last = new URL(url).pathname.split('/').pop();
   try { return decodeURIComponent(last); } catch { return last; }

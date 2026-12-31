@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import { vmDir, which, run as runCmd, sleep, err } from './util.js';
 import { lexists } from './storage.js';
 import * as qemu from './qemu.js';
-import { withAgent, exec } from './guestagent.js';
+import { withAgent, exec, writeFile } from './guestagent.js';
 import { runStore } from './runstore.js';
 import { openWeb, EXPORTS, SETUP } from './webonly.js';
 
@@ -205,6 +205,31 @@ const sh = (a, script, values = [], timeoutMs = 60000) => exec(a, '/bin/sh', ['-
 /** A clone or a setup in the VM that is cut off at the run's limit is a timeout too, not an error. */
 export const howItEnded = (e, { cancelled, msLeft }) => (e.cancelled || cancelled ? 'cancelled' : e.timedOut || (e.status === 504 && msLeft <= 0) ? 'timeout' : 'error');
 
+async function packProject(r, tgz) {
+  note(r, `Packing ${r.source.path} (skipping ${r.source.exclude.join(', ') || 'nothing'})`);
+  await packFolder(r.source, tgz);
+  const size = fs.statSync(tgz).size;
+  if (size > PROJECT_LIMIT) throw new Error(`The project is ${Math.round(size / 1024 ** 2)} MB packed; the limit is 2 GB. Exclude more folders.`);
+  note(r, `Packed: ${(size / 1024 ** 2).toFixed(1)} MB`);
+}
+
+async function copyProject(r, qga, tgz) {
+  note(r, 'Copying the project into /work');
+  await withAgent(qga, async (a) => {
+    const put = await writeFile(a, { os: 'linux' }, '/tmp', 'vmm-project.tgz', fs.createReadStream(tgz));
+    const x = await sh(a, 'rm -rf /work && mkdir -p /work && tar -xzf "$2" -C /work && rm -f "$2" && chown -R "$1": /work', [r.user, put.path], 600e3);
+    if (x.code) throw new Error(`Unpacking in the VM failed: ${(x.err || x.out).trim().slice(0, 500)}`);
+  });
+}
+
+async function cloneProject(r, qga, timeoutMs) {
+  note(r, `Cloning ${r.source.url}${r.source.ref ? ` (${r.source.ref})` : ''} into /work`);
+  const x = await withAgent(qga, (a) => sh(a,
+    EXPORTS + 'command -v git >/dev/null 2>&1 || { echo "git is not installed in the template" >&2; exit 9; }; rm -rf /work && git clone --quiet -- "$1" /work 2>&1 && { [ -z "$2" ] || git -C /work checkout --quiet "$2"; } && chown -R "$3": /work',
+    [r.source.url, r.source.ref, r.user], timeoutMs));
+  if (x.code) throw new Error(`git failed: ${(x.err || x.out).trim().slice(0, 800)}`);
+}
+
 async function execute(r, ctl) {
   const id = vmIdOf(r.id);
   const spec = vmSpec(r);
@@ -222,12 +247,8 @@ async function execute(r, ctl) {
   setState(r, 'preparing', { startedAt: new Date().toISOString() });
   try {
     if (r.source.type === 'folder') {
-      note(r, `Packing ${r.source.path} (skipping ${r.source.exclude.join(', ') || 'nothing'})`);
       tgz = path.join(runDir(r.id), 'project.tgz');
-      await packFolder(r.source, tgz);
-      const size = fs.statSync(tgz).size;
-      if (size > PROJECT_LIMIT) throw new Error(`The project is ${Math.round(size / 1024 ** 2)} MB packed; the limit is 2 GB. Exclude more folders.`);
-      note(r, `Packed: ${(size / 1024 ** 2).toFixed(1)} MB`);
+      await packProject(r, tgz);
     }
     checkCancel();
 
@@ -266,37 +287,8 @@ async function execute(r, ctl) {
     checkCancel();
 
     setState(r, 'copying');
-    if (r.source.type === 'folder') {
-      note(r, 'Copying the project into /work');
-      await withAgent(p.qga, async (a) => {
-        const h = await a.cmd('guest-file-open', { path: '/tmp/vmm-project.tgz', mode: 'wb' });
-        try {
-          const fd = fs.openSync(tgz, 'r');
-          try {
-            const buf = Buffer.alloc(1 << 20);
-            for (;;) {
-              const n = fs.readSync(fd, buf, 0, buf.length, null);
-              if (!n) break;
-              const w = await a.cmd('guest-file-write', { handle: h, 'buf-b64': buf.subarray(0, n).toString('base64') }, 60000);
-              if (w.count !== n) throw new Error('short write in the guest (disk full?)');
-              if (ctl.cancel) break;
-            }
-          } finally {
-            fs.closeSync(fd);
-          }
-        } finally {
-          await a.cmd('guest-file-close', { handle: h }).catch(() => {});
-        }
-        const x = await sh(a, 'rm -rf /work && mkdir -p /work && tar -xzf /tmp/vmm-project.tgz -C /work && rm -f /tmp/vmm-project.tgz && chown -R "$1": /work', [r.user], 600e3);
-        if (x.code) throw new Error(`Unpacking in the VM failed: ${(x.err || x.out).trim().slice(0, 500)}`);
-      });
-    } else {
-      note(r, `Cloning ${r.source.url}${r.source.ref ? ` (${r.source.ref})` : ''} into /work`);
-      const x = await withAgent(p.qga, (a) => sh(a,
-        EXPORTS + 'command -v git >/dev/null 2>&1 || { echo "git is not installed in the template" >&2; exit 9; }; rm -rf /work && git clone --quiet -- "$1" /work 2>&1 && { [ -z "$2" ] || git -C /work checkout --quiet "$2"; } && chown -R "$3": /work',
-        [r.source.url, r.source.ref, r.user], Math.max(5000, Math.min(remaining(), 900e3))));
-      if (x.code) throw new Error(`git failed: ${(x.err || x.out).trim().slice(0, 800)}`);
-    }
+    if (tgz) await copyProject(r, p.qga, tgz);
+    else await cloneProject(r, p.qga, Math.max(5000, Math.min(remaining(), 900e3)));
     checkCancel();
 
     setState(r, 'running');

@@ -1,6 +1,6 @@
 // A VM's disks: snapshots, extra disks, moving and compacting.
 import express from 'express';
-import { LONG, OLD_WINDOWS, db, saveDb, findVm, runner, specFor, wrap, bad, audit, qemuVmFor, rememberSizes } from './core.js';
+import { LONG, OLD_WINDOWS, db, saveDb, vmOf, runner, specFor, wrap, bad, audit, qemuVmFor, rememberSizes } from './core.js';
 import { ISO_RE, cleanLocation, DISK_RE } from './names.js';
 import { refreshLibrary, inLibrary } from './library.js';
 import { withStatus } from './provision.js';
@@ -20,15 +20,13 @@ function refuseIfTemplate(vm) {
   if (vm.template && vm.engine === 'qemu') throw bad("A template's disk is locked, so its snapshots can't be changed or used. Convert the template back to a VM first.", 409);
 }
 vmDisksRoutes.get('/api/vms/:id/snapshots', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   if (vm.pending) return res.json([]);
   const snaps = await runner('GET', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`);
   res.json(snaps.map((s) => (noteOf(vm, s.name) ? { ...s, note: noteOf(vm, s.name) } : s)));
 }));
 vmDisksRoutes.post('/api/vms/:id/snapshots', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   refuseIfPending(vm);
   refuseIfTemplate(vm);
   const name = String(req.body?.name || '').trim() || stamp();
@@ -38,8 +36,7 @@ vmDisksRoutes.post('/api/vms/:id/snapshots', wrap(async (req, res) => {
   res.json(r);
 }));
 vmDisksRoutes.put('/api/vms/:id/snapshots/:name/note', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   refuseIfPending(vm);
   if (typeof req.body?.note !== 'string') throw bad('note must be text');
   const snaps = await runner('GET', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`);
@@ -48,8 +45,7 @@ vmDisksRoutes.put('/api/vms/:id/snapshots/:name/note', wrap(async (req, res) => 
   res.json({ ok: true, note: noteOf(vm, req.params.name) });
 }));
 vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   refuseIfPending(vm);
   refuseIfTemplate(vm);
   refuseIfProtected(vm, 'put back to a snapshot');
@@ -67,8 +63,7 @@ vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res)
   res.json(r);
 }));
 vmDisksRoutes.delete('/api/vms/:id/snapshots/:name', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   refuseIfPending(vm);
   refuseIfTemplate(vm);
   const r = await runner('DELETE', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}?engine=${vm.engine}`, undefined, LONG);

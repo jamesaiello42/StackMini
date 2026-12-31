@@ -1,13 +1,13 @@
 // The health check: asks a VM once a minute whether it still answers, and tells the owner or
 // restarts it when it doesn't for a while. Off until it's turned on, on a VM's page.
 import express from 'express';
-import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit, statusOf } from './core.js';
+import { db, saveDb, findVm, vmOf, runner, isBusy, wrap, bad, audit, statusOf } from './core.js';
 import { alertOwner } from './alerts.js';
 import { healthWatch as watch } from './health-watch.js';
 import { RestartLimit, MAX_RESTARTS } from './alert-watch.js';
 
 const TICK_MS = 60_000;
-export const WINDOWS_MINUTES = 60; // Windows can be busy with an update for long, and a restart then can break it
+const WINDOWS_MINUTES = 60; // Windows can be busy with an update for long, and a restart then can break it
 const limit = new RestartLimit();
 const busy = new Set();
 
@@ -88,7 +88,6 @@ export function startHealth() {
 
 export const healthRoutes = express.Router();
 const answer = (vm) => ({ health: vm.health || null, now: wanted(vm) ? watch.stateOf(vm.id) : { state: 'off' } });
-const vmOf = (req) => findVm(req.params.id) || (() => { throw bad('not found', 404); })();
 
 healthRoutes.get('/api/vms/:id/health', wrap(async (req, res) => res.json(answer(vmOf(req)))));
 

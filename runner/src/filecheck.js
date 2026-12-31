@@ -721,6 +721,24 @@ async function wakeReady(r, spec, ready, ctl, checkCancel) {
 }
 
 // ---------- one run ----------
+/** The report, after a last look inside the VM if it is still on. */
+async function lastLook(r, qga, info, watch, look, { sample, defenderWasOn }) {
+  const stamp = (rep) => behaviour.stampFlags(rep, look.seen, (Date.now() - Date.parse(r.runningSince)) / 1000);
+  if (!qemu.status(r.id).running) return report(r, stamp(behaviour.finalReport(watch, look, { sample, defender: r.defender })), false);
+  const windows = info.os === 'windows';
+  const since = watch.before?.now;
+  if (windows) await askDefender(r, qga);
+  const last = await snapshot(qga, info);
+  behaviour.addSample(watch, last);
+  const started = windows && since ? await startLog(qga, since) : null;
+  const probes = windows && since ? await probeLog(qga, since) : [];
+  const lookups = windows && since ? await lookupLog(qga, since) : null;
+  const files = await newFiles(qga, info, sample, since);
+  const fakenet = r.network === 'fakenet' ? behaviour.fakenetSince(await fakenetLog(r, qga), look.netBefore) : undefined;
+  const whole = !!watch.before && !!last && !!files && (!windows || !!started);
+  report(r, stamp(behaviour.finalReport(watch, look, { sample, started, files, defender: r.defender, fakenet, probes, defenderWasOn, lookups })), whole);
+}
+
 async function execute(r, ctl) {
   const id = r.id;
   const spec = checkSpec(r);
@@ -812,20 +830,7 @@ async function execute(r, ctl) {
     ctl.reporting = true;
     await shooting;
     note(r, 'Time is up.');
-    const stamp = (rep) => behaviour.stampFlags(rep, look.seen, (Date.now() - Date.parse(r.runningSince)) / 1000);
-    if (qemu.status(id).running) {
-      if (info.os === 'windows') await askDefender(r, p.qga);
-      const last = await snapshot(p.qga, info);
-      behaviour.addSample(watch, last);
-      const started = info.os === 'windows' && watch.before?.now ? await startLog(p.qga, watch.before.now) : null;
-      const probes = info.os === 'windows' && watch.before?.now ? await probeLog(p.qga, watch.before.now) : [];
-      const lookups = info.os === 'windows' && watch.before?.now ? await lookupLog(p.qga, watch.before.now) : null;
-      const files = await newFiles(p.qga, info, put.path, watch.before?.now);
-      const fakenet = r.network === 'fakenet' ? behaviour.fakenetSince(await fakenetLog(r, p.qga), netBefore) : undefined;
-      report(r, stamp(behaviour.finalReport(watch, look, { sample: put.path, started, files, defender: r.defender, fakenet, probes, defenderWasOn, lookups })), !!watch.before && !!last && !!files && (info.os !== 'windows' || !!started));
-    } else {
-      report(r, stamp(behaviour.finalReport(watch, look, { sample: put.path, defender: r.defender })), false);
-    }
+    await lastLook(r, p.qga, info, watch, look, { sample: put.path, defenderWasOn });
     setState(r, 'done');
   } catch (e) {
     if (e.cancelled || ctl.cancel) {

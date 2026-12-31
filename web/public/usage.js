@@ -13,14 +13,14 @@ const svgEl = (name, attrs, text) => {
 const gb = (n) => (n >= 100 ? String(Math.round(n)) : String(+n.toFixed(n < 1 ? 2 : 1)));
 
 /** The next round number up, for the top of a disk chart. */
-export function niceMax(n) {
+function niceMax(n) {
   if (!(n > 0)) return 1;
   const unit = 10 ** Math.floor(Math.log10(n));
   return [1, 2, 4, 5, 10].map((k) => k * unit).find((x) => x >= n);
 }
 
 /** Splits rows where something is missing (off, asleep, runner away), so no line bridges a gap. */
-export function runsOf(rows, col, step) {
+function runsOf(rows, col, step) {
   const out = [];
   let prev = null;
   for (const r of rows) {

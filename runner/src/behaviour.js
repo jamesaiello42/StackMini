@@ -226,7 +226,7 @@ printf ']}\\n'
 const lastJson = (out) => { try { return JSON.parse(String(out).trim().split('\n').pop()); } catch { return null; } };
 const str = (v, n = 400) => String(v ?? '').slice(0, n);
 // Windows writes some paths with a prefix (\\?\C:\Windows\…, \??\C:\…): the same file without it
-export const plainPath = (p) => String(p).replace(/^\\(\\\?|\?\?)\\(?=[a-z]:\\)/i, '');
+const plainPath = (p) => String(p).replace(/^\\(\\\?|\?\?)\\(?=[a-z]:\\)/i, '');
 const arr = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : []);
 
 // Leaves out what the guest agent is running right now (this snapshot's own PowerShell or sh,
@@ -308,7 +308,7 @@ const WINDOWS_NAMES = ['www.msftconnecttest.com', 'ipv6.msftconnecttest.com', 'd
   'wdcp.microsoft.com', 'wdcpalt.microsoft.com', 'edge.microsoft.com', 'fe3cr.delivery.mp.microsoft.com', 'slscr.update.microsoft.com', 'go.microsoft.com',
   'edge-consumer-static.azureedge.net', 'searchapp.bundleassets.example', 'ocsp.digicert.com', 'crl3.digicert.com', 'crl4.digicert.com', 'oneocsp.microsoft.com', 'www.microsoft.com'];
 const WINDOWS_ZONES = ['.data.microsoft.com', '.windowsupdate.com', '.update.microsoft.com', '.mp.microsoft.com', '.cdp.microsoft.com', '.iris.microsoft.com', '.smartscreen.microsoft.com', '.nelreports.net', '.in-addr.arpa', '.ip6.arpa'];
-export const windowsOwnName = (name) => {
+const windowsOwnName = (name) => {
   const n = String(name).toLowerCase().replace(/\.$/, '');
   return WINDOWS_NAMES.includes(n) || WINDOWS_ZONES.some((z) => n.endsWith(z));
 };
