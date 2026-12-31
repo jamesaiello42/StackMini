@@ -3,6 +3,7 @@ import './scratch-data.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 test('behaviour report: new programs, autostarts, connections and dropped programs become flags', async () => {
@@ -335,6 +336,47 @@ test('behaviour: the report so far leaves the watch as it was, and says when eac
   assert.equal(b.stampFlags(b.liveReport(w, started, { sample }), seen, 40).flags[0].at, 12, 'the first time counts');
   assert.match(b.windowsStartedScript('2026-12-22T13:00:00Z', 72), /EventRecordID > 72\)/);
   for (const bad of [undefined, 0, -1, 1.5, '1; calc']) assert.doesNotMatch(b.windowsStartedScript('2026-12-22T13:00:00Z', bad), /FilterXPath/);
+});
+
+test('behaviour: a file that shuts the VM down or clears the log keeps the red flags seen before', async () => {
+  const b = await import('../src/behaviour.js');
+  const sample = 'C:\\Users\\Public\\Downloads\\a.exe';
+  const watch = () => b.newWatch({ agent: 5, processes: [], autoruns: [], connections: [], dns: [] });
+  const p = (rec, path, parent) => ({ rec, pid: 100 + rec, parent, name: path.split('\\').pop(), path, cmd: '' });
+  const drop = 'C:\\Users\\demo\\AppData\\Roaming\\x.exe';
+  const look = { started: [p(1, sample, 9), p(2, drop, 101)], files: { total: 1, files: [{ path: drop, size: 5 }] }, fakenet: { dns: ['c2.example'], connections: [] }, lookups: [{ name: 'c2.example', pid: 102 }] };
+  const texts = (rep) => rep.flags.map((f) => f.text).join('\n');
+  const off = b.finalReport(watch(), look, { sample });
+  assert.equal(off.verdict, 'suspicious');
+  assert.equal(off.sampleRan, true);
+  for (const re of [/ran from outside.*x\.exe/, /wrote 1 program file/, /Looked up 1 name on the fake internet: c2/]) assert.match(texts(off), re);
+  // the last reading worked, but only has what came after the log was cleared
+  const cleared = b.finalReport(watch(), look, { sample, started: [p(3, 'C:\\Windows\\System32\\whoami.exe', 102)], files: { total: 0, files: [] }, fakenet: { dns: [], connections: [] }, lookups: [] });
+  assert.deepEqual(cleared.processes.map((x) => x.name), ['a.exe', 'x.exe', 'whoami.exe']);
+  assert.match(texts(cleared), /ran from outside/);
+  // nothing was logged (Linux): not the same as a log that says nothing started
+  const none = watch();
+  b.finalReport(none, { started: [], files: null, fakenet: undefined, lookups: [] }, { sample });
+  assert.equal(none.startLog, undefined);
+});
+
+test('behaviour: a program is not hidden behind hundreds of others, or of other files', async (t) => {
+  const b = await import('../src/behaviour.js');
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  const processes = Array.from({ length: 300 }, (_, i) => ({ pid: 10 + i, parent: 1, name: 'cmd.exe', path: 'C:\\Windows\\System32\\cmd.exe', cmd: '' }));
+  processes.push({ pid: 999, parent: 1, name: 'x.exe', path: 'C:\\Users\\demo\\x.exe', cmd: '' });
+  b.addSample(w, { processes, autoruns: [], connections: [], dns: [] });
+  assert.match(b.buildReport(w, { sample: 'C:\\a.exe' }).flags.map((f) => f.text).join('\n'), /demo\\x\.exe/);
+  assert.match(b.windowsFilesScript('C:\\a.exe'), /Sort-Object [^|]*-notmatch \$prog[^|]*\| Select-Object -First 200/);
+  if (process.platform !== 'linux') return t.diagnostic('the Linux script is tried on Linux only');
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-many-'));
+  for (let i = 0; i < 1500; i++) fs.writeFileSync(path.join(dir, `${i}.txt`), '');
+  fs.writeFileSync(path.join(dir, 'dropped.sh'), 'x');
+  const script = b.LINUX_FILES_SCRIPT.replace('find /home /root /tmp /var/tmp /etc /usr/local /opt', `find ${dir}`);
+  const res = b.parseFiles(execFileSync('/bin/sh', ['-c', script, 'sh', path.join(dir, 'sample'), String(Math.floor(Date.now() / 1000) - 30)], { encoding: 'utf8' }));
+  assert.deepEqual([res.total, res.files.length, path.basename(res.files[0].path)], [1501, 200, 'dropped.sh']);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("behaviour: on the fake internet, Windows' own traffic is no red flag, and the file's is", async () => {

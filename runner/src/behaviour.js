@@ -61,7 +61,7 @@ $f += @(Get-ChildItem -LiteralPath 'C:\\Program Files', 'C:\\Program Files (x86)
 $f += @(Get-ChildItem -LiteralPath 'C:\\Program Files', 'C:\\Program Files (x86)' -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'WindowsApps' } | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File -Recurse -Force -ErrorAction SilentlyContinue } | Where-Object { $_.CreationTime -ge $since -and $_.Name -match $prog })
 $f = @($f | Sort-Object FullName -Unique)
 $sh = New-Object -ComObject WScript.Shell -ErrorAction SilentlyContinue
-$r = [ordered]@{ total = $f.Count; files = @($f | Sort-Object @{ Expression = { $_.FullName -like 'C:\\Program Files*' } }, LastWriteTime | Select-Object -First 200 | ForEach-Object {
+$r = [ordered]@{ total = $f.Count; files = @($f | Sort-Object @{ Expression = { $_.FullName -like 'C:\\Program Files*' } }, @{ Expression = { $_.Name -notmatch $prog } }, LastWriteTime | Select-Object -First 200 | ForEach-Object {
   $o = [ordered]@{ path = $_.FullName; size = [long]$_.Length }
   # what a shortcut starts
   if ($_.Extension -eq '.lnk') { try { $l = $sh.CreateShortcut($_.FullName); $o.target = [string]$l.TargetPath; $o.args = [string]$l.Arguments } catch {} }
@@ -204,7 +204,9 @@ list=$(find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f \\( "$@
 [ -z "$ref" ] || rm -f "$ref"
 total=$(printf '%s' "$list" | grep -c . || true)
 printf '{"total":%s,"files":[' "\${total:-0}"
-s=''; printf '%s\\n' "$list" | head -n 200 | while IFS= read -r f; do [ -n "$f" ] || continue; printf '%s{"path":"%s","size":%s}' "$s" "$(q "$f")" "$(stat -c %s -- "$f" 2>/dev/null || echo 0)"; s=','; done
+# only the first 200 are listed: programs come before the rest, or a pile of other files would hide them
+prog='\\.(exe|dll|sys|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|jar|sh|py|elf|so)$'
+s=''; { printf '%s\\n' "$list" | grep -iE "$prog"; printf '%s\\n' "$list" | grep -viE "$prog"; } | head -n 200 | while IFS= read -r f; do [ -n "$f" ] || continue; printf '%s{"path":"%s","size":%s}' "$s" "$(q "$f")" "$(stat -c %s -- "$f" 2>/dev/null || echo 0)"; s=','; done
 printf ']}\\n'
 `;
 
@@ -385,9 +387,9 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
 
   for (const d of defender?.detections || []) flags.push({ level: 'malicious', text: `Microsoft Defender found ${d.name}` });
   if (defenderWasOn && defender?.checked && !defender.realtime) flags.push({ level: 'suspicious', text: "Microsoft Defender's real-time protection was turned off while the file ran" });
-  for (const p of processes.filter((x) => x.outside)) flags.push({ level: 'suspicious', text: `A program ran from outside the system folders: ${p.path}` });
+  for (const p of everyProcess.filter((x) => x.outside)) flags.push({ level: 'suspicious', text: `A program ran from outside the system folders: ${p.path}` });
   // looking for a VM: by a command, or by reading the registry (Windows' own programs do that too)
-  const asked = [...new Set(processes.filter((p) => isProbe(p.cmd, sample)).map((p) => p.cmd.slice(0, 120)))];
+  const asked = [...new Set(everyProcess.filter((p) => isProbe(p.cmd, sample)).map((p) => p.cmd.slice(0, 120)))];
   const read = [...new Set(probes.filter((p) => !SYSTEM_DIR.test(p.path)).map((p) => `${p.path.split('\\').pop()} read ${p.key.split('\\').slice(-2).join('\\')}`))];
   const looked = [...asked, ...read];
   if (looked.length) flags.push({ level: 'suspicious', text: `It checked what kind of PC this is, as programs do to spot a VM: ${looked.slice(0, 5).join('; ')}${looked.length > 5 ? '; …' : ''}` });
@@ -423,7 +425,7 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
     verdict,
     flags: flags.slice(0, 100),
     notes,
-    sampleRan: processes.some((p) => p.sample),
+    sampleRan: everyProcess.some((p) => p.sample),
     processes,
     autoruns,
     connections,
@@ -440,6 +442,17 @@ export function liveReport(w, started, opts) {
   const now = { ...w, processes: new Map(w.processes) };
   addStarted(now, started, opts?.sample);
   return buildReport(now, opts);
+}
+
+/**
+ * The report at the end. What was read while the file ran (look) counts where the last reading
+ * failed: a file can shut the VM down, or clear Windows' log, and what it did before that was seen.
+ */
+export function finalReport(w, look, { started, files, fakenet, lookups, ...opts } = {}) {
+  const again = new Set((started || []).map((p) => p.rec));
+  const all = [...look.started.filter((p) => !again.has(p.rec)), ...(started || [])];
+  addStarted(w, started || all.length ? all : null, opts.sample);
+  return buildReport(w, { ...opts, files: files || look.files, fakenet: fakenet || look.fakenet, lookups: lookups || look.lookups });
 }
 
 /** Says when each red flag was first seen: { text -> seconds after the file was opened }. */

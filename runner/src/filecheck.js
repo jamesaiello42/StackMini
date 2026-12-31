@@ -815,14 +815,13 @@ async function execute(r, ctl) {
       const last = await snapshot(p.qga, info);
       behaviour.addSample(watch, last);
       const started = info.os === 'windows' && watch.before?.now ? await startLog(p.qga, watch.before.now) : null;
-      behaviour.addStarted(watch, started, put.path);
       const probes = info.os === 'windows' && watch.before?.now ? await probeLog(p.qga, watch.before.now) : [];
-      const lookups = info.os === 'windows' && watch.before?.now ? await lookupLog(p.qga, watch.before.now) || look.lookups : [];
+      const lookups = info.os === 'windows' && watch.before?.now ? await lookupLog(p.qga, watch.before.now) : null;
       const files = await newFiles(p.qga, info, put.path, watch.before?.now);
       const fakenet = r.network === 'fakenet' ? behaviour.fakenetSince(await fakenetLog(r, p.qga), netBefore) : undefined;
-      report(r, stamp(behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet, probes, defenderWasOn, lookups })), !!watch.before && !!last && !!files && (info.os !== 'windows' || !!started));
+      report(r, stamp(behaviour.finalReport(watch, look, { sample: put.path, started, files, defender: r.defender, fakenet, probes, defenderWasOn, lookups })), !!watch.before && !!last && !!files && (info.os !== 'windows' || !!started));
     } else {
-      report(r, stamp(behaviour.buildReport(watch, { sample: put.path, defender: r.defender })), false);
+      report(r, stamp(behaviour.finalReport(watch, look, { sample: put.path, defender: r.defender })), false);
     }
     setState(r, 'done');
   } catch (e) {
