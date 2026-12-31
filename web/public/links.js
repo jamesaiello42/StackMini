@@ -27,7 +27,7 @@ export function drawWebLinks(box, vm, saved) {
   // what is being typed stays while the page refreshes
   if (!box || box.contains(document.activeElement) || $$('input', box).some((i) => i.value)) return;
   const links = vm.links || [];
-  box.innerHTML = `<h2 class="u-h2">Web pages</h2>
+  const html = `<h2 class="u-h2">Web pages</h2>
     <div class="hint">Pages this machine serves, one tap away on the Machines page. Type a port in the machine, such as <code>8080</code>, <code>8080/admin</code> or <code>https:8443</code>, or a full address.</div>
     ${links.map((l, i) => {
       const to = linkTarget(vm, l);
@@ -38,6 +38,10 @@ export function drawWebLinks(box, vm, saved) {
     <form class="link-add"><input name="linkName" placeholder="Name, e.g. Home Assistant" maxlength="40" aria-label="Name" autocomplete="off">
       <input name="linkAddress" placeholder="Port or address" maxlength="500" aria-label="Port or address" autocomplete="off" autocapitalize="none" spellcheck="false">
       <button class="btn small primary" type="submit">Add</button></form>`;
+  const from = html + JSON.stringify(links);
+  if (box.dataset.from === from) return; // nothing changed: a tap on a button isn't lost
+  box.dataset.from = from;
+  box.innerHTML = html;
   const save = async (btn, next, msg) => {
     const r = await act(btn, () => api('PATCH', `/api/vms/${vm.id}`, { links: next }), msg);
     if (!r) return;

@@ -703,6 +703,7 @@ server.listen(PORT, BIND, () => {
   console.log(`  host: ${i.platform}/${i.hostArch}, accel: aarch64=${i.accel.aarch64} x86_64=${i.accel.x86_64}`);
   console.log(`  qemu: ${i.engines.qemu.available ? Object.keys(i.engines.qemu.binaries).join(', ') : 'NOT FOUND'}; tart: ${i.engines.tart.available ? 'yes' : 'no'}; swtpm: ${i.engines.qemu.swtpm ? 'yes' : 'no'}`);
   try { qemu.restoreCpuLimits(); } catch (e) { console.error('cpu limits:', e.message); }
+  try { for (const [id, did] of storage.settleMoves()) console.log(`VM ${id}: a move that was cut off was ${did}`); } catch (e) { console.error('unfinished moves:', e.message); }
   const vmIds = () => { try { return fs.readdirSync(`${DATA_DIR}/vms`).filter((x) => /^[a-z0-9]{4,32}$/.test(x)); } catch { return []; } };
   for (const id of vmIds()) {
     withVm(id, 'being checked after a restart', () => qemu.settle(id))

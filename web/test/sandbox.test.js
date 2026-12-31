@@ -71,6 +71,31 @@ test('sandbox: a VM kept from a run without internet stays isolated', async () =
   assert.equal((await api('PATCH', '/api/vms/sbxkept0002', { network: { mode: 'nat' } })).status, 400);
 });
 
+test("sandbox: a bigger disk of a kept VM isn't the template's, and a default template that is gone isn't asked for", async () => {
+  const make = async (name) => {
+    const vm = await (await api('POST', '/api/vms', { name, os: 'linux', arch: 'aarch64' })).json();
+    assert.equal((await api('POST', `/api/vms/${vm.id}/disks`, { sizeGB: 5 })).status, 200);
+    assert.equal((await api('POST', `/api/vms/${vm.id}/template`, { on: true })).status, 200);
+    return vm;
+  };
+  const diskOf = async (id) => (await (await api('GET', `/api/vms/${id}`)).json()).disks[0].sizeGB;
+  const tpl = await make('sbx-disks');
+  sandboxRuns.push({ id: 'sbxkept0003', state: 'failed', final: true, command: 'pytest', network: 'none', template: { id: tpl.id, name: tpl.name },
+    keptVm: { id: 'sbxkept0003', name: 'sandbox-kept0003', spec: { os: 'linux', arch: 'aarch64', cpus: 2, memoryMB: 2048, diskGB: 20 } } });
+  await api('GET', '/api/sandbox/runs');
+  assert.equal((await api('PATCH', '/api/vms/sbxkept0003/disks/d1', { sizeGB: 9 })).status, 200);
+  assert.deepEqual([await diskOf('sbxkept0003'), await diskOf(tpl.id)], [9, 5]);
+  const gone = await make('sbx-gone');
+  assert.equal((await api('PUT', '/api/sandbox/settings', { template: gone.id })).status, 200);
+  const run = async () => (await api('POST', '/api/sandbox/runs', { command: 'true', source: { type: 'folder', path: '/tmp' } })).status;
+  assert.equal(await run(), 200);
+  assert.equal(JSON.parse(bodies['POST /api/sandbox/runs']).template.id, gone.id, 'the default one');
+  for (const x of sandboxRuns) await api('POST', `/api/sandbox/runs/${x.id}/cancel`);
+  assert.equal((await api('DELETE', `/api/vms/${gone.id}?permanent=1`)).status, 200);
+  assert.equal(await run(), 200, 'another template instead');
+  for (const x of sandboxRuns) await api('POST', `/api/sandbox/runs/${x.id}/cancel`);
+});
+
 test('isolated VM: turning it on switches off everything that reaches the Mac, and it stays on', async () => {
   let r = await api('POST', '/api/vms', { name: 'shady', os: 'windows', arch: 'aarch64', network: { mode: 'nat' }, clipboard: true, audio: 'hda' });
   const vm = await r.json();
@@ -118,6 +143,8 @@ test('file checks: need a test template, refuse fake internet until it is set up
   assert.equal(created.handsOn, false);
   assert.equal(created.fileName, 'a.exe');
   assert.ok(uploads.some((u) => String(u) === 'MZ-bytes'), 'the file went to the runner');
+  await put({ template: vm.id, name: `Invoice.pdf${' '.repeat(220)}.exe` });
+  assert.match(JSON.parse(bodies['POST /api/filechecks']).fileName, /\.exe$/, 'a long name keeps its ending');
   await put({ template: vm.id, name: 'a.exe', handsOn: '1' });
   assert.equal(JSON.parse(bodies['POST /api/filechecks']).handsOn, true);
   await api('POST', '/api/filechecks/fck00000001/time', { addSec: 300, other: 1 });

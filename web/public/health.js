@@ -8,6 +8,7 @@ export function healthCard(vm) {
   if (vm.template) return '';
   const h = vm.health || {};
   const tart = vm.engine === 'tart';
+  const waits = WAIT.some(([m]) => m === (h.minutes || 10)) ? WAIT : [...WAIT, [h.minutes, `${h.minutes} minutes`]].sort((a, b) => a[0] - b[0]); // a script can choose any number
   return `<form class="card stack" id="health-card">
     <h2 class="u-h2">Health check</h2>
     <div class="hint">Asks once a minute whether the system in the VM still answers, and does something when it stops answering.</div>
@@ -15,7 +16,7 @@ export function healthCard(vm) {
     <div class="stack hidden" id="health-more">
       <div class="grid2" id="health-web"><label>Port in the VM<input type="number" name="hport" min="1" max="65535" value="${esc(h.port || 80)}"></label>
         <label>Path<input name="hpath" maxlength="200" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(h.path || '/')}"></label></div>
-      <div class="grid2"><label>When it doesn't answer for<select name="hminutes">${WAIT.map(([m, text]) => `<option value="${m}" ${m === (h.minutes || 10) ? 'selected' : ''}>${text}</option>`).join('')}</select></label>
+      <div class="grid2"><label>When it doesn't answer for<select name="hminutes">${waits.map(([m, text]) => `<option value="${m}" ${m === (h.minutes || 10) ? 'selected' : ''}>${text}</option>`).join('')}</select></label>
         <label>Then<select name="haction">${tart ? opt(['alert', 'Send me an alert'], 'alert') : opt(['alert', 'Send me an alert'], ['restart', 'Restart it and send an alert'], h.action || 'alert')}</select></label></div>
       <div class="hint hidden" id="health-restart">Restarting is like pressing the reset button: what isn't saved in the VM is lost. It's done once, and not again until the VM has answered.${vm.os === 'windows' ? ' Windows can be busy with an update for long, so choose 1 hour or more.' : ''}</div>
     </div>

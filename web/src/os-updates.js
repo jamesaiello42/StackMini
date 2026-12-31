@@ -1,6 +1,6 @@
 // A Linux machine's own updates: how many are waiting, and installing them, through the guest agent.
 import express from 'express';
-import { LONG, saveDb, findVm, runner, wrap, bad, audit, sleep } from './core.js';
+import { LONG, saveDb, findVm, vmOf, runner, wrap, bad, audit, sleep } from './core.js';
 import { stamp } from './schedule.js';
 import { vmForRun, runInVm } from './run-command.js';
 import { setNote } from './snap-notes.js';
@@ -81,8 +81,7 @@ function linuxVm(req) {
 export const updatesRoutes = express.Router();
 updatesRoutes.use('/api/vms/:id/updates', (req, res, next) => (req.viaToken ? res.status(403).json({ error: 'Updates are installed from a signed-in browser, not with an API token' }) : next()));
 updatesRoutes.get('/api/vms/:id/updates', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   res.json(answer(vm));
 }));
 updatesRoutes.post('/api/vms/:id/updates/check', wrap(async (req, res) => {

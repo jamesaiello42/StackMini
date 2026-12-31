@@ -100,6 +100,7 @@ async function connect(sign) {
   if (r && r.status === 401) return showError('Sign in to StackMini first, then come back to this page.');
   if (share && r && r.status === 403 && !body.error) return showError('Open the share link again, then come back to this page.');
   if (!r || !r.ok) return showError(body.error || "Couldn't reach StackMini.");
+  if (sign.remember) loadSaved(); // the form offers it when this connection ends
 
   // one connection per page: close the last one first, or its keys and screen updates linger
   closeClient();

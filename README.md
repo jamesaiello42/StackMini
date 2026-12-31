@@ -308,6 +308,7 @@ Start-Service qemu-ga
 - **Shut down** only asks the system in the VM. A VM that ignores it keeps running; nothing is ever forced off. macOS waits for a click in its console.
 - A VM is left running while it's being backed up. If that lasts more than about 10 minutes, the stop is skipped that day.
 - If the Mac was asleep or off at the time, or StackMini wasn't running, a start or stop up to 10 minutes late still happens. After that it's skipped until the next time.
+- A start also resumes a VM that is paused.
 - A locked encrypted VM can't start by itself: unlock it first. The card shows what the last run did, and the Machines page shows a tag when it failed.
 - Times use the time zone in `.env` (`TZ`), like backups. A clone, a restored VM and a template have no schedule.
 - API: `PATCH /api/vms/:id` with `{"power": {"start": "08:00", "stop": "23:00", "how": "suspend", "days": [1,2,3,4,5]}}` (0 is Sunday), or `{"power": null}` to turn it off.
@@ -482,7 +483,7 @@ An isolated VM is for running files you don't trust. It can't reach the Mac, you
 - **Nothing shared:** no shared folders, USB devices, shared clipboard, sound, port forwards or Remote Desktop. Files can be copied in, but not downloaded out. Use the browser console to see the screen.
 - **Enforced twice:** the web app refuses these settings, and the runner locks the VM down again when it starts, checking QEMU's command line, so a changed setting can't loosen it.
 - **One way:** turning isolation on switches all of the above off. It can't be turned off again: delete the VM when you're done with it.
-- Turn it on with `PATCH /api/vms/:id` and `{"isolated": true}`. A button and the sandbox's file check come next.
+- Turn it on with `PATCH /api/vms/:id` and `{"isolated": true}`. File checks and their test templates are isolated by themselves.
 
 **Fake internet**
 
@@ -492,7 +493,7 @@ Some programs only show what they do once they can reach the internet. The fake 
 - **Set it up once:** on the **Sandbox** page click **Set up fake internet**. That's the only step. The helper needs the internet once to install its tools (a few minutes, plus downloading Ubuntu if StackMini doesn't have it yet), then shuts itself down, moves to the `fakenet` network and is isolated for good. The card shows how far it is. If something doesn't install, it stays on and the card says so after 20 minutes.
 - **It turns itself on and off:** a file check with **Fake internet** starts the helper, and it shuts down again about 2 minutes after the last check. It stays on while another running VM uses the `fakenet` network, and when you started it yourself.
 - **Use it with another VM:** start `fake-internet`, then set an isolated VM's network to the internal network `fakenet`. The helper is `10.66.0.1`.
-- **Logs:** INetSim's in `/var/log/inetsim/` on the helper, and every connection attempt in its kernel log (lines starting `fakenet `). The sandbox's file check will collect them into its report.
+- **Logs:** INetSim's in `/var/log/inetsim/` on the helper, and every connection attempt in its kernel log (lines starting `fakenet `). A file check with **Fake internet** puts its own part of them into its report.
 - **API:** `GET /api/fake-internet` (state: `none`, `setting-up`, `failed`, `setup-done` when it was turned off halfway, `ready`), `POST /api/fake-internet`, `POST /api/fake-internet/finish`.
 
 **Test templates**

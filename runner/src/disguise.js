@@ -16,7 +16,7 @@ const PCS = {
   aarch64: { maker: 'LENOVO', product: '21N1CTO1WW', family: 'ThinkPad T14s Gen 6', board: '21N1CTO1WW', bios: 'N42ET85W (2.15 )', date: '03/14/2025', cpu: 'Qualcomm Technologies Inc', cpuVersion: 'Snapdragon X Elite', mac: 'c4:ef:bb' },
   x86_64: { maker: 'LENOVO', product: '20W0CTO1WW', family: 'ThinkPad T14 Gen 2', board: '20W0CTO1WW', bios: 'N34ET62W (1.62 )', date: '02/20/2024', cpu: 'Intel(R) Corporation', cpuVersion: '11th Gen Intel(R) Core(TM) i7-1165G7', mac: '88:a4:c2' },
 };
-export const DISK_NAME = 'SAMSUNG MZVL2512HCJQ';
+const DISK_NAME = 'SAMSUNG MZVL2512HCJQ';
 
 const serial = (id, what, n) => crypto.createHash('sha256').update(`${what}:${id}`).digest('hex').toUpperCase().slice(0, n);
 

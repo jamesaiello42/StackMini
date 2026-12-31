@@ -283,6 +283,19 @@ test("a live snapshot that can't be loaded: the disks go back to how they were, 
   assert.deepEqual([good.did, good.on], [[], true]);
 });
 
+test("a VM that has just become a template isn't encrypted: its linked VMs couldn't open their disks", async () => {
+  const { encrypt } = await import('../src/qemu-encryption.js');
+  const { setTemplate } = await import('../src/qemu-disks.js');
+  const id = 'tplenc01';
+  fs.mkdirSync(vmDir(id), { recursive: true });
+  const disk = path.join(vmDir(id), 'disk.qcow2');
+  fs.writeFileSync(disk, 'a disk');
+  await setTemplate(id, true);
+  await assert.rejects(encrypt(id, 'a good password'), /Convert the template back/);
+  assert.equal(fs.readFileSync(disk, 'utf8'), 'a disk');
+  fs.rmSync(vmDir(id), { recursive: true });
+});
+
 test('changing the password: the old key goes last, and stays when the TPM could not change over', async (t) => {
   const { changePassword } = await import('../src/qemu-encryption.js');
   const crypt = await import('../src/crypt.js');
@@ -346,10 +359,18 @@ test('backups: a list survives folders that are no backups, and a cut-off backup
 
   fs.mkdirSync(path.join(dest, `web-${id}`, '2026-01-02T00-00-00.partial'));
   fs.mkdirSync(path.join(dest, `web-${id}`, 'my own.partial'));
+  fs.mkdirSync(path.join(dest, `old-name-${id}`, '2025-12-02T00-00-00.partial'), { recursive: true });
+  // another VM's: one that's days old, and one that another Mac may be making now, on the same network drive
+  const today = `${new Date().toISOString().slice(0, 10)}T00-00-00.partial`;
+  for (const x of ['deleted-bkother1/2025-12-02T00-00-00.partial', `busy-bkother2/${today}`, 'kept-bkother3/2025-12-02T00-00-00.partial', 'kept-bkother3/2025-12-01T00-00-00', 'My Files/2025-12-02T00-00-00.partial']) fs.mkdirSync(path.join(dest, x), { recursive: true });
+  fs.writeFileSync(path.join(dest, `._web-${id}`), ''); // macOS makes these on exFAT drives and network shares
   const job = startBackup({ id, name: 'web' }, { dest, keep: 7 }); // there is no such VM, so it fails
   while (getJob(job.id).state === 'running') await wait(20);
   assert.equal(getJob(job.id).state, 'error');
   assert.deepEqual(fs.readdirSync(path.join(dest, `web-${id}`)).sort(), ['2025-01-01T00-00-00', '2026-01-01T00-00-00', 'my own.partial']);
+  assert.deepEqual(fs.readdirSync(path.join(dest, `old-name-${id}`)), [], 'also from before it was renamed');
+  assert.ok(!fs.existsSync(path.join(dest, 'deleted-bkother1')));
+  assert.deepEqual(['busy-bkother2', 'kept-bkother3', 'My Files'].map((d) => fs.readdirSync(path.join(dest, d))), [[today], ['2025-12-01T00-00-00'], ['2025-12-02T00-00-00.partial']]);
 });
 
 test("backups: the VM's settings files match its disks, old ones go after a rename too, and a busy VM is told apart", async (t) => {
@@ -598,9 +619,9 @@ test('image library: stops before filling the drive, one upload per name, and ti
   cleanups.push(() => fs.rmSync(at('safelib3.iso'), { force: true }));
   assert.equal(fs.readFileSync(at('safelib3.iso'), 'utf8'), 'one two');
 
-  for (const n of ['.safelib4.iso.part', '.safelib4.iso.upload', '.safelib-notes.txt.part']) fs.writeFileSync(at(n), 'x');
+  for (const n of ['.safelib4.iso.part', '.safelib4.iso.upload', '.safelib5.iso.moving', '.safelib-notes.txt.part']) fs.writeFileSync(at(n), 'x');
   cleanups.push(() => fs.rmSync(at('.safelib-notes.txt.part'), { force: true }));
-  assert.deepEqual(isos.cleanParts().sort(), ['.safelib4.iso.part', '.safelib4.iso.upload']);
+  assert.deepEqual(isos.cleanParts().sort(), ['.safelib4.iso.part', '.safelib4.iso.upload', '.safelib5.iso.moving']);
   assert.deepEqual(left().sort(), ['.safelib-notes.txt.part', 'safelib3.iso'], "only the library's own unfinished files go");
 });
 

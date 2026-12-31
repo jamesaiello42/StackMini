@@ -27,14 +27,15 @@ try {
   $r.processes = @($ps | ForEach-Object { $c = [string]$_.CommandLine; [ordered]@{ pid = [int]$_.ProcessId; name = [string]$_.Name; path = [string]$_.ExecutablePath; parent = [int]$_.ParentProcessId; cmd = $c.Substring(0, [Math]::Min(400, $c.Length)) } })
 } catch {}
 $a = New-Object System.Collections.Generic.List[string]
-$keys = @('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run')
+$keys = @('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce')
 Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -ne '.DEFAULT' } | ForEach-Object { $keys += ('Registry::' + $_.Name + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run'); $keys += ('Registry::' + $_.Name + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce') }
 foreach ($k in $keys) {
-  $p = Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue
-  if ($p) { $p.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { $a.Add('Run key ' + ($k -replace '^Registry::', '') + ' : ' + $_.Name + ' = ' + [string]$_.Value) } }
+  # the names are asked of the key itself: Get-ItemProperty adds its own PSPath and the like, and an entry can start with PS too
+  $p = Get-Item -LiteralPath $k -ErrorAction SilentlyContinue
+  if ($p) { foreach ($n in $p.GetValueNames()) { $a.Add('Run key ' + ($k -replace '^Registry::', '') + ' : ' + $n + ' = ' + [string]$p.GetValue($n)) } }
 }
 foreach ($d in @("$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup") + @(Get-ChildItem 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup' })) {
-  Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object { $a.Add('Startup folder : ' + $_.FullName) }
+  Get-ChildItem -LiteralPath $d -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object { $a.Add('Startup folder : ' + $_.FullName) }
 }
 Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object { $a.Add('Scheduled task : ' + $_.TaskPath + $_.TaskName) }
 Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | ForEach-Object { $a.Add('Service : ' + $_.Name + ' = ' + $_.PathName) }
@@ -61,7 +62,7 @@ $f += @(Get-ChildItem -LiteralPath 'C:\\Program Files', 'C:\\Program Files (x86)
 $f += @(Get-ChildItem -LiteralPath 'C:\\Program Files', 'C:\\Program Files (x86)' -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'WindowsApps' } | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File -Recurse -Force -ErrorAction SilentlyContinue } | Where-Object { $_.CreationTime -ge $since -and $_.Name -match $prog })
 $f = @($f | Sort-Object FullName -Unique)
 $sh = New-Object -ComObject WScript.Shell -ErrorAction SilentlyContinue
-$r = [ordered]@{ total = $f.Count; files = @($f | Sort-Object @{ Expression = { $_.FullName -like 'C:\\Program Files*' } }, LastWriteTime | Select-Object -First 200 | ForEach-Object {
+$r = [ordered]@{ total = $f.Count; files = @($f | Sort-Object @{ Expression = { $_.FullName -like 'C:\\Program Files*' } }, @{ Expression = { $_.Name -notmatch $prog } }, LastWriteTime | Select-Object -First 200 | ForEach-Object {
   $o = [ordered]@{ path = $_.FullName; size = [long]$_.Length }
   # what a shortcut starts
   if ($_.Extension -eq '.lnk') { try { $l = $sh.CreateShortcut($_.FullName); $o.target = [string]$l.TargetPath; $o.args = [string]$l.Arguments } catch {} }
@@ -178,13 +179,21 @@ printf '{"now":"%s","agent":%s,"self":%s,"processes":[' "$(date -u +%Y-%m-%dT%H:
 s=''; for d in /proc/[0-9]*; do n=$(cat "$d/comm" 2>/dev/null) || continue; e=$(readlink "$d/exe" 2>/dev/null); pp=$(awk '/^PPid:/{print $2}' "$d/status" 2>/dev/null); [ "$pp" != 2 ] || [ -n "$e" ] || continue; c=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null | cut -c1-400)
   printf '%s{"pid":%s,"name":"%s","path":"%s","parent":%s,"cmd":"%s"}' "$s" "\${d#/proc/}" "$(q "$n")" "$(q "$e")" "\${pp:-0}" "$(q "$c")"; s=','; done
 printf '],"autoruns":['
-s=''; for f in /etc/crontab /etc/cron.d/* /var/spool/cron/crontabs/* /var/spool/cron/* /etc/systemd/system/*.service /etc/systemd/system/*/*.service /home/*/.config/systemd/user/*.service /home/*/.config/systemd/user/*/*.service /etc/xdg/autostart/* /home/*/.config/autostart/* /etc/rc.local /etc/profile.d/* /home/*/.bashrc /home/*/.profile /root/.bashrc /root/.profile; do
+s=''; for f in /etc/crontab /etc/cron.d/* /etc/cron.hourly/* /etc/cron.daily/* /etc/cron.weekly/* /etc/cron.monthly/* /var/spool/cron/crontabs/* /var/spool/cron/* \\
+  /etc/systemd/system/*.service /etc/systemd/system/*.timer /etc/systemd/system/*/*.service /etc/systemd/system/*/*.timer /home/*/.config/systemd/user/*.* /home/*/.config/systemd/user/*/*.* /root/.config/systemd/user/*.* /root/.config/systemd/user/*/*.* \\
+  /etc/xdg/autostart/* /home/*/.config/autostart/* /root/.config/autostart/* /etc/rc.local /etc/init.d/* \\
+  /etc/profile /etc/profile.d/* /etc/bash.bashrc /etc/bashrc /home/*/.bashrc /home/*/.profile /home/*/.bash_profile /home/*/.bash_login /home/*/.zshrc /home/*/.zprofile /root/.bashrc /root/.profile /root/.bash_profile /root/.bash_login /root/.zshrc /root/.zprofile; do
   [ -f "$f" ] || continue; printf '%s"%s %s"' "$s" "$(q "$f")" "$(sha256sum "$f" 2>/dev/null | cut -c1-12)"; s=','; done
 printf '],"connections":['
-s=''; if command -v ss >/dev/null; then ss -Htanp 2>/dev/null | while read -r st rq sq loc rem rest; do
-  case "$rem" in 127.*|'[::1]'*|'*:*'|0.0.0.0:*|'[::]:'*) continue;; esac
+# Alpine and other small systems have no ss, but BusyBox's netstat: its lines are put in the same order
+conns() {
+  if command -v ss >/dev/null; then ss -Htanp 2>/dev/null
+  else { netstat -Wtanp 2>/dev/null || netstat -tanp 2>/dev/null || netstat -tan 2>/dev/null; } | awk '$1 ~ /^tcp/ { split($7, p, "/"); print $6, $2, $3, $4, $5, "pid=" p[1] "," }'; fi
+}
+s=''; conns | while read -r st rq sq loc rem rest; do
+  case "$rem" in 127.*|'[::1]'*|::1:*|'[::ffff:127.'*|::ffff:127.*|'*:*'|0.0.0.0:*|'[::]:'*|:::*) continue;; esac
   p=\${rest#*pid=}; p=\${p%%,*}; case "$p" in ''|*[!0-9]*) p=0;; esac
-  printf '%s{"remote":"%s","port":%s,"state":"%s","pid":%s}' "$s" "$(q "\${rem%:*}")" "\${rem##*:}" "$(q "$st")" "$p"; s=','; done; fi
+  printf '%s{"remote":"%s","port":%s,"state":"%s","pid":%s}' "$s" "$(q "\${rem%:*}")" "\${rem##*:}" "$(q "$st")" "$p"; s=','; done
 printf '],"dns":[]}\\n'
 `;
 
@@ -200,11 +209,16 @@ else
   # a copy that kept its old time; -cmin counts whole minutes, so none from just before
   if [ "$m" -gt 0 ] && find / -maxdepth 0 -cmin "-$m" >/dev/null 2>&1; then set -- "$@" -o -cmin "-$m"; fi
 fi
-list=$(find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f \\( "$@" \\) 2>/dev/null | grep -v -e '/\\.cache/' -e '^/etc/ld.so.cache$' | grep -vxF -e "$sample" -e "$sample.out" -e "\${ref:-$sample}")
+look() { find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f "$@" 2>/dev/null | grep -v -e '/\\.cache/' -e '^/etc/ld.so.cache$' | grep -vxF -e "$sample" -e "$sample.out" -e "\${ref:-$sample}"; }
+list=$(look '(' "$@" ')')
+# most programs on Linux have no extension: the permission to run says it
+runs=$(look '(' "$@" ')' -perm -100)
 [ -z "$ref" ] || rm -f "$ref"
 total=$(printf '%s' "$list" | grep -c . || true)
 printf '{"total":%s,"files":[' "\${total:-0}"
-s=''; printf '%s\\n' "$list" | head -n 200 | while IFS= read -r f; do [ -n "$f" ] || continue; printf '%s{"path":"%s","size":%s}' "$s" "$(q "$f")" "$(stat -c %s -- "$f" 2>/dev/null || echo 0)"; s=','; done
+# only the first 200 are listed: programs come before the rest, or a pile of other files would hide them
+prog='\\.(exe|dll|sys|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|jar|sh|py|elf|so)$'
+s=''; { printf '%s\\n' "$runs"; printf '%s\\n' "$list" | grep -iE "$prog"; printf '%s\\n' "$list" | grep -viE "$prog"; } | awk 'NF && !seen[$0]++' | head -n 200 | while IFS= read -r f; do [ -n "$f" ] || continue; x=; [ ! -x "$f" ] || x=',"runs":true'; printf '%s{"path":"%s","size":%s%s}' "$s" "$(q "$f")" "$(stat -c %s -- "$f" 2>/dev/null || echo 0)" "$x"; s=','; done
 printf ']}\\n'
 `;
 
@@ -212,7 +226,7 @@ printf ']}\\n'
 const lastJson = (out) => { try { return JSON.parse(String(out).trim().split('\n').pop()); } catch { return null; } };
 const str = (v, n = 400) => String(v ?? '').slice(0, n);
 // Windows writes some paths with a prefix (\\?\C:\Windows\…, \??\C:\…): the same file without it
-export const plainPath = (p) => String(p).replace(/^\\(\\\?|\?\?)\\(?=[a-z]:\\)/i, '');
+const plainPath = (p) => String(p).replace(/^\\(\\\?|\?\?)\\(?=[a-z]:\\)/i, '');
 const arr = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : []);
 
 // Leaves out what the guest agent is running right now (this snapshot's own PowerShell or sh,
@@ -259,7 +273,7 @@ export function parseSnapshot(out) {
 export function parseFiles(out) {
   const r = lastJson(out);
   if (!r || typeof r !== 'object') return null;
-  return { total: Number(r.total) || 0, files: arr(r.files).slice(0, 200).map((x) => ({ path: str(x?.path, 600), size: Number(x?.size) || 0, ...(x?.target ? { target: str(x.target, 600), args: str(x.args) } : {}) })) };
+  return { total: Number(r.total) || 0, files: arr(r.files).slice(0, 200).map((x) => ({ path: str(x?.path, 600), size: Number(x?.size) || 0, ...(x?.runs === true ? { runs: true } : {}), ...(x?.target ? { target: str(x.target, 600), args: str(x.args) } : {}) })) };
 }
 
 // ---------- the report ----------
@@ -294,7 +308,7 @@ const WINDOWS_NAMES = ['www.msftconnecttest.com', 'ipv6.msftconnecttest.com', 'd
   'wdcp.microsoft.com', 'wdcpalt.microsoft.com', 'edge.microsoft.com', 'fe3cr.delivery.mp.microsoft.com', 'slscr.update.microsoft.com', 'go.microsoft.com',
   'edge-consumer-static.azureedge.net', 'searchapp.bundleassets.example', 'ocsp.digicert.com', 'crl3.digicert.com', 'crl4.digicert.com', 'oneocsp.microsoft.com', 'www.microsoft.com'];
 const WINDOWS_ZONES = ['.data.microsoft.com', '.windowsupdate.com', '.update.microsoft.com', '.mp.microsoft.com', '.cdp.microsoft.com', '.iris.microsoft.com', '.smartscreen.microsoft.com', '.nelreports.net', '.in-addr.arpa', '.ip6.arpa'];
-export const windowsOwnName = (name) => {
+const windowsOwnName = (name) => {
   const n = String(name).toLowerCase().replace(/\.$/, '');
   return WINDOWS_NAMES.includes(n) || WINDOWS_ZONES.some((z) => n.endsWith(z));
 };
@@ -369,7 +383,7 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
   const processes = everyProcess.slice(0, 200);
   const connections = [...w.connections.values()].slice(0, 100);
   const dns = [...new Set([...w.newDns, ...lookups.map((l) => l.name).filter((n) => !fakenet?.dns.includes(n))])].slice(0, 100);
-  const programs = (files?.files || []).filter((f) => PROGRAM.test(f.path) && !RECENT_LNK.test(f.path));
+  const programs = (files?.files || []).filter((f) => (f.runs || PROGRAM.test(f.path)) && !RECENT_LNK.test(f.path));
   const installed = programs.filter((f) => INSTALLED.test(f.path));
   const shortcuts = programs.filter(plainShortcut);
   const helpers = programs.filter((f) => NSIS_HELPER.test(f.path) || innoHelper(f.path));
@@ -385,9 +399,9 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
 
   for (const d of defender?.detections || []) flags.push({ level: 'malicious', text: `Microsoft Defender found ${d.name}` });
   if (defenderWasOn && defender?.checked && !defender.realtime) flags.push({ level: 'suspicious', text: "Microsoft Defender's real-time protection was turned off while the file ran" });
-  for (const p of processes.filter((x) => x.outside)) flags.push({ level: 'suspicious', text: `A program ran from outside the system folders: ${p.path}` });
+  for (const p of everyProcess.filter((x) => x.outside)) flags.push({ level: 'suspicious', text: `A program ran from outside the system folders: ${p.path}` });
   // looking for a VM: by a command, or by reading the registry (Windows' own programs do that too)
-  const asked = [...new Set(processes.filter((p) => isProbe(p.cmd, sample)).map((p) => p.cmd.slice(0, 120)))];
+  const asked = [...new Set(everyProcess.filter((p) => isProbe(p.cmd, sample)).map((p) => p.cmd.slice(0, 120)))];
   const read = [...new Set(probes.filter((p) => !SYSTEM_DIR.test(p.path)).map((p) => `${p.path.split('\\').pop()} read ${p.key.split('\\').slice(-2).join('\\')}`))];
   const looked = [...asked, ...read];
   if (looked.length) flags.push({ level: 'suspicious', text: `It checked what kind of PC this is, as programs do to spot a VM: ${looked.slice(0, 5).join('; ')}${looked.length > 5 ? '; …' : ''}` });
@@ -423,7 +437,7 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
     verdict,
     flags: flags.slice(0, 100),
     notes,
-    sampleRan: processes.some((p) => p.sample),
+    sampleRan: everyProcess.some((p) => p.sample),
     processes,
     autoruns,
     connections,
@@ -440,6 +454,17 @@ export function liveReport(w, started, opts) {
   const now = { ...w, processes: new Map(w.processes) };
   addStarted(now, started, opts?.sample);
   return buildReport(now, opts);
+}
+
+/**
+ * The report at the end. What was read while the file ran (look) counts where the last reading
+ * failed: a file can shut the VM down, or clear Windows' log, and what it did before that was seen.
+ */
+export function finalReport(w, look, { started, files, fakenet, lookups, ...opts } = {}) {
+  const again = new Set((started || []).map((p) => p.rec));
+  const all = [...look.started.filter((p) => !again.has(p.rec)), ...(started || [])];
+  addStarted(w, started || all.length ? all : null, opts.sample);
+  return buildReport(w, { ...opts, files: files || look.files, fakenet: fakenet || look.fakenet, lookups: lookups || look.lookups });
 }
 
 /** Says when each red flag was first seen: { text -> seconds after the file was opened }. */
@@ -464,12 +489,13 @@ since="$1"; ip="$2"
 case "$since" in ''|*[!0-9]*) exit 2;; esac
 case "$ip" in ''|*[!0-9.]*) exit 2;; esac
 journalctl -k -o cat --no-pager --since "@$since" 2>/dev/null | grep -F 'fakenet ' | grep -F "SRC=$ip " | head -n 2000 | sed 's/^/K /'
-journalctl -o cat --no-pager --since "@$since" -t dnsmasq 2>/dev/null | grep -F "query[" | grep -F " from $ip" | head -n 2000 | sed 's/^/D /'
+journalctl -o cat --no-pager --since "@$since" -t dnsmasq 2>/dev/null | grep -F "query[" | sed -n "/ from $(printf '%s' "$ip" | sed 's/\\./\\\\./g')\$/p" | head -n 2000 | sed 's/^/D /'
 exit 0
 `;
 
 // Windows tests its connection with a web page of its own; any other answer makes it open a browser
-// ("sign in to this network") over whatever the file shows. The helper answers it right. Prints ok.
+// ("sign in to this network") over whatever the file shows. The helper answers it right. Prints its
+// clock (seconds since 1970) and ok.
 export const FAKENET_READY_SCRIPT = `
 c=/etc/fakenet/inetsim.conf; d=/var/lib/inetsim/http/fakefiles
 [ -f "$c" ] && [ -d "$d" ] || exit 1
@@ -478,8 +504,11 @@ if ! grep -q '^http_static_fakefile /connecttest.txt ' "$c"; then
   echo 'http_static_fakefile /connecttest.txt connecttest.txt text/plain' >> "$c"
   systemctl restart fakenet-inetsim.service || exit 1
 fi
-systemctl is-active --quiet fakenet-inetsim.service && echo ok
+systemctl is-active --quiet fakenet-inetsim.service && echo "$(date +%s) ok"
 `;
+
+/** The helper's clock from that script's output, or null when it isn't ready. */
+export const readyClock = (out) => Number(/(\d+) ok\s*$/.exec(String(out || ''))?.[1]) || null;
 
 /** { connections: [{ remote, port, proto, count }], dns: [names] } from FAKENET_LOG_SCRIPT's output. */
 export function parseFakenet(out) {

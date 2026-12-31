@@ -61,7 +61,10 @@ async function ask(sock, s, wantSpace, wantNet) {
   if (wantNet) s.nextNet = later;
   await withAgent(sock, async (a) => {
     if (wantNet) {
-      const n = parseTraffic(await a.cmd('guest-network-get-interfaces', null, 10_000));
+      const n = parseTraffic(await a.cmd('guest-network-get-interfaces', null, 10_000).catch((e) => {
+        if (a.closed) throw e;
+        return null; // this agent can't say, but it may know the drives
+      }));
       const count = n && { ...n, at: Date.now() };
       if (count) {
         s.rate = s.count && count.at - s.count.at < KEEP_NET_MS ? rateOf(s.count, count) : null;

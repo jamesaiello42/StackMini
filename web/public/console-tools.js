@@ -7,6 +7,7 @@
 // apiBase is /api/vms/<id> for the owner and /api/share/<token> on a share link's page, where
 // the server only allows what the link permits (info.clipboard / info.files say what's on).
 import { sendKeys, typeInto, LET_GO_OF_META } from '/typekeys.js';
+import { attachedAs } from '/usb-match.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -109,7 +110,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
     try {
       const [host, attached] = await Promise.all([api('GET', '/api/usb/devices'), api('GET', `${apiBase}/usb`)]);
       if (state.panel !== 'usb') return;
-      const isOn = (d) => attached.find((a) => a.attached && a.vendorId === d.vendorId && a.productId === d.productId);
+      const isOn = (d) => attachedAs(d, host.devices, attached);
       list.innerHTML = host.devices.length ? host.devices.map((d, i) => {
         const on = isOn(d);
         return `<div class="file-row u-usb-row">
@@ -157,6 +158,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
 
   // ---------- clipboard ----------
   let lastFromVm = '';
+  let reconnected = false; // a new connection starts with what the VM's clipboard had: that was copied before
   function renderClipboard() {
     drawer.innerHTML = `
       <div class="drawer-head"><b>📋 Shared clipboard</b><button class="btn small ghost" data-close>✕</button></div>
@@ -213,7 +215,9 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
   // guest -> host
   function onRfbClipboard(e) {
     const text = e.detail?.text ?? '';
-    if (text === lastFromVm) return;
+    const old = reconnected && text === lastFromVm;
+    reconnected = false;
+    if (old) return;
     lastFromVm = text;
     const box = $('#clip-from', drawer);
     if (box) box.value = text;
@@ -433,6 +437,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
 
   return {
     attach(rfb) {
+      reconnected = true;
       if (!rfb.viewOnly) rfb.addEventListener('clipboard', onRfbClipboard);
     },
     update(c) {

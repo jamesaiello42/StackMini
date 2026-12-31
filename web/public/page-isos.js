@@ -82,8 +82,12 @@ export async function viewIsos() {
 
   let drawn = '';
   const render = async () => {
-    const data = await api('GET', '/api/isos').catch(() => null);
-    if (!data || !$('#iso-rows')) return;
+    const data = await api('GET', '/api/isos').catch((e) => ({ error: e.message }));
+    if (!$('#iso-rows')) return;
+    if (data.error) { // an empty box would look as if the images are gone; a list that is there stays
+      if (!drawn) $('#iso-rows').innerHTML = `<tr><td colspan="4" class="error">${esc(data.error)}</td></tr>`;
+      return;
+    }
     state.isos = data.isos;
     $('#lib-dir').textContent = data.dir || 'isos/';
     const dl = data.downloads.filter((d) => d.state === 'downloading' || d.state === 'error');

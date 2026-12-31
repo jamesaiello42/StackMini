@@ -182,10 +182,21 @@ const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
  * PowerShell with the given script. Values are passed base64-encoded inside the script
  * (never spliced in as text), so paths with quotes or spaces can't break out.
  */
-export function powershell(a, script, opts) {
+export async function powershell(a, script, opts) {
   const full = `$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ${script}`;
   const encoded = Buffer.from(full, 'utf16le').toString('base64');
-  return exec(a, 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], opts);
+  const r = await exec(a, 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], opts);
+  return { ...r, err: plainErrors(r.err) };
+}
+/** With -EncodedCommand, PowerShell writes its errors as XML ("#< CLIXML"): the text in it, for people to read. */
+export function plainErrors(err) {
+  const s = String(err || '');
+  if (!/^\s*#< CLIXML/.test(s)) return s;
+  const chars = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
+  return [...s.matchAll(/<S S="Error">([^<]*)<\/S>/g)].map((m) => m[1]).join('')
+    .replace(/&(lt|gt|quot|apos|amp);/g, (_, n) => chars[n])
+    .replace(/_x([0-9A-Fa-f]{4})_/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\u001b\[[\d;]*m/g, '');
 }
 export const psString = (value) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(value)}')))`;
 
@@ -260,13 +271,29 @@ printf '%s\\n%s\\n' "$u" "$h"`, [logged]);
 
 const joinGuest = (win, dir, name) => (win ? `${dir.replace(/[\\/]+$/, '')}\\${name}` : `${dir.replace(/\/+$/, '')}/${name}`);
 
+const MAX_NAME = 240; // bytes: Linux allows 255, and " (1)" can still be added
+/** The name cut to what fits, with its ending: a cut-off .pdf doesn't open any more. */
+export function shortName(n, max = MAX_NAME) {
+  if (Buffer.byteLength(n) <= max) return n;
+  const ext = /\.[^. ]{1,16}$/.exec(n)?.[0] || '';
+  const room = max - Buffer.byteLength(ext);
+  let out = '';
+  let size = 0;
+  for (const ch of n.slice(0, n.length - ext.length)) { // whole characters
+    size += Buffer.byteLength(ch);
+    if (size > room) break;
+    out += ch;
+  }
+  return out.replace(/[. ]+$/, '') + ext;
+}
+
 /** A file name that's valid on Windows and Linux. */
 export function safeName(name) {
   let n = String(name || '').normalize('NFC')
     .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_')
     .replace(/[. ]+$/, '')
-    .trim()
-    .slice(0, 200);
+    .trim();
+  n = shortName(n);
   if (!n || /^\.+$/.test(n)) n = 'file';
   if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(n)) n = `_${n}`;
   return n;
@@ -300,11 +327,11 @@ export async function list(a, info, dir) {
   let r;
   if (win) {
     r = await powershell(a, `$d = ${psString(dir)}
-Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop | Select-Object -First 2000 | ForEach-Object {
+try { Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop | Select-Object -First 2000 | ForEach-Object {
   $t = if ($_.PSIsContainer) { 'd' } else { 'f' }
   $s = if ($_.PSIsContainer) { 0 } else { $_.Length }
   "$t\`t$s\`t$([int64]([DateTimeOffset]$_.LastWriteTimeUtc).ToUnixTimeSeconds())\`t$($_.Name)"
-}`);
+} } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`);
   } else {
     r = await sh(a, LIST_SCRIPT, [dir]);
   }

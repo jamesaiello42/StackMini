@@ -53,7 +53,7 @@ export const GA_FIRST_LOGON = `powershell.exe -NoProfile -ExecutionPolicy Bypass
 const tarBin = () => which('bsdtar') || (process.platform === 'darwin' ? '/usr/bin/tar' : null);
 
 /** The virtio-win ISO to take drivers from: the VM's drivers disc, else one in the library. */
-export function findVirtioIso(spec) {
+function findVirtioIso(spec) {
   const looksVirtio = (f) => /virtio-win/i.test(path.basename(f));
   if (spec.extraIso) {
     const f = dataPath(spec.extraIso);
@@ -118,7 +118,7 @@ async function clearDir(dir) {
 // Names Windows refuses or keeps for itself, and characters it doesn't allow in user names.
 const RESERVED_USERS = ['administrator', 'guest', 'defaultaccount', 'wdagutilityaccount', 'system', 'none', 'user$',
   'everyone', 'users', 'administrators', 'guests', 'local', 'network', 'service', 'batch', 'interactive', 'defaultuser0', 'defaultuser100000'];
-export const LOCAL_USER_RE = /^[^/\\[\]:;|=,+*?<>@"\u0000-\u001f]{1,20}$/;
+const LOCAL_USER_RE = /^[^/\\[\]:;|=,+*?<>@"\u0000-\u001f]{1,20}$/;
 
 /** Why a Windows local account name won't work, or null when it's fine. */
 export function localAccountProblem(name) {
@@ -162,7 +162,7 @@ export function unattendXml(arch, { name, password = '' }, vmName = null, { rdp 
   if (host?.toLowerCase() === name.toLowerCase()) host = `${host.slice(0, 12)}-PC`;
   const comp = (n) => `<component name="${n}" processorArchitecture="${pa}" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">`;
   return `<?xml version="1.0" encoding="utf-8"?>
-<!-- Made by StackMini: creates the local account "${xmlEsc(name).replace(/--/g, '- -')}" and skips the Microsoft account in OOBE. -->
+<!-- Made by StackMini: creates the local account "${xmlEsc(name).replace(/-(?=-)/g, '- ')}" and skips the Microsoft account in OOBE. -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
   <settings pass="windowsPE">
     ${comp('Microsoft-Windows-Setup')}

@@ -7,7 +7,7 @@ const touch = matchMedia('(pointer: coarse)');
 const standalone = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 
 /** Bottom sheet with one button per item: { label, danger, disabled, run }. */
-export function actionSheet(title, items) {
+function actionSheet(title, items) {
   document.querySelector('.sheet-backdrop')?.remove();
   const back = document.createElement('div');
   back.className = 'sheet-backdrop';

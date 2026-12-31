@@ -22,6 +22,10 @@ test('dropped file names are safe on Windows and Linux', async () => {
   assert.equal(safeName('trailing. '), 'trailing');
   assert.equal(safeName('..'), 'file');
   assert.equal(safeName('photo été.jpg'), 'photo été.jpg');
+  // Linux counts bytes: too long a name is cut, but keeps its ending and whole characters
+  assert.equal(safeName(`${'写'.repeat(120)}.pdf`), `${'写'.repeat(78)}.pdf`);
+  assert.equal(safeName(`${'a'.repeat(300)}.pdf`), `${'a'.repeat(236)}.pdf`);
+  assert.ok(safeName('😀'.repeat(100)).isWellFormed());
 });
 
 test('CPU limit: a capped process gets about its share, and is never left stopped', async () => {
@@ -231,6 +235,10 @@ test("a command for a VM: run by the guest's shell as typed, and only its end ke
   const win = guestCommand('windows', `'); Remove-Item C:\\ -Recurse; ('`);
   const script = Buffer.from(win.arg.at(-1), 'base64').toString('utf16le');
   assert.ok(!script.includes('Remove-Item'));
+  // an error that was shown fails the command; one it silenced or caught, or a program's own error line, doesn't
+  assert.match(script, /ErrorRecord\] -and \$_\.FullyQualifiedErrorId -notlike 'NativeCommandError\*'\) \{ \$global:failed = \$true \}; \$_ \}/);
+  assert.match(script, /if \(\$global:LASTEXITCODE\) \{ exit \$global:LASTEXITCODE \}\nif \(\$global:failed\) \{ exit 1 \}$/, 'a program that went well before it hides no error');
+  assert.doesNotMatch(script, /\$Error\b/, 'that list also has the silenced ones');
   assert.ok(guestCommand('windows', 'é'.repeat(4000)).arg.join(' ').length < 32000);
 });
 
@@ -252,6 +260,30 @@ test('space and traffic inside a VM: only real drives and its own network cards'
   assert.deepEqual(rateOf({ rx: 0, tx: 0, at: 0 }, { rx: 6000, tx: 600, at: 60_000 }), { rxBps: 100, txBps: 10 });
   assert.equal(rateOf({ rx: 50, tx: 50, at: 0 }, { rx: 1, tx: 1, at: 1000 }), null, 'the VM started again');
   assert.deepEqual(guestWatch('/nonexistent/qga.sock', 1), { space: null, net: null });
+});
+
+test('drives are still read when the guest agent cannot tell about its network', async () => {
+  const { guestWatch } = await import('../src/guestwatch.js');
+  const net_ = await import('node:net');
+  const sock = `/tmp/vmm-watch-${process.pid}.sock`;
+  const fsinfo = [{ name: 'sda1', mountpoint: '/', type: 'ext4', 'total-bytes': 40 * 1024 ** 3, 'used-bytes': 39 * 1024 ** 3 }];
+  const agent = net_.createServer((c) => {
+    c.on('error', () => {});
+    c.on('data', (d) => {
+      const q = JSON.parse(d);
+      const answer = { 'guest-sync': () => ({ return: q.arguments.id }), 'guest-get-fsinfo': () => ({ return: fsinfo }) }[q.execute];
+      c.write(`${JSON.stringify(answer ? answer() : { error: { class: 'CommandNotFound', desc: 'Command has been disabled' } })}\n`);
+    });
+  });
+  await new Promise((r) => agent.listen(sock, r));
+  try {
+    let seen = guestWatch(sock, 1);
+    for (let i = 0; i < 100 && !seen.space; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      seen = guestWatch(sock, 1);
+    }
+    assert.deepEqual([seen.space?.[0].mount, seen.space?.[0].low, seen.net], ['/', true, null]);
+  } finally { await new Promise((r) => agent.close(r)); }
 });
 
 test('health check: what counts as an answer', async () => {
@@ -348,6 +380,16 @@ test('the log says when the runner stood still, and which question took long', a
   } finally {
     stop();
   }
+});
+
+test('files in a VM: an error from Windows is shown as text, not as PowerShell\'s XML', async () => {
+  const { plainErrors, list } = await import('../src/guestagent.js');
+  const xml = '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><S S="Error">Set-Item : Access to &apos;a &amp;lt; b&apos; is denied._x000D__x000A_</S><S S="Error">At line:1_x000D__x000A_</S><S S="Verbose">not this</S></Objs>';
+  assert.equal(plainErrors(xml), "Set-Item : Access to 'a &lt; b' is denied.\r\nAt line:1\r\n");
+  assert.equal(plainErrors('plain <S S="Error">text</S>'), 'plain <S S="Error">text</S>');
+  assert.equal(plainErrors(undefined), '');
+  const agent = { async cmd(name) { return name === 'guest-exec' ? { pid: 1 } : { exited: true, exitcode: 1, 'err-data': Buffer.from(xml.replace(/At line:1/, 'Last line')).toString('base64') }; } };
+  await assert.rejects(list(agent, { os: 'windows' }, 'C:\\nope'), (e) => e.status === 404 && e.message === 'Last line');
 });
 
 test('files in a VM: also listed where find has no -printf (Alpine)', async (t) => {

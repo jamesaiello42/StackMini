@@ -106,6 +106,27 @@ test('a port forward that is half filled in is refused, not dropped', async () =
   assert.deepEqual((await r.json()).portForwards, [good], 'an empty row is nothing');
 });
 
+test('Quick create: two at the same moment get different SSH ports', async () => {
+  const make = async (name) => (await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', name, cloudInit: { username: 'dev', password: 'x' } })).json();
+  const both = await Promise.all([make('one of two'), make('two of two')]);
+  const ports = both.map((vm) => vm.portForwards?.find((f) => f.guest === 22)?.host);
+  assert.ok(ports.every((p) => p >= 2222), JSON.stringify(both));
+  assert.notEqual(ports[0], ports[1]);
+  for (const vm of both) await api('DELETE', `/api/vms/${vm.id}`);
+});
+
+test('uploads: a .json file that is sent as application/json arrives whole', async () => {
+  const text = '{"a": 1}\n';
+  const put = (p) => fetch(BASE + p, { method: 'PUT', headers: { cookie, 'x-vmm': '1', 'content-type': 'application/json' }, body: text, signal: AbortSignal.timeout(5000) });
+  assert.equal((await put('/api/isos/upload?name=from-a-script.img')).status, 200);
+  assert.equal(bodies['PUT /api/isos/upload'], text);
+  assert.equal((await api('DELETE', '/api/isos/from-a-script.img')).status, 200);
+  const vm = await (await api('POST', '/api/vms', { name: 'takes-files', os: 'linux', arch: 'aarch64' })).json();
+  assert.equal((await put(`/api/vms/${vm.id}/files?dir=/tmp&name=a.json`)).status, 200);
+  assert.equal(bodies[`PUT /api/vms/${vm.id}/files`], text);
+  await api('DELETE', `/api/vms/${vm.id}`);
+});
+
 test('Quick create validates cloud-init input', async () => {
   let r = await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', cloudInit: { username: 'dev' } });
   assert.equal(r.status, 400, 'needs a key or a password');
@@ -113,6 +134,9 @@ test('Quick create validates cloud-init input', async () => {
   assert.equal(r.status, 400);
   r = await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', cloudInit: { username: 'dev', sshKeys: ['not a key'] } });
   assert.equal(r.status, 400);
+  r = await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', cloudInit: { username: 'dev', password: 'x' }, portForwards: 1 });
+  assert.equal(r.status, 400);
+  assert.match((await r.json()).error, /portForwards/);
 });
 
 test('importing a disk image provisions in the background', async () => {
@@ -400,6 +424,11 @@ test('a locked VM: copying, backing up and exporting ask for its password at onc
   const before = await count();
   for (const what of ['clone', 'backup', 'export']) assert.equal((await api('POST', `/api/vms/${vm.id}/${what}`, {})).status, 423, what);
   assert.equal(await count(), before);
+  // StackMini restarted while this one was being encrypted, so only the runner knows
+  const other = await (await api('POST', '/api/vms', { name: 'locked meanwhile', os: 'linux', arch: 'aarch64' })).json();
+  locked.add(other.id);
+  assert.equal((await api('POST', `/api/vms/${other.id}/clone`, {})).status, 423);
+  await api('DELETE', `/api/vms/${other.id}`);
   locked.delete(vm.id);
   assert.equal((await api('POST', `/api/vms/${vm.id}/backup`, {})).status, 200);
   await api('DELETE', `/api/vms/${vm.id}`);
@@ -512,6 +541,12 @@ test('delete: a copy that failed, and a VM whose first delete lost its answer, l
   noFiles.add(src.id);
   const copy = await (await api('POST', `/api/vms/${src.id}/clone`, { name: 'failed-copy' })).json();
   assert.ok(await waitFor(async () => (await (await api('GET', `/api/vms/${copy.id}`)).json()).pending?.stage === 'error'));
+  // a copy that isn't there yet: a snapshot would make its folder, and the copy then stopped with "target exists"
+  for (const [method, p] of [['POST', ''], ['POST', '/s1/restore'], ['DELETE', '/s1'], ['PUT', '/s1/note']]) {
+    const no = await api(method, `/api/vms/${copy.id}/snapshots${p}`, method === 'DELETE' ? undefined : { name: 's1', note: '' });
+    assert.equal(no.status, 409, `${method} ${p}`);
+    assert.match((await no.json()).error, /still being set up/);
+  }
   noFiles.add(copy.id);
   assert.equal((await api('DELETE', `/api/vms/${copy.id}`)).status, 200);
   assert.equal((await api('GET', `/api/vms/${copy.id}`)).status, 404);

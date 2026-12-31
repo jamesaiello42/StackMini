@@ -1,5 +1,6 @@
 // Cards on a VM's page: shared folders, USB and Remote Desktop.
 import { $, $$, esc, state, api, toast, act } from '/common.js';
+import { attachedAs } from '/usb-match.js';
 
 // ---------- shared folders ----------
 export function sharesCard(vm) {
@@ -111,7 +112,7 @@ async function bindUsb(card, vm) {
   }
   const saved = vm.usb || [];
   const isSaved = (d) => saved.some((x) => usbKey(x) === usbKey(d));
-  const liveOf = (d) => live.find((x) => x.attached && usbKey(x) === usbKey(d));
+  const liveOf = (d) => attachedAs(d, host.devices, live);
   // Host devices first, then saved devices that aren't plugged in right now.
   const missing = saved.filter((x) => !host.devices.some((d) => usbKey(d) === usbKey(x))).map((x) => ({ ...x, missing: true }));
   const all = [...host.devices, ...missing];
@@ -122,7 +123,7 @@ async function bindUsb(card, vm) {
     const icon = d.kind ? '🎮 ' : '';
     const btn = d.missing || !running ? ''
       : `<button class="btn small ${on ? '' : 'primary'}" data-usb-live="${i}">${on ? 'Detach' : 'Attach now'}</button>`;
-    return `<tr><td><b>${icon}${esc(d.name || 'USB device')}</b> ${state}
+    return `<tr><td class="name"><b>${icon}${esc(d.name || 'USB device')}</b> ${state}
         <div class="hint mono">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}</div></td>
       <td class="u-right u-nowrap">${btn}
         <label class="check u-iflex u-ml8" title="Attach this device each time the VM starts, if it's plugged in">

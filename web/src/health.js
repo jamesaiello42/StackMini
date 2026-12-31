@@ -1,13 +1,13 @@
 // The health check: asks a VM once a minute whether it still answers, and tells the owner or
 // restarts it when it doesn't for a while. Off until it's turned on, on a VM's page.
 import express from 'express';
-import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit, statusOf } from './core.js';
+import { db, saveDb, findVm, vmOf, runner, isBusy, wrap, bad, audit, statusOf } from './core.js';
 import { alertOwner } from './alerts.js';
 import { healthWatch as watch } from './health-watch.js';
 import { RestartLimit, MAX_RESTARTS } from './alert-watch.js';
 
 const TICK_MS = 60_000;
-export const WINDOWS_MINUTES = 60; // Windows can be busy with an update for long, and a restart then can break it
+const WINDOWS_MINUTES = 60; // Windows can be busy with an update for long, and a restart then can break it
 const limit = new RestartLimit();
 const busy = new Set();
 
@@ -15,6 +15,9 @@ const wanted = (vm) => vm.health && !vm.template && !vm.pending;
 /** On NAT a VM's port is reached through its port forward on this Mac. */
 const forwardOf = (vm, port) => (vm.portForwards || []).find((f) => f.proto === 'tcp' && f.guest === port)?.host;
 const needsForward = (vm) => vm.engine === 'qemu' && (vm.network?.mode || 'nat') !== 'bridged';
+/** On an internal network, or none, nothing on this Mac reaches it: port forwards from before don't work there. */
+const cutOff = (vm) => vm.engine === 'qemu' && ['internal', 'none'].includes(vm.network?.mode);
+const CUT_OFF = "This Mac can't reach a web page in a VM on an internal network or without one";
 
 function clean(vm, h) {
   if (h === null) return null;
@@ -27,6 +30,7 @@ function clean(vm, h) {
   if (kind === 'agent') return { kind, action, minutes };
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw bad('Enter the port of the web page, from 1 to 65535');
   if (typeof path !== 'string' || !/^\/[\x21-\x7e]{0,199}$/.test(path)) throw bad('The path starts with / and has no spaces, for example /health');
+  if (cutOff(vm)) throw bad(`${CUT_OFF}. Check the system instead, or choose another network in Settings.`);
   if (needsForward(vm) && !forwardOf(vm, port)) throw bad(`Add a port forward (TCP) to port ${port} in Settings first: that's how this Mac reaches the VM`);
   return { kind, port, path, action, minutes };
 }
@@ -36,7 +40,8 @@ async function look(vm) {
   const st = await statusOf(vm);
   if (!st.running || st.paused || st.backup) return watch.forget(vm.id);
   const forward = h.kind === 'web' && needsForward(vm) ? forwardOf(vm, h.port) : undefined;
-  const r = h.kind === 'web' && needsForward(vm) && !forward ? { ok: null, why: `Its port forward to port ${h.port} is gone` }
+  const r = h.kind === 'web' && cutOff(vm) ? { ok: null, why: CUT_OFF }
+    : h.kind === 'web' && needsForward(vm) && !forward ? { ok: null, why: `Its port forward to port ${h.port} is gone` }
     : await runner('POST', `/api/vms/${vm.id}/health?engine=${vm.engine}`, { kind: h.kind, port: h.port, path: h.path, forward });
   if (findVm(vm.id) !== vm || vm.health !== h) return; // changed in the meantime
   const news = watch.check(vm.id, r, h.minutes);
@@ -83,7 +88,6 @@ export function startHealth() {
 
 export const healthRoutes = express.Router();
 const answer = (vm) => ({ health: vm.health || null, now: wanted(vm) ? watch.stateOf(vm.id) : { state: 'off' } });
-const vmOf = (req) => findVm(req.params.id) || (() => { throw bad('not found', 404); })();
 
 healthRoutes.get('/api/vms/:id/health', wrap(async (req, res) => res.json(answer(vmOf(req)))));
 

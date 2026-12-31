@@ -207,6 +207,14 @@ test('health: settings are checked, and saving looks at once', async () => {
   assert.deepEqual((await put('aaaa0004', { kind: 'agent', action: 'restart', minutes: 60 })).now.state, 'waiting');
   for (const [id, h] of [['aaaa0001', { kind: 'ping' }], ['aaaa0001', { ...web80, port: 81 }], ['aaaa0001', { ...web80, path: 'x' }], ['aaaa0001', { ...web80, path: '/a b' }], ['aaaa0001', { ...web80, minutes: 1 }],
     ['aaaa0001', { ...web80, action: 'delete' }], ['aaaa0004', { kind: 'agent', action: 'restart', minutes: 10 }]]) assert.equal((await put(id, h)).status, 400, JSON.stringify(h));
+  // a port forward from before is no way in on an internal network: another VM may have that port now
+  const network = async (n) => assert.equal((await api('PATCH', '/api/vms/aaaa0001', { network: n })).status, 200);
+  on.aaaa0001 = false; // it can only change while it's off
+  await network({ mode: 'internal', name: 'lab' });
+  const cut = await put('aaaa0001', web80);
+  assert.deepEqual([cut.status, /can't reach a web page/.test(cut.error)], [400, true]);
+  await network({ mode: 'nat' });
+  on.aaaa0001 = true;
   assert.equal((await put('aaaa0001', null)).now.state, 'off');
   assert.equal((await put('nope0000', null)).status, 404);
   assert.equal((await api('PUT', '/api/vms/aaaa0001/health', { health: null }, {})).status, 401);

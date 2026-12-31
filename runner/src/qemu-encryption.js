@@ -61,6 +61,8 @@ export async function encrypt(id, password) {
   requireStopped(id, 'encrypt it');
   if (crypt.isEncrypted(id)) throw err409('This VM is already encrypted');
   const p = paths(id);
+  // it may have become one a moment ago; its linked VMs couldn't open their disks any more
+  if (!(fs.statSync(p.disk).mode & 0o200)) throw err409('Convert the template back to a VM first');
   requireTpmStopped(p);
   await requireNoSnapshots(id, 'encrypt it');
   fs.rmSync(p.snapDir, { recursive: true, force: true });

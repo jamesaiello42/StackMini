@@ -17,6 +17,7 @@ const ACTIONS = {
 let job = null; // what the server runs or just finished: { id, action, finished, vms: [{ id, name, state, note, error }] }
 let jobTags = null; // the tags it was started with here
 let following = false;
+let drawnFor = null; // what the bar was last drawn for: [shown, render]. A job goes on while the list or the tag changes
 
 function confirmed(action, vms) {
   const names = vms.map((vm) => vm.name).join(', ');
@@ -71,7 +72,8 @@ export function drawGroupBar(shown, render) {
   if (!box) return;
   const tags = state.vmTags || [];
   const busy = job && !job.finished;
-  const redraw = () => drawGroupBar(shown, render);
+  drawnFor = [shown, render];
+  const redraw = () => drawGroupBar(...drawnFor);
   findJob(redraw);
   $('#run-command').classList.toggle('hidden', tags.length > 0 || !!busy); // the bar has its own
   if (!tags.length && !busy) { box.innerHTML = ''; return; }
@@ -82,9 +84,9 @@ export function drawGroupBar(shown, render) {
   const commandable = vms.filter(canRunCommand);
   const done = job ? job.vms.filter((r) => ['done', 'failed'].includes(r.state)).length : 0;
   const failed = job ? job.vms.filter((r) => r.state === 'failed').length : 0;
-  const now = busy ? job.vms.find((r) => r.state === 'running') : null;
+  const doing = busy ? job.vms.find((r) => r.state === 'running') : null;
   const report = !job ? '' : busy
-    ? `<div class="hint" role="status">${ACTIONS[job.action].doing} ${Math.min(done + 1, job.vms.length)} of ${job.vms.length}${now ? `: ${esc(now.name)}` : ''}… It goes on if you leave.</div>`
+    ? `<div class="hint" role="status">${ACTIONS[job.action].doing} ${Math.min(done + 1, job.vms.length)} of ${job.vms.length}${doing ? `: ${esc(doing.name)}` : ''}… It goes on if you leave.</div>`
     : jobTags !== key ? '' : `<div class="hint" role="status">${done - failed} of ${job.vms.length} ${ACTIONS[job.action].done}.</div>${
       job.vms.filter((r) => r.error || r.note).map((r) => `<div class="${r.error ? 'error' : 'hint'}">${esc(r.name)}: ${esc(r.error || r.note)}</div>`).join('')}`;
   // redrawn every few seconds: leave it alone when nothing changed, so a press isn't lost

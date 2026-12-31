@@ -1,6 +1,6 @@
 // The power schedule and the timer: start VMs, and suspend or shut them down, at the times chosen on their page.
 import express from 'express';
-import { db, saveDb, findVm, runner, isBusy, wrap, bad, audit, SUSPEND_MS, statusOf } from './core.js';
+import { db, saveDb, findVm, vmOf, runner, isBusy, wrap, bad, audit, SUSPEND_MS, statusOf } from './core.js';
 import { powerDue, timerDue, POWER_WINDOW_MS } from './schedule.js';
 import { alertOwner } from './alerts.js';
 import { startVm } from './vms.js';
@@ -43,8 +43,13 @@ async function runDue(vm, { action, at, how = vm.power?.how, timer = null, late 
   }
   if (timer && vm.timer !== timer) return; // cancelled while the runner was asked
   if (action === 'start') {
-    if (st.running) return done({ ok: true, did: 'already running' });
+    if (st.running && !st.paused) return done({ ok: true, did: 'already running' });
     try {
+      if (st.paused) { // on, but nothing in it runs
+        await runner('POST', `/api/vms/${vm.id}/resume`, {});
+        vm.lastAction = { action: 'resume', at: new Date().toISOString() };
+        return done({ ok: true, did: 'resumed' });
+      }
       await startVm(vm);
       return done({ ok: true, did: 'started' });
     } catch (e) {
@@ -89,8 +94,7 @@ export function startPowerSchedule() {
 
 export const powerRoutes = express.Router();
 powerRoutes.put('/api/vms/:id/timer', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   const { action, minutes } = req.body || {};
   if (action === null) vm.timer = null;
   else {

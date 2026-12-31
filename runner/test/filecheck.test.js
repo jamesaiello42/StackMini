@@ -61,6 +61,10 @@ test('file check: names in the VM and the opening scripts never splice in raw te
   assert.equal(fc.guestFileName('%PATH%&calc.bat'), 'PATH-calc.bat');
   for (const lab of ['malware-sample.exe', `${sha}.exe`, '.exe', '日本.exe']) assert.equal(fc.guestFileName(lab), 'Setup.exe', 'a name that gives a lab away, or has no plain letters');
   assert.equal(fc.cleanFileName('C:\\evil\\..\\a"b.exe'), 'a_b.exe');
+  // a long name full of spaces is an old way to hide the .exe: without it the file wouldn't be started as a program
+  const hidden = fc.cleanFileName(`Invoice.pdf${' '.repeat(180)}.exe`);
+  assert.equal(hidden, 'Invoice.pdf.exe');
+  assert.match(fc.guestFileName(fc.cleanFileName(`${'Invoice '.repeat(25)}.exe`)), /\.exe$/);
   const ps = fc.windowsOpenScript("C:\\Users\\o'brien\\Downloads\\sample-abababab.exe", "o'brien");
   assert.doesNotMatch(ps, /o'brien/, 'values arrive base64-encoded');
   assert.match(ps, /LogonType Interactive/);
@@ -182,7 +186,7 @@ test('auto sign-in: the password goes into the LSA secret, never the plain regis
   assert.match(script, /Remove-ItemProperty -Path \$w -Name DefaultPassword/, 'an old plain-text copy is removed');
   assert.ok(script.indexOf('[VmmLsa]::Logon') < script.indexOf("Store('DefaultPassword'"), 'checked before it is stored');
   assert.ok(script.indexOf("Store('DefaultPassword'") < script.indexOf("AutoAdminLogon -Value '1'"), 'stored before it is turned on');
-  assert.match(c.AUTO_SIGNIN_OFF_SCRIPT, /\[VmmLsa\]::Store\('DefaultPassword', \$null\)/, 'off deletes the secret too');
+  assert.match(c.AUTO_SIGNIN_OFF_SCRIPT, /\[VmmLsa\]::Store\('DefaultPassword', \[NullString\]::Value\)/, 'off deletes the secret too (a plain $null would store an empty one)');
   const agent = (word) => ({ async cmd(name) { return name === 'guest-exec' ? { pid: 1 } : { exited: true, exitcode: 0, 'out-data': Buffer.from(`${word}\n`).toString('base64') }; } });
   await assert.rejects(c.autoSignIn(agent('nosecret'), { os: 'windows' }, { user: 'tester', password: 'pw' }), (e) => e.status === 502 && /store the password/.test(e.message));
 });
@@ -215,7 +219,7 @@ test('auto sign-in: an account with no password works too', async () => {
   assert.deepEqual(c.autoSignInRequest({ user: 'tester', password: '' }), { user: 'tester', password: '' });
   const script = c.autoSignInScript('tester', '');
   assert.match(script, /Logon\(\$u, \$p\) -notin @\(0, 1327\)/, 'a right blank password is "restricted" (1327), not wrong (1326)');
-  assert.match(script, /Store\('DefaultPassword', \$null\)/, 'an old saved secret would win over the empty password');
+  assert.match(script, /Store\('DefaultPassword', \[NullString\]::Value\)/, 'an old saved secret would win over the empty password');
 });
 
 test('auto sign-in: the account from setup is read back from the answer file', async () => {
@@ -268,6 +272,12 @@ test('file check: more time is added up to an hour in all, and only while the fi
   assert.throws(() => laterEnd(3600e3, 0, 300), /an hour at most/);
   for (const bad of [0, -5, 'x', undefined, 1e9]) assert.throws(() => laterEnd(300e3, 0, bad), /between/);
   assert.throws(() => changeTime('fck00000000', { finish: true }), (e) => e.status >= 400);
+});
+
+test('file check: the longest check gets screenshots until its end', async () => {
+  const { SHOT_EVERY_MS, MAX_SHOTS, shot } = await import('../src/filecheck.js');
+  assert.ok(MAX_SHOTS * SHOT_EVERY_MS > 3600e3);
+  assert.throws(() => shot('fck00000000', MAX_SHOTS), /no such screenshot/, 'a number this high can be asked for');
 });
 
 test('file check: its page gets the run, the time and the log; nobody takes over a check that is not running', async () => {

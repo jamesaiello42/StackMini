@@ -189,10 +189,13 @@ async function drawFileChecks(force = false) {
   if (!force && key === fcLast) return;
   fcLast = key;
   const ended = runs.filter((r) => r.final);
+  // another check that runs draws the list again and again: a report you opened stays open
+  const reading = new Set($$('[data-fc]', list).filter((row) => $('details[open]', row)).map((row) => row.dataset.fc));
   list.innerHTML = runs.length ? deleteAllBar(ended, 'file check') + runs.map((r) => {
     const [cls, label] = FC_STATE[r.state] || ['stopped', r.state];
     const id = encodeURIComponent(r.id);
-    const shots = Array.from({ length: Math.min(r.shots || 0, 60) }, (_, i) => i + 1);
+    const taken = r.shots || 0;
+    const shots = Array.from({ length: Math.min(taken, 60) }, (_, i) => Math.max(0, taken - 60) + i + 1); // the newest; Open has them all
     return `<div class="stack u-mb16" data-fc="${esc(r.id)}">
       <div class="u-between u-gap8"><div><b>${esc(r.fileName)}</b> <span class="status ${cls}">${esc(label)}</span>
         <div class="hint">${r.sha256 ? `SHA-256 <code>${esc(r.sha256)}</code> · ` : ''}${esc(r.template?.name || '')} · ${r.network === 'fakenet' ? 'fake internet' : 'no network'} · ${Math.round((r.durationSec || 0) / 60)} min${r.openedAs ? ` · opened as ${esc(r.openedAs)}` : ''}${r.state === 'running' && r.endsAt ? ` · ends at ${esc(new Date(r.endsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}` : ''}</div>
@@ -212,6 +215,7 @@ async function drawFileChecks(force = false) {
   };
   $$('[data-fc]', list).forEach((row) => {
     const id = encodeURIComponent(row.dataset.fc);
+    if (reading.has(row.dataset.fc) && $('details', row)) $('details', row).open = true;
     if ($('[data-fc-cancel]', row)) $('[data-fc-cancel]', row).onclick = async (e) => { await act(e.target, () => api('POST', `/api/filechecks/${id}/cancel`), 'Cancelling…'); drawFileChecks(true); };
     if ($('[data-fc-more]', row)) $('[data-fc-more]', row).onclick = async (e) => { await act(e.target, () => api('POST', `/api/filechecks/${id}/time`, { addSec: 300 }), 'Added time'); drawFileChecks(true); };
     if ($('[data-fc-finish]', row)) $('[data-fc-finish]', row).onclick = async (e) => { await act(e.target, () => api('POST', `/api/filechecks/${id}/time`, { finish: true }), 'Making the report…'); drawFileChecks(true); };
@@ -237,7 +241,7 @@ async function drawFileChecks(force = false) {
 // a program copied out of the system folders and started, a new autostart entry, a name lookup
 // and (on Windows) a connection attempt. Nothing they touch matters to the VM, which is
 // deleted after the check anyway.
-export const TEST_FILES = {
+const TEST_FILES = {
   windows: { name: 'stackmini-behaviour-test.bat', text: [
     '@echo off',
     'rem StackMini behaviour test: harmless. It copies ping.exe, starts it, adds a Run key for it,',
@@ -430,13 +434,16 @@ node ~/vm-manager/scripts/vmm-sandbox.mjs -- npm test</pre>
           ${r.keptVm ? `<div class="hint">VM kept: <a href="#/vm/${r.keptVm.id}">${esc(r.keptVm.name)}</a></div>` : ''}</td>
         <td class="u-nowrap">${esc(r.template.name)}</td>
         <td class="hint u-nowrap">${new Date(r.createdAt).toLocaleString()}</td>
-        <td class="hint u-nowrap">${fmtDur(r.durationSec)}</td>
+        <td class="hint u-nowrap" data-took></td>
         <td class="u-right u-nowrap"><button class="btn small" data-log>Log</button>
           ${r.final ? '<button class="btn small" data-rerun>Re-run</button><button class="btn small danger" data-del aria-label="Delete run">✕</button>' : '<button class="btn small danger" data-cancel>Cancel</button>'}</td></tr>`;
     }).join('')}</tbody></table>`;
-    if (html === drawn) return; // replacing the same rows would swallow a tap at that moment
+    // how long a run took grows at every look, so it isn't part of the rows
+    const took = () => $$('tr[data-run]', box).forEach((row) => { $('[data-took]', row).textContent = fmtDur(runs.find((r) => r.id === row.dataset.run)?.durationSec); });
+    if (html === drawn) return took(); // replacing the same rows would swallow a tap at that moment
     drawn = html;
     box.innerHTML = html;
+    took();
     if ($('[data-del-all]', box)) $('[data-del-all]', box).onclick = async (e) => {
       await deleteAll(e.target, ended, 'run', '/api/sandbox/runs', 'Their logs go too. VMs that were kept stay on the Machines page.');
       drawRuns();

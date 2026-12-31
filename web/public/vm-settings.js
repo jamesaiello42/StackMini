@@ -1,5 +1,6 @@
 // The Settings form on a VM's page.
 import { $, esc, api, act, opt } from '/common.js';
+import { drawDrives } from '/vm-drives.js';
 import { hardwareFields, readHardware, WIN_VERSIONS } from '/vm-hardware.js';
 
 export const settingsForm = (vm) => `
@@ -42,12 +43,13 @@ export function bindSettings(page, redraw) {
   // and sending the old values back would undo that, or be refused as new hardware for a VM that's on.
   let drawn = readSettings(form);
   page.portsDrawn = (list) => { drawn.portForwards = list.map((f) => ({ proto: f.proto, host: String(f.host), guest: String(f.guest) })); };
+  page.discsDrawn = (vm) => { for (const k of ['iso', 'extraIso']) if (k in drawn) drawn[k] = vm[k] || null; };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const now = readSettings(form);
     const body = Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(drawn[k])));
     const r = await act($('button[type=submit]', form), () => api('PATCH', `/api/vms/${id}`, body), 'Saved');
-    if (r) { drawn = now; page.vm = r; page.saved(); page.drawHead(); }
+    if (r) { drawn = now; page.vm = r; page.saved(); page.drawHead(); if ('iso' in body || 'extraIso' in body || 'diskGB' in body) drawDrives(page); }
   };
   $('#discard').onclick = redraw;
 }

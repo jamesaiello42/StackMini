@@ -40,6 +40,7 @@ export function drawDrives(page) {
       const sel = $(`#settings [name=${k}]`);
       if (sel) { sel.value = page.vm[k] || ''; page.saved(sel); }
     }
+    page.discsDrawn(r);
     drawDrives(page);
   };
   $$('[data-slot]', box).forEach((row) => {

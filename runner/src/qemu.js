@@ -57,7 +57,7 @@ export function monitorsOf(spec) {
 }
 
 /** The VirtIO GPU's size at start ("1920x1080" -> ",xres=1920,yres=1080"); the console can change it later. */
-export function screenProps(spec) {
+function screenProps(spec) {
   const m = /^(\d{3,4})x(\d{3,4})$/.exec(String(spec.screen || ''));
   return m ? `,xres=${m[1]},yres=${m[2]}` : '';
 }
@@ -333,6 +333,49 @@ export async function start(spec, opts) {
   }
 }
 
+/** Installing from a disc made for the other kind of CPU ends in the UEFI shell: say so. */
+async function checkInstallerCpu(spec) {
+  if (!spec.iso || !spec.bootFromCd || spec.sourceImage) return;
+  const isoArch = isoEfiArch(dataPath(spec.iso));
+  if (!isoArch || isoArch === 'both' || isoArch === spec.arch) return;
+  const fresh = await (async () => { try { return JSON.parse((await run(which('qemu-img'), ['info', '-U', '--output=json', paths(spec.id).disk])).stdout)['actual-size'] < 200 * 1024 * 1024; } catch { return true; } })();
+  if (!fresh) return;
+  const name = path.basename(spec.iso);
+  const want = spec.arch === 'aarch64' ? 'ARM64' : 'x64 (Intel/AMD)';
+  throw Object.assign(new Error(`${name} is an installer for ${isoArch === 'aarch64' ? 'ARM64' : 'x64 (Intel/AMD)'} PCs, but this VM is ${want}, so its firmware can't start it and you'd end up in the UEFI shell. Choose an ${want} ISO as the installer in Settings${spec.os === 'windows' && spec.arch === 'aarch64' ? ' (Windows 11 for ARM64 is at microsoft.com/software-download/windows11arm64)' : ''}, or untick "Boot from the installer ISO".`), { status: 409 });
+}
+
+/** The UEFI firmware's code for a VM, with its variables in place, or null for a BIOS. */
+function uefiCode(spec, p, bin) {
+  if (spec.arch !== 'aarch64' && spec.firmware !== 'uefi') return null;
+  const secure = secureBootOf(spec) ? secureFirmware(spec.arch) : null;
+  if (secure) {
+    ensureVars(p, secure, 'secure');
+    return secure.code;
+  }
+  const fw = findFirmware(spec.arch, bin);
+  if (!fw) throw new Error(`UEFI firmware for ${spec.arch} not found (set VMM_FIRMWARE_DIR)`);
+  ensureVars(p, fw, 'standard');
+  const padded = path.join(p.dir, 'efi-code.fd');
+  return fs.existsSync(padded) ? padded : fw.code;
+}
+
+/** Starts the VM's TPM, if it has one: { tpm, tpmDevice: the device QEMU needs, or null for its usual one, tpmWarning }. */
+async function tpmFor(spec, p, { bin, accel, password }) {
+  if (!spec.tpm) return { tpm: false, tpmDevice: null, tpmWarning: null };
+  let tpmDevice = null;
+  let tpmWarning = null;
+  // Apple's hypervisor rejects the ARM TIS TPM's 1 KiB PPI memory region (QEMU aborts with
+  // HV_BAD_ARGUMENT, qemu-project/qemu#4663). Turning PPI off avoids it; the TPM itself works.
+  if (spec.arch === 'aarch64' && accel === 'hvf') {
+    if (deviceSupported(bin, 'tpm-crb-device')) tpmDevice = 'tpm-crb-device';
+    else if (!deviceHasProp(bin, 'tpm-tis-device', 'ppi')) tpmDevice = 'tpm-tis-device';
+    else if (deviceSupported(bin, 'tpm-tis-device')) tpmDevice = 'tpm-tis-device,ppi=off';
+    else tpmWarning = "This QEMU can't give ARM VMs a TPM on a Mac (update QEMU with brew upgrade qemu), so the VM started without one. Windows setup: press Shift+F10 and run reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1.";
+  }
+  return { tpm: tpmWarning ? false : await startTpm(p, password), tpmDevice, tpmWarning };
+}
+
 async function launch(spec, { paused = false, shareChange = false } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
@@ -343,53 +386,16 @@ async function launch(spec, { paused = false, shareChange = false } = {}) {
   }
   const bin = which(BIN[spec.arch]);
   if (!bin) throw new Error(`${BIN[spec.arch]} not found. Install QEMU (brew install qemu).`);
-  // installing from a disc made for the other kind of CPU ends in the UEFI shell: say so
-  if (spec.iso && spec.bootFromCd && !spec.sourceImage) {
-    const isoArch = isoEfiArch(dataPath(spec.iso));
-    if (isoArch && isoArch !== 'both' && isoArch !== spec.arch) {
-      const fresh = await (async () => { try { return JSON.parse((await run(which('qemu-img'), ['info', '-U', '--output=json', paths(spec.id).disk])).stdout)['actual-size'] < 200 * 1024 * 1024; } catch { return true; } })();
-      if (fresh) {
-        const name = path.basename(spec.iso);
-        const want = spec.arch === 'aarch64' ? 'ARM64' : 'x64 (Intel/AMD)';
-        throw Object.assign(new Error(`${name} is an installer for ${isoArch === 'aarch64' ? 'ARM64' : 'x64 (Intel/AMD)'} PCs, but this VM is ${want}, so its firmware can't start it and you'd end up in the UEFI shell. Choose an ${want} ISO as the installer in Settings${spec.os === 'windows' && spec.arch === 'aarch64' ? ' (Windows 11 for ARM64 is at microsoft.com/software-download/windows11arm64)' : ''}, or untick "Boot from the installer ISO".`), { status: 409 });
-      }
-    }
-  }
+  await checkInstallerCpu(spec);
   const encrypted = crypt.isEncrypted(spec.id);
   const password = encrypted ? crypt.passwordFor(spec.id) : null; // 423 when locked
   await prepare(spec);
   if (p.sockDir !== p.dir) fs.mkdirSync(p.sockDir, { recursive: true, mode: 0o700 });
 
-  let fwCode = null;
-  if (spec.arch === 'aarch64' || spec.firmware === 'uefi') {
-    const secure = secureBootOf(spec) ? secureFirmware(spec.arch) : null;
-    if (secure) {
-      ensureVars(p, secure, 'secure');
-      fwCode = secure.code;
-    } else {
-      const fw = findFirmware(spec.arch, bin);
-      if (!fw) throw new Error(`UEFI firmware for ${spec.arch} not found (set VMM_FIRMWARE_DIR)`);
-      ensureVars(p, fw, 'standard');
-      const padded = path.join(p.dir, 'efi-code.fd');
-      fwCode = fs.existsSync(padded) ? padded : fw.code;
-    }
-  }
+  const fwCode = uefiCode(spec, p, bin);
   const accel = accelFor(spec.arch);
   const { geometry, windows95 } = legacyWindows(spec) === '9x' ? await oldWindowsDisk(spec.id) : { geometry: '', windows95: false };
-  let tpm = false;
-  let tpmDevice = null;
-  let tpmWarning = null;
-  if (spec.tpm) {
-    // Apple's hypervisor rejects the ARM TIS TPM's 1 KiB PPI memory region (QEMU aborts with
-    // HV_BAD_ARGUMENT, qemu-project/qemu#4663). Turning PPI off avoids it; the TPM itself works.
-    if (spec.arch === 'aarch64' && accel === 'hvf') {
-      if (deviceSupported(bin, 'tpm-crb-device')) tpmDevice = 'tpm-crb-device';
-      else if (!deviceHasProp(bin, 'tpm-tis-device', 'ppi')) tpmDevice = 'tpm-tis-device';
-      else if (deviceSupported(bin, 'tpm-tis-device')) tpmDevice = 'tpm-tis-device,ppi=off';
-      else tpmWarning = "This QEMU can't give ARM VMs a TPM on a Mac (update QEMU with brew upgrade qemu), so the VM started without one. Windows setup: press Shift+F10 and run reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1.";
-    }
-    if (!tpmWarning) tpm = await startTpm(p, password);
-  }
+  const { tpm, tpmDevice, tpmWarning } = await tpmFor(spec, p, { bin, accel, password });
 
   for (const f of [p.vnc, p.qmp, p.pid, p.qga, p.paused, ...(fs.existsSync(p.state) ? [] : [p.linkDown]), monitorSock(p, 1), monitorSock(p, 2), monitorSock(p, 3)]) try { fs.unlinkSync(f); } catch {}
   freshrestart.forget(spec.id); // a new QEMU restarts by itself again

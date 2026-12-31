@@ -104,8 +104,18 @@ export async function withStatus(vm) {
   }
 }
 
-/** extra: fields only StackMini itself sets (never from a request body), e.g. the fake internet helper's */
-export async function quickCreate(b, req, extra = null) {
+let lastQuick = Promise.resolve();
+/**
+ * One after another: the free ports are looked up some time before the VM is in the list, so two at the
+ * same moment would get the same ones. extra: fields only StackMini itself sets (never from a request
+ * body), e.g. the fake internet helper's
+ */
+export function quickCreate(b, req, extra = null) {
+  const made = lastQuick.then(() => makeQuick(b, req, extra));
+  lastQuick = made.catch(() => {});
+  return made;
+}
+async function makeQuick(b, req, extra) {
   const entry = CLOUD_IMAGES.find((c) => c.id === b.image);
   if (!entry) throw bad('Pick a cloud image');
   const location = cleanLocation(b.location);
@@ -134,6 +144,7 @@ export async function quickCreate(b, req, extra = null) {
     const pk = Array.isArray(ci.packages) ? ci.packages : String(ci.packages || '').split(/[\s,]+/).filter(Boolean);
     ci.packages = [...new Set([...pk, 'qemu-guest-agent'])];
   }
+  if (b.portForwards && !Array.isArray(b.portForwards)) throw bad('invalid portForwards');
   const forwards = noForward ? [] : [{ proto: 'tcp', host: sshPort, guest: 22 }, ...(b.portForwards || [])];
   if (apps.length && !noForward) forwards.push(...await appForwards(apps, new Set([...used, ...forwards.map((f) => `tcp:${f.host}`)])));
   const base = { ...PROFILES.linux, os: 'linux', arch, cpus: 2, memoryMB: 2048, diskGB: 20, bootFromCd: false };

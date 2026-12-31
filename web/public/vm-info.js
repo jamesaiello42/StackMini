@@ -16,6 +16,7 @@ export function sshCommand(vm) {
   const user = vm.cloudInit?.username || 'user';
   // bridged VMs and Linux VMs with Rosetta (Virtualization.framework NAT) are reached at their own address
   if (vm.network?.mode === 'bridged' || (vm.engine === 'tart' && vm.os === 'linux')) return vm.status?.ip ? `ssh ${user}@${vm.status.ip}` : null;
+  if ((vm.network?.mode || 'nat') !== 'nat') return null; // forwards of before stay saved, but nothing listens on them
   const f = (vm.portForwards || []).find((x) => x.guest === 22 && x.proto === 'tcp');
   if (!f) return null;
   return `ssh -p ${f.host} ${user}@${location.hostname}`;

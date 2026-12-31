@@ -41,5 +41,7 @@ test('ISO catalog: a listing that redirects resolves the file against the page i
     const r = await resolveEntry(kali);
     assert.equal(r.filename, 'kali-linux-2026.3-installer-arm64.iso');
     assert.equal(r.url, 'https://mirror.example/base-images/kali-2026.3/kali-linux-2026.3-installer-arm64.iso');
+    globalThis.fetch = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); };
+    await assert.rejects(resolveEntry(kali), (e) => e.status === 502 && /Couldn't reach \S+ .*\(ENOTFOUND\)/.test(e.message));
   } finally { globalThis.fetch = realFetch; }
 });

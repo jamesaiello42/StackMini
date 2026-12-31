@@ -31,7 +31,7 @@ function readDb(file) {
  * The saved list. Only a list that was never saved starts empty: one that can't be read must not
  * be taken for empty, because the next save would write that over it.
  */
-export function loadDb(log = console.error) {
+function loadDb(log = console.error) {
   try {
     return readDb(DB_FILE);
   } catch (e) {
@@ -48,7 +48,7 @@ export function loadDb(log = console.error) {
 export let db = loadDb();
 db.settings ||= {};
 /** Older versions kept the guest password in plain text: keep only its hash. */
-export function hashStoredPassword(ci) {
+function hashStoredPassword(ci) {
   if (!ci || typeof ci !== 'object' || !ci.password) return false;
   ci.passwordHash = sha512crypt(String(ci.password));
   delete ci.password;
@@ -74,6 +74,12 @@ export function saveDb() {
   }
 }
 export const findVm = (id) => db.vms.find((v) => v.id === id);
+/** The VM that a request's :id names. */
+export function vmOf(req) {
+  const vm = findVm(req.params.id);
+  if (!vm) throw bad('not found', 404);
+  return vm;
+}
 if (db.vms.map((v) => hashStoredPassword(v.cloudInit)).some(Boolean)) {
   saveDb();
   saveDb(); // twice, so the copy has no plain password either
@@ -271,8 +277,7 @@ export async function ensureBackupDir() {
 
 // ---------- extra disks ----------
 export function qemuVmFor(req, { template = false } = {}) {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   if (vm.pending) throw bad('This VM is still being set up', 409);
   if (vm.engine !== 'qemu') throw bad('This works for QEMU VMs (Linux, Windows, other), not macOS VMs', 400);
   if (vm.template && !template) throw bad('Convert the template back to a VM first', 409);
@@ -291,7 +296,8 @@ export function rememberSizes(vm, sizes) {
 
 /** Copies, backups and exports need the password: said at once (the page then asks for it), not by a job that fails later. */
 export async function refuseIfLocked(vm) {
-  if (!vm.encrypted) return;
+  if (vm.engine !== 'qemu') return;
+  // the runner knows: StackMini may have restarted while the VM was being encrypted
   const st = await statusOf(vm);
   if (st.encryption?.locked) throw bad('This VM is encrypted and locked. Unlock it with its password first.', 423);
 }
@@ -299,8 +305,7 @@ export async function refuseIfLocked(vm) {
 // raw streaming upload: PUT /api/isos/upload?name=foo.iso  (body = file bytes)
 // ---------- guest integration: files in and out of a running VM, shared folders ----------
 export function qemuVm(req) {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   if (vm.engine !== 'qemu') throw bad('File transfer works with QEMU VMs (Linux, Windows). For macOS VMs use a shared folder.');
   return vm;
 }

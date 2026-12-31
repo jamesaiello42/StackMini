@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { writeWhole } from './whole-file.js';
 
-export const PERMS = ['view', 'use', 'power']; // look only · use the console · also start/stop/restart
-export const MAX_MINUTES = 30 * 24 * 60;
+const PERMS = ['view', 'use', 'power']; // look only · use the console · also start/stop/restart
+const MAX_MINUTES = 30 * 24 * 60;
 
 const MAX_VISITS = 1000; // the most opens a link can be limited to
 

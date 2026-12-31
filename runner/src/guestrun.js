@@ -5,13 +5,17 @@ import { err } from './util.js';
 
 const MAX_OUTPUT = 64 * 1024; // characters; the end is kept
 
-/** The program and arguments that run the command in the guest, with errors and output in one stream. */
+/**
+ * The program and arguments that run the command in the guest, with errors and output in one stream.
+ * Windows: an error that was shown makes it fail, one that the command handled or silenced doesn't, and
+ * neither does a line that a program wrote to its error output (PowerShell calls it a NativeCommandError).
+ */
 export function guestCommand(os, command) {
   if (os === 'windows') {
-    const script = `$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; $global:LASTEXITCODE=$null; $Error.Clear()
-try { & ([ScriptBlock]::Create(${psString(command)})) *>&1 | Out-String -Stream -Width 200 } catch { $_ | Out-String -Width 200; exit 1 }
-if ($null -ne $global:LASTEXITCODE) { exit $global:LASTEXITCODE }
-if ($Error.Count) { exit 1 }`;
+    const script = `$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; $global:LASTEXITCODE=$null; $global:failed=$false
+try { & ([ScriptBlock]::Create(${psString(command)})) *>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord] -and $_.FullyQualifiedErrorId -notlike 'NativeCommandError*') { $global:failed = $true }; $_ } | Out-String -Stream -Width 200 } catch { $_ | Out-String -Width 200; exit 1 }
+if ($global:LASTEXITCODE) { exit $global:LASTEXITCODE }
+if ($global:failed) { exit 1 }`;
     return { path: 'powershell.exe', arg: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] };
   }
   // the command is an argument, never part of the script around it

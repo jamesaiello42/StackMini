@@ -19,7 +19,7 @@ import { Transform } from 'node:stream';
 import { vmDir, sleep, err } from './util.js';
 import { lexists } from './storage.js';
 import * as qemu from './qemu.js';
-import { withAgent, guestInfo, powershell, psString, exec, writeFile, safeName } from './guestagent.js';
+import { withAgent, guestInfo, powershell, psString, exec, writeFile, safeName, shortName } from './guestagent.js';
 import { setClock } from './guestclock.js';
 import { runStore } from './runstore.js';
 import * as behaviour from './behaviour.js';
@@ -29,11 +29,11 @@ import * as readycopy from './readycopy.js';
 const FILE_LIMIT = 512 * 1024 ** 2;
 // a run whose file never arrives stops counting as using its template after this
 const UPLOAD_LIMIT_MS = 60 * 60 * 1000;
-const SHOT_EVERY_MS = 15000;
+export const SHOT_EVERY_MS = 15000;
 const SAMPLE_PAUSE_MS = 2000; // between two looks at the VM; a look itself takes a few seconds
 const SNAP_EVERY_MS = 8000; // the whole VM: running programs, autostart entries, connections
 const FILES_EVERY_MS = 25000; // looking for new files is slower still
-const MAX_SHOTS = 60;
+export const MAX_SHOTS = 250; // an hour, the longest check, and the last ones
 const BOOT_LIMIT_MS = 10 * 60e3;
 const WAKE_LIMIT_MS = 30e3; // a woken VM's guest agent answers at once, or something is wrong
 const QUIET_MS = 10e3; // a VM that has just started calms down before it's saved
@@ -62,7 +62,7 @@ function publicRun(r) {
 // ---------- validation ----------
 /** The original file name, kept only for display and for its extension. */
 export function cleanFileName(name) {
-  return safeName(String(name || 'file').split(/[\\/]/).pop()).slice(0, 120);
+  return shortName(safeName(String(name || 'file').split(/[\\/]/).pop()), 120);
 }
 /** The name it gets in the VM: its own in plain letters (or "Setup"), plus its extension, if a simple one. */
 export function guestFileName(fileName) {
@@ -552,7 +552,9 @@ async function fakenetLog(r, qga, quiet = false) {
     const ip = (Array.isArray(ifs) ? ifs : []).flatMap((i) => i['ip-addresses'] || [])
       .map((x) => x['ip-address']).find((x) => /^10\.66\.0\.\d{1,3}$/.test(x || ''));
     if (!ip) { if (!quiet) note(r, "The fake internet's log: the VM had no fake-internet address, so it never reached it."); return { connections: [], dns: [] }; }
-    const since = Math.floor(Date.parse(r.startedAt) / 1000) - 60;
+    // from its own clock's time when this check began: the check before this one can have had the same
+    // address, and what that one looked up would count as known already. Without it, a minute to spare.
+    const since = r.fakenetFrom || Math.floor(Date.parse(r.startedAt) / 1000) - 60;
     const helper = qemu.paths(r.fakenetHelper);
     const res = await withAgent(helper.qga, (a) => exec(a, '/bin/sh', ['-c', behaviour.FAKENET_LOG_SCRIPT, 'sh', String(since), ip], { timeoutMs: 60000 }));
     return behaviour.parseFakenet(res.out);
@@ -562,16 +564,17 @@ async function fakenetLog(r, qga, quiet = false) {
   }
 }
 
-/** Waits (up to 2 minutes) until the fake internet's helper answers, before the check's VM looks for it. Did it? */
+/** Waits (up to 2 minutes) until the fake internet's helper answers, before the check's VM looks for it. Its clock's time then, or null. */
 async function fakenetReady(say, helper, ctl) {
   const { qga } = qemu.paths(helper);
   for (const by = Date.now() + 120e3; Date.now() < by && !ctl.cancel;) {
     const res = await withAgent(qga, (a) => exec(a, '/bin/sh', ['-c', behaviour.FAKENET_READY_SCRIPT], { timeoutMs: 60000 }), { syncTimeout: 2000 }).catch(() => null);
-    if (/ok\s*$/.test(String(res?.out || ''))) return true;
+    const clock = behaviour.readyClock(res?.out);
+    if (clock) return clock;
     await sleep(2000);
   }
   if (!ctl.cancel) say("The fake internet didn't answer: the check goes on, but it may see no network.");
-  return false;
+  return null;
 }
 
 /**
@@ -698,7 +701,7 @@ export const wokenScript = (network) => `${network === 'fakenet' ? `try { $p = S
 async function wakeReady(r, spec, ready, ctl, checkCancel) {
   const { qga } = qemu.paths(r.id);
   setState(r, 'booting');
-  if (r.fakenetHelper) await fakenetReady((msg) => note(r, msg), r.fakenetHelper, ctl);
+  if (r.fakenetHelper) r.fakenetFrom = await fakenetReady((msg) => note(r, msg), r.fakenetHelper, ctl);
   checkCancel();
   await readycopy.wake(ready, spec);
   const info = await waitForAgent(r.id, checkCancel, WAKE_LIMIT_MS);
@@ -718,6 +721,24 @@ async function wakeReady(r, spec, ready, ctl, checkCancel) {
 }
 
 // ---------- one run ----------
+/** The report, after a last look inside the VM if it is still on. */
+async function lastLook(r, qga, info, watch, look, { sample, defenderWasOn }) {
+  const stamp = (rep) => behaviour.stampFlags(rep, look.seen, (Date.now() - Date.parse(r.runningSince)) / 1000);
+  if (!qemu.status(r.id).running) return report(r, stamp(behaviour.finalReport(watch, look, { sample, defender: r.defender })), false);
+  const windows = info.os === 'windows';
+  const since = watch.before?.now;
+  if (windows) await askDefender(r, qga);
+  const last = await snapshot(qga, info);
+  behaviour.addSample(watch, last);
+  const started = windows && since ? await startLog(qga, since) : null;
+  const probes = windows && since ? await probeLog(qga, since) : [];
+  const lookups = windows && since ? await lookupLog(qga, since) : null;
+  const files = await newFiles(qga, info, sample, since);
+  const fakenet = r.network === 'fakenet' ? behaviour.fakenetSince(await fakenetLog(r, qga), look.netBefore) : undefined;
+  const whole = !!watch.before && !!last && !!files && (!windows || !!started);
+  report(r, stamp(behaviour.finalReport(watch, look, { sample, started, files, defender: r.defender, fakenet, probes, defenderWasOn, lookups })), whole);
+}
+
 async function execute(r, ctl) {
   const id = r.id;
   const spec = checkSpec(r);
@@ -751,7 +772,7 @@ async function execute(r, ctl) {
       await qemu.clone(r.template.id, spec, { linked: true });
       checkCancel();
       setState(r, 'booting');
-      if (r.fakenetHelper) await fakenetReady(say, r.fakenetHelper, ctl);
+      if (r.fakenetHelper) r.fakenetFrom = await fakenetReady(say, r.fakenetHelper, ctl);
       checkCancel();
       await qemu.start(spec);
       const booted = await waitForAgent(id, checkCancel, BOOT_LIMIT_MS);
@@ -809,21 +830,7 @@ async function execute(r, ctl) {
     ctl.reporting = true;
     await shooting;
     note(r, 'Time is up.');
-    const stamp = (rep) => behaviour.stampFlags(rep, look.seen, (Date.now() - Date.parse(r.runningSince)) / 1000);
-    if (qemu.status(id).running) {
-      if (info.os === 'windows') await askDefender(r, p.qga);
-      const last = await snapshot(p.qga, info);
-      behaviour.addSample(watch, last);
-      const started = info.os === 'windows' && watch.before?.now ? await startLog(p.qga, watch.before.now) : null;
-      behaviour.addStarted(watch, started, put.path);
-      const probes = info.os === 'windows' && watch.before?.now ? await probeLog(p.qga, watch.before.now) : [];
-      const lookups = info.os === 'windows' && watch.before?.now ? await lookupLog(p.qga, watch.before.now) || look.lookups : [];
-      const files = await newFiles(p.qga, info, put.path, watch.before?.now);
-      const fakenet = r.network === 'fakenet' ? behaviour.fakenetSince(await fakenetLog(r, p.qga), netBefore) : undefined;
-      report(r, stamp(behaviour.buildReport(watch, { sample: put.path, files, defender: r.defender, fakenet, probes, defenderWasOn, lookups })), !!watch.before && !!last && !!files && (info.os !== 'windows' || !!started));
-    } else {
-      report(r, stamp(behaviour.buildReport(watch, { sample: put.path, defender: r.defender })), false);
-    }
+    await lastLook(r, p.qga, info, watch, look, { sample: put.path, defenderWasOn });
     setState(r, 'done');
   } catch (e) {
     if (e.cancelled || ctl.cancel) {

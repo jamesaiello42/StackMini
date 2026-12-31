@@ -29,7 +29,7 @@ const VMS = [
     { running: true, pid: 42 }, { cpuPct: 1600, rssMB: 131072, guestMemoryMB: null, diskBytes: 1999.9 * GB }],
   ['aaaa0003', { name: 'Paused', os: 'linux' }, { running: true, paused: true, pid: 43 }, { cpuPct: 0, rssMB: 4096, guestMemoryMB: 3900, diskBytes: 100.5 * GB }],
   ['aaaa0004', { name: 'Suspended', os: 'linux' }, { running: false, suspended: true }, null],
-  ['aaaa0005', { name: 'Stopped', os: 'other' }, { running: false }, null],
+  ['aaaa0005', { name: 'Stopped', os: 'other', health: { kind: 'agent', action: 'alert', minutes: 45 } }, { running: false }, null],
   ['aaaa0006', { name: 'macOS', os: 'macos', engine: 'tart' }, { running: true, pid: 44 }, { cpuPct: 50, rssMB: 4000, diskBytes: 40 * GB }],
   ['aaaa0007', { name: 'Imported Windows', os: 'windows', arch: 'x86_64', firmware: 'bios', memoryMB: 1024, sourceImage: 'old.vdi' }, { running: false }, null],
   ['aaaa0008', { name: 'On a full drive', os: 'linux' }, { running: true, paused: true, diskError: 'full', pid: 48 }, { cpuPct: 0, rssMB: 2048, guestMemoryMB: null, diskBytes: 30 * GB }],
@@ -48,6 +48,7 @@ const madeUpHistory = () => {
 
 let runner, web, dataDir, browser, page;
 let runnerDown = false;
+let longNames = null; // of a backup and a deleted machine
 let runnerDelay = 0; // ms
 const awake = { supported: true, on: true, active: true };
 let health = { ok: true };
@@ -55,8 +56,10 @@ let oldUsbCapture = false;
 
 let commandPolls = 0;
 const groupCalls = [];
+let drivers = false; // is virtio-win.iso in the library?
 const snaps = [{ name: `before-${'x'.repeat(33)}`, created: '2026-03-01T10:00:00.000Z', live: true, memoryBytes: GB }];
 let containersOut = null; // what the command that looks at the containers prints
+let serialLog = 'login: first line';
 let lastCommand = '';
 let updateScript = false; // the last command looked for updates
 const checks = []; // file checks
@@ -77,6 +80,7 @@ function runnerAnswer(url, method, body) {
   const vm = VMS.find((v) => v[0] === id);
   if (url.pathname.endsWith('/status') && vm) return vm[2];
   if (url.pathname === '/api/vms/aaaa0001/snapshots') return snaps;
+  if (url.pathname.endsWith('/log') && vm) return { serial: serialLog, command: 'qemu-system-aarch64 -name x' };
   if (/\/(snapshots|usb)$/.test(url.pathname)) return [];
   if (url.pathname === '/api/info') return { hostname: 'test-mac', hostArch: 'aarch64', platform: 'darwin', cpus: 10, memoryMB: 65536, freeMemoryMB: 20000, dataDir,
     engines: { qemu: { available: true, binaries: { aarch64: '/opt/homebrew/bin/qemu-system-aarch64', x86_64: '/opt/homebrew/bin/qemu-system-x86_64' }, swtpm: true }, tart: { available: true } }, accel: { aarch64: 'hvf', x86_64: 'tcg' }, network: { interfaces: [] }, awake, oldUsbCapture };
@@ -84,7 +88,7 @@ function runnerAnswer(url, method, body) {
     return { host: { cpuPct: 12, memoryMB: 65536, usedMemoryMB: 40000, freeMemoryMB: 25536, cachedMemoryMB: 9000, load: [1.2, 1.1, 1] },
       vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], { running: v[2].running, ...v[3] }])) };
   }
-  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'Win11_25H2_English_Arm64.iso', size: 5 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }] };
+  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'Win11_25H2_English_Arm64.iso', size: 5 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }, ...(drivers ? [{ name: 'virtio-win.iso', size: GB, kind: 'iso' }] : [])] };
   if (url.pathname === '/api/power') return { supported: true, source: 'ups', percent: 80, present: true };
   if (url.pathname.endsWith('/health')) return health;
   if (url.pathname === '/api/usb/devices') return { available: true, devices: usbDevices };
@@ -92,7 +96,7 @@ function runnerAnswer(url, method, body) {
   if (url.pathname === '/api/storage') return { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false } };
   if (url.pathname === '/api/appliances/inspect') return { name: 'From VirtualBox', os: 'linux', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
   if (url.pathname === '/api/fs/list') return { path: dataDir, parent: '/tmp', dirs: ['vms', 'isos'], files: [], writable: true, ...folder, sep: '/', roots: [{ label: 'Home', path: '/Users/me' }] };
-  if (url.pathname === '/api/trash') return { days: 7, items: [], totalBytes: 0 };
+  if (url.pathname === '/api/trash') return { days: 7, items: longNames ? [{ key: 'aaaa0099-1767225600000', id: 'aaaa0099', name: longNames, deletedAt: new Date().toISOString(), purgeAt: new Date().toISOString(), available: true, bytes: GB }] : [], totalBytes: 0 };
   const [, testId] = (method === 'DELETE' && url.pathname.match(/^\/api\/(?:filechecks|sandbox\/runs)\/(\w+)$/)) || [];
   if (testId) {
     if (refused.has(testId)) return { status: 409, error: 'Cancel the run first' };
@@ -106,7 +110,7 @@ function runnerAnswer(url, method, body) {
   }
   if (url.pathname.startsWith('/api/filechecks/')) return checks[0];
   if (url.pathname === '/api/sandbox/runs') return sandboxRuns;
-  if (url.pathname === '/api/backups') return [];
+  if (url.pathname === '/api/backups') return longNames ? [{ path: 'w-aaaa0099/2026-03-01T10-00-00', vmId: 'aaaa0099', vmName: longNames, os: 'linux', createdAt: '2026-03-01T10:00:00.000Z', sizeBytes: GB }] : [];
   return { ok: true };
 }
 
@@ -203,6 +207,23 @@ check("a bridged VM's page shows how to connect as soon as its address is known,
   }
 });
 
+check("a VM's page: text you selected in the log stays selected, and buttons stay the same ones, while nothing new comes in", async () => {
+  await open('#/vm/aaaa0001', 'Small Linux');
+  await page.until('the log', () => document.querySelector('#log').textContent === 'login: first line');
+  await page.run(() => {
+    window.firstTab = document.querySelector('#log-tabs button');
+    window.addLink = document.querySelector('.link-add button');
+    getSelection().selectAllChildren(document.querySelector('#log'));
+  });
+  await new Promise((r) => setTimeout(r, 5000)); // the page refreshes every 4 seconds
+  assert.deepEqual(await page.run(() => [getSelection().toString(), window.firstTab.isConnected, window.addLink.isConnected]), ['login: first line', true, true]);
+  serialLog += ' and a second one';
+  await page.until('what is new', () => /and a second one/.test(document.querySelector('#log').textContent));
+  await page.run(() => document.querySelector('#log-tabs [data-k=command]').click());
+  await page.until('the other log', () => /qemu-system/.test(document.querySelector('#log').textContent) && document.querySelector('#log-tabs .primary').dataset.k === 'command');
+  assert.deepEqual(page.problems, []);
+});
+
 check('VM cards: two lines of numbers and one row of buttons, at every width', async () => {
   await open('#/', 'Machines');
   await page.until('the numbers', () => document.querySelector('.live-stats')?.textContent.includes('Disk'));
@@ -253,6 +274,40 @@ check('every page opens without script errors and fits the screen, on a phone an
   assert.deepEqual(page.problems, []);
 });
 
+check('long names without spaces don\'t make Settings or a machine\'s page wider than the window', async () => {
+  const name = 'W'.repeat(60);
+  longNames = name;
+  const made = await page.run(async (n) => {
+    const ask = async (m, p, b) => (await fetch(p, { method: m, headers: { 'content-type': 'application/json', 'x-vmm': '1' }, body: JSON.stringify(b) })).json();
+    return [(await ask('POST', '/api/tokens', { name: n })).id, (await ask('POST', '/api/vms/aaaa0001/shares', { label: n, minutes: 60 })).id];
+  }, name);
+  try {
+    assert.ok(made.every(Boolean), 'made them');
+    for (const width of [820, 1100]) {
+      await page.size(width, 844, false);
+      for (const [hash, title, times] of [['#/settings', 'ettings', 4], ['#/vm/aaaa0001', 'Small Linux', 1]]) {
+        await open('#/', 'Machines');
+        await open(hash, title);
+        await page.until('the names', (n, k) => [...document.querySelectorAll('td.name')].filter((x) => x.textContent.includes(n)).length >= k, name, times);
+        assert.equal(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, `${hash} at ${width} px`);
+      }
+    }
+    // a dialog with it in its title, on a phone: its buttons were off the screen
+    await page.size(390, 844, true);
+    const at = await page.run(async (n) => {
+      const { modal, nameFor } = await import('/common.js');
+      const m = modal(`Clone ${n}`, `<p>${n}</p>`, '<button class="btn">Clone</button>');
+      const right = Math.max(...[...m.root.querySelectorAll('button')].map((b) => b.getBoundingClientRect().right));
+      m.close();
+      return [right <= 390, nameFor(n, '(restored)').length, nameFor('Web', 'copy')];
+    }, name);
+    assert.deepEqual(at, [true, 64, 'Web copy'], 'and the names it suggests are allowed');
+  } finally {
+    longNames = null;
+    await page.run(async ([t, s]) => { for (const p of [`/api/tokens/${t}`, `/api/shares/${s}`]) await fetch(p, { method: 'DELETE', headers: { 'x-vmm': '1' } }); }, made);
+  }
+});
+
 check('phone: the first machine is on the first screen, and its buttons stay the same ones while nothing changes', async () => {
   await page.size(390, 844, true);
   await open('#/settings', 'ettings');
@@ -262,9 +317,10 @@ check('phone: the first machine is on the first screen, and its buttons stay the
   assert.ok(await page.run(() => document.querySelector('.vm-card').getBoundingClientRect().top) < 420, 'the first card starts in the top half');
   assert.equal(await page.run(() => [...document.querySelectorAll('.page-head .btn')].filter((b) => b.getClientRects().length).map((b) => Math.round(b.getBoundingClientRect().top)).filter((y, i, all) => y !== all[0]).length), 0, 'one row of buttons');
   assert.equal(await page.run(() => getComputedStyle(document.querySelector('#runner-pill')).display), 'block', 'a flex box cuts a long name off without "…"');
-  await page.run(() => { window.firstButton = document.querySelector('.vm-card .btn'); });
+  await page.run(() => { window.firstButton = document.querySelector('.vm-card .btn'); window.firstChip = document.querySelector('[data-chip]'); });
   await new Promise((r) => setTimeout(r, 6000)); // the list refreshes every 5 seconds
   assert.ok(await page.run(() => window.firstButton.isConnected), 'the same button after a refresh');
+  assert.ok(await page.run(() => window.firstChip.isConnected), 'and the same tag');
   VMS[4][2].running = true;
   try {
     await page.until('a machine that started elsewhere', () => document.querySelector('.vm-card[data-id=aaaa0005] .status').textContent.includes('Running'));
@@ -303,6 +359,8 @@ check('phone: space inside a VM, the health check, a power cut, and a network gr
     await page.until('the answer', () => /It answers/.test(document.querySelector('#health-now').textContent));
     await page.until('that no message will come', () => /Alerts are off/.test(document.querySelector('#health-alerts').textContent));
     assert.equal(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+    await open('#/vm/aaaa0005', 'Stopped');
+    assert.equal(await page.run(() => document.querySelector('[name=hminutes]').value), '45', 'a wait that a script chose stays');
     await open('#/vm/aaaa0003', 'Paused');
     await page.until('what the network graph needs', () => { const c = document.querySelectorAll('.us-chart')[3]; return /needs the guest agent/.test(c?.textContent) && getComputedStyle(c.querySelector('.us-plot')).display === 'none'; });
     await open('#/host', 'Host');
@@ -1012,6 +1070,33 @@ check('sandbox: Delete all asks first, deletes the finished tests of its own lis
   assert.deepEqual(page.problems, []);
 });
 
+check('sandbox: while something runs, a report you opened stays open, and the buttons of the runs stay put', async () => {
+  const fc = (id, state) => ({ id, fileName: `${id}.exe`, state, final: state === 'done', network: 'none', durationSec: 300, shots: 0, template: { id: 't', name: 'tpl' } });
+  checks.push(fc('fck0000ccc1', 'running'), { ...fc('fck0000ccc2', 'done'), report: { verdict: 'clean', flags: [], notes: [], processes: [], connections: [], files: { total: 0, list: [] } } });
+  sandboxRuns.push({ id: 'sbx0000ccc1', state: 'running', final: false, source: { type: 'folder', path: '/Users/me/app' }, command: 'npm test', template: { id: 't', name: 'tpl' }, network: 'none', createdAt: '2026-01-01T10:00:00Z', durationSec: 5 });
+  try {
+    await open('#/sandbox', 'Sandbox');
+    await page.until('the report and the run', () => document.querySelector('[data-fc=fck0000ccc2] details') && document.querySelector('[data-took]')?.textContent === '5 s');
+    await page.run(() => {
+      document.querySelector('[data-fc=fck0000ccc2] details').open = true;
+      window.oldRow = document.querySelector('[data-fc=fck0000ccc2]');
+      window.oldButton = document.querySelector('[data-cancel]');
+    });
+    checks[0].shots = 70;
+    sandboxRuns[0].durationSec = 65;
+    await page.until('the new time', () => document.querySelector('[data-took]').textContent === '1 min 5 s');
+    assert.equal(await page.run(() => window.oldButton.isConnected), true, 'the row was not replaced under a finger');
+    await page.until('the list drawn again', () => !window.oldRow.isConnected);
+    assert.equal(await page.run(() => document.querySelector('[data-fc=fck0000ccc2] details').open), true);
+    assert.deepEqual(await page.run(() => { const all = [...document.querySelectorAll('[data-fc] img')].map((i) => i.alt); return [all.length, all[0], all.at(-1)]; }), [60, 'Screenshot 11', 'Screenshot 70'], 'the newest ones');
+  } finally {
+    checks.length = 0;
+    sandboxRuns.length = 0;
+  }
+  assert.deepEqual(page.problems.filter((p) => !/404|Failed to load/.test(String(p))), []);
+  page.problems.length = 0; // the made-up screenshot isn't there
+});
+
 check('sandbox: the fake internet card follows its setup by itself, on a phone too', async () => {
   await page.size(390, 900, true);
   try {
@@ -1069,6 +1154,11 @@ check('the runner goes away and comes back: the page says so by itself', async (
   try {
     await page.until('"Runner offline" on the pill and the cards', () => document.querySelector('#runner-pill').textContent.includes('offline')
       && document.querySelector('.vm-card .status').textContent.includes('Runner offline'));
+    await open('#/isos', 'mage library');
+    await page.until('the reason in place of the images', () => document.querySelector('#iso-rows .error')?.textContent.trim());
+    runnerDown = false;
+    await page.until('the images, once it is back', () => document.querySelector('#iso-rows') && !document.querySelector('#iso-rows .error') && document.querySelector('#iso-rows').textContent.trim());
+    await open('#/', 'Machines');
   } finally { runnerDown = false; }
   await page.until('the runner to be back', () => document.querySelector('#runner-pill').textContent.includes('test-mac')
     && document.querySelector('.vm-card .status').textContent.includes('Running'));
@@ -1177,6 +1267,34 @@ check('creating a VM opens its page; a shared folder and Remote Desktop show up 
   await open('#/vm/aaaa0007', 'Imported');
   await page.run(() => document.querySelector('#rdp-on').click());
   await page.until('Remote Desktop to be on', () => !!document.querySelector('#rdp-off'));
+  assert.deepEqual(page.problems, []);
+});
+
+check('New machine: waiting for the Windows drivers never pulls you back from another page; old Windows needs none', async () => {
+  const create = async (name, version) => {
+    await open('#/', 'Machines');
+    await page.run(() => { window.open = () => null; document.querySelector('#new-vm').click(); });
+    await page.until('the New machine dialog', () => !!document.querySelector('[data-os=windows]'));
+    await page.run((n, v) => {
+      document.querySelector('[data-os=windows]').click();
+      const pick = document.querySelector('#wizard [name=winVersion]');
+      pick.value = v;
+      pick.dispatchEvent(new Event('change'));
+      document.querySelector('#wizard [name=name]').value = n;
+      document.querySelector('#create').click();
+    }, name, version);
+    await page.until(`the page of ${name}`, (n) => document.querySelector('#view h1')?.textContent.includes(n), name);
+    return page.run(() => location.hash.split('/').pop());
+  };
+  const started = async (id) => { for (let i = 0; i < 80 && !groupCalls.includes(`${id} start`); i++) await new Promise((r) => setTimeout(r, 100)); return groupCalls.includes(`${id} start`); };
+  assert.ok(await started(await create('Older PC', 'xp')), 'Windows XP starts without the drivers');
+  const id = await create('Newer PC', '11');
+  await open('#/', 'Machines');
+  assert.ok(!groupCalls.includes(`${id} start`), 'it waits for the drivers');
+  drivers = true;
+  assert.ok(await started(id));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await page.run(() => location.hash), '#/', 'still on the page you went to');
   assert.deepEqual(page.problems, []);
 });
 
@@ -1482,6 +1600,16 @@ check('usage history: graphs on a VM and the Host page, readable by touch and by
   assert.deepEqual([seen.wide, seen.cut], [false, false]);
   await page.run(() => document.querySelector('[data-range=week]').click());
   await page.until('the week', () => document.querySelector('#usage-note').textContent.includes('30 minutes'));
+  // a period that can't be read doesn't show the other one's graphs as its own
+  await page.run(() => {
+    window.realFetch = window.fetch;
+    window.fetch = (url, o) => (String(url).includes('/api/history/') ? Promise.resolve(new Response('{"error":"No history now"}', { status: 500, headers: { 'content-type': 'application/json' } })) : window.realFetch(url, o));
+    document.querySelector('[data-range=day]').click();
+  });
+  await page.until('the reason', () => document.querySelector('#usage-note').textContent === 'No history now');
+  assert.deepEqual(await page.run(() => [document.querySelectorAll('.us-plot svg').length, document.querySelector('.us-scroll').textContent, document.querySelectorAll('.us-plot').length > 0]), [0, '', true]);
+  await page.run(() => { window.fetch = window.realFetch; document.querySelector('[data-range=week]').click(); });
+  await page.until('the week again', () => document.querySelector('.us-plot svg .us-line') && document.querySelector('#usage-note').textContent.includes('30 minutes'));
   assert.deepEqual(page.problems, []);
 });
 
@@ -1558,6 +1686,104 @@ check('Host page: says when USB capture from an older version is still installed
     if (process.env.SHOT) { await page.run(() => document.querySelector('#old-capture').scrollIntoView({ block: 'center' })); await page.screenshot(`${process.env.SHOT}-old-capture.png`); }
   } finally { oldUsbCapture = false; }
   assert.deepEqual(page.problems, []);
+});
+
+check('a group that is worked on: its bar follows the list as it is now', async () => {
+  await open('#/host', 'Host');
+  const seen = await page.run(async () => {
+    const { drawGroupBar } = await import('/groups.js');
+    const { state } = await import('/common.js');
+    const real = { fetch: window.fetch, confirm: window.confirm, tags: state.vmTags };
+    const box = document.createElement('div');
+    box.innerHTML = '<div id="group-bar"></div><button id="run-command"></button>';
+    document.body.append(box);
+    let polls = 0;
+    const job = { id: 'j', action: 'stop', finished: false, vms: [{ id: 'a', name: 'A', state: 'running' }] };
+    window.confirm = () => true;
+    window.fetch = async (url, o) => {
+      if (!String(url).startsWith('/api/groups')) return real.fetch(url, o);
+      if (String(url).endsWith('latest')) polls++;
+      return new Response(JSON.stringify(polls < 2 ? job : { ...job, finished: true }), { headers: { 'content-type': 'application/json' } });
+    };
+    const vm = (id) => ({ id, name: id, engine: 'qemu', status: { running: true } });
+    const text = () => box.querySelector('b').parentElement.textContent;
+    const until = async (n) => { for (let i = 0; polls < n && i < 100; i++) await new Promise((r) => setTimeout(r, 50)); await new Promise((r) => setTimeout(r, 50)); };
+    try {
+      state.vmTags = ['one'];
+      drawGroupBar([vm('a')], () => {});
+      box.querySelector('[data-group=stop]').click();
+      await until(1);
+      state.vmTags = ['three'];
+      drawGroupBar([vm('b'), vm('c'), vm('d')], () => {});
+      const before = text();
+      await until(2);
+      return [before, text()];
+    } finally {
+      window.fetch = real.fetch; window.confirm = real.confirm; state.vmTags = real.tags;
+      box.remove();
+    }
+  });
+  assert.deepEqual(seen, ['three 3 machines, 3 on', 'three 3 machines, 3 on']);
+});
+
+check('console clipboard: text copied in the VM again arrives again, but not when the connection comes back', async () => {
+  await open('#/host', 'Host');
+  const seen = await page.run(async () => {
+    const { initConsoleTools } = await import('/console-tools.js');
+    const cad = document.createElement('button');
+    cad.id = 'cad';
+    document.body.append(cad);
+    const old = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const copied = [];
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { copied.push(t); } }, configurable: true });
+    Object.defineProperty(document, 'hasFocus', { value: () => true, configurable: true });
+    try {
+      const tools = initConsoleTools({ id: 'aaaa0001', getRfb: () => null, info: { clipboard: true } });
+      const connect = () => { const rfb = new EventTarget(); tools.attach(rfb); return (text) => rfb.dispatchEvent(new CustomEvent('clipboard', { detail: { text } })); };
+      let copy = connect();
+      copy('one'); copy('one'); // something else was copied on the Mac in between
+      copy = connect();
+      copy('one');
+      copy('two');
+      return copied;
+    } finally {
+      if (old) Object.defineProperty(navigator, 'clipboard', old); else delete navigator.clipboard;
+      delete document.hasFocus;
+      for (const s of ['#cad', '#clip-btn', '#files-btn', '#usb-btn', '#drawer', '#paste-catcher', '#drop-zone', '#transfers']) document.querySelector(s)?.remove();
+    }
+  });
+  assert.deepEqual(seen, ['one', 'one', 'two']);
+});
+
+check('Remote Desktop: a password that was just remembered is offered when the connection ends', async () => {
+  await page.goto(`${BASE}/rdp.html?vm=aaaa0002`);
+  try {
+    await page.until('the form', () => document.readyState === 'complete' && document.querySelector('#rdp-vm').textContent.includes('aaaa0002'));
+    await page.run(() => {
+      let saved = null;
+      const real = window.fetch;
+      window.fetch = async (url, o) => {
+        const say = (x) => new Response(JSON.stringify(x), { headers: { 'content-type': 'application/json' } });
+        if (String(url).endsWith('/rdp/saved')) return say({ available: true, username: saved });
+        if (!String(url).endsWith('/rdp/ticket')) return real(url, o);
+        const b = JSON.parse(o.body);
+        if (b.remember) saved = b.username;
+        return say({ ticket: 'no-such-ticket' }); // so the connection ends at once
+      };
+      const f = document.querySelector('#rdp-form');
+      f.username.value = 'dev';
+      f.password.value = 'x';
+      f.remember.checked = true;
+      f.requestSubmit();
+    });
+    await page.until('the end of the connection', () => document.querySelector('#rdp-error').textContent && !document.querySelector('#rdp-login').classList.contains('hidden'));
+    await page.until('the saved sign-in', () => !document.querySelector('#rdp-saved').classList.contains('hidden'));
+    assert.equal(await page.run(() => document.querySelector('#rdp-use-saved').textContent), 'Connect as dev');
+  } finally {
+    page.problems.length = 0; // Chrome reports the refused connection
+    await page.goto(BASE);
+    await page.until('the page', () => document.querySelector('#view h1'));
+  }
 });
 
 check('console sound: remembered, woken by a tap, and back after another app', async () => {
@@ -1715,4 +1941,33 @@ check("a machine's settings can be saved with any amount of memory it can have",
     assert.deepEqual(await page.run(() => [...document.querySelectorAll('#settings :invalid')].map((el) => el.name)), [], `${memoryMB} MB`);
   }
   assert.equal(await api('aaaa0005', { memoryMB: 4096 }), 200);
+});
+
+check('a disc is the same under Drives & disks as in Settings, whichever changed it', async () => {
+  await open('#/', 'Machines');
+  await open('#/vm/aaaa0005', 'Stopped');
+  await page.until('its drives', () => document.querySelector('[data-slot=iso] [data-insert]'));
+  const disc = await page.run(() => [...document.querySelectorAll('[data-slot=iso] option')].map((o) => o.value).find(Boolean));
+  assert.ok(disc, 'the library has a disc');
+  const saved = async () => (await (await fetch('/api/vms/aaaa0005')).json()).iso || '';
+  const pick = (sel, value) => page.run((q, v) => { const el = document.querySelector(q); el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }, sel, value);
+  await pick('[data-slot=iso] select', disc);
+  await page.click('[data-slot=iso] [data-insert]');
+  await page.until('the disc in Settings', (d) => document.querySelector('#settings [name=iso]').value === d, disc);
+  await pick('#settings [name=iso]', '');
+  await page.until('the change to be noticed', () => document.querySelector('#settings.changed'));
+  await page.click('#settings [type=submit]');
+  await page.until('it to be saved', () => !document.querySelector('#settings.changed'));
+  assert.equal(await page.run(saved), '', 'taken out in Settings');
+  await page.until('an empty drive on the card', () => document.querySelector('[data-slot=iso] [data-eject]').disabled);
+  assert.deepEqual(page.problems, []);
+});
+
+check('a machine on an internal network shows no SSH address, also when it had port forwards before', async () => {
+  await open('#/', 'Machines');
+  assert.deepEqual(await page.run(async () => {
+    const { sshCommand } = await import('/vm-info.js');
+    const vm = { engine: 'qemu', os: 'linux', portForwards: [{ proto: 'tcp', host: 2222, guest: 22 }], cloudInit: { username: 'dev' }, status: { running: true } };
+    return [undefined, 'nat', 'internal', 'none'].map((mode) => sshCommand({ ...vm, network: mode && { mode } }));
+  }), ['ssh -p 2222 dev@127.0.0.1', 'ssh -p 2222 dev@127.0.0.1', null, null]);
 });

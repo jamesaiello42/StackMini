@@ -227,12 +227,56 @@ export function vmLocation(id) {
   return { path: target, folder: path.dirname(target), external: true, available: fs.existsSync(target) };
 }
 
+const WHOLE = 'move-complete'; // in the folder of a VM that is being moved, once nothing is missing from it
+
+/**
+ * A move that was cut off (the Mac restarted, for one) leaves <id>.new or a hidden ".moving" folder behind.
+ * While the VM is still where it was, that copy is deleted. When the VM's entry is gone already and the copy
+ * is whole, the move is finished. Returns what was done, or null.
+ */
+function settleMove(id) {
+  const link = vmDir(id);
+  const newLink = `${link}.new`;
+  const oldDir = `${link}.old`;
+  let to = link;
+  try { to = fs.readlinkSync(newLink); } catch { /* a move into the default folder, or none */ }
+  if (to !== link && !path.basename(to).endsWith(id)) return null;
+  if (!fs.existsSync(path.dirname(to))) return null; // its drive isn't connected: next time
+  const staging = path.join(path.dirname(to), `.${path.basename(to)}.moving`);
+  if (fs.existsSync(link)) {
+    if (![newLink, staging, oldDir].some(lexists)) return null;
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.rmSync(newLink, { force: true });
+    // the original, when only its deletion was cut off
+    if (fs.lstatSync(link).isSymbolicLink() && markerId(link) === id) fs.rmSync(oldDir, { recursive: true, force: true });
+    return 'cleaned up';
+  }
+  // an entry that leads nowhere can also be a VM on a drive that isn't connected
+  if (lexists(link) && !fs.existsSync(path.dirname(path.resolve(path.dirname(link), fs.readlinkSync(link))))) return null;
+  const whole = [staging, to].find((d) => markerId(d) === id && fs.existsSync(path.join(d, WHOLE)));
+  if (!whole) return null;
+  fs.rmSync(link, { force: true });
+  if (whole !== to) fs.renameSync(staging, to);
+  if (to !== link) fs.renameSync(newLink, link);
+  fs.rmSync(path.join(to, WHOLE), { force: true });
+  fs.rmSync(oldDir, { recursive: true, force: true });
+  return 'finished';
+}
+/** settleMove() for every VM, when the runner starts: [[id, what was done]]. */
+export function settleMoves() {
+  let names = [];
+  try { names = fs.readdirSync(DEFAULT_VMS_DIR); } catch { /* no VMs yet */ }
+  const ids = new Set(names.map((n) => /^\.?([a-z0-9]{4,32})\.(new|old|moving)$/.exec(n)?.[1]).filter(Boolean));
+  return [...ids].map((id) => [id, settleMove(id)]).filter(([, did]) => did);
+}
+
 /**
  * Move a (stopped) VM's files to another folder. Disks of linked clones keep finding their
  * template: relative backing-file paths are rewritten as absolute paths through <data>/vms.
  */
 export async function moveVm(id, location, { name = null } = {}) {
   const link = vmDir(id);
+  settleMove(id);
   const loc = vmLocation(id);
   if (!loc) throw bad('VM not found', 404);
   if (!loc.available) throw bad(`This VM's folder (${loc.path}) isn't available. Connect its drive first.`, 409);
@@ -258,11 +302,17 @@ export async function moveVm(id, location, { name = null } = {}) {
   const newLink = `${link}.new`;
   fs.rmSync(newLink, { force: true });
   if (!intoDefault) fs.symlinkSync(to, newLink);
-  if (renameOk) fs.renameSync(from, staging);
-  else {
+  if (renameOk) {
+    writeMarker(id, from);
+    try { fs.writeFileSync(path.join(from, WHOLE), ''); } catch { /* a full drive: moving there still works */ }
+    fs.renameSync(from, staging);
+  } else {
+    fs.rmSync(path.join(from, WHOLE), { force: true });
     try {
       await fs.promises.cp(from, staging, { recursive: true, preserveTimestamps: true });
       await onDisk(staging); // the original is deleted below
+      writeMarker(id, staging);
+      fs.writeFileSync(path.join(staging, WHOLE), '');
     } catch (e) {
       fs.rmSync(staging, { recursive: true, force: true });
       fs.rmSync(newLink, { force: true });
@@ -274,7 +324,7 @@ export async function moveVm(id, location, { name = null } = {}) {
   else if (!renameOk) fs.renameSync(link, `${link}.old`);
   fs.renameSync(staging, to);
   if (!intoDefault) fs.renameSync(newLink, link);
-  writeMarker(id, to);
+  fs.rmSync(path.join(to, WHOLE), { force: true });
   // remove the old copy
   if (!renameOk) {
     if (loc.external) { if (markerId(from) === id) fs.rmSync(from, { recursive: true, force: true }); }

@@ -24,6 +24,18 @@ export function backupDue(vm, now = new Date()) {
 /** The date and time in StackMini's time zone, for a snapshot's name: 2026-03-01-18-30-00 */
 export const stamp = (d = new Date()) => new Date(d - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 19).replace(/[T:]/g, '-');
 
+/** The latest "HH:MM" that has come, less than windowMs ago and later than `after`, on a day that counts. Or null. */
+function dueAt(time, { now, after, windowMs, onDay }) {
+  const [hh, mm] = time.split(':').map(Number);
+  for (const daysBack of [0, 1]) { // yesterday too: 23:55 can still be due at 00:02
+    const at = new Date(now);
+    at.setDate(at.getDate() - daysBack);
+    at.setHours(hh, mm, 0, 0);
+    if (onDay(at.getDay()) && at <= now && now - at < windowMs && at.getTime() > after) return at;
+  }
+  return null;
+}
+
 /** How late an automatic snapshot may still be taken: it stops a running VM for a moment, so never in the middle of the day after a night asleep. */
 export const SNAP_WINDOW_MS = 3600e3;
 
@@ -31,17 +43,8 @@ export const SNAP_WINDOW_MS = 3600e3;
 export function snapDue(vm, now = new Date()) {
   const s = vm.autoSnap;
   if (!s || vm.template || vm.pending) return null;
-  const [hh, mm] = s.time.split(':').map(Number);
   const after = Math.max(Date.parse(s.savedAt) || 0, Date.parse(vm.lastAutoSnap?.slot) || 0);
-  for (const daysBack of [0, 1]) { // yesterday too: 23:55 can still be due at 00:02
-    const at = new Date(now);
-    at.setDate(at.getDate() - daysBack);
-    at.setHours(hh, mm, 0, 0);
-    if (at > now || now - at >= SNAP_WINDOW_MS || at.getTime() <= after) continue;
-    if (s.schedule === 'weekly' && at.getDay() !== s.weekday) continue;
-    return at;
-  }
-  return null;
+  return dueAt(s.time, { now, after, windowMs: SNAP_WINDOW_MS, onDay: (day) => s.schedule !== 'weekly' || day === s.weekday });
 }
 
 /** How late a start or stop may still happen. Later than this it's skipped until the next time:
@@ -57,14 +60,8 @@ export function powerDue(vm, now = new Date()) {
   let due = null;
   for (const action of ['start', 'stop']) {
     if (!p[action]) continue;
-    const [hh, mm] = p[action].split(':').map(Number);
-    for (const daysBack of [0, 1]) { // yesterday too: 23:55 can still be due at 00:02
-      const at = new Date(now);
-      at.setDate(at.getDate() - daysBack);
-      at.setHours(hh, mm, 0, 0);
-      if (!p.days.includes(at.getDay()) || at > now || now - at >= POWER_WINDOW_MS || at.getTime() <= after) continue;
-      if (!due || at > due.at) due = { action, at };
-    }
+    const at = dueAt(p[action], { now, after, windowMs: POWER_WINDOW_MS, onDay: (day) => p.days.includes(day) });
+    if (at && (!due || at > due.at)) due = { action, at };
   }
   return due;
 }

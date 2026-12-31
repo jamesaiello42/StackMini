@@ -5,7 +5,7 @@
 // down and "Make test template": it becomes a template that is isolated for good, so every
 // copy made from it is isolated too (no network to the Mac, LAN or internet; nothing shared).
 import express from 'express';
-import { db, saveDb, runner, wrap, bad, findVm, qemuVmFor } from './core.js';
+import { db, saveDb, runner, wrap, bad, vmOf, qemuVmFor } from './core.js';
 import { validateVm } from './vm-fields.js';
 import { withStatus } from './provision.js';
 
@@ -48,8 +48,7 @@ checkTemplateRoutes.post('/api/vms/:id/auto-signin', wrap(async (req, res) => {
 }));
 
 checkTemplateRoutes.post('/api/vms/:id/check-template', wrap(async (req, res) => {
-  const vm = findVm(req.params.id);
-  if (!vm) throw bad('not found', 404);
+  const vm = vmOf(req);
   if (vm.pending) throw bad('This VM is still being set up', 409);
   if (vm.engine !== 'qemu' || !['windows', 'linux'].includes(vm.os)) throw bad('A test template is a Windows or Linux QEMU VM');
   if (vm.checkTemplate && vm.template) return res.json(await withStatus(vm));

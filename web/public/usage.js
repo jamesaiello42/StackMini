@@ -13,14 +13,14 @@ const svgEl = (name, attrs, text) => {
 const gb = (n) => (n >= 100 ? String(Math.round(n)) : String(+n.toFixed(n < 1 ? 2 : 1)));
 
 /** The next round number up, for the top of a disk chart. */
-export function niceMax(n) {
+function niceMax(n) {
   if (!(n > 0)) return 1;
   const unit = 10 ** Math.floor(Math.log10(n));
   return [1, 2, 4, 5, 10].map((k) => k * unit).find((x) => x >= n);
 }
 
 /** Splits rows where something is missing (off, asleep, runner away), so no line bridges a gap. */
-export function runsOf(rows, col, step) {
+function runsOf(rows, col, step) {
   const out = [];
   let prev = null;
   for (const r of rows) {
@@ -124,10 +124,12 @@ export function bindUsage(root, id, measures) {
   const card = $('#usage-card', root);
   if (!card) return;
   const charts = $('.us-charts', card);
-  charts.innerHTML = measures.map((m, i) => `<div class="us-chart" data-i="${i}"><div class="us-head"><b>${esc(m.name)}</b><span class="us-read" aria-live="polite"></span></div>
-    <div class="us-plot" tabindex="0" role="img" aria-label="${esc(m.name)} over time. Use the left and right arrow keys to read it."></div></div>`).join('');
+  const blank = () => { charts.innerHTML = measures.map((m, i) => `<div class="us-chart" data-i="${i}"><div class="us-head"><b>${esc(m.name)}</b><span class="us-read" aria-live="polite"></span></div>
+    <div class="us-plot" tabindex="0" role="img" aria-label="${esc(m.name)} over time. Use the left and right arrow keys to read it."></div></div>`).join(''); };
+  blank();
   let range = 'day';
   let data = null;
+  let shown = null; // the period that data is of
   const drawTable = () => {
     if (!data || !$('#usage-table', card).open) return;
     const cell = (r, m) => (r[m.col] == null ? '–' : `${gb(m.value(r[m.col]))}${m.unit === '%' ? '%' : ` ${m.unit}`}`);
@@ -146,8 +148,17 @@ export function bindUsage(root, id, measures) {
     const d = await api('GET', `/api/history/${id}?range=${asked}`).catch((e) => ({ error: e.message }));
     if (asked !== range || !card.isConnected) return;
     charts.classList.remove('us-old');
-    if (d.error) { $('#usage-note', card).textContent = d.error; return; }
+    if (d.error) {
+      if (shown !== asked) { // the other period's graphs would pass for this one's
+        data = null;
+        blank();
+        $('.us-scroll', card).textContent = '';
+      }
+      $('#usage-note', card).textContent = d.error;
+      return;
+    }
     data = d;
+    shown = asked;
     draw();
     drawTable();
   };

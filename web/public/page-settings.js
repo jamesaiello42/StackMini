@@ -54,11 +54,11 @@ function bindDeviceLogin(v) {
   };
 }
 
-// ---------------- settings: API tokens ----------------
-export async function viewSettings() {
-  const v = $('#view');
+// ---------------- the page ----------------
+/** The commands in the API's quick reference. */
+function apiExamples() {
   const origin = location.origin;
-  const examples = [
+  return [
     `export VMM=${origin} TOKEN=vmm_…`,
     '',
     '# list machines (with live status)',
@@ -91,6 +91,153 @@ export async function viewSettings() {
     '# for Prometheus and Grafana; add ?format=json for Home Assistant',
     'curl -s -H "Authorization: Bearer $TOKEN" $VMM/api/metrics',
   ].join('\n');
+}
+
+/** The API tokens: the list, and making one. */
+function bindTokens() {
+  const render = async () => {
+    let list;
+    try { list = await api('GET', '/api/tokens'); } catch (e) {
+      if ($('#tok-rows')) $('#tok-rows').innerHTML = `<tr><td colspan="5" class="error">${esc(e.message)}</td></tr>`;
+      return;
+    }
+    if (!$('#tok-rows')) return; // another page by now
+    $('#tok-rows').innerHTML = list.map((t) => `<tr><td class="name">${esc(t.name)}</td><td class="mono u-nowrap">${esc(t.prefix)}…</td>
+      <td class="hint">${new Date(t.createdAt).toLocaleDateString()}</td><td class="hint">${t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleString() : 'never'}</td>
+      <td class="u-right"><button class="btn small danger" data-revoke="${t.id}">Revoke</button></td></tr>`).join('')
+      || '<tr><td colspan="5" class="hint">No tokens yet.</td></tr>';
+    $$('[data-revoke]').forEach((b) => (b.onclick = async () => {
+      if (!confirm('Revoke this token? Scripts using it will stop working.')) return;
+      await act(b, () => api('DELETE', `/api/tokens/${b.dataset.revoke}`), 'Token revoked');
+      render();
+    }));
+  };
+  $('#tok-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const t = await act($('button', e.target), () => api('POST', '/api/tokens', { name: e.target.name.value }));
+    if (!t) return;
+    e.target.reset();
+    $('#new-token').innerHTML = `<div class="info stack u-gap8"><div><b>Copy your new token now.</b> It won't be shown again.</div>
+      <div class="ssh-line"><code>${esc(t.token)}</code><button class="btn small" id="copy-tok">Copy</button></div></div>`;
+    $('#copy-tok').onclick = (ev) => copyText(t.token, ev.target);
+    render();
+  };
+  render();
+}
+
+/** The backup folder, and every backup there is. */
+function bindBackups() {
+  const loadAll = async () => {
+    const data = await api('GET', '/api/backups').catch((e) => ({ error: e.message, backups: [] }));
+    if (!$('#all-backups')) return;
+    $('#all-backups').innerHTML = data.error ? `<div class="error">${esc(data.error)}</div>` : `<h3 class="u-h3">All backups</h3>${backupRows(data.backups, { showVm: true })}`;
+    bindBackupRows($('#all-backups'), loadAll);
+  };
+  api('GET', '/api/settings').then((st) => {
+    $('[name=dir]').value = st.backupDir || '';
+    $('[name=compress]').checked = st.compress;
+    $('#bk-msg').textContent = `Schedules use the ${st.timezone} time zone (set TZ in .env to change it).`;
+  }).catch((e) => { if ($('#bk-msg')) $('#bk-msg').textContent = e.message; });
+  $('#bk-test').onclick = (e) => act(e.target, async () => {
+    const r = await api('POST', '/api/settings/check-backup-dir', { dest: $('[name=dir]').value.trim() });
+    $('#bk-msg').textContent = `✓ Writable${r.freeBytes != null ? `, ${fmtBytes(r.freeBytes)} free` : ''}`;
+  });
+  $('#bk-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await act($('button.primary', e.target), () => api('PUT', '/api/settings', { backupDir: $('[name=dir]').value.trim(), compress: $('[name=compress]').checked }), 'Backup settings saved');
+    if (r) { $('[name=dir]').value = r.backupDir; loadAll(); }
+  };
+  loadAll();
+}
+
+/** Where machines and images are kept. */
+function bindStorage() {
+  let storage = null;
+  const showStorage = (st) => {
+    storage = st;
+    $('[name=vmsDir]').value = st.custom.vmsDir ? st.vmsDir : '';
+    $('[name=isoDir]').value = st.custom.isoDir ? st.isoDir : '';
+    $('[name=vmsDir]').placeholder = st.defaults.vmsDir;
+    $('[name=isoDir]').placeholder = st.defaults.isoDir;
+    const free = (k) => (st.freeBytes[k] != null ? `${fmtBytes(st.freeBytes[k])} free` : '');
+    $('#st-msg').innerHTML = `Machines: <code>${esc(st.vmsDir)}</code> ${st.available.vmsDir ? free('vmsDir') : '<span class="error">not available</span>'} · Library: <code>${esc(st.isoDir)}</code> ${st.available.isoDir ? free('isoDir') : '<span class="error">not available</span>'}`;
+    if (state.host) state.host.storage = st;
+  };
+  api('GET', '/api/storage').then(showStorage).catch((e) => ($('#st-msg').textContent = e.message));
+
+  $$('[data-test]').forEach((b) => (b.onclick = (e) => act(e.target, async () => {
+    const p = $(`[name=${b.dataset.test}]`).value.trim();
+    if (!p) throw new Error('Type a folder path first');
+    const r = await api('POST', '/api/storage/check', { path: p });
+    toast(`✓ ${r.path} is writable${r.freeBytes != null ? `, ${fmtBytes(r.freeBytes)} free` : ''}`, 'ok');
+  })));
+  $('#st-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const vmsDir = $('[name=vmsDir]').value.trim() || null;
+    const isoDir = $('[name=isoDir]').value.trim() || null;
+    const body = { vmsDir };
+    const isoChanged = storage && (isoDir || storage.defaults.isoDir) !== storage.isoDir;
+    if (isoChanged) {
+      body.isoDir = isoDir;
+      body.moveIsos = $('[name=moveIsos]').checked;
+    }
+    const btn = $('button.primary', e.target);
+    if (body.moveIsos) btn.textContent = 'Moving images…';
+    const r = await act(btn, () => api('PUT', '/api/storage', body), 'Storage locations saved');
+    btn.textContent = 'Save storage locations';
+    if (r) showStorage(r);
+  };
+}
+
+/** The links that let someone use one machine. */
+function bindLinks() {
+  const loadLinks = async () => {
+    const list = await api('GET', '/api/shares').catch(() => []);
+    if (!$('#links-rows')) return;
+    $('#links-rows').replaceChildren(shareRows(list, { showVm: true, onChange: loadLinks }));
+    $('#links-revoke-all').disabled = !list.length;
+  };
+  $('#links-revoke-all').onclick = async (e) => {
+    if (!confirm('Turn off every share link? Anyone using one is disconnected right away.')) return;
+    if (await act(e.target, () => api('POST', '/api/shares/revoke-all', {}), 'Links turned off') !== undefined) loadLinks();
+  };
+  loadLinks();
+}
+
+/** Recently deleted: put back or erase. */
+function bindTrash() {
+  const when = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const loadTrash = async () => {
+    let t;
+    try { t = await api('GET', '/api/trash'); } catch (e) { $('#trash-sum').textContent = e.message; return; }
+    $('#trash-sum').textContent = t.items.length
+      ? `${t.items.length} deleted machine${t.items.length === 1 ? '' : 's'}, using ${fmtBytes(t.totalBytes)}. Each is erased ${t.days} days after it was deleted.`
+      : `Nothing here. Deleted machines stay here for ${t.days} days so you can restore them.`;
+    $('#trash-empty').disabled = !t.items.length;
+    $('#trash-rows').innerHTML = t.items.map((i) => `<tr><td class="name">${esc(i.name || i.id)}${i.available ? '' : ' <span class="hint">(drive not connected)</span>'}</td>
+      <td>${esc(when(i.deletedAt))}</td><td>${esc(when(i.purgeAt))}</td><td>${i.available ? fmtBytes(i.bytes) : '–'}</td>
+      <td class="btn-row"><button class="btn small" data-restore="${esc(i.key)}" ${i.available ? '' : 'disabled'}>Restore</button><button class="btn small danger" data-purge="${esc(i.key)}" data-name="${esc(i.name || i.id)}">Delete permanently</button></td></tr>`).join('');
+    $$('[data-restore]').forEach((b) => (b.onclick = async () => {
+      const vm = await act(b, () => api('POST', `/api/trash/${b.dataset.restore}/restore`), 'Restored');
+      if (vm?.movedPorts?.length) toast(`Another VM uses ${vm.movedPorts.map((p) => `port ${p.from}, so this one now has ${p.to}`).join('; ')}.`, 'ok');
+      if (vm) loadTrash();
+    }));
+    $$('[data-purge]').forEach((b) => (b.onclick = async () => {
+      if (!confirm(`Erase "${b.dataset.name}" and its disk now?\n\nThis can't be undone.`)) return;
+      if (await act(b, () => api('DELETE', `/api/trash/${b.dataset.purge}`), 'Deleted permanently')) loadTrash();
+    }));
+  };
+  $('#trash-empty').onclick = async (e) => {
+    if (!confirm('Erase every machine in Recently deleted, with their disks?\n\nThis can\'t be undone.')) return;
+    const r = await act(e.target, () => api('DELETE', '/api/trash'));
+    if (r) toast(r.errors.length ? `Erased ${r.erased}; not erased: ${r.errors.join('; ')}` : `Erased ${r.erased} machine${r.erased === 1 ? '' : 's'}`, r.errors.length ? 'err' : 'ok');
+    loadTrash();
+  };
+  loadTrash();
+}
+
+export async function viewSettings() {
+  const v = $('#view');
   v.innerHTML = `<div class="page-head"><div><h1>Settings &amp; API</h1><div class="sub">Automate StackMini from scripts, CI jobs, Home Assistant, or anything that speaks HTTP.</div></div></div>
     <div class="jump" role="navigation" aria-label="On this page"></div>
     <div class="card stack">
@@ -148,136 +295,16 @@ export async function viewSettings() {
     <div class="section"><h2>REST API quick reference</h2>
       <div class="card stack">
         <div class="hint">Send <code>Authorization: Bearer &lt;token&gt;</code>. Request bodies are JSON.</div>
-        <pre class="log">${esc(examples)}</pre>
+        <pre class="log">${esc(apiExamples())}</pre>
         <div class="hint">All endpoints: <code>GET/POST /api/vms</code>, <code>POST /api/vms/quick</code>, <code>GET/PATCH/DELETE /api/vms/:id</code>, <code>POST /api/vms/:id/{start,stop,kill,reset,clone}</code>, <code>POST /api/vms/:id/{template,deploy,backup}</code>, <code>GET/DELETE /api/backups</code>, <code>POST /api/backups/restore</code>, <code>GET/PUT /api/settings</code>, <code>GET/POST /api/vms/:id/snapshots</code>, <code>POST /api/vms/:id/snapshots/:name/restore</code>, <code>DELETE /api/vms/:id/snapshots/:name</code>, <code>GET /api/vms/:id/{log,screenshot}</code>, <code>GET /api/isos</code>, <code>POST /api/isos/download</code>, <code>PUT /api/isos/upload?name=</code>, <code>GET /api/host</code>, <code>GET /api/stats</code>, <code>GET /api/catalog</code>.</div>
       </div>
     </div>`;
-  const render = async () => {
-    let list;
-    try { list = await api('GET', '/api/tokens'); } catch (e) {
-      if ($('#tok-rows')) $('#tok-rows').innerHTML = `<tr><td colspan="5" class="error">${esc(e.message)}</td></tr>`;
-      return;
-    }
-    if (!$('#tok-rows')) return; // another page by now
-    $('#tok-rows').innerHTML = list.map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${esc(t.prefix)}…</td>
-      <td class="hint">${new Date(t.createdAt).toLocaleDateString()}</td><td class="hint">${t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleString() : 'never'}</td>
-      <td class="u-right"><button class="btn small danger" data-revoke="${t.id}">Revoke</button></td></tr>`).join('')
-      || '<tr><td colspan="5" class="hint">No tokens yet.</td></tr>';
-    $$('[data-revoke]').forEach((b) => (b.onclick = async () => {
-      if (!confirm('Revoke this token? Scripts using it will stop working.')) return;
-      await act(b, () => api('DELETE', `/api/tokens/${b.dataset.revoke}`), 'Token revoked');
-      render();
-    }));
-  };
-  const loadAll = async () => {
-    const data = await api('GET', '/api/backups').catch((e) => ({ error: e.message, backups: [] }));
-    if (!$('#all-backups')) return;
-    $('#all-backups').innerHTML = data.error ? `<div class="error">${esc(data.error)}</div>` : `<h3 class="u-h3">All backups</h3>${backupRows(data.backups, { showVm: true })}`;
-    bindBackupRows($('#all-backups'), loadAll);
-  };
-  api('GET', '/api/settings').then((st) => {
-    $('[name=dir]').value = st.backupDir || '';
-    $('[name=compress]').checked = st.compress;
-    $('#bk-msg').textContent = `Schedules use the ${st.timezone} time zone (set TZ in .env to change it).`;
-  }).catch((e) => { if ($('#bk-msg')) $('#bk-msg').textContent = e.message; });
+  bindTokens();
   bindAlerts(v);
-  loadAll();
-  // storage locations
-  let storage = null;
-  const showStorage = (st) => {
-    storage = st;
-    $('[name=vmsDir]').value = st.custom.vmsDir ? st.vmsDir : '';
-    $('[name=isoDir]').value = st.custom.isoDir ? st.isoDir : '';
-    $('[name=vmsDir]').placeholder = st.defaults.vmsDir;
-    $('[name=isoDir]').placeholder = st.defaults.isoDir;
-    const free = (k) => (st.freeBytes[k] != null ? `${fmtBytes(st.freeBytes[k])} free` : '');
-    $('#st-msg').innerHTML = `Machines: <code>${esc(st.vmsDir)}</code> ${st.available.vmsDir ? free('vmsDir') : '<span class="error">not available</span>'} · Library: <code>${esc(st.isoDir)}</code> ${st.available.isoDir ? free('isoDir') : '<span class="error">not available</span>'}`;
-    if (state.host) state.host.storage = st;
-  };
-  api('GET', '/api/storage').then(showStorage).catch((e) => ($('#st-msg').textContent = e.message));
-
-  // Recently deleted
-  const when = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-  const loadLinks = async () => {
-    const list = await api('GET', '/api/shares').catch(() => []);
-    if (!$('#links-rows')) return;
-    $('#links-rows').replaceChildren(shareRows(list, { showVm: true, onChange: loadLinks }));
-    $('#links-revoke-all').disabled = !list.length;
-  };
-  $('#links-revoke-all').onclick = async (e) => {
-    if (!confirm('Turn off every share link? Anyone using one is disconnected right away.')) return;
-    if (await act(e.target, () => api('POST', '/api/shares/revoke-all', {}), 'Links turned off') !== undefined) loadLinks();
-  };
-  loadLinks();
-  const loadTrash = async () => {
-    let t;
-    try { t = await api('GET', '/api/trash'); } catch (e) { $('#trash-sum').textContent = e.message; return; }
-    $('#trash-sum').textContent = t.items.length
-      ? `${t.items.length} deleted machine${t.items.length === 1 ? '' : 's'}, using ${fmtBytes(t.totalBytes)}. Each is erased ${t.days} days after it was deleted.`
-      : `Nothing here. Deleted machines stay here for ${t.days} days so you can restore them.`;
-    $('#trash-empty').disabled = !t.items.length;
-    $('#trash-rows').innerHTML = t.items.map((i) => `<tr><td>${esc(i.name || i.id)}${i.available ? '' : ' <span class="hint">(drive not connected)</span>'}</td>
-      <td>${esc(when(i.deletedAt))}</td><td>${esc(when(i.purgeAt))}</td><td>${i.available ? fmtBytes(i.bytes) : '–'}</td>
-      <td class="btn-row"><button class="btn small" data-restore="${esc(i.key)}" ${i.available ? '' : 'disabled'}>Restore</button><button class="btn small danger" data-purge="${esc(i.key)}" data-name="${esc(i.name || i.id)}">Delete permanently</button></td></tr>`).join('');
-    $$('[data-restore]').forEach((b) => (b.onclick = async () => {
-      const vm = await act(b, () => api('POST', `/api/trash/${b.dataset.restore}/restore`), 'Restored');
-      if (vm?.movedPorts?.length) toast(`Another VM uses ${vm.movedPorts.map((p) => `port ${p.from}, so this one now has ${p.to}`).join('; ')}.`, 'ok');
-      if (vm) loadTrash();
-    }));
-    $$('[data-purge]').forEach((b) => (b.onclick = async () => {
-      if (!confirm(`Erase "${b.dataset.name}" and its disk now?\n\nThis can't be undone.`)) return;
-      if (await act(b, () => api('DELETE', `/api/trash/${b.dataset.purge}`), 'Deleted permanently')) loadTrash();
-    }));
-  };
-  $('#trash-empty').onclick = async (e) => {
-    if (!confirm('Erase every machine in Recently deleted, with their disks?\n\nThis can\'t be undone.')) return;
-    const r = await act(e.target, () => api('DELETE', '/api/trash'));
-    if (r) toast(r.errors.length ? `Erased ${r.erased}; not erased: ${r.errors.join('; ')}` : `Erased ${r.erased} machine${r.erased === 1 ? '' : 's'}`, r.errors.length ? 'err' : 'ok');
-    loadTrash();
-  };
-  loadTrash();
-  $$('[data-test]').forEach((b) => (b.onclick = (e) => act(e.target, async () => {
-    const p = $(`[name=${b.dataset.test}]`).value.trim();
-    if (!p) throw new Error('Type a folder path first');
-    const r = await api('POST', '/api/storage/check', { path: p });
-    toast(`✓ ${r.path} is writable${r.freeBytes != null ? `, ${fmtBytes(r.freeBytes)} free` : ''}`, 'ok');
-  })));
-  $('#st-form').onsubmit = async (e) => {
-    e.preventDefault();
-    const vmsDir = $('[name=vmsDir]').value.trim() || null;
-    const isoDir = $('[name=isoDir]').value.trim() || null;
-    const body = { vmsDir };
-    const isoChanged = storage && (isoDir || storage.defaults.isoDir) !== storage.isoDir;
-    if (isoChanged) {
-      body.isoDir = isoDir;
-      body.moveIsos = $('[name=moveIsos]').checked;
-    }
-    const btn = $('button.primary', e.target);
-    if (body.moveIsos) btn.textContent = 'Moving images…';
-    const r = await act(btn, () => api('PUT', '/api/storage', body), 'Storage locations saved');
-    btn.textContent = 'Save storage locations';
-    if (r) showStorage(r);
-  };
-  $('#bk-test').onclick = (e) => act(e.target, async () => {
-    const r = await api('POST', '/api/settings/check-backup-dir', { dest: $('[name=dir]').value.trim() });
-    $('#bk-msg').textContent = `✓ Writable${r.freeBytes != null ? `, ${fmtBytes(r.freeBytes)} free` : ''}`;
-  });
-  $('#bk-form').onsubmit = async (e) => {
-    e.preventDefault();
-    const r = await act($('button.primary', e.target), () => api('PUT', '/api/settings', { backupDir: $('[name=dir]').value.trim(), compress: $('[name=compress]').checked }), 'Backup settings saved');
-    if (r) { $('[name=dir]').value = r.backupDir; loadAll(); }
-  };
-  $('#tok-form').onsubmit = async (e) => {
-    e.preventDefault();
-    const t = await act($('button', e.target), () => api('POST', '/api/tokens', { name: e.target.name.value }));
-    if (!t) return;
-    e.target.reset();
-    $('#new-token').innerHTML = `<div class="info stack u-gap8"><div><b>Copy your new token now.</b> It won't be shown again.</div>
-      <div class="ssh-line"><code>${esc(t.token)}</code><button class="btn small" id="copy-tok">Copy</button></div></div>`;
-    $('#copy-tok').onclick = (ev) => copyText(t.token, ev.target);
-    render();
-  };
-  render();
+  bindLinks();
+  bindTrash();
+  bindStorage();
+  bindBackups();
   const first = $('.card', v);
   if (first) {
     first.insertAdjacentHTML('beforebegin', deviceLoginCard());

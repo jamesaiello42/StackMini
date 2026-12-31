@@ -194,3 +194,18 @@ test('console size: one console sets it, the next in line gets it, share links n
   const r = await api('GET', '/api/vms/nosuchvm/console-size?client=abcdefgh1');
   assert.equal(r.status, 404);
 });
+
+test('USB: two equal devices are told apart, also when one is attached at every start', async () => {
+  const { attachedAs } = await import('../public/usb-match.js');
+  const at = (addr, more) => ({ vendorId: '0781', productId: '5581', bus: 1, addr, ...more });
+  const host = [at(4), at(7), { vendorId: '2341', productId: '0043', bus: 2, addr: 3 }];
+  const live = (id, attached = true) => ({ ...at(), id, attached });
+  const seen = (list) => host.map((d) => attachedAs(d, host, list)?.id || null);
+  const second = 'usbh-0781-5581-b1-a7', always = 'usbp-0781-5581-0';
+  assert.deepEqual(seen([live(second)]), [null, second, null]);
+  assert.deepEqual(seen([live(always)]), [always, null, null]);
+  assert.deepEqual(seen([live(always), live(second)]), [always, second, null]);
+  assert.deepEqual(seen([live(second, false)]), [null, null, null]);
+  // the only one of its kind may have moved to another port since
+  assert.equal(attachedAs(at(9), [at(9)], [live(second)]).id, second);
+});

@@ -60,7 +60,7 @@ function rowsFor(query) {
   return [...first, ...inside, ...more, ...pages];
 }
 
-export function openSwitcher() {
+function openSwitcher() {
   if (close || $('#app').classList.contains('hidden') || $('.modal-backdrop, .sheet-backdrop')) return;
   const before = document.activeElement;
   const back = document.createElement('div');

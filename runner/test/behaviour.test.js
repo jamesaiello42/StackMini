@@ -3,6 +3,7 @@ import './scratch-data.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 test('behaviour report: new programs, autostarts, connections and dropped programs become flags', async () => {
@@ -38,6 +39,47 @@ test('behaviour report: new programs, autostarts, connections and dropped progra
   assert.deepEqual([b.buildReport(quiet, { sample, files: { total: 0, files: [] } }).verdict, b.VERDICT_TEXT.clean], ['clean', 'No red flags found']);
   assert.equal(b.parseSnapshot('not json'), null);
   assert.doesNotMatch(b.windowsFilesScript(sample), /sample-275a021b/, 'the path arrives base64-encoded');
+});
+
+test('behaviour report: on Linux, every place that cron, systemd, the desktop and a shell read is an autostart', async (t) => {
+  const b = await import('../src/behaviour.js');
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-auto-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const files = ['etc/cron.d/a', 'etc/cron.daily/b', 'var/spool/cron/crontabs/me', 'etc/systemd/system/c.timer', 'etc/systemd/system/x.wants/c.service', 'home/me/.config/systemd/user/d.timer',
+    'root/.config/systemd/user/default.target.wants/e.service', 'root/.config/autostart/f.desktop', 'etc/init.d/g', 'home/me/.bash_profile', 'home/me/.zshrc', 'root/.profile'];
+  for (const f of files) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), 'x'); }
+  const [, places] = /for f in (\/etc\/crontab [\s\S]*?); do/.exec(b.LINUX_SNAPSHOT);
+  const script = b.LINUX_SNAPSHOT.replace(places, places.replaceAll(' /', ` ${dir}/`));
+  const snap = b.parseSnapshot(execFileSync('/bin/sh', ['-c', script, 'sh'], { encoding: 'utf8' }));
+  assert.deepEqual(snap.autoruns.filter((x) => x.startsWith(dir)).map((x) => x.split(' ')[0].slice(dir.length + 1)).sort(), [...files].sort());
+});
+
+test('behaviour report: connections are also seen on Alpine, which has no ss', async (t) => {
+  const b = await import('../src/behaviour.js');
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync('/tmp/vmm-conns-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // only the part about connections, with the commands that this system has
+  const part = `${/^q\(\) .*$/m.exec(b.LINUX_SNAPSHOT)[0]}\nprintf '{"now":"","agent":0,"self":0,"processes":[],"autoruns":[${b.LINUX_SNAPSHOT.slice(b.LINUX_SNAPSHOT.indexOf('],"connections":['))}`;
+  for (const tool of ['awk', 'sed', 'tr']) fs.symlinkSync(execFileSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim(), path.join(dir, tool));
+  const seen = () => b.parseSnapshot(execFileSync('/bin/sh', ['-c', part], { encoding: 'utf8', env: { PATH: dir } })).connections;
+  assert.deepEqual(seen(), [], 'neither of them: none, and no error');
+  const says = (name, text) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\nwhile IFS= read -r l; do echo "$l"; done <<'E'\n${text}\nE\n`, { mode: 0o755 });
+  says('netstat', `Active Internet connections (servers and established)
+Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name
+tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      301/sshd
+tcp        0      1 10.0.2.15:41000         203.0.113.7:4444        SYN_SENT    412/sample x
+tcp        0      0 127.0.0.1:5000          127.0.0.1:41002         ESTABLISHED -
+tcp        0      0 :::22                   :::*                    LISTEN      301/sshd
+tcp        0      0 ::1:5000                ::1:41003               ESTABLISHED -
+tcp        0      0 fec0::15:41004          2001:db8::7:443         ESTABLISHED -`);
+  const both = [{ remote: '203.0.113.7', port: 4444, state: 'SYN_SENT', pid: 412 }, { remote: '2001:db8::7', port: 443, state: 'ESTABLISHED', pid: 0 }];
+  assert.deepEqual(seen(), both);
+  says('ss', `LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=301,fd=3))
+SYN-SENT 0 1 10.0.2.15:41000 203.0.113.7:4444 users:(("sample",pid=412,fd=3))
+ESTAB 0 0 [::1]:5000 [::1]:41003`);
+  assert.deepEqual(seen(), [{ ...both[0], state: 'SYN-SENT' }]);
 });
 
 test('behaviour report: the Linux scripts run and print what the parser reads', async (t) => {
@@ -149,6 +191,11 @@ test('behaviour report: fixes from the first Windows test-file run', async () =>
   assert.match(files, /CreationTime -ge \$since/, 'copy keeps the old modified time; the creation time is new');
   assert.match(files, /Sort-Object FullName -Unique/, 'a folder inside another is listed once');
   assert.match(b.LINUX_FILES_SCRIPT, /-newerct/);
+  // PowerShell's own PSPath and the like are left out by asking the key, not by their name: an entry can be called PSUpdate
+  assert.match(win, /GetValueNames\(\)/);
+  assert.doesNotMatch(win, /'PS\*'/);
+  assert.match(win, /WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce'/, 'what a 32-bit program writes there');
+  assert.match(win, /-LiteralPath \$d -File -Force/, 'a hidden file in the Startup folder starts too');
 });
 
 test('behaviour report: programs from Windows\' start log, and program files hidden in Microsoft folders', async () => {
@@ -337,6 +384,50 @@ test('behaviour: the report so far leaves the watch as it was, and says when eac
   for (const bad of [undefined, 0, -1, 1.5, '1; calc']) assert.doesNotMatch(b.windowsStartedScript('2026-12-22T13:00:00Z', bad), /FilterXPath/);
 });
 
+test('behaviour: a file that shuts the VM down or clears the log keeps the red flags seen before', async () => {
+  const b = await import('../src/behaviour.js');
+  const sample = 'C:\\Users\\Public\\Downloads\\a.exe';
+  const watch = () => b.newWatch({ agent: 5, processes: [], autoruns: [], connections: [], dns: [] });
+  const p = (rec, path, parent) => ({ rec, pid: 100 + rec, parent, name: path.split('\\').pop(), path, cmd: '' });
+  const drop = 'C:\\Users\\demo\\AppData\\Roaming\\x.exe';
+  const look = { started: [p(1, sample, 9), p(2, drop, 101)], files: { total: 1, files: [{ path: drop, size: 5 }] }, fakenet: { dns: ['c2.example'], connections: [] }, lookups: [{ name: 'c2.example', pid: 102 }] };
+  const texts = (rep) => rep.flags.map((f) => f.text).join('\n');
+  const off = b.finalReport(watch(), look, { sample });
+  assert.equal(off.verdict, 'suspicious');
+  assert.equal(off.sampleRan, true);
+  for (const re of [/ran from outside.*x\.exe/, /wrote 1 program file/, /Looked up 1 name on the fake internet: c2/]) assert.match(texts(off), re);
+  // the last reading worked, but only has what came after the log was cleared
+  const cleared = b.finalReport(watch(), look, { sample, started: [p(3, 'C:\\Windows\\System32\\whoami.exe', 102)], files: { total: 0, files: [] }, fakenet: { dns: [], connections: [] }, lookups: [] });
+  assert.deepEqual(cleared.processes.map((x) => x.name), ['a.exe', 'x.exe', 'whoami.exe']);
+  assert.match(texts(cleared), /ran from outside/);
+  // nothing was logged (Linux): not the same as a log that says nothing started
+  const none = watch();
+  b.finalReport(none, { started: [], files: null, fakenet: undefined, lookups: [] }, { sample });
+  assert.equal(none.startLog, undefined);
+});
+
+test('behaviour: a program is not hidden behind hundreds of others, or of other files', async (t) => {
+  const b = await import('../src/behaviour.js');
+  const w = b.newWatch({ processes: [], autoruns: [], connections: [], dns: [] });
+  const processes = Array.from({ length: 300 }, (_, i) => ({ pid: 10 + i, parent: 1, name: 'cmd.exe', path: 'C:\\Windows\\System32\\cmd.exe', cmd: '' }));
+  processes.push({ pid: 999, parent: 1, name: 'x.exe', path: 'C:\\Users\\demo\\x.exe', cmd: '' });
+  b.addSample(w, { processes, autoruns: [], connections: [], dns: [] });
+  assert.match(b.buildReport(w, { sample: 'C:\\a.exe' }).flags.map((f) => f.text).join('\n'), /demo\\x\.exe/);
+  assert.match(b.windowsFilesScript('C:\\a.exe'), /Sort-Object [^|]*-notmatch \$prog[^|]*\| Select-Object -First 200/);
+  if (process.platform !== 'linux') return t.diagnostic('the Linux script is tried on Linux only');
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-many-'));
+  for (let i = 0; i < 1500; i++) fs.writeFileSync(path.join(dir, `${i}.txt`), '');
+  fs.writeFileSync(path.join(dir, 'dropped.sh'), 'x');
+  fs.writeFileSync(path.join(dir, 'miner'), 'x', { mode: 0o755 });
+  const script = b.LINUX_FILES_SCRIPT.replace('find /home /root /tmp /var/tmp /etc /usr/local /opt', `find ${dir}`);
+  const res = b.parseFiles(execFileSync('/bin/sh', ['-c', script, 'sh', path.join(dir, 'sample'), String(Math.floor(Date.now() / 1000) - 30)], { encoding: 'utf8' }));
+  assert.deepEqual([res.total, res.files.length, res.files.slice(0, 2).map((f) => path.basename(f.path))], [1502, 200, ['miner', 'dropped.sh']]);
+  const flags = b.buildReport(b.newWatch(null), { sample: '/home/dev/a', files: res }).flags.map((f) => f.text);
+  assert.match(flags.join('\n'), /wrote 2 program files: .*miner, .*dropped\.sh/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("behaviour: on the fake internet, Windows' own traffic is no red flag, and the file's is", async () => {
   const b = await import('../src/behaviour.js');
   const w = () => b.newWatch({ agent: 5, processes: [], autoruns: [], connections: [], dns: [] });
@@ -365,6 +456,23 @@ test("behaviour: on the fake internet, Windows' own traffic is no red flag, and 
   const seen = new Map();
   b.stampFlags({ flags: [{ text: 'Reached the fake internet: 1.2.3.4 port 1 (TCP)' }, { text: 'Looked up 1 name: a' }] }, seen, 5);
   assert.deepEqual(b.stampFlags({ flags: [{ text: 'Reached the fake internet: 1.2.3.4 port 1 (TCP, 9 times)' }, { text: 'Looked up 2 names: a, b' }] }, seen, 50).flags.map((f) => f.at), [5, 5]);
+});
+
+test("behaviour: the fake internet's log is this VM's only, from the helper's own time", async () => {
+  const b = await import('../src/behaviour.js');
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-log-'));
+  fs.writeFileSync(path.join(dir, 'journalctl'), `#!/bin/sh
+case "$*" in
+  *dnsmasq*) printf 'query[A] mine.example from 10.66.0.5\\nquery[A] other.example from 10.66.0.57\\nquery[A] odd.example from 10.66.045\\n';;
+  *) printf 'fakenet IN=e SRC=10.66.0.5 DST=203.0.113.9 PROTO=TCP DPT=443\\nfakenet IN=e SRC=10.66.0.57 DST=203.0.113.8 PROTO=TCP DPT=443\\n';;
+esac
+`, { mode: 0o755 });
+  const out = execFileSync('/bin/sh', ['-c', b.FAKENET_LOG_SCRIPT, 'sh', '1700000000', '10.66.0.5'], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+  assert.deepEqual(b.parseFakenet(out), { connections: [{ remote: '203.0.113.9', port: 443, proto: 'TCP', count: 1 }], dns: ['mine.example'] });
+  assert.deepEqual([b.readyClock('1700000000 ok\n'), b.readyClock('restarted\n1700000000 ok\n'), b.readyClock('ok'), b.readyClock(''), b.readyClock(null)], [1700000000, 1700000000, null, null, null]);
+  assert.match(b.FAKENET_READY_SCRIPT, /&& echo "\$\(date \+%s\) ok"\n$/);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('behaviour: a name counts when the file asked for it, not when Windows did', async () => {

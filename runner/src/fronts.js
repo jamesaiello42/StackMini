@@ -48,7 +48,7 @@ export function withoutFronts(args, fronts) {
  * May these first bytes be sent again after a reset, when nothing came back? A page or file being
  * asked for, or the start of an encrypted connection. Never a POST: the app could have done it already.
  */
-export const repeatable = (bytes) => bytes.length === 0 || (bytes[0] === 0x16 && bytes[1] === 3) || /^(GET|HEAD|OPTIONS) /.test(bytes.subarray(0, 8).toString('latin1'));
+const repeatable = (bytes) => bytes.length === 0 || (bytes[0] === 0x16 && bytes[1] === 3) || /^(GET|HEAD|OPTIONS) /.test(bytes.subarray(0, 8).toString('latin1'));
 
 /** Pass one visitor's connection on. `connect` gives a connected socket, or null when that failed. */
 async function pass(client, connect) {

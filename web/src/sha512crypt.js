@@ -50,7 +50,7 @@ export function sha512crypt(password, salt = randomSalt()) {
   return `$6$${s.toString('utf8')}$${out}`;
 }
 
-export function randomSalt() {
+function randomSalt() {
   const bytes = crypto.randomBytes(16);
   return [...bytes].map((x) => ALPHABET[x & 63]).join('');
 }
