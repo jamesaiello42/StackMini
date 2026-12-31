@@ -1600,6 +1600,16 @@ check('usage history: graphs on a VM and the Host page, readable by touch and by
   assert.deepEqual([seen.wide, seen.cut], [false, false]);
   await page.run(() => document.querySelector('[data-range=week]').click());
   await page.until('the week', () => document.querySelector('#usage-note').textContent.includes('30 minutes'));
+  // a period that can't be read doesn't show the other one's graphs as its own
+  await page.run(() => {
+    window.realFetch = window.fetch;
+    window.fetch = (url, o) => (String(url).includes('/api/history/') ? Promise.resolve(new Response('{"error":"No history now"}', { status: 500, headers: { 'content-type': 'application/json' } })) : window.realFetch(url, o));
+    document.querySelector('[data-range=day]').click();
+  });
+  await page.until('the reason', () => document.querySelector('#usage-note').textContent === 'No history now');
+  assert.deepEqual(await page.run(() => [document.querySelectorAll('.us-plot svg').length, document.querySelector('.us-scroll').textContent, document.querySelectorAll('.us-plot').length > 0]), [0, '', true]);
+  await page.run(() => { window.fetch = window.realFetch; document.querySelector('[data-range=week]').click(); });
+  await page.until('the week again', () => document.querySelector('.us-plot svg .us-line') && document.querySelector('#usage-note').textContent.includes('30 minutes'));
   assert.deepEqual(page.problems, []);
 });
 

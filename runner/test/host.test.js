@@ -262,6 +262,30 @@ test('space and traffic inside a VM: only real drives and its own network cards'
   assert.deepEqual(guestWatch('/nonexistent/qga.sock', 1), { space: null, net: null });
 });
 
+test('drives are still read when the guest agent cannot tell about its network', async () => {
+  const { guestWatch } = await import('../src/guestwatch.js');
+  const net_ = await import('node:net');
+  const sock = `/tmp/vmm-watch-${process.pid}.sock`;
+  const fsinfo = [{ name: 'sda1', mountpoint: '/', type: 'ext4', 'total-bytes': 40 * 1024 ** 3, 'used-bytes': 39 * 1024 ** 3 }];
+  const agent = net_.createServer((c) => {
+    c.on('error', () => {});
+    c.on('data', (d) => {
+      const q = JSON.parse(d);
+      const answer = { 'guest-sync': () => ({ return: q.arguments.id }), 'guest-get-fsinfo': () => ({ return: fsinfo }) }[q.execute];
+      c.write(`${JSON.stringify(answer ? answer() : { error: { class: 'CommandNotFound', desc: 'Command has been disabled' } })}\n`);
+    });
+  });
+  await new Promise((r) => agent.listen(sock, r));
+  try {
+    let seen = guestWatch(sock, 1);
+    for (let i = 0; i < 100 && !seen.space; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      seen = guestWatch(sock, 1);
+    }
+    assert.deepEqual([seen.space?.[0].mount, seen.space?.[0].low, seen.net], ['/', true, null]);
+  } finally { await new Promise((r) => agent.close(r)); }
+});
+
 test('health check: what counts as an answer', async () => {
   const { checkHealth, checkAgent } = await import('../src/health.js');
   const http_ = await import('node:http');
