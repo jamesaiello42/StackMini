@@ -1154,6 +1154,11 @@ check('the runner goes away and comes back: the page says so by itself', async (
   try {
     await page.until('"Runner offline" on the pill and the cards', () => document.querySelector('#runner-pill').textContent.includes('offline')
       && document.querySelector('.vm-card .status').textContent.includes('Runner offline'));
+    await open('#/isos', 'mage library');
+    await page.until('the reason in place of the images', () => document.querySelector('#iso-rows .error')?.textContent.trim());
+    runnerDown = false;
+    await page.until('the images, once it is back', () => document.querySelector('#iso-rows') && !document.querySelector('#iso-rows .error') && document.querySelector('#iso-rows').textContent.trim());
+    await open('#/', 'Machines');
   } finally { runnerDown = false; }
   await page.until('the runner to be back', () => document.querySelector('#runner-pill').textContent.includes('test-mac')
     && document.querySelector('.vm-card .status').textContent.includes('Running'));
