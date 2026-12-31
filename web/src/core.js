@@ -291,7 +291,8 @@ export function rememberSizes(vm, sizes) {
 
 /** Copies, backups and exports need the password: said at once (the page then asks for it), not by a job that fails later. */
 export async function refuseIfLocked(vm) {
-  if (!vm.encrypted) return;
+  if (vm.engine !== 'qemu') return;
+  // the runner knows: StackMini may have restarted while the VM was being encrypted
   const st = await statusOf(vm);
   if (st.encryption?.locked) throw bad('This VM is encrypted and locked. Unlock it with its password first.', 423);
 }

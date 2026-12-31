@@ -27,14 +27,15 @@ try {
   $r.processes = @($ps | ForEach-Object { $c = [string]$_.CommandLine; [ordered]@{ pid = [int]$_.ProcessId; name = [string]$_.Name; path = [string]$_.ExecutablePath; parent = [int]$_.ParentProcessId; cmd = $c.Substring(0, [Math]::Min(400, $c.Length)) } })
 } catch {}
 $a = New-Object System.Collections.Generic.List[string]
-$keys = @('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run')
+$keys = @('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce')
 Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -ne '.DEFAULT' } | ForEach-Object { $keys += ('Registry::' + $_.Name + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run'); $keys += ('Registry::' + $_.Name + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce') }
 foreach ($k in $keys) {
-  $p = Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue
-  if ($p) { $p.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { $a.Add('Run key ' + ($k -replace '^Registry::', '') + ' : ' + $_.Name + ' = ' + [string]$_.Value) } }
+  # the names are asked of the key itself: Get-ItemProperty adds its own PSPath and the like, and an entry can start with PS too
+  $p = Get-Item -LiteralPath $k -ErrorAction SilentlyContinue
+  if ($p) { foreach ($n in $p.GetValueNames()) { $a.Add('Run key ' + ($k -replace '^Registry::', '') + ' : ' + $n + ' = ' + [string]$p.GetValue($n)) } }
 }
 foreach ($d in @("$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup") + @(Get-ChildItem 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup' })) {
-  Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object { $a.Add('Startup folder : ' + $_.FullName) }
+  Get-ChildItem -LiteralPath $d -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object { $a.Add('Startup folder : ' + $_.FullName) }
 }
 Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object { $a.Add('Scheduled task : ' + $_.TaskPath + $_.TaskName) }
 Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | ForEach-Object { $a.Add('Service : ' + $_.Name + ' = ' + $_.PathName) }
@@ -178,7 +179,10 @@ printf '{"now":"%s","agent":%s,"self":%s,"processes":[' "$(date -u +%Y-%m-%dT%H:
 s=''; for d in /proc/[0-9]*; do n=$(cat "$d/comm" 2>/dev/null) || continue; e=$(readlink "$d/exe" 2>/dev/null); pp=$(awk '/^PPid:/{print $2}' "$d/status" 2>/dev/null); [ "$pp" != 2 ] || [ -n "$e" ] || continue; c=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null | cut -c1-400)
   printf '%s{"pid":%s,"name":"%s","path":"%s","parent":%s,"cmd":"%s"}' "$s" "\${d#/proc/}" "$(q "$n")" "$(q "$e")" "\${pp:-0}" "$(q "$c")"; s=','; done
 printf '],"autoruns":['
-s=''; for f in /etc/crontab /etc/cron.d/* /var/spool/cron/crontabs/* /var/spool/cron/* /etc/systemd/system/*.service /etc/systemd/system/*/*.service /home/*/.config/systemd/user/*.service /home/*/.config/systemd/user/*/*.service /etc/xdg/autostart/* /home/*/.config/autostart/* /etc/rc.local /etc/profile.d/* /home/*/.bashrc /home/*/.profile /root/.bashrc /root/.profile; do
+s=''; for f in /etc/crontab /etc/cron.d/* /etc/cron.hourly/* /etc/cron.daily/* /etc/cron.weekly/* /etc/cron.monthly/* /var/spool/cron/crontabs/* /var/spool/cron/* \\
+  /etc/systemd/system/*.service /etc/systemd/system/*.timer /etc/systemd/system/*/*.service /etc/systemd/system/*/*.timer /home/*/.config/systemd/user/*.* /home/*/.config/systemd/user/*/*.* /root/.config/systemd/user/*.* /root/.config/systemd/user/*/*.* \\
+  /etc/xdg/autostart/* /home/*/.config/autostart/* /root/.config/autostart/* /etc/rc.local /etc/init.d/* \\
+  /etc/profile /etc/profile.d/* /etc/bash.bashrc /etc/bashrc /home/*/.bashrc /home/*/.profile /home/*/.bash_profile /home/*/.bash_login /home/*/.zshrc /home/*/.zprofile /root/.bashrc /root/.profile /root/.bash_profile /root/.bash_login /root/.zshrc /root/.zprofile; do
   [ -f "$f" ] || continue; printf '%s"%s %s"' "$s" "$(q "$f")" "$(sha256sum "$f" 2>/dev/null | cut -c1-12)"; s=','; done
 printf '],"connections":['
 s=''; if command -v ss >/dev/null; then ss -Htanp 2>/dev/null | while read -r st rq sq loc rem rest; do

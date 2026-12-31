@@ -41,6 +41,20 @@ test('behaviour report: new programs, autostarts, connections and dropped progra
   assert.doesNotMatch(b.windowsFilesScript(sample), /sample-275a021b/, 'the path arrives base64-encoded');
 });
 
+test('behaviour report: on Linux, every place that cron, systemd, the desktop and a shell read is an autostart', async (t) => {
+  const b = await import('../src/behaviour.js');
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-auto-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const files = ['etc/cron.d/a', 'etc/cron.daily/b', 'var/spool/cron/crontabs/me', 'etc/systemd/system/c.timer', 'etc/systemd/system/x.wants/c.service', 'home/me/.config/systemd/user/d.timer',
+    'root/.config/systemd/user/default.target.wants/e.service', 'root/.config/autostart/f.desktop', 'etc/init.d/g', 'home/me/.bash_profile', 'home/me/.zshrc', 'root/.profile'];
+  for (const f of files) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), 'x'); }
+  const [, places] = /for f in (\/etc\/crontab [\s\S]*?); do/.exec(b.LINUX_SNAPSHOT);
+  const script = b.LINUX_SNAPSHOT.replace(places, places.replaceAll(' /', ` ${dir}/`));
+  const snap = b.parseSnapshot(execFileSync('/bin/sh', ['-c', script, 'sh'], { encoding: 'utf8' }));
+  assert.deepEqual(snap.autoruns.filter((x) => x.startsWith(dir)).map((x) => x.split(' ')[0].slice(dir.length + 1)).sort(), [...files].sort());
+});
+
 test('behaviour report: the Linux scripts run and print what the parser reads', async (t) => {
   if (process.platform !== 'linux') return t.skip('Linux only');
   const b = await import('../src/behaviour.js');
@@ -150,6 +164,11 @@ test('behaviour report: fixes from the first Windows test-file run', async () =>
   assert.match(files, /CreationTime -ge \$since/, 'copy keeps the old modified time; the creation time is new');
   assert.match(files, /Sort-Object FullName -Unique/, 'a folder inside another is listed once');
   assert.match(b.LINUX_FILES_SCRIPT, /-newerct/);
+  // PowerShell's own PSPath and the like are left out by asking the key, not by their name: an entry can be called PSUpdate
+  assert.match(win, /GetValueNames\(\)/);
+  assert.doesNotMatch(win, /'PS\*'/);
+  assert.match(win, /WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce'/, 'what a 32-bit program writes there');
+  assert.match(win, /-LiteralPath \$d -File -Force/, 'a hidden file in the Startup folder starts too');
 });
 
 test('behaviour report: programs from Windows\' start log, and program files hidden in Microsoft folders', async () => {

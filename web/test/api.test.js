@@ -424,6 +424,11 @@ test('a locked VM: copying, backing up and exporting ask for its password at onc
   const before = await count();
   for (const what of ['clone', 'backup', 'export']) assert.equal((await api('POST', `/api/vms/${vm.id}/${what}`, {})).status, 423, what);
   assert.equal(await count(), before);
+  // StackMini restarted while this one was being encrypted, so only the runner knows
+  const other = await (await api('POST', '/api/vms', { name: 'locked meanwhile', os: 'linux', arch: 'aarch64' })).json();
+  locked.add(other.id);
+  assert.equal((await api('POST', `/api/vms/${other.id}/clone`, {})).status, 423);
+  await api('DELETE', `/api/vms/${other.id}`);
   locked.delete(vm.id);
   assert.equal((await api('POST', `/api/vms/${vm.id}/backup`, {})).status, 200);
   await api('DELETE', `/api/vms/${vm.id}`);

@@ -174,9 +174,9 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
   const partial = `${final}.partial`;
   const room = roomCheck(dest);
   const copy = async () => {
+    // what a backup left that was cut off (only one runs at a time): first, because it may be what fills the drive
+    for (const { folder, set } of setsOf(dest, id)) if (PARTIAL_RE.test(set)) fs.rmSync(path.join(folder, set), { recursive: true, force: true });
     room();
-    // what a backup left that was cut off (only one runs at a time)
-    if (fs.existsSync(vmFolder)) for (const d of fs.readdirSync(vmFolder)) if (PARTIAL_RE.test(d)) fs.rmSync(path.join(vmFolder, d), { recursive: true, force: true });
     fs.mkdirSync(partial, { recursive: true });
     const src = vmDir(id);
     let live = false;
@@ -248,10 +248,16 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
   return job;
 }
 
-/** Keeps the newest `keep` backups of a VM. Its folder has its name in it, so a renamed VM has more than one. */
+/** What is in a VM's backup folders. A folder has the VM's name in it, so a renamed VM has more than one. */
+function setsOf(dest, id) {
+  const inside = (folder) => { try { return fs.readdirSync(folder); } catch { return []; } }; // macOS puts a file "._name" beside a folder on some drives
+  return fs.readdirSync(dest).filter((f) => f.endsWith(`-${id}`)).flatMap((f) => inside(path.join(dest, f)).map((set) => ({ folder: path.join(dest, f), set })));
+}
+
+/** Keeps the newest `keep` backups of a VM. */
 function prune(dest, id, keep) {
   const n = Math.max(1, parseInt(keep, 10) || 7);
-  const sets = fs.readdirSync(dest).filter((f) => f.endsWith(`-${id}`)).flatMap((f) => fs.readdirSync(path.join(dest, f)).map((set) => ({ folder: path.join(dest, f), set })))
+  const sets = setsOf(dest, id)
     .filter(({ folder, set }) => !set.endsWith('.partial') && fs.existsSync(path.join(folder, set, 'vm.json')))
     .sort((a, b) => (a.set < b.set ? -1 : 1));
   for (const { folder, set } of sets.slice(0, Math.max(0, sets.length - n))) {
