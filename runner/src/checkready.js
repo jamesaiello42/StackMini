@@ -102,8 +102,8 @@ export function autoSignInRequest(body) {
 // Winlogon reads the password from the LSA secret "DefaultPassword" when there is one, before the
 // registry value, so a secret left by an earlier setup (netplwiz, Sysinternals Autologon) wins
 // over a new registry password, and the sign-in fails. The password goes into that secret, as
-// Microsoft recommends, and the plain registry value is removed. [VmmLsa]::Store(name, $null)
-// deletes the secret. Prints nothing; returns 0 or a Windows error code.
+// Microsoft recommends, and the plain registry value is removed. [VmmLsa]::Store(name,
+// [NullString]::Value) deletes the secret (PowerShell passes a plain $null on as empty text). Prints nothing; returns 0 or a Windows error code.
 const LSA_TYPE = `if (-not ('VmmLsa' -as [type])) { Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -176,7 +176,7 @@ Set-ItemProperty -Path $w -Name DefaultUserName -Value $u
 Set-ItemProperty -Path $w -Name DefaultDomainName -Value $env:COMPUTERNAME
 if ($p -eq '') {
   # no password: Winlogon signs in with an empty one; a saved secret would win over it
-  $e = [VmmLsa]::Store('DefaultPassword', $null)
+  $e = [VmmLsa]::Store('DefaultPassword', [NullString]::Value)
   if ($e -ne 0 -and $e -ne 2) { Write-Output 'nosecret'; exit 0 }
   Set-ItemProperty -Path $w -Name DefaultPassword -Value ''
 } else {
@@ -197,7 +197,7 @@ export const AUTO_SIGNIN_OFF_SCRIPT = `$w = 'HKLM:\\SOFTWARE\\Microsoft\\Windows
 Set-ItemProperty -Path $w -Name AutoAdminLogon -Value '0'
 Remove-ItemProperty -Path $w -Name DefaultPassword -ErrorAction SilentlyContinue
 ${LSA_TYPE}
-$e = [VmmLsa]::Store('DefaultPassword', $null)
+$e = [VmmLsa]::Store('DefaultPassword', [NullString]::Value)
 if ($e -ne 0 -and $e -ne 2) { Write-Output 'stillthere'; exit 0 }
 if ((Get-ItemProperty -Path $w).PSObject.Properties.Name -contains 'DefaultPassword') { Write-Output 'stillthere' } else { Write-Output 'off' }`;
 

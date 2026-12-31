@@ -235,6 +235,10 @@ test("a command for a VM: run by the guest's shell as typed, and only its end ke
   const win = guestCommand('windows', `'); Remove-Item C:\\ -Recurse; ('`);
   const script = Buffer.from(win.arg.at(-1), 'base64').toString('utf16le');
   assert.ok(!script.includes('Remove-Item'));
+  // an error that was shown fails the command; one it silenced or caught, or a program's own error line, doesn't
+  assert.match(script, /ErrorRecord\] -and \$_\.FullyQualifiedErrorId -notlike 'NativeCommandError\*'\) \{ \$global:failed = \$true \}; \$_ \}/);
+  assert.match(script, /if \(\$global:LASTEXITCODE\) \{ exit \$global:LASTEXITCODE \}\nif \(\$global:failed\) \{ exit 1 \}$/, 'a program that went well before it hides no error');
+  assert.doesNotMatch(script, /\$Error\b/, 'that list also has the silenced ones');
   assert.ok(guestCommand('windows', 'é'.repeat(4000)).arg.join(' ').length < 32000);
 });
 
@@ -352,6 +356,16 @@ test('the log says when the runner stood still, and which question took long', a
   } finally {
     stop();
   }
+});
+
+test('files in a VM: an error from Windows is shown as text, not as PowerShell\'s XML', async () => {
+  const { plainErrors, list } = await import('../src/guestagent.js');
+  const xml = '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><S S="Error">Set-Item : Access to &apos;a &amp;lt; b&apos; is denied._x000D__x000A_</S><S S="Error">At line:1_x000D__x000A_</S><S S="Verbose">not this</S></Objs>';
+  assert.equal(plainErrors(xml), "Set-Item : Access to 'a &lt; b' is denied.\r\nAt line:1\r\n");
+  assert.equal(plainErrors('plain <S S="Error">text</S>'), 'plain <S S="Error">text</S>');
+  assert.equal(plainErrors(undefined), '');
+  const agent = { async cmd(name) { return name === 'guest-exec' ? { pid: 1 } : { exited: true, exitcode: 1, 'err-data': Buffer.from(xml.replace(/At line:1/, 'Last line')).toString('base64') }; } };
+  await assert.rejects(list(agent, { os: 'windows' }, 'C:\\nope'), (e) => e.status === 404 && e.message === 'Last line');
 });
 
 test('files in a VM: also listed where find has no -printf (Alpine)', async (t) => {

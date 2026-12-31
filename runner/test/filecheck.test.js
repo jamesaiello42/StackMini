@@ -186,7 +186,7 @@ test('auto sign-in: the password goes into the LSA secret, never the plain regis
   assert.match(script, /Remove-ItemProperty -Path \$w -Name DefaultPassword/, 'an old plain-text copy is removed');
   assert.ok(script.indexOf('[VmmLsa]::Logon') < script.indexOf("Store('DefaultPassword'"), 'checked before it is stored');
   assert.ok(script.indexOf("Store('DefaultPassword'") < script.indexOf("AutoAdminLogon -Value '1'"), 'stored before it is turned on');
-  assert.match(c.AUTO_SIGNIN_OFF_SCRIPT, /\[VmmLsa\]::Store\('DefaultPassword', \$null\)/, 'off deletes the secret too');
+  assert.match(c.AUTO_SIGNIN_OFF_SCRIPT, /\[VmmLsa\]::Store\('DefaultPassword', \[NullString\]::Value\)/, 'off deletes the secret too (a plain $null would store an empty one)');
   const agent = (word) => ({ async cmd(name) { return name === 'guest-exec' ? { pid: 1 } : { exited: true, exitcode: 0, 'out-data': Buffer.from(`${word}\n`).toString('base64') }; } });
   await assert.rejects(c.autoSignIn(agent('nosecret'), { os: 'windows' }, { user: 'tester', password: 'pw' }), (e) => e.status === 502 && /store the password/.test(e.message));
 });
@@ -219,7 +219,7 @@ test('auto sign-in: an account with no password works too', async () => {
   assert.deepEqual(c.autoSignInRequest({ user: 'tester', password: '' }), { user: 'tester', password: '' });
   const script = c.autoSignInScript('tester', '');
   assert.match(script, /Logon\(\$u, \$p\) -notin @\(0, 1327\)/, 'a right blank password is "restricted" (1327), not wrong (1326)');
-  assert.match(script, /Store\('DefaultPassword', \$null\)/, 'an old saved secret would win over the empty password');
+  assert.match(script, /Store\('DefaultPassword', \[NullString\]::Value\)/, 'an old saved secret would win over the empty password');
 });
 
 test('auto sign-in: the account from setup is read back from the answer file', async () => {
