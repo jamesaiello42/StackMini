@@ -1834,3 +1834,12 @@ check('a disc is the same under Drives & disks as in Settings, whichever changed
   await page.until('an empty drive on the card', () => document.querySelector('[data-slot=iso] [data-eject]').disabled);
   assert.deepEqual(page.problems, []);
 });
+
+check('a machine on an internal network shows no SSH address, also when it had port forwards before', async () => {
+  await open('#/', 'Machines');
+  assert.deepEqual(await page.run(async () => {
+    const { sshCommand } = await import('/vm-info.js');
+    const vm = { engine: 'qemu', os: 'linux', portForwards: [{ proto: 'tcp', host: 2222, guest: 22 }], cloudInit: { username: 'dev' }, status: { running: true } };
+    return [undefined, 'nat', 'internal', 'none'].map((mode) => sshCommand({ ...vm, network: mode && { mode } }));
+  }), ['ssh -p 2222 dev@127.0.0.1', 'ssh -p 2222 dev@127.0.0.1', null, null]);
+});

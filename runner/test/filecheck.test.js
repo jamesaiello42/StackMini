@@ -61,6 +61,10 @@ test('file check: names in the VM and the opening scripts never splice in raw te
   assert.equal(fc.guestFileName('%PATH%&calc.bat'), 'PATH-calc.bat');
   for (const lab of ['malware-sample.exe', `${sha}.exe`, '.exe', '日本.exe']) assert.equal(fc.guestFileName(lab), 'Setup.exe', 'a name that gives a lab away, or has no plain letters');
   assert.equal(fc.cleanFileName('C:\\evil\\..\\a"b.exe'), 'a_b.exe');
+  // a long name full of spaces is an old way to hide the .exe: without it the file wouldn't be started as a program
+  const hidden = fc.cleanFileName(`Invoice.pdf${' '.repeat(180)}.exe`);
+  assert.equal(hidden, 'Invoice.pdf.exe');
+  assert.match(fc.guestFileName(fc.cleanFileName(`${'Invoice '.repeat(25)}.exe`)), /\.exe$/);
   const ps = fc.windowsOpenScript("C:\\Users\\o'brien\\Downloads\\sample-abababab.exe", "o'brien");
   assert.doesNotMatch(ps, /o'brien/, 'values arrive base64-encoded');
   assert.match(ps, /LogonType Interactive/);

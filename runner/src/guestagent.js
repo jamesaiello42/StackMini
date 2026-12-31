@@ -260,13 +260,29 @@ printf '%s\\n%s\\n' "$u" "$h"`, [logged]);
 
 const joinGuest = (win, dir, name) => (win ? `${dir.replace(/[\\/]+$/, '')}\\${name}` : `${dir.replace(/\/+$/, '')}/${name}`);
 
+const MAX_NAME = 240; // bytes: Linux allows 255, and " (1)" can still be added
+/** The name cut to what fits, with its ending: a cut-off .pdf doesn't open any more. */
+export function shortName(n, max = MAX_NAME) {
+  if (Buffer.byteLength(n) <= max) return n;
+  const ext = /\.[^. ]{1,16}$/.exec(n)?.[0] || '';
+  const room = max - Buffer.byteLength(ext);
+  let out = '';
+  let size = 0;
+  for (const ch of n.slice(0, n.length - ext.length)) { // whole characters
+    size += Buffer.byteLength(ch);
+    if (size > room) break;
+    out += ch;
+  }
+  return out.replace(/[. ]+$/, '') + ext;
+}
+
 /** A file name that's valid on Windows and Linux. */
 export function safeName(name) {
   let n = String(name || '').normalize('NFC')
     .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_')
     .replace(/[. ]+$/, '')
-    .trim()
-    .slice(0, 200);
+    .trim();
+  n = shortName(n);
   if (!n || /^\.+$/.test(n)) n = 'file';
   if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(n)) n = `_${n}`;
   return n;

@@ -53,6 +53,8 @@ test('Windows local account: answer file for OOBE only, per CPU, escaped, part o
   assert.match(esc, /<Name>Jo &amp; &apos;Al&apos;<\/Name>/);
   assert.match(esc, /<Value>&lt;p&amp;&quot;w&quot;&gt;<\/Value>/);
   assert.doesNotMatch(esc, /<p&/);
+  // two hyphens in a row end an XML comment, and Setup then refuses the whole file
+  for (const name of ['a--b', 'a---b', '----']) assert.doesNotMatch(/<!--([^]*?)-->/.exec(unattendXml('aarch64', { name }))[1], /--|-$/, name);
   for (const bad of ['', 'a'.repeat(21), 'a@b', 'x:y', 'Administrator', 'guest', ' lead', 'dot.']) assert.ok(localAccountProblem(bad), bad);
   for (const ok of ['vmtest', 'user', 'James A', 'a'.repeat(20)]) assert.equal(localAccountProblem(ok), null, ok);
   assert.throws(() => unattendXml('aarch64', { name: 'Guest' }), /keeps the name/);

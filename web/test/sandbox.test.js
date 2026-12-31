@@ -118,6 +118,8 @@ test('file checks: need a test template, refuse fake internet until it is set up
   assert.equal(created.handsOn, false);
   assert.equal(created.fileName, 'a.exe');
   assert.ok(uploads.some((u) => String(u) === 'MZ-bytes'), 'the file went to the runner');
+  await put({ template: vm.id, name: `Invoice.pdf${' '.repeat(220)}.exe` });
+  assert.match(JSON.parse(bodies['POST /api/filechecks']).fileName, /\.exe$/, 'a long name keeps its ending');
   await put({ template: vm.id, name: 'a.exe', handsOn: '1' });
   assert.equal(JSON.parse(bodies['POST /api/filechecks']).handsOn, true);
   await api('POST', '/api/filechecks/fck00000001/time', { addSec: 300, other: 1 });

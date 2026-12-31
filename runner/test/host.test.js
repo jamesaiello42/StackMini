@@ -22,6 +22,10 @@ test('dropped file names are safe on Windows and Linux', async () => {
   assert.equal(safeName('trailing. '), 'trailing');
   assert.equal(safeName('..'), 'file');
   assert.equal(safeName('photo été.jpg'), 'photo été.jpg');
+  // Linux counts bytes: too long a name is cut, but keeps its ending and whole characters
+  assert.equal(safeName(`${'写'.repeat(120)}.pdf`), `${'写'.repeat(78)}.pdf`);
+  assert.equal(safeName(`${'a'.repeat(300)}.pdf`), `${'a'.repeat(236)}.pdf`);
+  assert.ok(safeName('😀'.repeat(100)).isWellFormed());
 });
 
 test('CPU limit: a capped process gets about its share, and is never left stopped', async () => {

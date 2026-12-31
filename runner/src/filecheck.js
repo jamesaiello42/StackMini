@@ -19,7 +19,7 @@ import { Transform } from 'node:stream';
 import { vmDir, sleep, err } from './util.js';
 import { lexists } from './storage.js';
 import * as qemu from './qemu.js';
-import { withAgent, guestInfo, powershell, psString, exec, writeFile, safeName } from './guestagent.js';
+import { withAgent, guestInfo, powershell, psString, exec, writeFile, safeName, shortName } from './guestagent.js';
 import { setClock } from './guestclock.js';
 import { runStore } from './runstore.js';
 import * as behaviour from './behaviour.js';
@@ -62,7 +62,7 @@ function publicRun(r) {
 // ---------- validation ----------
 /** The original file name, kept only for display and for its extension. */
 export function cleanFileName(name) {
-  return safeName(String(name || 'file').split(/[\\/]/).pop()).slice(0, 120);
+  return shortName(safeName(String(name || 'file').split(/[\\/]/).pop()), 120);
 }
 /** The name it gets in the VM: its own in plain letters (or "Setup"), plus its extension, if a simple one. */
 export function guestFileName(fileName) {

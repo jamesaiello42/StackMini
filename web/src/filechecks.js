@@ -62,7 +62,7 @@ fileCheckRoutes.put('/api/filechecks', wrap(async (req, res) => {
   }
   const run = await runner('POST', '/api/filechecks', {
     template: { id: tpl.id, name: tpl.name, spec: specFor(tpl) },
-    fileName: String(req.query.name || 'file').slice(0, 200),
+    fileName: String(req.query.name || 'file').slice(-1000), // its end says what kind of file it is; the runner shortens it
     durationSec: req.query.durationSec, network, handsOn: req.query.handsOn === '1',
     fakenetHelper: helper?.id || null,
   });
