@@ -159,7 +159,7 @@ export async function viewSettings() {
       return;
     }
     if (!$('#tok-rows')) return; // another page by now
-    $('#tok-rows').innerHTML = list.map((t) => `<tr><td>${esc(t.name)}</td><td class="mono">${esc(t.prefix)}…</td>
+    $('#tok-rows').innerHTML = list.map((t) => `<tr><td class="name">${esc(t.name)}</td><td class="mono u-nowrap">${esc(t.prefix)}…</td>
       <td class="hint">${new Date(t.createdAt).toLocaleDateString()}</td><td class="hint">${t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleString() : 'never'}</td>
       <td class="u-right"><button class="btn small danger" data-revoke="${t.id}">Revoke</button></td></tr>`).join('')
       || '<tr><td colspan="5" class="hint">No tokens yet.</td></tr>';
@@ -216,7 +216,7 @@ export async function viewSettings() {
       ? `${t.items.length} deleted machine${t.items.length === 1 ? '' : 's'}, using ${fmtBytes(t.totalBytes)}. Each is erased ${t.days} days after it was deleted.`
       : `Nothing here. Deleted machines stay here for ${t.days} days so you can restore them.`;
     $('#trash-empty').disabled = !t.items.length;
-    $('#trash-rows').innerHTML = t.items.map((i) => `<tr><td>${esc(i.name || i.id)}${i.available ? '' : ' <span class="hint">(drive not connected)</span>'}</td>
+    $('#trash-rows').innerHTML = t.items.map((i) => `<tr><td class="name">${esc(i.name || i.id)}${i.available ? '' : ' <span class="hint">(drive not connected)</span>'}</td>
       <td>${esc(when(i.deletedAt))}</td><td>${esc(when(i.purgeAt))}</td><td>${i.available ? fmtBytes(i.bytes) : '–'}</td>
       <td class="btn-row"><button class="btn small" data-restore="${esc(i.key)}" ${i.available ? '' : 'disabled'}>Restore</button><button class="btn small danger" data-purge="${esc(i.key)}" data-name="${esc(i.name || i.id)}">Delete permanently</button></td></tr>`).join('');
     $$('[data-restore]').forEach((b) => (b.onclick = async () => {

@@ -123,7 +123,7 @@ async function bindUsb(card, vm) {
     const icon = d.kind ? '🎮 ' : '';
     const btn = d.missing || !running ? ''
       : `<button class="btn small ${on ? '' : 'primary'}" data-usb-live="${i}">${on ? 'Detach' : 'Attach now'}</button>`;
-    return `<tr><td><b>${icon}${esc(d.name || 'USB device')}</b> ${state}
+    return `<tr><td class="name"><b>${icon}${esc(d.name || 'USB device')}</b> ${state}
         <div class="hint mono">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}</div></td>
       <td class="u-right u-nowrap">${btn}
         <label class="check u-iflex u-ml8" title="Attach this device each time the VM starts, if it's plugged in">

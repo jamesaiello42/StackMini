@@ -48,6 +48,7 @@ const madeUpHistory = () => {
 
 let runner, web, dataDir, browser, page;
 let runnerDown = false;
+let longNames = null; // of a backup and a deleted machine
 let runnerDelay = 0; // ms
 const awake = { supported: true, on: true, active: true };
 let health = { ok: true };
@@ -95,7 +96,7 @@ function runnerAnswer(url, method, body) {
   if (url.pathname === '/api/storage') return { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false } };
   if (url.pathname === '/api/appliances/inspect') return { name: 'From VirtualBox', os: 'linux', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
   if (url.pathname === '/api/fs/list') return { path: dataDir, parent: '/tmp', dirs: ['vms', 'isos'], files: [], writable: true, ...folder, sep: '/', roots: [{ label: 'Home', path: '/Users/me' }] };
-  if (url.pathname === '/api/trash') return { days: 7, items: [], totalBytes: 0 };
+  if (url.pathname === '/api/trash') return { days: 7, items: longNames ? [{ key: 'aaaa0099-1767225600000', id: 'aaaa0099', name: longNames, deletedAt: new Date().toISOString(), purgeAt: new Date().toISOString(), available: true, bytes: GB }] : [], totalBytes: 0 };
   const [, testId] = (method === 'DELETE' && url.pathname.match(/^\/api\/(?:filechecks|sandbox\/runs)\/(\w+)$/)) || [];
   if (testId) {
     if (refused.has(testId)) return { status: 409, error: 'Cancel the run first' };
@@ -109,7 +110,7 @@ function runnerAnswer(url, method, body) {
   }
   if (url.pathname.startsWith('/api/filechecks/')) return checks[0];
   if (url.pathname === '/api/sandbox/runs') return sandboxRuns;
-  if (url.pathname === '/api/backups') return [];
+  if (url.pathname === '/api/backups') return longNames ? [{ path: 'w-aaaa0099/2026-03-01T10-00-00', vmId: 'aaaa0099', vmName: longNames, os: 'linux', createdAt: '2026-03-01T10:00:00.000Z', sizeBytes: GB }] : [];
   return { ok: true };
 }
 
@@ -271,6 +272,40 @@ check('every page opens without script errors and fits the screen, on a phone an
     }
   }
   assert.deepEqual(page.problems, []);
+});
+
+check('long names without spaces don\'t make Settings or a machine\'s page wider than the window', async () => {
+  const name = 'W'.repeat(60);
+  longNames = name;
+  const made = await page.run(async (n) => {
+    const ask = async (m, p, b) => (await fetch(p, { method: m, headers: { 'content-type': 'application/json', 'x-vmm': '1' }, body: JSON.stringify(b) })).json();
+    return [(await ask('POST', '/api/tokens', { name: n })).id, (await ask('POST', '/api/vms/aaaa0001/shares', { label: n, minutes: 60 })).id];
+  }, name);
+  try {
+    assert.ok(made.every(Boolean), 'made them');
+    for (const width of [820, 1100]) {
+      await page.size(width, 844, false);
+      for (const [hash, title, times] of [['#/settings', 'ettings', 4], ['#/vm/aaaa0001', 'Small Linux', 1]]) {
+        await open('#/', 'Machines');
+        await open(hash, title);
+        await page.until('the names', (n, k) => [...document.querySelectorAll('td.name')].filter((x) => x.textContent.includes(n)).length >= k, name, times);
+        assert.equal(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, `${hash} at ${width} px`);
+      }
+    }
+    // a dialog with it in its title, on a phone: its buttons were off the screen
+    await page.size(390, 844, true);
+    const at = await page.run(async (n) => {
+      const { modal, nameFor } = await import('/common.js');
+      const m = modal(`Clone ${n}`, `<p>${n}</p>`, '<button class="btn">Clone</button>');
+      const right = Math.max(...[...m.root.querySelectorAll('button')].map((b) => b.getBoundingClientRect().right));
+      m.close();
+      return [right <= 390, nameFor(n, '(restored)').length, nameFor('Web', 'copy')];
+    }, name);
+    assert.deepEqual(at, [true, 64, 'Web copy'], 'and the names it suggests are allowed');
+  } finally {
+    longNames = null;
+    await page.run(async ([t, s]) => { for (const p of [`/api/tokens/${t}`, `/api/shares/${s}`]) await fetch(p, { method: 'DELETE', headers: { 'x-vmm': '1' } }); }, made);
+  }
 });
 
 check('phone: the first machine is on the first screen, and its buttons stay the same ones while nothing changes', async () => {

@@ -1,5 +1,5 @@
 // The Snapshots card on a VM's page, and its Clone button.
-import { $, $$, esc, fmtBytes, api, toast, act, modal, stamp } from '/common.js';
+import { $, $$, esc, fmtBytes, api, toast, act, modal, nameFor, stamp } from '/common.js';
 import { autoSnapForm } from '/auto-snap.js';
 import { locationField } from '/folder-picker.js';
 import { openConsole } from '/vm-info.js';
@@ -87,7 +87,7 @@ function takeSnapshot(page) {
 
 function cloneVm({ id, vm }) {
   const cm = modal(`Clone ${vm.name}`, `<div class="stack">
-      <label>Name for the copy<input name="cname" value="${esc(`${vm.name} copy`)}" maxlength="64"></label>
+      <label>Name for the copy<input name="cname" value="${esc(nameFor(vm.name, 'copy'))}" maxlength="64"></label>
       ${vm.engine === 'qemu' ? locationField() : ''}
       <div class="hint">A full, independent copy. The copy gets its own forwarded ports, hostname and SSH host keys.</div></div>`,
     '<button class="btn" data-close>Cancel</button><button class="btn primary" id="clone-go">Clone</button>');

@@ -13,7 +13,7 @@ function timeLeft(iso) {
 export function shareRows(list, { showVm = false, onChange }) {
   const box = document.createElement('div');
   box.innerHTML = list.length ? `<table><thead><tr>${showVm ? '<th>Machine</th>' : ''}<th>Link</th><th>Allows</th><th>Time left</th><th>Opens</th><th></th></tr></thead><tbody>${list.map((s) => `<tr>
-    ${showVm ? `<td>${esc(s.vmName || s.vmId)}</td>` : ''}<td>${esc(s.label || 'Unnamed link')}${s.live ? ` <span class="tag accent">${s.live} connected</span>` : ''}</td>
+    ${showVm ? `<td class="name">${esc(s.vmName || s.vmId)}</td>` : ''}<td class="name">${esc(s.label || 'Unnamed link')}${s.live ? ` <span class="tag accent">${s.live} connected</span>` : ''}</td>
     <td class="hint">${esc(SHARE_PERMS[s.perm] || s.perm)}${s.files ? ' + files' : ''}</td><td class="hint">${timeLeft(s.expiresAt)}</td>
     <td class="hint">${s.opens}${s.maxOpens ? ` of ${s.maxOpens}` : ''}</td>
     <td class="u-right"><button class="btn small danger" data-share-revoke="${esc(s.id)}">Revoke</button></td></tr>`).join('')}</tbody></table>`

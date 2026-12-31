@@ -191,6 +191,9 @@ export function poll(fn, ms = 3000) {
 }
 
 // ---------------- dialogs ----------------
+/** A name for a copy: "Web copy". A long name is cut, because machines' names have at most 64 characters. */
+export const nameFor = (name, what) => `${name.slice(0, 63 - what.length).trimEnd()} ${what}`;
+
 export function modal(title, bodyHtml, footHtml) {
   const root = $('#modal-root');
   root.innerHTML = `<div class="modal-backdrop"><div class="modal" role="dialog" aria-label="${esc(title)}">
