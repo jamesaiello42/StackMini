@@ -106,6 +106,15 @@ test('a port forward that is half filled in is refused, not dropped', async () =
   assert.deepEqual((await r.json()).portForwards, [good], 'an empty row is nothing');
 });
 
+test('Quick create: two at the same moment get different SSH ports', async () => {
+  const make = async (name) => (await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', name, cloudInit: { username: 'dev', password: 'x' } })).json();
+  const both = await Promise.all([make('one of two'), make('two of two')]);
+  const ports = both.map((vm) => vm.portForwards?.find((f) => f.guest === 22)?.host);
+  assert.ok(ports.every((p) => p >= 2222), JSON.stringify(both));
+  assert.notEqual(ports[0], ports[1]);
+  for (const vm of both) await api('DELETE', `/api/vms/${vm.id}`);
+});
+
 test('Quick create validates cloud-init input', async () => {
   let r = await api('POST', '/api/vms/quick', { image: 'ubuntu-24.04', cloudInit: { username: 'dev' } });
   assert.equal(r.status, 400, 'needs a key or a password');

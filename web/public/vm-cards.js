@@ -1,5 +1,6 @@
 // Cards on a VM's page: shared folders, USB and Remote Desktop.
 import { $, $$, esc, state, api, toast, act } from '/common.js';
+import { attachedAs } from '/usb-match.js';
 
 // ---------- shared folders ----------
 export function sharesCard(vm) {
@@ -111,7 +112,7 @@ async function bindUsb(card, vm) {
   }
   const saved = vm.usb || [];
   const isSaved = (d) => saved.some((x) => usbKey(x) === usbKey(d));
-  const liveOf = (d) => live.find((x) => x.attached && usbKey(x) === usbKey(d));
+  const liveOf = (d) => attachedAs(d, host.devices, live);
   // Host devices first, then saved devices that aren't plugged in right now.
   const missing = saved.filter((x) => !host.devices.some((d) => usbKey(d) === usbKey(x))).map((x) => ({ ...x, missing: true }));
   const all = [...host.devices, ...missing];

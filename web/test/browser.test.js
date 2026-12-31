@@ -1560,6 +1560,104 @@ check('Host page: says when USB capture from an older version is still installed
   assert.deepEqual(page.problems, []);
 });
 
+check('a group that is worked on: its bar follows the list as it is now', async () => {
+  await open('#/host', 'Host');
+  const seen = await page.run(async () => {
+    const { drawGroupBar } = await import('/groups.js');
+    const { state } = await import('/common.js');
+    const real = { fetch: window.fetch, confirm: window.confirm, tags: state.vmTags };
+    const box = document.createElement('div');
+    box.innerHTML = '<div id="group-bar"></div><button id="run-command"></button>';
+    document.body.append(box);
+    let polls = 0;
+    const job = { id: 'j', action: 'stop', finished: false, vms: [{ id: 'a', name: 'A', state: 'running' }] };
+    window.confirm = () => true;
+    window.fetch = async (url, o) => {
+      if (!String(url).startsWith('/api/groups')) return real.fetch(url, o);
+      if (String(url).endsWith('latest')) polls++;
+      return new Response(JSON.stringify(polls < 2 ? job : { ...job, finished: true }), { headers: { 'content-type': 'application/json' } });
+    };
+    const vm = (id) => ({ id, name: id, engine: 'qemu', status: { running: true } });
+    const text = () => box.querySelector('b').parentElement.textContent;
+    const until = async (n) => { for (let i = 0; polls < n && i < 100; i++) await new Promise((r) => setTimeout(r, 50)); await new Promise((r) => setTimeout(r, 50)); };
+    try {
+      state.vmTags = ['one'];
+      drawGroupBar([vm('a')], () => {});
+      box.querySelector('[data-group=stop]').click();
+      await until(1);
+      state.vmTags = ['three'];
+      drawGroupBar([vm('b'), vm('c'), vm('d')], () => {});
+      const before = text();
+      await until(2);
+      return [before, text()];
+    } finally {
+      window.fetch = real.fetch; window.confirm = real.confirm; state.vmTags = real.tags;
+      box.remove();
+    }
+  });
+  assert.deepEqual(seen, ['three 3 machines, 3 on', 'three 3 machines, 3 on']);
+});
+
+check('console clipboard: text copied in the VM again arrives again, but not when the connection comes back', async () => {
+  await open('#/host', 'Host');
+  const seen = await page.run(async () => {
+    const { initConsoleTools } = await import('/console-tools.js');
+    const cad = document.createElement('button');
+    cad.id = 'cad';
+    document.body.append(cad);
+    const old = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const copied = [];
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { copied.push(t); } }, configurable: true });
+    Object.defineProperty(document, 'hasFocus', { value: () => true, configurable: true });
+    try {
+      const tools = initConsoleTools({ id: 'aaaa0001', getRfb: () => null, info: { clipboard: true } });
+      const connect = () => { const rfb = new EventTarget(); tools.attach(rfb); return (text) => rfb.dispatchEvent(new CustomEvent('clipboard', { detail: { text } })); };
+      let copy = connect();
+      copy('one'); copy('one'); // something else was copied on the Mac in between
+      copy = connect();
+      copy('one');
+      copy('two');
+      return copied;
+    } finally {
+      if (old) Object.defineProperty(navigator, 'clipboard', old); else delete navigator.clipboard;
+      delete document.hasFocus;
+      for (const s of ['#cad', '#clip-btn', '#files-btn', '#usb-btn', '#drawer', '#paste-catcher', '#drop-zone', '#transfers']) document.querySelector(s)?.remove();
+    }
+  });
+  assert.deepEqual(seen, ['one', 'one', 'two']);
+});
+
+check('Remote Desktop: a password that was just remembered is offered when the connection ends', async () => {
+  await page.goto(`${BASE}/rdp.html?vm=aaaa0002`);
+  try {
+    await page.until('the form', () => document.readyState === 'complete' && document.querySelector('#rdp-vm').textContent.includes('aaaa0002'));
+    await page.run(() => {
+      let saved = null;
+      const real = window.fetch;
+      window.fetch = async (url, o) => {
+        const say = (x) => new Response(JSON.stringify(x), { headers: { 'content-type': 'application/json' } });
+        if (String(url).endsWith('/rdp/saved')) return say({ available: true, username: saved });
+        if (!String(url).endsWith('/rdp/ticket')) return real(url, o);
+        const b = JSON.parse(o.body);
+        if (b.remember) saved = b.username;
+        return say({ ticket: 'no-such-ticket' }); // so the connection ends at once
+      };
+      const f = document.querySelector('#rdp-form');
+      f.username.value = 'dev';
+      f.password.value = 'x';
+      f.remember.checked = true;
+      f.requestSubmit();
+    });
+    await page.until('the end of the connection', () => document.querySelector('#rdp-error').textContent && !document.querySelector('#rdp-login').classList.contains('hidden'));
+    await page.until('the saved sign-in', () => !document.querySelector('#rdp-saved').classList.contains('hidden'));
+    assert.equal(await page.run(() => document.querySelector('#rdp-use-saved').textContent), 'Connect as dev');
+  } finally {
+    page.problems.length = 0; // Chrome reports the refused connection
+    await page.goto(BASE);
+    await page.until('the page', () => document.querySelector('#view h1'));
+  }
+});
+
 check('console sound: remembered, woken by a tap, and back after another app', async () => {
   await page.size(390, 844);
   await open('#/', 'Machines');

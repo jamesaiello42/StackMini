@@ -110,7 +110,7 @@ export const CLOUD_IMAGES = [
 
 /** The file of the newest Fedora release that matches. better: which of two files of one release goes first. */
 async function newestFedora({ arch, variant, type, what, better }) {
-  const res = await fetch('https://fedoraproject.org/releases.json');
+  const res = await fetch('https://fedoraproject.org/releases.json', { signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new Error(`Could not read Fedora release list (${res.status})`);
   const list = (await res.json()).filter((x) => x.arch === arch && x.variant === variant
     && String(x.link).endsWith(type) && /^\d+$/.test(String(x.version)));
