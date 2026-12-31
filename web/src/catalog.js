@@ -55,14 +55,23 @@ export function versionKey(name) {
   return v.split('.').map((n) => n.padStart(6, '0')).join('.');
 }
 
+/** A web page with a list of files, or an error that says which site didn't answer. */
+async function readList(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(30_000) }).catch((e) => {
+    const why = e.name === 'TimeoutError' ? 'no answer in 30 seconds' : e.cause?.code || e.cause?.message || e.message; // fetch only says "fetch failed"
+    throw Object.assign(new Error(`Couldn't reach ${new URL(url).host} to look for the newest version (${why}). Is the Mac online?`), { status: 502 });
+  });
+  if (!res.ok) throw Object.assign(new Error(`Could not read ${url} (${res.status})`), { status: 502 });
+  return res;
+}
+
 /** Turn a catalog entry into a concrete { url, filename }. */
 export async function resolveEntry(entry) {
   if (entry.url) return { url: entry.url, filename: entry.url.split('/').pop() };
   const r = entry.resolve;
   if (!r) throw new Error('This image must be downloaded manually');
   if (r.listing) {
-    const res = await fetch(r.listing);
-    if (!res.ok) throw new Error(`Could not read ${r.listing} (${res.status})`);
+    const res = await readList(r.listing);
     const html = await res.text();
     const g = new RegExp(r.pattern.source, 'g');
     const names = [...new Set(html.match(g) || [])].sort((a, b) => versionKey(a).localeCompare(versionKey(b)));
@@ -110,8 +119,7 @@ export const CLOUD_IMAGES = [
 
 /** The file of the newest Fedora release that matches. better: which of two files of one release goes first. */
 async function newestFedora({ arch, variant, type, what, better }) {
-  const res = await fetch('https://fedoraproject.org/releases.json', { signal: AbortSignal.timeout(30_000) });
-  if (!res.ok) throw new Error(`Could not read Fedora release list (${res.status})`);
+  const res = await readList('https://fedoraproject.org/releases.json');
   const list = (await res.json()).filter((x) => x.arch === arch && x.variant === variant
     && String(x.link).endsWith(type) && /^\d+$/.test(String(x.version)));
   if (!list.length) throw new Error(`No Fedora ${what} found`);

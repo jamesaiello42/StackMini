@@ -360,12 +360,17 @@ test('backups: a list survives folders that are no backups, and a cut-off backup
   fs.mkdirSync(path.join(dest, `web-${id}`, '2026-01-02T00-00-00.partial'));
   fs.mkdirSync(path.join(dest, `web-${id}`, 'my own.partial'));
   fs.mkdirSync(path.join(dest, `old-name-${id}`, '2025-12-02T00-00-00.partial'), { recursive: true });
+  // another VM's: one that's days old, and one that another Mac may be making now, on the same network drive
+  const today = `${new Date().toISOString().slice(0, 10)}T00-00-00.partial`;
+  for (const x of ['deleted-bkother1/2025-12-02T00-00-00.partial', `busy-bkother2/${today}`, 'kept-bkother3/2025-12-02T00-00-00.partial', 'kept-bkother3/2025-12-01T00-00-00', 'My Files/2025-12-02T00-00-00.partial']) fs.mkdirSync(path.join(dest, x), { recursive: true });
   fs.writeFileSync(path.join(dest, `._web-${id}`), ''); // macOS makes these on exFAT drives and network shares
   const job = startBackup({ id, name: 'web' }, { dest, keep: 7 }); // there is no such VM, so it fails
   while (getJob(job.id).state === 'running') await wait(20);
   assert.equal(getJob(job.id).state, 'error');
   assert.deepEqual(fs.readdirSync(path.join(dest, `web-${id}`)).sort(), ['2025-01-01T00-00-00', '2026-01-01T00-00-00', 'my own.partial']);
   assert.deepEqual(fs.readdirSync(path.join(dest, `old-name-${id}`)), [], 'also from before it was renamed');
+  assert.ok(!fs.existsSync(path.join(dest, 'deleted-bkother1')));
+  assert.deepEqual(['busy-bkother2', 'kept-bkother3', 'My Files'].map((d) => fs.readdirSync(path.join(dest, d))), [[today], ['2025-12-01T00-00-00'], ['2025-12-02T00-00-00.partial']]);
 });
 
 test("backups: the VM's settings files match its disks, old ones go after a rename too, and a busy VM is told apart", async (t) => {

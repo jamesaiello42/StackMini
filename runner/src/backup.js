@@ -158,7 +158,24 @@ async function beginCopies(s, id, copies, nodes) {
   });
 }
 
-const PARTIAL_RE = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.partial$/;
+const PARTIAL_RE = /^(\d{4}-\d\d-\d\d)T\d\d-\d\d-\d\d\.partial$/;
+const ABANDONED_MS = 3 * 86400e3;
+
+/**
+ * Deletes what backups left that were cut off: of this VM all (only one runs at a time), and of others, which may
+ * be deleted by now, only old ones: the folder can be on a network drive that another Mac is backing up to.
+ */
+function removeCutOff(dest, id) {
+  const ids = new Set(fs.readdirSync(dest).map((f) => /-([a-z0-9]{4,32})$/.exec(f)?.[1]).filter(Boolean));
+  for (const vm of ids) {
+    for (const { folder, set } of setsOf(dest, vm)) {
+      const day = PARTIAL_RE.exec(set)?.[1];
+      if (!day || (vm !== id && !(Date.now() - Date.parse(day) > ABANDONED_MS))) continue;
+      fs.rmSync(path.join(folder, set), { recursive: true, force: true });
+      if (vm !== id) try { fs.rmdirSync(folder); } catch { /* it has backups */ }
+    }
+  }
+}
 
 /** Start a backup job. spec = the VM's config from the web app (saved as vm.json). */
 export function startBackup(spec, { dest, keep = 7, compress = true }) {
@@ -174,8 +191,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
   const partial = `${final}.partial`;
   const room = roomCheck(dest);
   const copy = async () => {
-    // what a backup left that was cut off (only one runs at a time): first, because it may be what fills the drive
-    for (const { folder, set } of setsOf(dest, id)) if (PARTIAL_RE.test(set)) fs.rmSync(path.join(folder, set), { recursive: true, force: true });
+    removeCutOff(dest, id); // first, because it may be what fills the drive
     room();
     fs.mkdirSync(partial, { recursive: true });
     const src = vmDir(id);
