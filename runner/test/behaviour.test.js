@@ -373,9 +373,12 @@ test('behaviour: a program is not hidden behind hundreds of others, or of other 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-many-'));
   for (let i = 0; i < 1500; i++) fs.writeFileSync(path.join(dir, `${i}.txt`), '');
   fs.writeFileSync(path.join(dir, 'dropped.sh'), 'x');
+  fs.writeFileSync(path.join(dir, 'miner'), 'x', { mode: 0o755 });
   const script = b.LINUX_FILES_SCRIPT.replace('find /home /root /tmp /var/tmp /etc /usr/local /opt', `find ${dir}`);
   const res = b.parseFiles(execFileSync('/bin/sh', ['-c', script, 'sh', path.join(dir, 'sample'), String(Math.floor(Date.now() / 1000) - 30)], { encoding: 'utf8' }));
-  assert.deepEqual([res.total, res.files.length, path.basename(res.files[0].path)], [1501, 200, 'dropped.sh']);
+  assert.deepEqual([res.total, res.files.length, res.files.slice(0, 2).map((f) => path.basename(f.path))], [1502, 200, ['miner', 'dropped.sh']]);
+  const flags = b.buildReport(b.newWatch(null), { sample: '/home/dev/a', files: res }).flags.map((f) => f.text);
+  assert.match(flags.join('\n'), /wrote 2 program files: .*miner, .*dropped\.sh/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -407,6 +410,23 @@ test("behaviour: on the fake internet, Windows' own traffic is no red flag, and 
   const seen = new Map();
   b.stampFlags({ flags: [{ text: 'Reached the fake internet: 1.2.3.4 port 1 (TCP)' }, { text: 'Looked up 1 name: a' }] }, seen, 5);
   assert.deepEqual(b.stampFlags({ flags: [{ text: 'Reached the fake internet: 1.2.3.4 port 1 (TCP, 9 times)' }, { text: 'Looked up 2 names: a, b' }] }, seen, 50).flags.map((f) => f.at), [5, 5]);
+});
+
+test("behaviour: the fake internet's log is this VM's only, from the helper's own time", async () => {
+  const b = await import('../src/behaviour.js');
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-log-'));
+  fs.writeFileSync(path.join(dir, 'journalctl'), `#!/bin/sh
+case "$*" in
+  *dnsmasq*) printf 'query[A] mine.example from 10.66.0.5\\nquery[A] other.example from 10.66.0.57\\nquery[A] odd.example from 10.66.045\\n';;
+  *) printf 'fakenet IN=e SRC=10.66.0.5 DST=203.0.113.9 PROTO=TCP DPT=443\\nfakenet IN=e SRC=10.66.0.57 DST=203.0.113.8 PROTO=TCP DPT=443\\n';;
+esac
+`, { mode: 0o755 });
+  const out = execFileSync('/bin/sh', ['-c', b.FAKENET_LOG_SCRIPT, 'sh', '1700000000', '10.66.0.5'], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+  assert.deepEqual(b.parseFakenet(out), { connections: [{ remote: '203.0.113.9', port: 443, proto: 'TCP', count: 1 }], dns: ['mine.example'] });
+  assert.deepEqual([b.readyClock('1700000000 ok\n'), b.readyClock('restarted\n1700000000 ok\n'), b.readyClock('ok'), b.readyClock(''), b.readyClock(null)], [1700000000, 1700000000, null, null, null]);
+  assert.match(b.FAKENET_READY_SCRIPT, /&& echo "\$\(date \+%s\) ok"\n$/);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('behaviour: a name counts when the file asked for it, not when Windows did', async () => {

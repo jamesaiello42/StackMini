@@ -200,13 +200,16 @@ else
   # a copy that kept its old time; -cmin counts whole minutes, so none from just before
   if [ "$m" -gt 0 ] && find / -maxdepth 0 -cmin "-$m" >/dev/null 2>&1; then set -- "$@" -o -cmin "-$m"; fi
 fi
-list=$(find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f \\( "$@" \\) 2>/dev/null | grep -v -e '/\\.cache/' -e '^/etc/ld.so.cache$' | grep -vxF -e "$sample" -e "$sample.out" -e "\${ref:-$sample}")
+look() { find /home /root /tmp /var/tmp /etc /usr/local /opt -xdev -type f "$@" 2>/dev/null | grep -v -e '/\\.cache/' -e '^/etc/ld.so.cache$' | grep -vxF -e "$sample" -e "$sample.out" -e "\${ref:-$sample}"; }
+list=$(look '(' "$@" ')')
+# most programs on Linux have no extension: the permission to run says it
+runs=$(look '(' "$@" ')' -perm -100)
 [ -z "$ref" ] || rm -f "$ref"
 total=$(printf '%s' "$list" | grep -c . || true)
 printf '{"total":%s,"files":[' "\${total:-0}"
 # only the first 200 are listed: programs come before the rest, or a pile of other files would hide them
 prog='\\.(exe|dll|sys|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|jar|sh|py|elf|so)$'
-s=''; { printf '%s\\n' "$list" | grep -iE "$prog"; printf '%s\\n' "$list" | grep -viE "$prog"; } | head -n 200 | while IFS= read -r f; do [ -n "$f" ] || continue; printf '%s{"path":"%s","size":%s}' "$s" "$(q "$f")" "$(stat -c %s -- "$f" 2>/dev/null || echo 0)"; s=','; done
+s=''; { printf '%s\\n' "$runs"; printf '%s\\n' "$list" | grep -iE "$prog"; printf '%s\\n' "$list" | grep -viE "$prog"; } | awk 'NF && !seen[$0]++' | head -n 200 | while IFS= read -r f; do [ -n "$f" ] || continue; x=; [ ! -x "$f" ] || x=',"runs":true'; printf '%s{"path":"%s","size":%s%s}' "$s" "$(q "$f")" "$(stat -c %s -- "$f" 2>/dev/null || echo 0)" "$x"; s=','; done
 printf ']}\\n'
 `;
 
@@ -261,7 +264,7 @@ export function parseSnapshot(out) {
 export function parseFiles(out) {
   const r = lastJson(out);
   if (!r || typeof r !== 'object') return null;
-  return { total: Number(r.total) || 0, files: arr(r.files).slice(0, 200).map((x) => ({ path: str(x?.path, 600), size: Number(x?.size) || 0, ...(x?.target ? { target: str(x.target, 600), args: str(x.args) } : {}) })) };
+  return { total: Number(r.total) || 0, files: arr(r.files).slice(0, 200).map((x) => ({ path: str(x?.path, 600), size: Number(x?.size) || 0, ...(x?.runs === true ? { runs: true } : {}), ...(x?.target ? { target: str(x.target, 600), args: str(x.args) } : {}) })) };
 }
 
 // ---------- the report ----------
@@ -371,7 +374,7 @@ export function buildReport(w, { sample, files, defender, fakenet, probes = [], 
   const processes = everyProcess.slice(0, 200);
   const connections = [...w.connections.values()].slice(0, 100);
   const dns = [...new Set([...w.newDns, ...lookups.map((l) => l.name).filter((n) => !fakenet?.dns.includes(n))])].slice(0, 100);
-  const programs = (files?.files || []).filter((f) => PROGRAM.test(f.path) && !RECENT_LNK.test(f.path));
+  const programs = (files?.files || []).filter((f) => (f.runs || PROGRAM.test(f.path)) && !RECENT_LNK.test(f.path));
   const installed = programs.filter((f) => INSTALLED.test(f.path));
   const shortcuts = programs.filter(plainShortcut);
   const helpers = programs.filter((f) => NSIS_HELPER.test(f.path) || innoHelper(f.path));
@@ -477,12 +480,13 @@ since="$1"; ip="$2"
 case "$since" in ''|*[!0-9]*) exit 2;; esac
 case "$ip" in ''|*[!0-9.]*) exit 2;; esac
 journalctl -k -o cat --no-pager --since "@$since" 2>/dev/null | grep -F 'fakenet ' | grep -F "SRC=$ip " | head -n 2000 | sed 's/^/K /'
-journalctl -o cat --no-pager --since "@$since" -t dnsmasq 2>/dev/null | grep -F "query[" | grep -F " from $ip" | head -n 2000 | sed 's/^/D /'
+journalctl -o cat --no-pager --since "@$since" -t dnsmasq 2>/dev/null | grep -F "query[" | sed -n "/ from $(printf '%s' "$ip" | sed 's/\\./\\\\./g')\$/p" | head -n 2000 | sed 's/^/D /'
 exit 0
 `;
 
 // Windows tests its connection with a web page of its own; any other answer makes it open a browser
-// ("sign in to this network") over whatever the file shows. The helper answers it right. Prints ok.
+// ("sign in to this network") over whatever the file shows. The helper answers it right. Prints its
+// clock (seconds since 1970) and ok.
 export const FAKENET_READY_SCRIPT = `
 c=/etc/fakenet/inetsim.conf; d=/var/lib/inetsim/http/fakefiles
 [ -f "$c" ] && [ -d "$d" ] || exit 1
@@ -491,8 +495,11 @@ if ! grep -q '^http_static_fakefile /connecttest.txt ' "$c"; then
   echo 'http_static_fakefile /connecttest.txt connecttest.txt text/plain' >> "$c"
   systemctl restart fakenet-inetsim.service || exit 1
 fi
-systemctl is-active --quiet fakenet-inetsim.service && echo ok
+systemctl is-active --quiet fakenet-inetsim.service && echo "$(date +%s) ok"
 `;
+
+/** The helper's clock from that script's output, or null when it isn't ready. */
+export const readyClock = (out) => Number(/(\d+) ok\s*$/.exec(String(out || ''))?.[1]) || null;
 
 /** { connections: [{ remote, port, proto, count }], dns: [names] } from FAKENET_LOG_SCRIPT's output. */
 export function parseFakenet(out) {

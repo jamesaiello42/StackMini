@@ -29,7 +29,7 @@ const VMS = [
     { running: true, pid: 42 }, { cpuPct: 1600, rssMB: 131072, guestMemoryMB: null, diskBytes: 1999.9 * GB }],
   ['aaaa0003', { name: 'Paused', os: 'linux' }, { running: true, paused: true, pid: 43 }, { cpuPct: 0, rssMB: 4096, guestMemoryMB: 3900, diskBytes: 100.5 * GB }],
   ['aaaa0004', { name: 'Suspended', os: 'linux' }, { running: false, suspended: true }, null],
-  ['aaaa0005', { name: 'Stopped', os: 'other' }, { running: false }, null],
+  ['aaaa0005', { name: 'Stopped', os: 'other', health: { kind: 'agent', action: 'alert', minutes: 45 } }, { running: false }, null],
   ['aaaa0006', { name: 'macOS', os: 'macos', engine: 'tart' }, { running: true, pid: 44 }, { cpuPct: 50, rssMB: 4000, diskBytes: 40 * GB }],
   ['aaaa0007', { name: 'Imported Windows', os: 'windows', arch: 'x86_64', firmware: 'bios', memoryMB: 1024, sourceImage: 'old.vdi' }, { running: false }, null],
   ['aaaa0008', { name: 'On a full drive', os: 'linux' }, { running: true, paused: true, diskError: 'full', pid: 48 }, { cpuPct: 0, rssMB: 2048, guestMemoryMB: null, diskBytes: 30 * GB }],
@@ -304,6 +304,8 @@ check('phone: space inside a VM, the health check, a power cut, and a network gr
     await page.until('the answer', () => /It answers/.test(document.querySelector('#health-now').textContent));
     await page.until('that no message will come', () => /Alerts are off/.test(document.querySelector('#health-alerts').textContent));
     assert.equal(await page.run(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+    await open('#/vm/aaaa0005', 'Stopped');
+    assert.equal(await page.run(() => document.querySelector('[name=hminutes]').value), '45', 'a wait that a script chose stays');
     await open('#/vm/aaaa0003', 'Paused');
     await page.until('what the network graph needs', () => { const c = document.querySelectorAll('.us-chart')[3]; return /needs the guest agent/.test(c?.textContent) && getComputedStyle(c.querySelector('.us-plot')).display === 'none'; });
     await open('#/host', 'Host');
@@ -1011,6 +1013,32 @@ check('sandbox: Delete all asks first, deletes the finished tests of its own lis
     refused.clear();
   }
   assert.deepEqual(page.problems, []);
+});
+
+check('sandbox: while something runs, a report you opened stays open, and the buttons of the runs stay put', async () => {
+  const fc = (id, state) => ({ id, fileName: `${id}.exe`, state, final: state === 'done', network: 'none', durationSec: 300, shots: 0, template: { id: 't', name: 'tpl' } });
+  checks.push(fc('fck0000ccc1', 'running'), { ...fc('fck0000ccc2', 'done'), report: { verdict: 'clean', flags: [], notes: [], processes: [], connections: [], files: { total: 0, list: [] } } });
+  sandboxRuns.push({ id: 'sbx0000ccc1', state: 'running', final: false, source: { type: 'folder', path: '/Users/me/app' }, command: 'npm test', template: { id: 't', name: 'tpl' }, network: 'none', createdAt: '2026-01-01T10:00:00Z', durationSec: 5 });
+  try {
+    await open('#/sandbox', 'Sandbox');
+    await page.until('the report and the run', () => document.querySelector('[data-fc=fck0000ccc2] details') && document.querySelector('[data-took]')?.textContent === '5 s');
+    await page.run(() => {
+      document.querySelector('[data-fc=fck0000ccc2] details').open = true;
+      window.oldRow = document.querySelector('[data-fc=fck0000ccc2]');
+      window.oldButton = document.querySelector('[data-cancel]');
+    });
+    checks[0].shots = 1;
+    sandboxRuns[0].durationSec = 65;
+    await page.until('the new time', () => document.querySelector('[data-took]').textContent === '1 min 5 s');
+    assert.equal(await page.run(() => window.oldButton.isConnected), true, 'the row was not replaced under a finger');
+    await page.until('the list drawn again', () => !window.oldRow.isConnected);
+    assert.equal(await page.run(() => document.querySelector('[data-fc=fck0000ccc2] details').open), true);
+  } finally {
+    checks.length = 0;
+    sandboxRuns.length = 0;
+  }
+  assert.deepEqual(page.problems.filter((p) => !/404|Failed to load/.test(String(p))), []);
+  page.problems.length = 0; // the made-up screenshot isn't there
 });
 
 check('sandbox: the fake internet card follows its setup by itself, on a phone too', async () => {

@@ -552,7 +552,9 @@ async function fakenetLog(r, qga, quiet = false) {
     const ip = (Array.isArray(ifs) ? ifs : []).flatMap((i) => i['ip-addresses'] || [])
       .map((x) => x['ip-address']).find((x) => /^10\.66\.0\.\d{1,3}$/.test(x || ''));
     if (!ip) { if (!quiet) note(r, "The fake internet's log: the VM had no fake-internet address, so it never reached it."); return { connections: [], dns: [] }; }
-    const since = Math.floor(Date.parse(r.startedAt) / 1000) - 60;
+    // from its own clock's time when this check began: the check before this one can have had the same
+    // address, and what that one looked up would count as known already. Without it, a minute to spare.
+    const since = r.fakenetFrom || Math.floor(Date.parse(r.startedAt) / 1000) - 60;
     const helper = qemu.paths(r.fakenetHelper);
     const res = await withAgent(helper.qga, (a) => exec(a, '/bin/sh', ['-c', behaviour.FAKENET_LOG_SCRIPT, 'sh', String(since), ip], { timeoutMs: 60000 }));
     return behaviour.parseFakenet(res.out);
@@ -562,16 +564,17 @@ async function fakenetLog(r, qga, quiet = false) {
   }
 }
 
-/** Waits (up to 2 minutes) until the fake internet's helper answers, before the check's VM looks for it. Did it? */
+/** Waits (up to 2 minutes) until the fake internet's helper answers, before the check's VM looks for it. Its clock's time then, or null. */
 async function fakenetReady(say, helper, ctl) {
   const { qga } = qemu.paths(helper);
   for (const by = Date.now() + 120e3; Date.now() < by && !ctl.cancel;) {
     const res = await withAgent(qga, (a) => exec(a, '/bin/sh', ['-c', behaviour.FAKENET_READY_SCRIPT], { timeoutMs: 60000 }), { syncTimeout: 2000 }).catch(() => null);
-    if (/ok\s*$/.test(String(res?.out || ''))) return true;
+    const clock = behaviour.readyClock(res?.out);
+    if (clock) return clock;
     await sleep(2000);
   }
   if (!ctl.cancel) say("The fake internet didn't answer: the check goes on, but it may see no network.");
-  return false;
+  return null;
 }
 
 /**
@@ -698,7 +701,7 @@ export const wokenScript = (network) => `${network === 'fakenet' ? `try { $p = S
 async function wakeReady(r, spec, ready, ctl, checkCancel) {
   const { qga } = qemu.paths(r.id);
   setState(r, 'booting');
-  if (r.fakenetHelper) await fakenetReady((msg) => note(r, msg), r.fakenetHelper, ctl);
+  if (r.fakenetHelper) r.fakenetFrom = await fakenetReady((msg) => note(r, msg), r.fakenetHelper, ctl);
   checkCancel();
   await readycopy.wake(ready, spec);
   const info = await waitForAgent(r.id, checkCancel, WAKE_LIMIT_MS);
@@ -751,7 +754,7 @@ async function execute(r, ctl) {
       await qemu.clone(r.template.id, spec, { linked: true });
       checkCancel();
       setState(r, 'booting');
-      if (r.fakenetHelper) await fakenetReady(say, r.fakenetHelper, ctl);
+      if (r.fakenetHelper) r.fakenetFrom = await fakenetReady(say, r.fakenetHelper, ctl);
       checkCancel();
       await qemu.start(spec);
       const booted = await waitForAgent(id, checkCancel, BOOT_LIMIT_MS);

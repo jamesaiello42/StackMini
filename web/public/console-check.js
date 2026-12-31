@@ -108,9 +108,10 @@ export function initCheck({ id, panel, screen }) {
     files(rep) {
       if (!rep.files) return empty(view.run.final ? "The files weren't checked." : 'Looking for new files…');
       const auto = rep.autoruns.map((a) => `<div class="ck-line"><code>${esc(a)}</code></div>`).join('');
-      const list = [...rep.files.list].sort((a, b) => PROGRAM.test(b.path) - PROGRAM.test(a.path));
+      const isProgram = (f) => !!f.runs || PROGRAM.test(f.path); // runs: Linux may run it, whatever its name
+      const list = [...rep.files.list].sort((a, b) => isProgram(b) - isProgram(a));
       return `${auto ? `<h3>New ways to start automatically</h3>${auto}` : ''}<h3>New or changed files (${esc(rep.files.total)})</h3>
-        ${list.map((f) => `<div class="ck-line"><code>${esc(f.path)}</code>${PROGRAM.test(f.path) ? '<span class="ck-tag warn">program</span>' : ''}<span class="hint">${esc(fmtBytes(f.size))}</span></div>`).join('') || empty('None.')}`;
+        ${list.map((f) => `<div class="ck-line"><code>${esc(f.path)}</code>${isProgram(f) ? '<span class="ck-tag warn">program</span>' : ''}<span class="hint">${esc(fmtBytes(f.size))}</span></div>`).join('') || empty('None.')}`;
     },
   };
 
