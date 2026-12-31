@@ -194,7 +194,8 @@ async function drawFileChecks(force = false) {
   list.innerHTML = runs.length ? deleteAllBar(ended, 'file check') + runs.map((r) => {
     const [cls, label] = FC_STATE[r.state] || ['stopped', r.state];
     const id = encodeURIComponent(r.id);
-    const shots = Array.from({ length: Math.min(r.shots || 0, 60) }, (_, i) => i + 1);
+    const taken = r.shots || 0;
+    const shots = Array.from({ length: Math.min(taken, 60) }, (_, i) => Math.max(0, taken - 60) + i + 1); // the newest; Open has them all
     return `<div class="stack u-mb16" data-fc="${esc(r.id)}">
       <div class="u-between u-gap8"><div><b>${esc(r.fileName)}</b> <span class="status ${cls}">${esc(label)}</span>
         <div class="hint">${r.sha256 ? `SHA-256 <code>${esc(r.sha256)}</code> · ` : ''}${esc(r.template?.name || '')} · ${r.network === 'fakenet' ? 'fake internet' : 'no network'} · ${Math.round((r.durationSec || 0) / 60)} min${r.openedAs ? ` · opened as ${esc(r.openedAs)}` : ''}${r.state === 'running' && r.endsAt ? ` · ends at ${esc(new Date(r.endsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}` : ''}</div>

@@ -71,13 +71,15 @@ export async function viewMachines() {
     vms = sortVms(vms, sort, recentVms());
     templates = sortVms(templates, sort === 'name' ? sort : 'added');
     if (hiding && !vms.length && !templates.length) {
-      drawn = '';
+      if (drawn === 'no match') return;
+      drawn = 'no match';
       list.innerHTML = `<div class="card empty u-p30"><p class="u-m0">No machines match. <a href="#" id="clear-filter">Clear the search</a></p></div>`;
       $('#clear-filter').onclick = (e) => { e.preventDefault(); clearFilter(); };
       return;
     }
     if (!vms.length && !templates.length) {
-      drawn = '';
+      if (drawn === 'none yet') return;
+      drawn = 'none yet';
       list.innerHTML = `<div class="card empty"><h2>No machines yet</h2>
         <p>Spin up a ready-to-SSH Linux server in about a minute, or install any OS from an ISO.</p>
         <div class="btn-row u-center"><button class="btn primary" id="empty-quick">⚡ Quick create Linux</button>
@@ -168,8 +170,11 @@ export async function viewMachines() {
     }
     const on = (state.vmTags || []).map((x) => x.toLowerCase());
     const chips = [...counts.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
-    box.innerHTML = chips.map(([k, c]) => `<button type="button" class="tag-chip ${on.includes(k) ? 'on' : ''}" data-chip="${esc(c.name)}" aria-pressed="${on.includes(k)}">${esc(c.name)} <span>${c.n}</span></button>`).join('')
+    const html = chips.map(([k, c]) => `<button type="button" class="tag-chip ${on.includes(k) ? 'on' : ''}" data-chip="${esc(c.name)}" aria-pressed="${on.includes(k)}">${esc(c.name)} <span>${c.n}</span></button>`).join('')
       + (on.length || state.vmSearch ? '<button type="button" class="btn small ghost" id="chip-clear">Clear</button>' : '');
+    if (box.dataset.html === html) return; // as with the cards: the same chips stay, so a tap isn't lost
+    box.dataset.html = html;
+    box.innerHTML = html;
     $$('[data-chip]', box).forEach((b) => (b.onclick = () => toggleTag(b.dataset.chip)));
     if ($('#chip-clear')) $('#chip-clear').onclick = clearFilter;
   };

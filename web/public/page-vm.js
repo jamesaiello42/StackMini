@@ -121,11 +121,18 @@ function logReader(id) {
     const keys = Object.keys(log).filter((k) => k !== 'error');
     if (!logKey || !keys.includes(logKey)) logKey = keys.find((k) => log[k]) || keys[0];
     const names = { serial: 'Serial console', command: 'QEMU command', install: 'Install', run: 'Run', previous: 'Run before' };
-    $('#log-tabs').innerHTML = keys.map((k) => `<button class="btn small ${k === logKey ? 'primary' : ''}" data-k="${k}">${names[k] || k}</button>`).join('');
-    $$('#log-tabs button').forEach((b) => (b.onclick = () => { logKey = b.dataset.k; loadLog(); }));
+    // the same again is left alone: a tap isn't lost, and text you selected to copy stays selected
+    const tabs = keys.map((k) => `<button class="btn small ${k === logKey ? 'primary' : ''}" data-k="${k}">${names[k] || k}</button>`).join('');
+    if ($('#log-tabs').dataset.html !== tabs) {
+      $('#log-tabs').dataset.html = tabs;
+      $('#log-tabs').innerHTML = tabs;
+      $$('#log-tabs button').forEach((b) => (b.onclick = () => { logKey = b.dataset.k; loadLog(); }));
+    }
     const pre = $('#log');
+    const text = log.error || log[logKey] || '(empty)';
+    if (pre.textContent === text) return;
     const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
-    pre.textContent = log.error || log[logKey] || '(empty)';
+    pre.textContent = text;
     if (atBottom) pre.scrollTop = pre.scrollHeight;
   };
   return loadLog;

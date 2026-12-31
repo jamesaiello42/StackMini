@@ -11,6 +11,10 @@ import { noteOf, setNote } from './snap-notes.js';
 export const vmDisksRoutes = express.Router();
 
 // ---------- snapshots ----------
+/** A copy that is still being made has no disk yet, and a folder made for its snapshots would stop the copy. */
+function refuseIfPending(vm) {
+  if (vm.pending) throw bad('This VM is still being set up', 409);
+}
 /** A template's disk is read-only, and going back on it would break the linked VMs. (macOS copies stand on their own.) */
 function refuseIfTemplate(vm) {
   if (vm.template && vm.engine === 'qemu') throw bad("A template's disk is locked, so its snapshots can't be changed or used. Convert the template back to a VM first.", 409);
@@ -25,6 +29,7 @@ vmDisksRoutes.get('/api/vms/:id/snapshots', wrap(async (req, res) => {
 vmDisksRoutes.post('/api/vms/:id/snapshots', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
+  refuseIfPending(vm);
   refuseIfTemplate(vm);
   const name = String(req.body?.name || '').trim() || stamp();
   const r = await runner('POST', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`, { name }, LONG);
@@ -35,6 +40,7 @@ vmDisksRoutes.post('/api/vms/:id/snapshots', wrap(async (req, res) => {
 vmDisksRoutes.put('/api/vms/:id/snapshots/:name/note', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
+  refuseIfPending(vm);
   if (typeof req.body?.note !== 'string') throw bad('note must be text');
   const snaps = await runner('GET', `/api/vms/${vm.id}/snapshots?engine=${vm.engine}`);
   if (!snaps.some((s) => s.name === req.params.name)) throw bad('No such snapshot', 404);
@@ -44,7 +50,7 @@ vmDisksRoutes.put('/api/vms/:id/snapshots/:name/note', wrap(async (req, res) => 
 vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
-  if (vm.pending) throw bad('This VM is busy', 409);
+  refuseIfPending(vm);
   refuseIfTemplate(vm);
   refuseIfProtected(vm, 'put back to a snapshot');
   // a live snapshot of a shut-down VM is restored by starting the VM from it
@@ -63,6 +69,7 @@ vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res)
 vmDisksRoutes.delete('/api/vms/:id/snapshots/:name', wrap(async (req, res) => {
   const vm = findVm(req.params.id);
   if (!vm) throw bad('not found', 404);
+  refuseIfPending(vm);
   refuseIfTemplate(vm);
   const r = await runner('DELETE', `/api/vms/${vm.id}/snapshots/${encodeURIComponent(req.params.name)}?engine=${vm.engine}`, undefined, LONG);
   setNote(vm, req.params.name, '');

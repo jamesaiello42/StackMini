@@ -29,11 +29,11 @@ import * as readycopy from './readycopy.js';
 const FILE_LIMIT = 512 * 1024 ** 2;
 // a run whose file never arrives stops counting as using its template after this
 const UPLOAD_LIMIT_MS = 60 * 60 * 1000;
-const SHOT_EVERY_MS = 15000;
+export const SHOT_EVERY_MS = 15000;
 const SAMPLE_PAUSE_MS = 2000; // between two looks at the VM; a look itself takes a few seconds
 const SNAP_EVERY_MS = 8000; // the whole VM: running programs, autostart entries, connections
 const FILES_EVERY_MS = 25000; // looking for new files is slower still
-const MAX_SHOTS = 60;
+export const MAX_SHOTS = 250; // an hour, the longest check, and the last ones
 const BOOT_LIMIT_MS = 10 * 60e3;
 const WAKE_LIMIT_MS = 30e3; // a woken VM's guest agent answers at once, or something is wrong
 const QUIET_MS = 10e3; // a VM that has just started calms down before it's saved

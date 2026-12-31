@@ -536,6 +536,12 @@ test('delete: a copy that failed, and a VM whose first delete lost its answer, l
   noFiles.add(src.id);
   const copy = await (await api('POST', `/api/vms/${src.id}/clone`, { name: 'failed-copy' })).json();
   assert.ok(await waitFor(async () => (await (await api('GET', `/api/vms/${copy.id}`)).json()).pending?.stage === 'error'));
+  // a copy that isn't there yet: a snapshot would make its folder, and the copy then stopped with "target exists"
+  for (const [method, p] of [['POST', ''], ['POST', '/s1/restore'], ['DELETE', '/s1'], ['PUT', '/s1/note']]) {
+    const no = await api(method, `/api/vms/${copy.id}/snapshots${p}`, method === 'DELETE' ? undefined : { name: 's1', note: '' });
+    assert.equal(no.status, 409, `${method} ${p}`);
+    assert.match((await no.json()).error, /still being set up/);
+  }
   noFiles.add(copy.id);
   assert.equal((await api('DELETE', `/api/vms/${copy.id}`)).status, 200);
   assert.equal((await api('GET', `/api/vms/${copy.id}`)).status, 404);

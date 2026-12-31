@@ -26,7 +26,7 @@ function adoptKept(run) {
   db.vms.push({
     id: k.id, name: k.name, engine: 'qemu', os: k.spec.os || 'linux', arch: k.spec.arch, cpus: k.spec.cpus, memoryMB: k.spec.memoryMB,
     diskGB: k.spec.diskGB, firmware: k.spec.firmware, tpm: k.spec.tpm, ...(typeof k.spec.secureBoot === 'boolean' ? { secureBoot: k.spec.secureBoot } : {}), nic: k.spec.nic, display: k.spec.display,
-    diskBus: k.spec.diskBus, cdBus: k.spec.cdBus, disks: tpl?.disks || [], cloudInit: k.spec.cloudInit, portForwards: [], shares: [], usb: [],
+    diskBus: k.spec.diskBus, cdBus: k.spec.cdBus, disks: structuredClone(tpl?.disks || []), cloudInit: k.spec.cloudInit, portForwards: [], shares: [], usb: [],
     // it held untrusted code, so it stays without any network, also when its run had internet
     clipboard: false, audio: 'off', bootFromCd: false, autostart: false,
     isolated: true, network: { mode: 'none' },
@@ -51,8 +51,9 @@ sandboxRoutes.get('/api/sandbox/templates', (req, res) => {
 
 function sandboxRequest(b) {
   const tpls = sandboxTemplates();
-  const want = b.template || db.settings.sandboxTemplate;
-  const tpl = want ? tpls.find((t) => t.id === want || t.name === want) : tpls[0];
+  const want = b.template;
+  // the default may be deleted, or a VM again, since it was chosen
+  const tpl = want ? tpls.find((t) => t.id === want || t.name === want) : tpls.find((t) => t.id === db.settings.sandboxTemplate) || tpls[0];
   if (!tpl) {
     throw bad(want ? `No Linux template called "${want}". Templates: ${tpls.map((t) => t.name).join(', ') || 'none'}`
       : 'Make a Linux template first: Quick create Ubuntu, install your tools (git, node, python…), shut it down, then "Make template…".', 400);

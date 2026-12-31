@@ -58,6 +58,7 @@ const groupCalls = [];
 let drivers = false; // is virtio-win.iso in the library?
 const snaps = [{ name: `before-${'x'.repeat(33)}`, created: '2026-03-01T10:00:00.000Z', live: true, memoryBytes: GB }];
 let containersOut = null; // what the command that looks at the containers prints
+let serialLog = 'login: first line';
 let lastCommand = '';
 let updateScript = false; // the last command looked for updates
 const checks = []; // file checks
@@ -78,6 +79,7 @@ function runnerAnswer(url, method, body) {
   const vm = VMS.find((v) => v[0] === id);
   if (url.pathname.endsWith('/status') && vm) return vm[2];
   if (url.pathname === '/api/vms/aaaa0001/snapshots') return snaps;
+  if (url.pathname.endsWith('/log') && vm) return { serial: serialLog, command: 'qemu-system-aarch64 -name x' };
   if (/\/(snapshots|usb)$/.test(url.pathname)) return [];
   if (url.pathname === '/api/info') return { hostname: 'test-mac', hostArch: 'aarch64', platform: 'darwin', cpus: 10, memoryMB: 65536, freeMemoryMB: 20000, dataDir,
     engines: { qemu: { available: true, binaries: { aarch64: '/opt/homebrew/bin/qemu-system-aarch64', x86_64: '/opt/homebrew/bin/qemu-system-x86_64' }, swtpm: true }, tart: { available: true } }, accel: { aarch64: 'hvf', x86_64: 'tcg' }, network: { interfaces: [] }, awake, oldUsbCapture };
@@ -204,6 +206,23 @@ check("a bridged VM's page shows how to connect as soon as its address is known,
   }
 });
 
+check("a VM's page: text you selected in the log stays selected, and buttons stay the same ones, while nothing new comes in", async () => {
+  await open('#/vm/aaaa0001', 'Small Linux');
+  await page.until('the log', () => document.querySelector('#log').textContent === 'login: first line');
+  await page.run(() => {
+    window.firstTab = document.querySelector('#log-tabs button');
+    window.addLink = document.querySelector('.link-add button');
+    getSelection().selectAllChildren(document.querySelector('#log'));
+  });
+  await new Promise((r) => setTimeout(r, 5000)); // the page refreshes every 4 seconds
+  assert.deepEqual(await page.run(() => [getSelection().toString(), window.firstTab.isConnected, window.addLink.isConnected]), ['login: first line', true, true]);
+  serialLog += ' and a second one';
+  await page.until('what is new', () => /and a second one/.test(document.querySelector('#log').textContent));
+  await page.run(() => document.querySelector('#log-tabs [data-k=command]').click());
+  await page.until('the other log', () => /qemu-system/.test(document.querySelector('#log').textContent) && document.querySelector('#log-tabs .primary').dataset.k === 'command');
+  assert.deepEqual(page.problems, []);
+});
+
 check('VM cards: two lines of numbers and one row of buttons, at every width', async () => {
   await open('#/', 'Machines');
   await page.until('the numbers', () => document.querySelector('.live-stats')?.textContent.includes('Disk'));
@@ -263,9 +282,10 @@ check('phone: the first machine is on the first screen, and its buttons stay the
   assert.ok(await page.run(() => document.querySelector('.vm-card').getBoundingClientRect().top) < 420, 'the first card starts in the top half');
   assert.equal(await page.run(() => [...document.querySelectorAll('.page-head .btn')].filter((b) => b.getClientRects().length).map((b) => Math.round(b.getBoundingClientRect().top)).filter((y, i, all) => y !== all[0]).length), 0, 'one row of buttons');
   assert.equal(await page.run(() => getComputedStyle(document.querySelector('#runner-pill')).display), 'block', 'a flex box cuts a long name off without "…"');
-  await page.run(() => { window.firstButton = document.querySelector('.vm-card .btn'); });
+  await page.run(() => { window.firstButton = document.querySelector('.vm-card .btn'); window.firstChip = document.querySelector('[data-chip]'); });
   await new Promise((r) => setTimeout(r, 6000)); // the list refreshes every 5 seconds
   assert.ok(await page.run(() => window.firstButton.isConnected), 'the same button after a refresh');
+  assert.ok(await page.run(() => window.firstChip.isConnected), 'and the same tag');
   VMS[4][2].running = true;
   try {
     await page.until('a machine that started elsewhere', () => document.querySelector('.vm-card[data-id=aaaa0005] .status').textContent.includes('Running'));
@@ -1027,12 +1047,13 @@ check('sandbox: while something runs, a report you opened stays open, and the bu
       window.oldRow = document.querySelector('[data-fc=fck0000ccc2]');
       window.oldButton = document.querySelector('[data-cancel]');
     });
-    checks[0].shots = 1;
+    checks[0].shots = 70;
     sandboxRuns[0].durationSec = 65;
     await page.until('the new time', () => document.querySelector('[data-took]').textContent === '1 min 5 s');
     assert.equal(await page.run(() => window.oldButton.isConnected), true, 'the row was not replaced under a finger');
     await page.until('the list drawn again', () => !window.oldRow.isConnected);
     assert.equal(await page.run(() => document.querySelector('[data-fc=fck0000ccc2] details').open), true);
+    assert.deepEqual(await page.run(() => { const all = [...document.querySelectorAll('[data-fc] img')].map((i) => i.alt); return [all.length, all[0], all.at(-1)]; }), [60, 'Screenshot 11', 'Screenshot 70'], 'the newest ones');
   } finally {
     checks.length = 0;
     sandboxRuns.length = 0;

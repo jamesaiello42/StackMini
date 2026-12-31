@@ -274,6 +274,12 @@ test('file check: more time is added up to an hour in all, and only while the fi
   assert.throws(() => changeTime('fck00000000', { finish: true }), (e) => e.status >= 400);
 });
 
+test('file check: the longest check gets screenshots until its end', async () => {
+  const { SHOT_EVERY_MS, MAX_SHOTS, shot } = await import('../src/filecheck.js');
+  assert.ok(MAX_SHOTS * SHOT_EVERY_MS > 3600e3);
+  assert.throws(() => shot('fck00000000', MAX_SHOTS), /no such screenshot/, 'a number this high can be asked for');
+});
+
 test('file check: its page gets the run, the time and the log; nobody takes over a check that is not running', async () => {
   const { createRun, liveView, tookOver, cancelRun, deleteRun } = await import('../src/filecheck.js');
   const r = createRun({ fileName: 'a.exe', template: { id: 'tpl00001', name: 'tpl', spec: { os: 'windows' } } });
