@@ -153,6 +153,7 @@ export async function newVmModal(presetOs = 'linux') {
       el.onclick = () => { if (!el.classList.contains('disabled')) { os = el.dataset.os; draw(); } };
     });
     $$('[data-src]', m.root).forEach((b) => (b.onclick = () => { src = b.dataset.src; draw(); }));
+    $('#start-now', m.root).closest('label').classList.toggle('hidden', os === 'macos'); // it is installed first, which takes long
     const verSel = $('[name=winVersion]', m.root);
     if (verSel) verSel.onchange = () => { winVer = verSel.value; draw(); };
     const localBox = $('[name=localAccount]', m.root);
@@ -213,6 +214,9 @@ export async function newVmModal(presetOs = 'linux') {
       const startNow = $('#start-now', m.root).checked;
       $('#modal-root').innerHTML = '';
       toast(`Created ${vm.name}`, 'ok');
+      // now, not after the wait for the drivers: by then you may be on another page
+      location.hash = `#/vm/${vm.id}`;
+      window.dispatchEvent(new HashChangeEvent('hashchange')); // open it now; the router answers this
       if (body.sourceImage) {
         toast('Converting the disk image in the background…');
       } else if (startNow && os !== 'macos') {
@@ -221,8 +225,6 @@ export async function newVmModal(presetOs = 'linux') {
       } else if (os === 'macos') {
         toast('macOS is installing in the background. This can take 20–40 minutes.');
       }
-      location.hash = `#/vm/${vm.id}`;
-      window.dispatchEvent(new HashChangeEvent('hashchange')); // open it now; the router answers this
     } catch (err) {
       $('#create-error').textContent = err.message;
       btn.disabled = false;

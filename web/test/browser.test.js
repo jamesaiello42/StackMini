@@ -55,6 +55,7 @@ let oldUsbCapture = false;
 
 let commandPolls = 0;
 const groupCalls = [];
+let drivers = false; // is virtio-win.iso in the library?
 const snaps = [{ name: `before-${'x'.repeat(33)}`, created: '2026-03-01T10:00:00.000Z', live: true, memoryBytes: GB }];
 let containersOut = null; // what the command that looks at the containers prints
 let lastCommand = '';
@@ -84,7 +85,7 @@ function runnerAnswer(url, method, body) {
     return { host: { cpuPct: 12, memoryMB: 65536, usedMemoryMB: 40000, freeMemoryMB: 25536, cachedMemoryMB: 9000, load: [1.2, 1.1, 1] },
       vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], { running: v[2].running, ...v[3] }])) };
   }
-  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'Win11_25H2_English_Arm64.iso', size: 5 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }] };
+  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'Win11_25H2_English_Arm64.iso', size: 5 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }, ...(drivers ? [{ name: 'virtio-win.iso', size: GB, kind: 'iso' }] : [])] };
   if (url.pathname === '/api/power') return { supported: true, source: 'ups', percent: 80, present: true };
   if (url.pathname.endsWith('/health')) return health;
   if (url.pathname === '/api/usb/devices') return { available: true, devices: usbDevices };
@@ -1177,6 +1178,34 @@ check('creating a VM opens its page; a shared folder and Remote Desktop show up 
   await open('#/vm/aaaa0007', 'Imported');
   await page.run(() => document.querySelector('#rdp-on').click());
   await page.until('Remote Desktop to be on', () => !!document.querySelector('#rdp-off'));
+  assert.deepEqual(page.problems, []);
+});
+
+check('New machine: waiting for the Windows drivers never pulls you back from another page; old Windows needs none', async () => {
+  const create = async (name, version) => {
+    await open('#/', 'Machines');
+    await page.run(() => { window.open = () => null; document.querySelector('#new-vm').click(); });
+    await page.until('the New machine dialog', () => !!document.querySelector('[data-os=windows]'));
+    await page.run((n, v) => {
+      document.querySelector('[data-os=windows]').click();
+      const pick = document.querySelector('#wizard [name=winVersion]');
+      pick.value = v;
+      pick.dispatchEvent(new Event('change'));
+      document.querySelector('#wizard [name=name]').value = n;
+      document.querySelector('#create').click();
+    }, name, version);
+    await page.until(`the page of ${name}`, (n) => document.querySelector('#view h1')?.textContent.includes(n), name);
+    return page.run(() => location.hash.split('/').pop());
+  };
+  const started = async (id) => { for (let i = 0; i < 80 && !groupCalls.includes(`${id} start`); i++) await new Promise((r) => setTimeout(r, 100)); return groupCalls.includes(`${id} start`); };
+  assert.ok(await started(await create('Older PC', 'xp')), 'Windows XP starts without the drivers');
+  const id = await create('Newer PC', '11');
+  await open('#/', 'Machines');
+  assert.ok(!groupCalls.includes(`${id} start`), 'it waits for the drivers');
+  drivers = true;
+  assert.ok(await started(id));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await page.run(() => location.hash), '#/', 'still on the page you went to');
   assert.deepEqual(page.problems, []);
 });
 

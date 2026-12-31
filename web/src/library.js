@@ -1,7 +1,7 @@
 // The image library (ISOs, disk images, appliances), storage locations and the folder browser.
 import express from 'express';
 import { CATALOG, resolveEntry } from './catalog.js';
-import { LONG, db, runner, wrap, bad, runnerStream } from './core.js';
+import { LONG, OLD_WINDOWS, db, runner, wrap, bad, runnerStream } from './core.js';
 import { LIB_RE, cleanLocation, cleanName } from './names.js';
 
 export const libraryRoutes = express.Router();
@@ -21,9 +21,10 @@ export const inLibrary = (name) => library.isos.some((i) => i.name === name);
 
 // Windows needs the VirtIO drivers to get network (and VirtIO disks) during Setup: the runner puts
 // them on a disc Setup reads by itself, taken from virtio-win.iso. Fetch that ISO for the first
-// Windows VM, so it's there without anyone having to know about it.
+// Windows VM, so it's there without anyone having to know about it. Windows 7 and older get an
+// older PC, whose network card they know themselves.
 export async function ensureVirtioDrivers(vm) {
-  if (vm.os !== 'windows' || !library.known) return false;
+  if (vm.os !== 'windows' || OLD_WINDOWS.includes(vm.winVersion) || !library.known) return false;
   if (library.isos.some((i) => /^virtio-win.*\.iso$/i.test(i.name))) return false;
   if (library.downloads.some((d) => /^virtio-win/i.test(d.name) && d.state === 'downloading')) return true;
   const entry = CATALOG.find((c) => c.id === 'virtio-win');
