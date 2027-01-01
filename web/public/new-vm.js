@@ -92,6 +92,17 @@ function archHint(root, os) {
   update();
 }
 
+/** What an older Windows gets, and what to expect of it. src: 'iso' or 'disk'. */
+function legacyHint(winVer, src) {
+  const is9x = winVer === '9x';
+  return `<div class="hint">${[
+    `${is9x ? 'Windows 95, 98 and Me get' : `${LEGACY_LABEL[winVer]} gets`} an older PC it has drivers for: ${LEGACY_HARDWARE[winVer]}. Setup asks for the account itself.`,
+    is9x && 'These systems get no security fixes, so choose <b>No network</b> unless you need one.',
+    is9x && src === 'disk' && 'An imported Windows 98 first sets up its new hardware by itself: its first starts look like Windows Setup and take a few minutes.',
+    'On Apple Silicon it is emulated, so expect it to be slow. <b>Windows 11 on ARM is much faster</b>, and runs most x64 apps itself (its built-in Prism emulation).',
+  ].filter(Boolean).join(' ')}</div>`;
+}
+
 export async function newVmModal(presetOs = 'linux') {
   state.isos = (await api('GET', '/api/isos').catch(() => ({ isos: [] }))).isos;
   const host = state.host || {};
@@ -136,7 +147,7 @@ export async function newVmModal(presetOs = 'linux') {
         If setup says the PC doesn't meet requirements, press Shift+F10 and run <code>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1</code> (same for BypassSecureBootCheck and BypassRAMCheck), then go back.
         To skip the online account without the option below, press Shift+F10 at the network screen and run <code>start ms-cxh:localonly</code>.</div>`}
       <label>Windows version<select name="winVersion">${opt(...WIN_VERSIONS, winVer)}</select></label>
-      ${legacyWin ? `<div class="hint">${winVer === '9x' ? 'Windows 95, 98 and Me get' : `${LEGACY_LABEL[winVer]} gets`} an older PC it has drivers for: ${LEGACY_HARDWARE[winVer]}. Setup asks for the account itself.${winVer === '9x' ? ' These systems get no security fixes, so choose <b>No network</b> unless you need one.' : ''}${winVer === '9x' && src === 'disk' ? ' An imported Windows 98 first sets up its new hardware by itself: its first starts look like Windows Setup and take a few minutes.' : ''} On Apple Silicon it is emulated, so expect it to be slow. <b>Windows 11 on ARM is much faster</b>, and runs most x64 apps itself (its built-in Prism emulation).</div>` : ''}
+      ${legacyWin ? legacyHint(winVer, src) : ''}
       ${src === 'iso' && !legacyWin ? `<label class="check"><input type="checkbox" name="localAccount" checked> Local account (skip Microsoft account)</label>
       <div class="grid3" id="local-account-fields">
         <label>Windows user name<input name="localUser" value="user" maxlength="20" autocomplete="off"></label>
