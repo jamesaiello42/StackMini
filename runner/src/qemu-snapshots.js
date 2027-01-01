@@ -21,13 +21,13 @@ import { copyWhole, writeWhole } from './durable.js';
 // snapshot, like VirtualBox and VMware), it also holds the VM's memory and device state, and
 // restoring it puts the VM back exactly where it was, running.
 const SNAP_RE = /^[\w.\-]{1,40}$/;
-/** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers, tpm } (samemachine.js). */
+/** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers, tpm, shares } (samemachine.js). */
 const hadFile = (p, name) => path.join(p.snapDir, `${name}.had.json`);
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 /** The same of the VM as it runs. All but machine are missing when an older StackMini started it. */
 async function hasNow(s, p) {
-  const { usb, drivers, tpm } = readJson(`${p.stateInfo}.next`) || {};
-  return { machine: await runningMachine(s), usb, drivers, tpm };
+  const { usb, drivers, tpm, shares } = readJson(`${p.stateInfo}.next`) || {};
+  return { machine: await runningMachine(s), usb, drivers, tpm, shares };
 }
 
 export async function listSnapshots(id) {
@@ -202,6 +202,7 @@ async function otherHardware(p, name) {
   if (had.machine && now.machine && had.machine !== now.machine) return 'QEMU was updated after this snapshot was taken';
   const ids = (usb) => usb.map((d) => `${d.vendorId}:${d.productId}`).join();
   if (had.usb && now.usb && ids(had.usb) !== ids(now.usb)) return 'The VM had other USB devices at its start when this snapshot was taken';
+  if (had.shares && now.shares && had.shares.some((g) => !now.shares.some((n) => n.slot === g.slot))) return 'The VM had a shared folder that was removed after this snapshot was taken';
   return had.drivers && now.drivers === false ? 'The disc with the Windows drivers was in the VM when this snapshot was taken' : null;
 }
 

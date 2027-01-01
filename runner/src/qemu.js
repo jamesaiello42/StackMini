@@ -387,7 +387,7 @@ async function tpmFor(spec, p, { bin, accel, password, had }) {
   return { tpm: tpmWarning ? false : await startTpm(p, password), tpmDevice, tpmWarning };
 }
 
-/** like: what the VM had when a live snapshot was taken, for loading that: { machine, usb, drivers, tpm } (samemachine.js). */
+/** like: what the VM had when a live snapshot was taken, for loading that: { machine, usb, drivers, tpm, shares } (samemachine.js). */
 async function launch(spec, { paused = false, shareChange = false, like = null } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
@@ -436,8 +436,12 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   // same devices as when it was saved, whatever disc went in or out since (older versions didn't note it)
   else if ((had?.drivers ?? (spec.os === 'windows' && spec.iso && spec.bootFromCd !== false)) && fs.existsSync(driversFile)) drivers = { file: driversFile };
   // shared folders removed while the VM ran stay as empty devices until it really restarts
-  const ghostShares = !spec.isolated && (fs.existsSync(p.state) || shareChange) ? removedShares(spec.id) : [];
-  if (!fs.existsSync(p.state) && !shareChange) setRemovedShares(spec.id, []);
+  // (a live snapshot's memory also has a place for the ones removed since)
+  if (!fs.existsSync(p.state) && !shareChange) {
+    const taken = new Set(shareSlots(spec.shares).map((x) => x.slot));
+    setRemovedShares(spec.id, spec.isolated ? [] : (like?.shares || []).filter((g) => !taken.has(g.slot)));
+  }
+  const ghostShares = spec.isolated ? [] : removedShares(spec.id);
   const emptyShare = path.join(p.dir, 'removed-share');
   if (ghostShares.length) fs.mkdirSync(emptyShare, { recursive: true, mode: 0o500 });
   const argsWith = (vdagent) => buildArgs(spec, { p, accel, geometry, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent, platform: process.platform, keyFile: encrypted ? keyFile : null });
@@ -484,7 +488,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   if (block.warning && !warning) warning = block.warning;
   const cmd = [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), nameless: namelessHashes(plainArgs), usb: spec.usb || [], drivers: !!drivers.file, tpm: tpm && (tpmDevice || true), ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), nameless: namelessHashes(plainArgs), usb: spec.usb || [], drivers: !!drivers.file, shares: [...shareSlots(spec.shares).map(({ sh, slot }) => ({ tag: sh.tag, slot })), ...ghostShares], tpm: tpm && (tpmDevice || true), ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);

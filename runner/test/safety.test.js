@@ -1081,6 +1081,22 @@ test('a suspended VM goes on after a rename, other discs, other USB devices and 
   await stop('goeson01', { force: true });
   await start(spec, { paused: true, like: { machine: 'pc-q35-8.1', usb: [], drivers: true } });
   assert.match(command(), /-machine pc-q35-8\.1 .*win-drivers\.iso/, 'for a live snapshot: what the VM had when it was taken');
+  await stop('goeson01', { force: true });
+
+  // shared folders removed since the snapshot stay as empty devices: its memory has a place for them
+  const shares = [{ tag: 'kept', path: dir, slot: 1 }];
+  const hadShares = [{ tag: 'old', slot: 0 }, { tag: 'kept', slot: 1 }];
+  const linux = { ...spec, os: 'linux', bootFromCd: false, shares };
+  await start(linux, { paused: true, like: { machine: null, usb: [], drivers: false, shares: hadShares } });
+  assert.match(command(), /path=\S*removed-share,\S*readonly=on -device virtio-9p-pci,id=share0,fsdev=fs0,mount_tag=old,/);
+  assert.match(command(), /id=share1,fsdev=fs1,mount_tag=kept,/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(`${p.stateInfo}.next`, 'utf8')).shares.map((x) => x.slot).sort(), [0, 1], 'noted for the next snapshot');
+  await suspend('goeson01');
+  assert.equal((await start(linux)).resumed, true);
+  assert.match(command(), /mount_tag=old,.*-incoming/, 'and after a suspend');
+  await stop('goeson01', { force: true });
+  await start(linux);
+  assert.doesNotMatch(command(), /mount_tag=old/, 'gone at a real start');
 
   await stop('goeson01', { force: true });
 
@@ -1110,8 +1126,9 @@ test('a live snapshot from before a QEMU update is refused while the VM runs wit
     [{ machine: 'virt-10.1', usb: [], drivers: false }, /QEMU was updated.*Shut the VM down/],
     [{ machine: 'virt-10.2', usb: [stick], drivers: false }, /other USB devices.*Shut the VM down/],
     [{ machine: 'virt-10.2', usb: [], drivers: true }, /Windows drivers.*Shut the VM down/],
+    [{ machine: 'virt-10.2', usb: [], drivers: false, shares: [{ tag: 'a', slot: 0 }] }, /shared folder that was removed.*Shut the VM down/],
   ]) {
-    fs.writeFileSync(`${p.stateInfo}.next`, JSON.stringify({ usb: [], drivers: false }));
+    fs.writeFileSync(`${p.stateInfo}.next`, JSON.stringify({ usb: [], drivers: false, shares: [] }));
     fs.writeFileSync(path.join(p.snapDir, 'before.had.json'), JSON.stringify(had));
     await assert.rejects(restoreSnapshot('oldsnap1', 'before'), (e) => e.status === 409 && why.test(e.message));
     assert.deepEqual(asked.splice(0).map(([what]) => what), ['qom-get']);
