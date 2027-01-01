@@ -1026,8 +1026,8 @@ test('a suspended VM goes on after a rename, other discs, other USB devices and 
   await start({ ...spec, usb: [stick] });
   assert.match(command(), /-machine q35 .*usb-host/, 'a real start has the newest machine and the chosen USB devices');
   await stop('goeson01', { force: true });
-  await start(spec, { paused: true, machine: 'pc-q35-8.1' });
-  assert.match(command(), /-machine pc-q35-8\.1 /, "a live snapshot's own machine");
+  await start(spec, { paused: true, like: { machine: 'pc-q35-8.1', usb: [], drivers: true } });
+  assert.match(command(), /-machine pc-q35-8\.1 .*win-drivers\.iso/, 'for a live snapshot: what the VM had when it was taken');
 });
 
 test('a live snapshot from before a QEMU update is refused while the VM runs with the new one, and nothing stops', async (t) => {
@@ -1036,9 +1036,17 @@ test('a live snapshot from before a QEMU update is refused while the VM runs wit
   tools(t, { 'qemu-img': `echo '{"snapshots": [{"name": "before", "date-sec": 1, "vm-state-size": 5}]}'` });
   fs.writeFileSync(p.disk, '');
   fs.mkdirSync(p.snapDir);
-  fs.writeFileSync(path.join(p.snapDir, 'before.machine'), 'virt-10.1');
-  await assert.rejects(restoreSnapshot('oldsnap1', 'before'), (e) => e.status === 409 && /QEMU was updated.*Shut the VM down/.test(e.message));
-  assert.deepEqual(asked.map(([what]) => what), ['qom-get']);
+  const stick = { vendorId: '0bda', productId: '2838' };
+  for (const [had, why] of [
+    [{ machine: 'virt-10.1', usb: [], drivers: false }, /QEMU was updated.*Shut the VM down/],
+    [{ machine: 'virt-10.2', usb: [stick], drivers: false }, /other USB devices.*Shut the VM down/],
+    [{ machine: 'virt-10.2', usb: [], drivers: true }, /Windows drivers.*Shut the VM down/],
+  ]) {
+    fs.writeFileSync(`${p.stateInfo}.next`, JSON.stringify({ usb: [], drivers: false }));
+    fs.writeFileSync(path.join(p.snapDir, 'before.had.json'), JSON.stringify(had));
+    await assert.rejects(restoreSnapshot('oldsnap1', 'before'), (e) => e.status === 409 && why.test(e.message));
+    assert.deepEqual(asked.splice(0).map(([what]) => what), ['qom-get']);
+  }
 });
 
 test('the network cable stays as the page says it is when a saved memory comes back', async () => {

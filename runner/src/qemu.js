@@ -379,15 +379,16 @@ async function tpmFor(spec, p, { bin, accel, password }) {
   return { tpm: tpmWarning ? false : await startTpm(p, password), tpmDevice, tpmWarning };
 }
 
-/** machine: the exact one to start, for a live snapshot that was taken with it (samemachine.js). */
-async function launch(spec, { paused = false, shareChange = false, machine = null } = {}) {
+/** like: what the VM had when a live snapshot was taken, for loading that: { machine, usb, drivers } (samemachine.js). */
+async function launch(spec, { paused = false, shareChange = false, like = null } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
   const resuming = fs.existsSync(p.state);
   let saved = null;
   if (resuming) try { saved = JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')); } catch {}
+  const had = saved || like;
   // "At every start" may have been ticked or unticked since: that is for the next real start
-  if (saved?.usb) spec = { ...spec, usb: saved.usb };
+  if (had?.usb) spec = { ...spec, usb: had.usb };
   // an isolated VM starts locked down, whatever its saved settings say (see isolation.js)
   if (spec.isolated) {
     if (shareChange) throw Object.assign(new Error("This VM is isolated, so it can't have shared folders."), { status: 409 });
@@ -420,9 +421,9 @@ async function launch(spec, { paused = false, shareChange = false, machine = nul
   // Windows installer: a disc with the VirtIO drivers where Setup finds them by itself
   let drivers = {};
   const driversFile = path.join(p.dir, DRIVERS_ISO);
-  if (!resuming) drivers = await windowsDriversDisc(spec, p.dir).catch((e) => ({ warning: `Couldn't prepare the VirtIO drivers for Windows Setup: ${e.message}` }));
+  if (!resuming && !like) drivers = await windowsDriversDisc(spec, p.dir).catch((e) => ({ warning: `Couldn't prepare the VirtIO drivers for Windows Setup: ${e.message}` }));
   // same devices as when it was saved, whatever disc went in or out since (older versions didn't note it)
-  else if ((saved?.drivers ?? (spec.os === 'windows' && spec.iso && spec.bootFromCd !== false)) && fs.existsSync(driversFile)) drivers = { file: driversFile };
+  else if ((had?.drivers ?? (spec.os === 'windows' && spec.iso && spec.bootFromCd !== false)) && fs.existsSync(driversFile)) drivers = { file: driversFile };
   // shared folders removed while the VM ran stay as empty devices until it really restarts
   const ghostShares = !spec.isolated && (fs.existsSync(p.state) || shareChange) ? removedShares(spec.id) : [];
   if (!fs.existsSync(p.state) && !shareChange) setRemovedShares(spec.id, []);
@@ -460,7 +461,7 @@ async function launch(spec, { paused = false, shareChange = false, machine = nul
   } else if (paused) {
     args.push('-S'); // CPUs stay stopped until told to run (used to load a snapshot first)
   }
-  const exact = withMachine(args, machine || (resuming ? machineInState(p.state) : null));
+  const exact = withMachine(args, resuming ? machineInState(p.state) : like?.machine);
   const launchArgs = resuming ? withoutUsbSound(exact) : exact; // the sound comes back once the state is loaded
   const env = { ...process.env };
   // -daemonize forks without exec. On macOS, Hypervisor.framework later sets up Objective-C

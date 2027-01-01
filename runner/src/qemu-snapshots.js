@@ -21,8 +21,14 @@ import { copyWhole, writeWhole } from './durable.js';
 // snapshot, like VirtualBox and VMware), it also holds the VM's memory and device state, and
 // restoring it puts the VM back exactly where it was, running.
 const SNAP_RE = /^[\w.\-]{1,40}$/;
-/** Where a live snapshot's exact machine is noted: its memory loads into no other (samemachine.js). */
-const machineFile = (p, name) => path.join(p.snapDir, `${name}.machine`);
+/** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers } (samemachine.js). */
+const hadFile = (p, name) => path.join(p.snapDir, `${name}.had.json`);
+const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+/** The same of the VM as it runs. usb and drivers are missing when an older StackMini started it. */
+async function hasNow(s, p) {
+  const { usb, drivers } = readJson(`${p.stateInfo}.next`) || {};
+  return { machine: await runningMachine(s), usb, drivers };
+}
 
 export async function listSnapshots(id) {
   const p = paths(id);
@@ -96,8 +102,7 @@ export async function createSnapshot(id, name) {
       const mem = await s.cmd('query-memory-size-summary');
       roomForMemory(mem['base-memory'] + (mem['plugged-memory'] || 0), freeBytes(p.dir));
       keepVars();
-      const machine = await runningMachine(s);
-      if (machine) writeWhole(machineFile(p, name), machine);
+      writeWhole(hadFile(p, name), JSON.stringify(await hasNow(s, p)));
       await endAtRestart(s, id);
       liveUsb = await unplugLiveUsb(s);
       sound = await unplugSound(s, p);
@@ -145,7 +150,7 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
       const putBack = () => { if (before) writeWhole(p.vars, before); };
       if (fs.existsSync(vars)) copyWhole(vars, p.vars);
       const startAndLoad = async (withSpec) => {
-        const started = await start(withSpec, { paused: true, machine: savedMachine(p, name) }).catch((e) => { putBack(); throw e; });
+        const started = await start(withSpec, { paused: true, like: readJson(hadFile(p, name)) }).catch((e) => { putBack(); throw e; });
         try {
           await loadLive(id, name);
         } catch (e) {
@@ -173,28 +178,31 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
     return { ok: true, live: false };
   }
   // running: load memory and disks in place (the firmware's variables come back with memory)
-  const machine = savedMachine(p, name);
-  const now = machine && await machineOf(p);
-  if (now && now !== machine) throw err409('QEMU was updated after this snapshot was taken, and the VM runs with the new version, which can\'t load it. Shut the VM down, then restore the snapshot.');
+  const why = await otherHardware(p, name);
+  if (why) throw err409(`${why}, so it can't be loaded while the VM is on. Shut the VM down, then restore the snapshot.`);
   try {
     await loadLive(id, name);
   } catch (e) {
-    const why = `Couldn't restore the snapshot: ${whyNotSaved(e.message)}.`;
-    if (!e.undo) throw err409(`${why} The VM goes on as it was.`);
+    const failed = `Couldn't restore the snapshot: ${whyNotSaved(e.message)}.`;
+    if (!e.undo) throw err409(`${failed} The VM goes on as it was.`);
     const { said } = await turnOffAndPutBack(id, e);
     fs.rmSync(p.paused, { force: true });
-    throw err409(`${why} Its hardware may have changed since. The VM had to be turned off. ${said}`);
+    throw err409(`${failed} Its hardware may have changed since. The VM had to be turned off. ${said}`);
   }
   fs.rmSync(p.paused, { force: true });
   return { ok: true, live: true };
 }
 
-function savedMachine(p, name) {
-  try { return fs.readFileSync(machineFile(p, name), 'utf8'); } catch { return null; }
-}
-async function machineOf(p) {
+/** Why the running VM can't load this live snapshot, or null. Started for it, the VM gets what it had then. */
+async function otherHardware(p, name) {
+  const had = readJson(hadFile(p, name));
+  if (!had) return null;
   const s = await QmpSession.open(p.qmp);
-  try { return await runningMachine(s); } finally { s.close(); }
+  const now = await hasNow(s, p).finally(() => s.close());
+  if (had.machine && now.machine && had.machine !== now.machine) return 'QEMU was updated after this snapshot was taken';
+  const ids = (usb) => usb.map((d) => `${d.vendorId}:${d.productId}`).join();
+  if (had.usb && now.usb && ids(had.usb) !== ids(now.usb)) return 'The VM had other USB devices at its start when this snapshot was taken';
+  return had.drivers && now.drivers === false ? 'The disc with the Windows drivers was in the VM when this snapshot was taken' : null;
 }
 
 // What QEMU says when it refuses before it has changed anything.
@@ -288,6 +296,6 @@ export async function deleteSnapshot(id, name) {
     });
   }
   fs.rmSync(path.join(p.snapDir, `${name}.vars.fd`), { force: true });
-  fs.rmSync(machineFile(p, name), { force: true });
+  fs.rmSync(hadFile(p, name), { force: true });
   return { ok: true };
 }
