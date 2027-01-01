@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { parseCpuTime, parseVmStat, parseMeminfo } from '../src/stats.js';
+import { spawn, spawnSync } from 'node:child_process';
+import { parseCpuTime, parseVmStat, parseMeminfo, processStats, hostStats } from '../src/stats.js';
 
 test('ps cpu time parsing (Linux and macOS formats)', () => {
   assert.equal(parseCpuTime('00:01:05'), 65);
@@ -47,6 +47,25 @@ test('CPU limit: a capped process gets about its share, and is never left stoppe
     assert.notEqual(fs.existsSync(`/proc/${child.pid}/stat`) ? fs.readFileSync(`/proc/${child.pid}/stat`, 'utf8').split(' ')[2] : 'R', 'T');
   } finally {
     child.kill('SIGKILL');
+  }
+});
+
+test('CPU: a second question right after the first gets the same answer, not 0% or 140%', async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => { const until = Date.now() + 40; while (Date.now() < until); }, 80)']);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const ask = async () => ({ vm: (await processStats([child.pid]))[child.pid].cpuPct, host: hostStats().cpuPct });
+  try {
+    await wait(300);
+    assert.equal((await ask()).vm, null, 'nothing to compare with yet');
+    await wait(1100);
+    const first = await ask();
+    assert.ok(first.vm > 15 && first.vm < 90, `about half a CPU, not ${first.vm}%`);
+    for (let i = 0; i < 5; i++) {
+      await wait(7);
+      assert.deepEqual(await ask(), first);
+    }
+  } finally {
+    child.kill();
   }
 });
 

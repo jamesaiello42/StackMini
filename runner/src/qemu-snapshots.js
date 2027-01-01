@@ -11,6 +11,8 @@ import { start, stop } from './qemu.js';
 import { restoreCable } from './qemu-live.js';
 import { endAtRestart } from './freshrestart.js';
 import { unplugSound, plugSound } from './usbsound.js';
+import { unplugLiveUsb, plugLiveUsb } from './usb.js';
+import { runningMachine } from './samemachine.js';
 import { whyNotSaved } from './save-errors.js';
 import { copyWhole, writeWhole } from './durable.js';
 
@@ -19,6 +21,8 @@ import { copyWhole, writeWhole } from './durable.js';
 // snapshot, like VirtualBox and VMware), it also holds the VM's memory and device state, and
 // restoring it puts the VM back exactly where it was, running.
 const SNAP_RE = /^[\w.\-]{1,40}$/;
+/** Where a live snapshot's exact machine is noted: its memory loads into no other (samemachine.js). */
+const machineFile = (p, name) => path.join(p.snapDir, `${name}.machine`);
 
 export async function listSnapshots(id) {
   const p = paths(id);
@@ -85,19 +89,24 @@ export async function createSnapshot(id, name) {
     if (crypt.isEncrypted(id)) throw err409("Encrypted VMs can't take live snapshots (their memory would be saved unencrypted). Shut it down and take the snapshot then.");
     const s = await QmpSession.open(p.qmp);
     let sound = false;
+    let liveUsb = [];
     try {
       const nodes = await diskNodes(s, id);
       if (!nodes.length) throw new Error('no disks found');
       const mem = await s.cmd('query-memory-size-summary');
       roomForMemory(mem['base-memory'] + (mem['plugged-memory'] || 0), freeBytes(p.dir));
       keepVars();
+      const machine = await runningMachine(s);
+      if (machine) writeWhole(machineFile(p, name), machine);
       await endAtRestart(s, id);
+      liveUsb = await unplugLiveUsb(s);
       sound = await unplugSound(s, p);
       await runJob(s, 'snapshot-save', { tag: name, vmstate: nodes[0].node, devices: nodes.map((n) => n.node) });
     } catch (e) {
       throw err409(`Couldn't take a live snapshot: ${whyNotSaved(e.message)}. You can still take one while the VM is shut down.`);
     } finally {
       if (sound) await plugSound(s);
+      await plugLiveUsb(s, liveUsb);
       s.close();
     }
   } else {
@@ -136,7 +145,7 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
       const putBack = () => { if (before) writeWhole(p.vars, before); };
       if (fs.existsSync(vars)) copyWhole(vars, p.vars);
       const startAndLoad = async (withSpec) => {
-        const started = await start(withSpec, { paused: true }).catch((e) => { putBack(); throw e; });
+        const started = await start(withSpec, { paused: true, machine: savedMachine(p, name) }).catch((e) => { putBack(); throw e; });
         try {
           await loadLive(id, name);
         } catch (e) {
@@ -164,6 +173,9 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
     return { ok: true, live: false };
   }
   // running: load memory and disks in place (the firmware's variables come back with memory)
+  const machine = savedMachine(p, name);
+  const now = machine && await machineOf(p);
+  if (now && now !== machine) throw err409('QEMU was updated after this snapshot was taken, and the VM runs with the new version, which can\'t load it. Shut the VM down, then restore the snapshot.');
   try {
     await loadLive(id, name);
   } catch (e) {
@@ -175,6 +187,14 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
   }
   fs.rmSync(p.paused, { force: true });
   return { ok: true, live: true };
+}
+
+function savedMachine(p, name) {
+  try { return fs.readFileSync(machineFile(p, name), 'utf8'); } catch { return null; }
+}
+async function machineOf(p) {
+  const s = await QmpSession.open(p.qmp);
+  try { return await runningMachine(s); } finally { s.close(); }
 }
 
 // What QEMU says when it refuses before it has changed anything.
@@ -190,6 +210,7 @@ async function loadLive(id, name) {
   const p = paths(id);
   const s = await QmpSession.open(p.qmp);
   let sound = false;
+  let liveUsb = [];
   try {
     const nodes = [];
     for (const n of await diskNodes(s, id)) if ((await diskSnapshots(n.file)).includes(name)) nodes.push(n);
@@ -203,11 +224,13 @@ async function loadLive(id, name) {
     try {
       // it goes on by itself after loading, connected if it was when the snapshot was taken: not before the cable is right
       if (wasRunning && fs.existsSync(p.linkDown)) await s.cmd('stop');
+      liveUsb = await unplugLiveUsb(s);
       sound = await unplugSound(s, p);
       await runJob(s, 'snapshot-load', { tag: name, vmstate: devices[0], devices });
     } catch (e) {
       if (!NOTHING_LOADED.test(e.message)) throw Object.assign(e, { undo });
       if (sound) await plugSound(s);
+      await plugLiveUsb(s, liveUsb);
       if (wasRunning) await s.cmd('cont');
       await dropUndo();
       throw e;
@@ -216,6 +239,7 @@ async function loadLive(id, name) {
     await restoreCable(s, p);
     if ((await s.cmd('query-status')).status !== 'running') await s.cmd('cont');
     if (sound) await plugSound(s);
+    await plugLiveUsb(s, liveUsb);
   } finally {
     s.close();
   }
@@ -264,5 +288,6 @@ export async function deleteSnapshot(id, name) {
     });
   }
   fs.rmSync(path.join(p.snapDir, `${name}.vars.fd`), { force: true });
+  fs.rmSync(machineFile(p, name), { force: true });
   return { ok: true };
 }

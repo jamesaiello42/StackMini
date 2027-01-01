@@ -7,12 +7,13 @@ import path from 'node:path';
 import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readPid, sleep, bad } from './util.js';
 import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
-import { persistentUsbArgs } from './usb.js';
+import { persistentUsbArgs, unplugLiveUsb, plugLiveUsb } from './usb.js';
+import { machineInState, withMachine } from './samemachine.js';
 import { identity } from './disguise.js';
 import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub } from './network.js';
 import { hostBlock } from './hostblock.js';
 import { removeVmDir, inside } from './storage.js';
-import { windowsDriversDisc, legacyWindows, LEGACY_NAME } from './windrivers.js';
+import { windowsDriversDisc, DRIVERS_ISO, legacyWindows, LEGACY_NAME } from './windrivers.js';
 import { rdpForward, rdpPort } from './rdp.js';
 import { moveToTrash } from './trash.js';
 import * as isolation from './isolation.js';
@@ -120,6 +121,8 @@ export function looseHashes(args) {
     : x.replace(/,lcyls=\d+,lheads=\d+,lsecs=\d+$/, ''))); // only the BIOS reads these (oldWindowsDisk), and a saved state loads with or without them
   return { args: argsHash(plain), base: baseArgsHash(plain) };
 }
+/** And without the VM's name, which is no hardware: a VM that is suspended, or will be, can be renamed. */
+const namelessHashes = (args) => looseHashes(args.filter((x, i) => x !== '-name' && args[i - 1] !== '-name'));
 
 /**
  * The same for a file check's VM and the ready copy it wakes from (readycopy.js): two VMs with the
@@ -376,9 +379,15 @@ async function tpmFor(spec, p, { bin, accel, password }) {
   return { tpm: tpmWarning ? false : await startTpm(p, password), tpmDevice, tpmWarning };
 }
 
-async function launch(spec, { paused = false, shareChange = false } = {}) {
+/** machine: the exact one to start, for a live snapshot that was taken with it (samemachine.js). */
+async function launch(spec, { paused = false, shareChange = false, machine = null } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
+  const resuming = fs.existsSync(p.state);
+  let saved = null;
+  if (resuming) try { saved = JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')); } catch {}
+  // "At every start" may have been ticked or unticked since: that is for the next real start
+  if (saved?.usb) spec = { ...spec, usb: saved.usb };
   // an isolated VM starts locked down, whatever its saved settings say (see isolation.js)
   if (spec.isolated) {
     if (shareChange) throw Object.assign(new Error("This VM is isolated, so it can't have shared folders."), { status: 409 });
@@ -410,8 +419,10 @@ async function launch(spec, { paused = false, shareChange = false } = {}) {
   const keyFile = path.join(p.dir, '.unlock-key');
   // Windows installer: a disc with the VirtIO drivers where Setup finds them by itself
   let drivers = {};
-  if (!fs.existsSync(p.state)) drivers = await windowsDriversDisc(spec, p.dir).catch((e) => ({ warning: `Couldn't prepare the VirtIO drivers for Windows Setup: ${e.message}` }));
-  else if (spec.os === 'windows' && spec.iso && spec.bootFromCd !== false && fs.existsSync(path.join(p.dir, 'win-drivers.iso'))) drivers = { file: path.join(p.dir, 'win-drivers.iso') }; // same devices as when it was saved
+  const driversFile = path.join(p.dir, DRIVERS_ISO);
+  if (!resuming) drivers = await windowsDriversDisc(spec, p.dir).catch((e) => ({ warning: `Couldn't prepare the VirtIO drivers for Windows Setup: ${e.message}` }));
+  // same devices as when it was saved, whatever disc went in or out since (older versions didn't note it)
+  else if ((saved?.drivers ?? (spec.os === 'windows' && spec.iso && spec.bootFromCd !== false)) && fs.existsSync(driversFile)) drivers = { file: driversFile };
   // shared folders removed while the VM ran stay as empty devices until it really restarts
   const ghostShares = !spec.isolated && (fs.existsSync(p.state) || shareChange) ? removedShares(spec.id) : [];
   if (!fs.existsSync(p.state) && !shareChange) setRemovedShares(spec.id, []);
@@ -423,13 +434,11 @@ async function launch(spec, { paused = false, shareChange = false } = {}) {
   isolation.mark(p.dir, !!spec.isolated);
   // Suspended earlier: load the saved memory instead of booting. The hardware must be exactly
   // what it was when the VM was suspended, or QEMU can't load the state.
-  const resuming = fs.existsSync(p.state);
   if (resuming) {
-    let saved = null;
-    try { saved = JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')); } catch {}
     // a live shared-folder change (sharesLive) may differ in its shared folders only
     const fits = (now) => {
       const loose = looseHashes(now);
+      if (saved?.nameless && saved.nameless[shareChange ? 'base' : 'args'] === namelessHashes(now)[shareChange ? 'base' : 'args']) return true;
       return shareChange ? (saved?.baseHash && saved.baseHash === baseArgsHash(now)) || (saved?.loose && saved.loose.base === loose.base)
         : saved?.argsHash === argsHash(now) || (saved?.loose && saved.loose.args === loose.args)
           || (!!spec.looksLike && !!saved?.copy && saved.copy === copyHash(now, spec.id));
@@ -451,7 +460,8 @@ async function launch(spec, { paused = false, shareChange = false } = {}) {
   } else if (paused) {
     args.push('-S'); // CPUs stay stopped until told to run (used to load a snapshot first)
   }
-  const launchArgs = resuming ? withoutUsbSound(args) : args; // the sound comes back once the state is loaded
+  const exact = withMachine(args, machine || (resuming ? machineInState(p.state) : null));
+  const launchArgs = resuming ? withoutUsbSound(exact) : exact; // the sound comes back once the state is loaded
   const env = { ...process.env };
   // -daemonize forks without exec. On macOS, Hypervisor.framework later sets up Objective-C
   // classes in that child (saving the GIC state when suspending), and the Objective-C runtime
@@ -462,7 +472,7 @@ async function launch(spec, { paused = false, shareChange = false } = {}) {
   if (block.warning && !warning) warning = block.warning;
   const cmd = [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), nameless: namelessHashes(plainArgs), usb: spec.usb || [], drivers: !!drivers.file, ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);
@@ -559,7 +569,9 @@ export async function suspend(id) {
     await freshrestart.endAtRestart(s, id); // for when it can't be saved and goes on
     await s.cmd('stop');
     let sound = false;
+    let liveUsb = [];
     try {
+      liveUsb = await unplugLiveUsb(s);
       sound = await unplugSound(s, p);
       // QEMU saves at most 128 MB a second otherwise, however fast the drive is
       await s.cmd('migrate-set-parameters', { 'max-bandwidth': 0 }).catch(() => {});
@@ -579,11 +591,12 @@ export async function suspend(id) {
       for (let i = 0; i < 100 && ['setup', 'active', 'device', 'cancelling'].includes((await s.cmd('query-migrate').catch(() => null))?.status); i++) await sleep(100);
       fs.rmSync(tmp, { force: true });
       if (sound) await plugSound(s);
+      await plugLiveUsb(s, liveUsb);
       if (!fs.existsSync(p.paused)) await s.cmd('cont').catch(() => {});
       throw Object.assign(new Error(`Couldn't suspend the VM: ${whyNotSaved(e.message).replace(/\.$/, '')}. It's still running.`), { status: 409 });
     }
+    fs.writeFileSync(p.stateInfo, JSON.stringify({ ...info, suspendedAt: new Date().toISOString(), liveUsb }));
     fs.renameSync(tmp, p.state);
-    fs.writeFileSync(p.stateInfo, JSON.stringify({ ...info, suspendedAt: new Date().toISOString() }));
     await s.cmd('quit').catch(() => {});
   } finally {
     s.close();
@@ -605,10 +618,12 @@ export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
   for (let i = 0; ; i++) {
     const st = await qmp(p.qmp, 'query-status').catch(() => null);
     if (st && st.status !== 'inmigrate') {
+      let liveUsb = [];
+      try { liveUsb = JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')).liveUsb || []; } catch {}
       discardState(p);
       await restoreSound(p);
       const s = await QmpSession.open(p.qmp).catch((e) => console.error(`vm ${id}: couldn't look at its network cable: ${e.message}`));
-      if (s) try { await restoreCable(s, p); } finally { s.close(); }
+      if (s) try { await restoreCable(s, p); await plugLiveUsb(s, liveUsb); } finally { s.close(); }
       if (st.status !== 'running') {
         await qmp(p.qmp, 'cont').catch((e) => {
           fs.writeFileSync(p.paused, ''); // so the page offers Resume
