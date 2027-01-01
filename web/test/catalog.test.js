@@ -24,6 +24,8 @@ test('ISO catalog: every Linux ISO for x86-64 has an ARM64 one too, listed first
   const ubuntu = CATALOG.find((c) => c.id === 'ubuntu-2604-desktop-arm64');
   assert.ok(ubuntu.resolve.pattern.test('ubuntu-26.04.1-desktop-arm64.iso'));
   assert.ok(!ubuntu.resolve.pattern.test('ubuntu-26.04.1-desktop-amd64.iso'));
+  const noble = CATALOG.find((c) => c.id === 'ubuntu-2404-desktop-amd64');
+  assert.equal(noble.resolve.pattern.exec('<a href="ubuntu-24.04.5.1-desktop-amd64.iso">')[0], 'ubuntu-24.04.5.1-desktop-amd64.iso', 'an image that was made again');
   const kali = CATALOG.find((c) => c.id === 'kali-installer-arm64');
   assert.ok(kali.resolve.pattern.test('kali-linux-2026.3-installer-arm64.iso'));
   assert.ok(kali.resolve.pattern.test('kali-linux-2026.3a-installer-arm64.iso'));
