@@ -508,7 +508,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   } finally {
     if (encrypted) fs.rmSync(keyFile, { force: true });
   }
-  if (windows95 && accel === 'tcg') await startSlow(spec.id);
+  if (windows95 && accel === 'tcg') await startSlow(spec.id, { goesOn: resuming || paused });
   if (resuming) await finishResume(p, spec.id);
   if (!resuming && !paused) pressBootKey(spec).catch(() => {});
   const cpu = applyCpuLimits(spec);

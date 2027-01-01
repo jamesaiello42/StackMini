@@ -80,13 +80,13 @@ export async function watch(id, seen = { start: true, desktop: 0 }) {
   } finally { watching.delete(id); }
 }
 
-/** Right after QEMU started a Windows 95 VM. */
-export async function startSlow(id) {
+/** Right after QEMU started a Windows 95 VM. goesOn: with a saved memory, so it may be at Windows' own screen already. */
+export async function startSlow(id, { goesOn = false } = {}) {
   try {
     const s = await QmpSession.open(paths(id).qmp);
     try { await setSlow(s, true); } finally { s.close(); }
     fs.writeFileSync(flagOf(id), '');
-    watch(id, { start: false, desktop: 0 });
+    watch(id, { start: goesOn, desktop: 0 });
   } catch (e) {
     // an older QEMU can't: the VM starts at full speed, as it did before
     console.error(`VM ${id}: Windows 95 may stop with a protection error, because its processor couldn't be slowed down: ${e.message}`);

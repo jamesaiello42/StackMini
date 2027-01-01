@@ -144,6 +144,24 @@ test('resume: the saved memory is gone before the guest runs, however long loadi
   assert.deepEqual(asked.at(-1), ['cont', false], 'the file went before the guest was let go');
 });
 
+test('Windows 95 that goes on at its own screen gets its full speed, and a start waits for the small screens', async () => {
+  const { startSlow } = await import('../src/slowstart.js');
+  const said = {};
+  for (const id of ['slow0001', 'slow0002']) {
+    said[id] = [];
+    await fakeQemu(id, {
+      screendump: ({ filename }) => { fs.writeFileSync(filename, 'P6\n800 600\n255\n'); return {}; },
+      'human-monitor-command': (args) => { said[id].push(args['command-line']); return ''; },
+    });
+  }
+  const slow = (id) => fs.existsSync(path.join(vmDir(id), 'slow-start'));
+  await Promise.all([startSlow('slow0001', { goesOn: true }), startSlow('slow0002')]);
+  assert.deepEqual([slow('slow0001'), slow('slow0002')], [true, true]);
+  for (let i = 0; i < 100 && slow('slow0001'); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([slow('slow0001'), slow('slow0002')], [false, true]);
+  assert.equal(said.slow0001.at(-1), 'one-insn-per-tb off');
+});
+
 test('after a runner restart: a VM frozen by an unfinished suspend goes on', async () => {
   const { p, asked } = await fakeQemu('settle01', { 'query-migrate': { status: 'cancelled' } });
   fs.writeFileSync(`${p.state}.partial`, 'half');
