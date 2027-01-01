@@ -9,7 +9,6 @@ Found by going through every feature with throwaway VMs on version c23bccf (#198
 Tart 2.43.0. No problem lost data. "Confirmed" means the cause was tested; "likely" means it was only
 read in the code. What is fixed since is under Done.
 
-- [x] After a click on Record or the screenshot button, typing goes to that button until the VM's screen is clicked, and the first space stops the recording. Confirmed: the button keeps the keyboard focus
 - [ ] Bridged macOS VMs installed from Apple's own image: StackMini doesn't show the address. macOS hides its ARP table from the runner, and only VMs with Tart's agent (the prebuilt images) can say it themselves
 
 The Rosetta setup error (under To test) was seen again. Not tested: Windows 11, Windows file checks,
@@ -37,6 +36,7 @@ Ranked, best first. Nothing here is being built yet; pick one before starting it
 
 ## Done
 
+- [x] After a click on Record or the screenshot button, typing goes to that button until the VM's screen is clicked, and the first space stops the recording. Confirmed: the button keeps the keyboard focus. Fixed in #207 (b138505)
 - [x] Feature check of 2026-12-25, fixed and tested on the Mac mini with throwaway VMs on 2026-12-25 (74a633f, f08bf53): shared clipboard on ARM VMs (both ways on an Ubuntu 24.04 desktop, and VMs suspended or live-snapshotted before still load), extra monitors, ⌘V on an Ubuntu desktop (simulated keys, not a real keyboard), swapping discs in a running Linux VM, split VMware disks (made by `qemu-img`, none from VMware itself), red and blue in macOS consoles, the address and the Automatic connection of bridged macOS VMs, and Save after ports changed elsewhere
 - [x] Keep awake on the Mac mini on 2026-12-22, with a stand-in for a VM: `caffeinate` held the Mac awake while it ran and let go when it ended, when the switch was turned off and when the runner's process ended. Not tried on battery
 - [x] HTTPS mode, bridged VM creation, and a live backup with just-saved files, on the Mac mini on 2026-12-22 (TESTING.md)

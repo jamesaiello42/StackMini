@@ -8,7 +8,6 @@ const MAX_VMS = 50, MAX_COMMAND = 4000, KEEP_RUNS = 5, AT_ONCE = 4;
 const WAIT_MS = 10 * 60e3;
 const runs = []; // newest first
 
-
 export function vmForRun(id) {
   const vm = findVm(id);
   if (!vm) throw bad('One of these VMs no longer exists', 404);
