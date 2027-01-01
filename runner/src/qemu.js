@@ -586,6 +586,7 @@ export async function suspend(id) {
   try {
     room();
     await freshrestart.endAtRestart(s, id); // for when it can't be saved and goes on
+    fs.writeFileSync(tmp, ''); // with it, settle() lets the VM go on if the runner ends before the save has begun
     await s.cmd('stop');
     let sound = false;
     let liveUsb = [];

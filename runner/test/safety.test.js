@@ -204,7 +204,10 @@ test("USB sound is out of the VM while its memory is saved, and back when it sta
   const { p, asked } = await fakeQemu('usbsnd01', answers);
   const did = () => asked.splice(0).map((x) => x[0]).filter((x) => !/^(query|qom)/.test(x));
   fs.writeFileSync(`${p.stateInfo}.next`, '{"usbSound":true}');
+  let noted = null;
+  answers.stop = () => { noted = fs.existsSync(`${p.state}.partial`); return {}; };
   await assert.rejects(suspend('usbsnd01'), /no luck.*still running/);
+  assert.equal(noted, true, 'noted before it is frozen, for when the runner ends right then');
   assert.deepEqual(did(), ['stop', 'device_del', 'migrate-set-parameters', 'migrate', 'migrate_cancel', 'device_add', 'cont']);
 
   // the state was loaded without it: it comes back before the guest goes on
