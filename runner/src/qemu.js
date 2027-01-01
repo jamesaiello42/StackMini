@@ -260,7 +260,7 @@ export function buildArgs(spec, ctx) {
   if (pc) cds.splice(0, cds.length, ...cds.filter((cd) => cd.file)); // empty drives are called "QEMU CD-ROM"
   if (cdBus === 'scsi' && (!pc || cds.length)) a.push('-device', 'virtio-scsi-pci,id=scsi0');
   cds.forEach((cd, i) => {
-    if (cd.file && !fs.existsSync(cd.file)) throw new Error(`ISO not found: ${path.basename(cd.file)}`);
+    if (cd.file && !fs.existsSync(cd.file)) throw err409(`ISO not found: ${path.basename(cd.file)}. Eject it under Drives & disks.`);
     a.push('-drive', `if=none,id=cd${i},media=cdrom,readonly=on${cd.file ? `,file=${cd.file.replace(/,/g, ',,')},format=raw` : ''}`);
     const bi = cd.boot == null ? '' : `,bootindex=${cd.boot}`;
     if (cdBus === 'usb') a.push('-device', `usb-storage,bus=xhci.0,drive=cd${i},removable=on${bi}`);
@@ -424,7 +424,10 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   if (wraps.length > 1) throw Object.assign(new Error('On a Mac, only one network card per VM can be bridged'), { status: 400 });
   if (!netw.wrap && wraps.length) netw.wrap = wraps[0].wrap;
   for (const n of [netw, ...extraNets]) if (n.hub) await internalHub(n.hub);
-  for (const sh of spec.shares || []) checkSharePath(sh.path);
+  for (const sh of spec.shares || []) {
+    if (resuming && !fs.existsSync(sh.path)) throw err409(`The shared folder ${sh.path} is gone. This suspended VM can only go on with it: put it back, or make an empty folder there.`);
+    checkSharePath(sh.path);
+  }
   const keyFile = path.join(p.dir, '.unlock-key');
   // Windows installer: a disc with the VirtIO drivers where Setup finds them by itself
   let drivers = {};

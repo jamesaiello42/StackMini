@@ -145,6 +145,7 @@ before(async () => {
       else if (m && req.url.endsWith('/rdp/lan') && lanFails.has(m[1]) && JSON.parse(body).on) { res.writeHead(502, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no network' })); }
       else if (/\/media$/.test(req.url) && [...discFails].some((id) => req.url.includes(id)) && JSON.parse(body).slot === 1) { res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'The drive is jammed' })); }
       else if (m && m[2] === 'start' && startFails.has(m[1])) { res.writeHead(startFails.get(m[1]), { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no start' })); }
+      else if (m && m[2] === 'start' && busyPorts.includes(JSON.parse(body || '{}').rdp?.port)) { res.writeHead(409, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: `Port ${JSON.parse(body).rdp.port} is used by another program or VM. Choose another port under Forwarded ports.` })); }
       else if (m && m[2] === 'start') { running.add(m[1]); suspended.delete(m[1]); }
       else if (m && m[2] === 'stop') running.delete(m[1]);
       else if (m && m[2] === 'pause') paused.add(m[1]);

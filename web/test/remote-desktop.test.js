@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BASE, calls, lanFails, bodies, api, dataDir, cookie } from './web-app.js';
+import { BASE, calls, lanFails, bodies, api, busyPorts, dataDir, cookie } from './web-app.js';
 
 test('Remote Desktop: Windows on NAT only, a free loopback port, kept across edits', async () => {
   let r = await api('POST', '/api/vms', { name: 'rdp-win', os: 'windows', arch: 'aarch64', rdp: { enabled: true }, portForwards: [{ proto: 'tcp', host: 33890, guest: 80 }] });
@@ -30,6 +30,20 @@ test('Remote Desktop: Windows on NAT only, a free loopback port, kept across edi
   assert.equal(r.status, 400, 'no .rdp file while it is off');
   await api('DELETE', `/api/vms/${vm.id}`);
   await api('DELETE', `/api/vms/${vm2.id}`);
+});
+
+test('Remote Desktop: when another program has its port, the VM starts with the next free one', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 't-rdpport', os: 'windows', rdp: true })).json();
+  const { port } = vm.rdp;
+  busyPorts.push(port, port + 1);
+  try {
+    const r = await api('POST', `/api/vms/${vm.id}/start`);
+    assert.equal(r.status, 200);
+    const now = await r.json();
+    assert.equal(now.rdp.port, port + 2);
+    assert.match(now.start.warning, new RegExp(`uses port ${port}, so Remote Desktop has port ${port + 2} now`));
+  } finally { busyPorts.splice(-2); }
+  await api('POST', `/api/vms/${vm.id}/stop`, { force: true });
 });
 
 test('Remote Desktop tickets: password in the body only, Windows VMs with RDP on, never logged', async () => {

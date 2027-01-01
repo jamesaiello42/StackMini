@@ -182,8 +182,8 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   const before = structuredClone(vm);
   const next = validateVm(changes, vm);
   const changed = (k) => changes[k] !== undefined && asText(orDefault(vm, k, next[k])) !== asText(orDefault(vm, k, vm[k]));
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated', 'reachMac']
-    .some(changed);
+  const newHardware = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated', 'reachMac']
+    .filter(changed);
   // shared folders can change while a Linux VM runs (the runner says when they can't)
   const sharesChanged = changed('shares') && JSON.stringify((next.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly])) !== JSON.stringify((vm.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly]));
   // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
@@ -191,7 +191,7 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
     if (!(vm.shares || []).some((o) => o.path === sh.path)) await runner('POST', '/api/shares/check', { path: sh.path });
   }
   const st = await withStatus(vm);
-  if (hwChanged && st.status.running) throw bad('Stop the VM before changing its hardware', 409);
+  if (newHardware.length && st.status.running) throw bad('Stop the VM before changing its hardware', 409);
   if (sharesChanged && st.status.suspended) throw bad('This VM is suspended. Start it (or discard its saved state) before you change its shared folders.', 409);
   if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
   if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
@@ -209,7 +209,8 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   }
   const mediaChanged = ['iso', 'extraIso'].filter((k) => changes[k] !== undefined && (next[k] || null) !== (vm[k] || null));
   const usbChanged = changes.usb !== undefined && JSON.stringify(next.usb) !== JSON.stringify(vm.usb);
-  if (st.status.suspended && (hwChanged || mediaChanged.length || usbChanged)) {
+  // what would keep it from going on can change: a disc that's gone from the library, and a port that another program has now
+  if (st.status.suspended && (newHardware.some((k) => k !== 'portForwards') || mediaChanged.some((k) => next[k]) || usbChanged)) {
     throw bad('This VM is suspended. Start it (or discard its saved state) before you change its hardware or discs.', 409);
   }
   // a running QEMU VM gets the new disc right away
@@ -289,11 +290,22 @@ export async function startVm(vm) {
   if (vm.template) throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (vm.exportJob?.state === 'running') throw bad('The VM is being exported. Wait for the export to finish before starting it.', 409);
   await refreshLibrary();
-  if (vm.iso && library.known && !inLibrary(vm.iso)) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
+  const gone = library.known && [vm.iso, vm.extraIso].find((f) => f && !inLibrary(f));
+  if (gone) throw bad(`ISO ${gone} no longer exists; detach it in settings`);
   const fetchingDrivers = vm.iso && vm.bootFromCd !== false ? await ensureVirtioDrivers(vm) : false;
+  const start = () => runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
   let started;
+  let newPort = null;
   try {
-    started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+    started = await start().catch(async (e) => {
+      // nobody can choose the port of Remote Desktop: StackMini did, so it finds another one
+      const { port } = vm.rdp || {};
+      if (!vm.rdp?.enabled || !port || !e.message.startsWith(`Port ${port} is used`)) throw e;
+      vm.rdp = { ...vm.rdp, port: freePort(port + 1, await takenPorts([port + 1])) };
+      saveDb();
+      newPort = `Another program uses port ${port}, so Remote Desktop has port ${vm.rdp.port} now. Download the .rdp file again if you use one.`;
+      return start();
+    });
   } catch (e) {
     // locked is not a failure: the page asks for the password and starts the VM again. Nor is busy: just too early
     if (e.status === 423) delete vm.startError; else if (!isBusy(e)) vm.startError = e.message;
@@ -302,7 +314,7 @@ export async function startVm(vm) {
   }
   delete vm.startError;
   vm.lastAction = { action: 'start', at: new Date().toISOString() };
-  return { warning: (fetchingDrivers ? VIRTIO_WAIT : started?.warning) || null };
+  return { warning: [newPort, fetchingDrivers ? VIRTIO_WAIT : started?.warning].filter(Boolean).join(' ') || null };
 }
 
 vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'), wrap(async (req, res) => {

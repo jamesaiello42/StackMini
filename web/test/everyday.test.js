@@ -119,6 +119,31 @@ test('a disc whose drive is away: other settings can be saved and it stays chose
   } finally { fs.renameSync(`${file}.away`, file); }
 });
 
+test('a suspended VM whose ISO was deleted, or whose port was taken: change that, and the VM goes on', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'disc-gone', os: 'linux', diskGB: 4, iso: 'test.iso', extraIso: 'test.iso' })).json();
+  const file = path.join(dataDir, 'isos', 'test.iso');
+  assert.equal((await api('POST', `/api/vms/${vm.id}/start`)).status, 200);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/suspend`)).status, 200);
+  fs.renameSync(file, `${file}.away`);
+  try {
+    for (const drive of ['iso', 'extraIso']) {
+      const r = await api('POST', `/api/vms/${vm.id}/start`);
+      assert.equal(r.status, 400);
+      assert.match((await r.json()).error, /test\.iso no longer exists/);
+      const ejected = await api('PATCH', `/api/vms/${vm.id}`, { [drive]: null });
+      assert.equal(ejected.status, 200);
+      assert.equal((await ejected.json()).status.suspended, true, 'its memory is still there');
+    }
+    const portForwards = [{ proto: 'tcp', host: 24681, guest: 80 }];
+    assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { portForwards })).status, 200);
+    assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { portForwards, memoryMB: 3000 })).status, 409, 'real hardware still waits');
+    assert.equal((await api('POST', `/api/vms/${vm.id}/start`)).status, 200);
+  } finally {
+    fs.renameSync(`${file}.away`, file);
+    await api('POST', `/api/vms/${vm.id}/stop`, { force: true });
+  }
+});
+
 test('a copied port never goes past 65535', async () => {
   // the web app's files make their data folder when they are loaded: a scratch one, never the real one
   process.env.DATA_DIR = path.join(dataDir, 'ports-test');

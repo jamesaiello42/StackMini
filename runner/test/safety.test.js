@@ -1078,6 +1078,7 @@ test('a suspended VM goes on after a rename, other discs, other USB devices and 
   await suspend('goeson01');
   fs.writeFileSync(p.stateInfo, JSON.stringify({ ...JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')), tpm: false }));
   await assert.rejects(start(secure), /settings changed since it was suspended/, 'never another kind than it was saved with');
+  await assert.rejects(start({ ...spec, os: 'linux', shares: [{ tag: 'a', path: path.join(dir, 'gone') }] }), /gone is gone\. This suspended VM can only go on with it: put it back/);
 });
 
 test('a live snapshot from before a QEMU update is refused while the VM runs with the new one, and nothing stops', async (t) => {

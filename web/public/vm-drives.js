@@ -16,7 +16,7 @@ export function drawDrives(page) {
       <div><b>${label}</b><div class="hint">${vm[key] ? `💿 ${esc(vm[key])}` : 'Empty'}</div></div>
       <div class="btn-row"><select data-iso aria-label="Disc for the ${label.toLowerCase()}">${isoOptions('', { none: 'Choose a disc…' })}</select>
         <button class="btn small" data-insert ${st.suspended ? 'disabled' : ''}>${vm[key] ? 'Change' : 'Insert'}</button>
-        <button class="btn small" data-eject ${vm[key] && !st.suspended ? '' : 'disabled'}>Eject</button></div></div>`;
+        <button class="btn small" data-eject ${vm[key] ? '' : 'disabled'}>Eject</button></div></div>`;
   const disks = vm.disks || [];
   box.innerHTML = `<h2 class="u-h2">Drives &amp; disks</h2>
     <div class="hint">${running ? 'Discs change right away, like opening the tray. Disks can be added or removed while the VM is shut down.' : 'Discs and disks you add here are used the next time the VM starts.'}</div>
