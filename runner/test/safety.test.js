@@ -1005,7 +1005,16 @@ test('a suspended VM goes on after a rename, other discs, other USB devices and 
   fs.mkdirSync(path.dirname(dataPath(iso)), { recursive: true });
   fs.writeFileSync(dataPath(iso), '');
   cleanups.push(() => fs.rmSync(dataPath(iso), { force: true }));
-  const spec = { id: 'goeson01', name: 'Before', os: 'windows', arch: 'x86_64', firmware: 'bios', cpus: 1, memoryMB: 512, diskGB: 1, tpm: false, bootFromCd: true };
+  // like Homebrew's: the folder of QEMU's firmware has the version in its name
+  const firmware = (version) => {
+    process.env.VMM_FIRMWARE_DIR = path.join(dir, version);
+    fs.mkdirSync(process.env.VMM_FIRMWARE_DIR);
+    for (const f of ['edk2-x86_64-code.fd', 'edk2-i386-vars.fd']) fs.writeFileSync(path.join(dir, version, f), 'x');
+  };
+  const firmwareDir = process.env.VMM_FIRMWARE_DIR;
+  t.after(() => { if (firmwareDir) process.env.VMM_FIRMWARE_DIR = firmwareDir; else delete process.env.VMM_FIRMWARE_DIR; });
+  firmware('10.1.0');
+  const spec = { id: 'goeson01', name: 'Before', os: 'windows', arch: 'x86_64', firmware: 'uefi', cpus: 1, memoryMB: 512, diskGB: 1, tpm: false, bootFromCd: true };
   const command = () => fs.readFileSync(path.join(p.dir, 'last-command.txt'), 'utf8');
   const ask = async (cmd, args) => { const s = await QmpSession.open(p.qmp); try { return await s.cmd(cmd, args); } finally { s.close(); } };
 
@@ -1013,6 +1022,7 @@ test('a suspended VM goes on after a rename, other discs, other USB devices and 
   assert.match(command(), /-machine q35 /);
   await ask('device_add', { id: 'usbh-1234-5678-b2-a7' }); // "Attach now"
   await suspend('goeson01');
+  firmware('10.1.1');
   const stick = { vendorId: '0bda', productId: '2838', name: 'Radio' };
   assert.equal((await start({ ...spec, name: 'After', iso, usb: [stick] })).resumed, true);
   assert.match(command(), /-machine pc-q35-8\.1 .*-incoming/, 'with the machine its memory was saved from');
@@ -1088,6 +1098,20 @@ test('cloning a locked VM leaves no folder behind', async () => {
   markEncrypted('lockedsrc', true);
   await assert.rejects(clone('lockedsrc', { id: 'lockedcpy', name: 'copy' }), (e) => e.status === 423);
   assert.equal(fs.existsSync(vmDir('lockedcpy')), false);
+});
+
+test('a copy of a VM has its TPM too: without it Windows asks for the BitLocker recovery key', async (t) => {
+  const { clone, paths } = await import('../src/qemu.js');
+  if (!which('qemu-img')) return t.skip('needs qemu-img');
+  const spec = { id: 'tpmsrc01', name: 'tpm', os: 'windows', arch: 'x86_64', cpus: 1, memoryMB: 512, diskGB: 1, tpm: true };
+  for (const id of ['tpmsrc01', 'tpmcpy01', 'tpmlnk01']) cleanups.push(() => fs.rmSync(vmDir(id), { recursive: true, force: true }));
+  const p = paths(spec.id);
+  fs.mkdirSync(p.tpmDir, { recursive: true });
+  spawnSync(which('qemu-img'), ['create', '-q', '-f', 'qcow2', p.disk, '1G']);
+  for (const f of ['tpm2-00.permall', '.lock', 'swtpm.sock']) fs.writeFileSync(path.join(p.tpmDir, f), 'keys');
+  await clone(spec.id, { ...spec, id: 'tpmcpy01' });
+  await clone(spec.id, { ...spec, id: 'tpmlnk01' }, { linked: true });
+  for (const id of ['tpmcpy01', 'tpmlnk01']) assert.deepEqual(fs.readdirSync(paths(id).tpmDir), ['tpm2-00.permall'], id);
 });
 
 test('image library: nothing new while it is being moved, a finished download never replaces a file, and a cut-off export goes', async (t) => {

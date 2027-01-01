@@ -121,8 +121,12 @@ export function looseHashes(args) {
     : x.replace(/,lcyls=\d+,lheads=\d+,lsecs=\d+$/, ''))); // only the BIOS reads these (oldWindowsDisk), and a saved state loads with or without them
   return { args: argsHash(plain), base: baseArgsHash(plain) };
 }
-/** And without the VM's name, which is no hardware: a VM that is suspended, or will be, can be renamed. */
-const namelessHashes = (args) => looseHashes(args.filter((x, i) => x !== '-name' && args[i - 1] !== '-name'));
+/**
+ * And without the VM's name, which is no hardware (a VM that is suspended, or will be, can be renamed),
+ * and the folder of QEMU's firmware, which has QEMU's version in it on a Mac.
+ */
+const namelessHashes = (args) => looseHashes(args.filter((x, i) => x !== '-name' && args[i - 1] !== '-name')
+  .map((x) => x.replace(/^(if=pflash,.*readonly=on,file=).*\//, '$1')));
 
 /**
  * The same for a file check's VM and the ready copy it wakes from (readycopy.js): two VMs with the

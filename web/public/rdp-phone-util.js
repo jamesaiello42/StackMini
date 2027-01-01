@@ -26,4 +26,4 @@ export function wordChange(before, after) {
   return { back: a.length - same, type: b.slice(same).join('') };
 }
 
-export const keysymOf = (ch) => (ch === '\n' ? KEYS.enter : ch.codePointAt(0) < 256 ? ch.codePointAt(0) : 0x01000000 + ch.codePointAt(0));
+export const keysymOf = (ch) => (ch === '\n' ? KEYS.enter : ch === '\t' ? KEYS.tab : ch.codePointAt(0) < 256 ? ch.codePointAt(0) : 0x01000000 + ch.codePointAt(0));

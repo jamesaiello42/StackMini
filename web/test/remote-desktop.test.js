@@ -122,6 +122,7 @@ test('Remote Desktop on a phone: desktop shape, predictive typing, and its files
   assert.deepEqual(wordChange('teh', 'the'), { back: 2, type: 'he' });
   assert.deepEqual(wordChange('word', ''), { back: 4, type: '' });
   assert.equal(keysymOf('\n'), 0xff0d);
+  assert.equal(keysymOf('\t'), 0xff09, 'a tab in pasted text');
   assert.equal(keysymOf('é'), 0xe9);
   assert.equal(keysymOf('€'), 0x010020ac);
   for (const f of ['rdp-phone.js', 'rdp-phone-util.js', 'console-touch.js']) assert.equal((await fetch(`${BASE}/${f}`)).status, 200, f);
