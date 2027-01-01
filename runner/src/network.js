@@ -214,12 +214,21 @@ function sweep(ifaceNames) {
   setTimeout(() => sock.close(), 3000);
 }
 
+/**
+ * The VM's address on the network, from what its guest agent lists: that of the card with this MAC (a bridge or bond
+ * in the VM has the same one). Not 127.x, nor 169.254.x, which a system gives itself until the router answers.
+ */
+export function agentAddress(ifs, mac) {
+  const usable = (i) => i['ip-addresses']?.find((x) => x['ip-address-type'] === 'ipv4' && !/^(127|169\.254)\./.test(x['ip-address']))?.['ip-address'];
+  const mine = ifs.filter((i) => i['hardware-address'] && normMac(i['hardware-address']) === mac);
+  return (mine.length ? mine : ifs).map(usable).find(Boolean) || null;
+}
+
 /** Ask the QEMU guest agent (if installed in the guest) for its addresses. */
 async function guestAgentIp(qgaSock, mac) {
   try {
     const ifs = await withAgent(qgaSock, (a) => a.cmd('guest-network-get-interfaces', null, 3000), { syncTimeout: 1500 });
-    const nic = ifs.find((i) => i['hardware-address'] && normMac(i['hardware-address']) === mac) || ifs.find((i) => i.name !== 'lo');
-    return nic?.['ip-addresses']?.find((x) => x['ip-address-type'] === 'ipv4')?.['ip-address'] || null;
+    return agentAddress(ifs, mac);
   } catch {
     return null;
   }

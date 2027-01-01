@@ -1970,4 +1970,6 @@ check('a machine on an internal network shows no SSH address, also when it had p
     const vm = { engine: 'qemu', os: 'linux', portForwards: [{ proto: 'tcp', host: 2222, guest: 22 }], cloudInit: { username: 'dev' }, status: { running: true } };
     return [undefined, 'nat', 'internal', 'none'].map((mode) => sshCommand({ ...vm, network: mode && { mode } }));
   }), ['ssh -p 2222 dev@127.0.0.1', 'ssh -p 2222 dev@127.0.0.1', null, null]);
+  assert.equal(await page.run(async () => (await import('/vm-info.js')).sshCommand({ engine: 'qemu', os: 'linux', portForwards: [{ proto: 'tcp', host: 2222, guest: 22 }] }, '[::1]')),
+    'ssh -p 2222 user@::1', 'ssh takes an IPv6 address without brackets');
 });

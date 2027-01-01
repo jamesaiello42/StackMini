@@ -438,3 +438,15 @@ test('files in a VM: also listed where find has no -printf (Alpine)', async (t) 
   assert.equal(none.status, 1);
   assert.match(none.stderr, /No such folder/);
 });
+
+test('bridged VM: its address is the one on the network, not one that its system made up or its containers use', async () => {
+  const { agentAddress } = await import('../src/network.js');
+  const mac = '52:54:00:ab:0c:0e';
+  const card = (name, hw, ...ips) => ({ name, 'hardware-address': hw, 'ip-addresses': ips.map((ip) => ({ 'ip-address-type': ip.includes(':') ? 'ipv6' : 'ipv4', 'ip-address': ip })) });
+  const lo = card('lo', '00:00:00:00:00:00', '127.0.0.1');
+  const docker = card('docker0', '02:42:00:00:00:01', '172.17.0.1');
+  assert.equal(agentAddress([lo, docker, card('eth0', mac, 'fe80::1', '192.168.1.57')], mac), '192.168.1.57');
+  assert.equal(agentAddress([lo, card('Ethernet', mac, '169.254.10.20')], mac), null, 'the router has not answered yet');
+  assert.equal(agentAddress([lo, { name: 'eth0', 'hardware-address': mac }, card('br0', mac, '192.168.1.58')], mac), '192.168.1.58', 'a bridge in the VM has the address');
+  assert.equal(agentAddress([card('Loopback Pseudo-Interface 1', undefined, '127.0.0.1'), card('Ethernet', '52:54:00:00:00:01', '192.168.1.59')], mac), '192.168.1.59');
+});
