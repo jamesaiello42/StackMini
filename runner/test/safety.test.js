@@ -988,6 +988,31 @@ test('shared clipboard: found in QEMU for ARM, and a VM suspended without it sti
   await assert.rejects(start({ ...spec, memoryMB: 1024 }), /settings changed since it was suspended/, 'other new hardware is still refused');
 });
 
+test('what QEMU can do: asked again after an update at the same path, and after an answer that never came', async (t) => {
+  const { deviceSupported, deviceHasProp, vdagentSupported } = await import('../src/qemu-features.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-can-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'qemu-system-aarch64');
+  // like Homebrew: the same link, to another version's folder
+  const install = (version, script) => {
+    fs.mkdirSync(path.join(dir, version));
+    fs.writeFileSync(path.join(dir, version, 'qemu'), `#!/bin/sh\necho asked >> ${dir}/asked\n${script}\n`, { mode: 0o755 });
+    fs.rmSync(bin, { force: true });
+    fs.symlinkSync(path.join(dir, version, 'qemu'), bin);
+  };
+  install('9', `echo 'name "tpm-tis-device", bus System'`);
+  assert.equal(deviceSupported(bin, 'tpm-tis-device'), true);
+  assert.equal(deviceSupported(bin, 'tpm-crb-device'), false);
+  assert.equal(fs.readFileSync(path.join(dir, 'asked'), 'utf8'), 'asked\n', 'asked once');
+  assert.deepEqual([deviceHasProp(bin, 'tpm-tis-device', 'ppi'), vdagentSupported(bin)], [false, false]);
+  install('11', `echo 'name "tpm-crb-device", bus System'; echo '  ppi=<bool>'; echo '  qemu-vdagent'`);
+  assert.deepEqual([deviceSupported(bin, 'tpm-crb-device'), deviceHasProp(bin, 'tpm-tis-device', 'ppi'), vdagentSupported(bin)], [true, true, true]);
+  install('12', `[ -e ${dir}/ready ] || kill -9 $$\necho 'name "tpm-crb-device", bus System'`);
+  assert.equal(deviceSupported(bin, 'tpm-crb-device'), false);
+  fs.writeFileSync(path.join(dir, 'ready'), '');
+  assert.equal(deviceSupported(bin, 'tpm-crb-device'), true);
+});
+
 test('a suspended VM goes on after a rename, other discs, other USB devices and a new QEMU', async (t) => {
   const { start, suspend } = await import('../src/qemu.js');
   const p = paths('goeson01');
@@ -1038,6 +1063,21 @@ test('a suspended VM goes on after a rename, other discs, other USB devices and 
   await stop('goeson01', { force: true });
   await start(spec, { paused: true, like: { machine: 'pc-q35-8.1', usb: [], drivers: true } });
   assert.match(command(), /-machine pc-q35-8\.1 .*win-drivers\.iso/, 'for a live snapshot: what the VM had when it was taken');
+
+  await stop('goeson01', { force: true });
+
+  // a VM with a TPM keeps the kind it had, also when this QEMU has a better one
+  tools(t, { swtpm: `for a in "$@"; do case "$a" in type=unixio,path=*) touch "$(echo "$a" | cut -d= -f3)";; esac; done` });
+  const secure = { ...spec, tpm: true };
+  const old = 'tpm-tis-device,ppi=off';
+  await start(secure, { paused: true, like: { machine: null, usb: [], drivers: false, tpm: old } });
+  assert.match(command(), /-device tpm-tis-device,ppi=off,tpmdev=/);
+  await suspend('goeson01');
+  await start(secure);
+  assert.match(command(), /-device tpm-tis-device,ppi=off,tpmdev=.*-incoming/);
+  await suspend('goeson01');
+  fs.writeFileSync(p.stateInfo, JSON.stringify({ ...JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')), tpm: false }));
+  await assert.rejects(start(secure), /settings changed since it was suspended/, 'never another kind than it was saved with');
 });
 
 test('a live snapshot from before a QEMU update is refused while the VM runs with the new one, and nothing stops', async (t) => {

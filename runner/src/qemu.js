@@ -367,14 +367,18 @@ function uefiCode(spec, p, bin) {
   return fs.existsSync(padded) ? padded : fw.code;
 }
 
-/** Starts the VM's TPM, if it has one: { tpm, tpmDevice: the device QEMU needs, or null for its usual one, tpmWarning }. */
-async function tpmFor(spec, p, { bin, accel, password }) {
-  if (!spec.tpm) return { tpm: false, tpmDevice: null, tpmWarning: null };
+/**
+ * Starts the VM's TPM, if it has one: { tpm, tpmDevice: the device QEMU needs, or null for its usual one, tpmWarning }.
+ * had: what the saved memory was saved with (false for none, true for the usual device, or the device): a newer QEMU can have a better one.
+ */
+async function tpmFor(spec, p, { bin, accel, password, had }) {
+  if (!spec.tpm || had === false) return { tpm: false, tpmDevice: null, tpmWarning: null };
   let tpmDevice = null;
   let tpmWarning = null;
   // Apple's hypervisor rejects the ARM TIS TPM's 1 KiB PPI memory region (QEMU aborts with
   // HV_BAD_ARGUMENT, qemu-project/qemu#4663). Turning PPI off avoids it; the TPM itself works.
-  if (spec.arch === 'aarch64' && accel === 'hvf') {
+  if (had) tpmDevice = had === true ? null : had;
+  else if (spec.arch === 'aarch64' && accel === 'hvf') {
     if (deviceSupported(bin, 'tpm-crb-device')) tpmDevice = 'tpm-crb-device';
     else if (!deviceHasProp(bin, 'tpm-tis-device', 'ppi')) tpmDevice = 'tpm-tis-device';
     else if (deviceSupported(bin, 'tpm-tis-device')) tpmDevice = 'tpm-tis-device,ppi=off';
@@ -383,7 +387,7 @@ async function tpmFor(spec, p, { bin, accel, password }) {
   return { tpm: tpmWarning ? false : await startTpm(p, password), tpmDevice, tpmWarning };
 }
 
-/** like: what the VM had when a live snapshot was taken, for loading that: { machine, usb, drivers } (samemachine.js). */
+/** like: what the VM had when a live snapshot was taken, for loading that: { machine, usb, drivers, tpm } (samemachine.js). */
 async function launch(spec, { paused = false, shareChange = false, like = null } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
@@ -409,7 +413,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   const fwCode = uefiCode(spec, p, bin);
   const accel = accelFor(spec.arch);
   const { geometry, windows95 } = legacyWindows(spec) === '9x' ? await oldWindowsDisk(spec.id) : { geometry: '', windows95: false };
-  const { tpm, tpmDevice, tpmWarning } = await tpmFor(spec, p, { bin, accel, password });
+  const { tpm, tpmDevice, tpmWarning } = await tpmFor(spec, p, { bin, accel, password, had: had?.tpm });
 
   for (const f of [p.vnc, p.qmp, p.pid, p.qga, p.paused, ...(fs.existsSync(p.state) ? [] : [p.linkDown]), monitorSock(p, 1), monitorSock(p, 2), monitorSock(p, 3)]) try { fs.unlinkSync(f); } catch {}
   freshrestart.forget(spec.id); // a new QEMU restarts by itself again
@@ -477,7 +481,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   if (block.warning && !warning) warning = block.warning;
   const cmd = [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), nameless: namelessHashes(plainArgs), usb: spec.usb || [], drivers: !!drivers.file, ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), nameless: namelessHashes(plainArgs), usb: spec.usb || [], drivers: !!drivers.file, tpm: tpm && (tpmDevice || true), ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);
