@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { PROFILES } from './catalog.js';
 import {
   RUNNER_URL, RUNNER_TOKEN, LONG, OLD_WINDOWS, db, saveDb, vmOf, runner, specFor, actionOf, wrap, bad,
-  audit, qemuVmFor, refuseIfLocked, isBusy, SUSPEND_MS, statusOf,
+  audit, qemuVmFor, refuseIfLocked, isBusy, SUSPEND_MS, statusOf, startWith, refuseWhileStarting,
 } from './core.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { library, refreshLibrary, inLibrary, ensureVirtioDrivers, VIRTIO_WAIT } from './library.js';
@@ -56,7 +56,7 @@ vmsRoutes.post('/api/vms', wrap(async (req, res) => {
   saveDb();
   const fetchingDrivers = await ensureVirtioDrivers(vm);
   if (req.body.start) {
-    await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm)).catch((e) => { vm.startError = e.message; saveDb(); });
+    await startWith(vm).catch((e) => { vm.startError = e.message; saveDb(); });
   }
   res.json({ ...(await withStatus(vm)), ...(fetchingDrivers ? { warning: VIRTIO_WAIT } : {}) });
 }));
@@ -215,6 +215,8 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   if (st.status.suspended && (newHardware.some((k) => k !== 'portForwards' && !(k === 'network' && sameNetwork)) || mediaChanged.some((k) => next[k]) || usbChanged)) {
     throw bad('This VM is suspended. Start it (or discard its saved state) before you change its hardware or discs.', 409);
   }
+  const forNextStart = !st.status.running && (newHardware.length || sharesChanged || mediaChanged.length);
+  if (forNextStart) refuseWhileStarting(vm);
   // a running QEMU VM gets the new disc right away
   if (st.status.running && vm.engine === 'qemu') {
     for (const k of mediaChanged) {
@@ -228,7 +230,11 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
     await runner('POST', `/api/vms/${vm.id}/cpu-limit`, { cap: next.cpuCap || 100, priority: next.cpuPriority || 'normal' });
     done('cpuCap', 'cpuPriority');
   }
-  if (next.diskGB > vm.diskGB && vm.engine === 'qemu') await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: next.diskGB });
+  if (next.diskGB > vm.diskGB && vm.engine === 'qemu') {
+    await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: next.diskGB });
+    done('diskGB');
+    if (forNextStart) refuseWhileStarting(vm); // since then
+  }
   // only what this request changed: a backup or another page may have changed the rest meanwhile
   for (const k of Object.keys(next)) if (JSON.stringify(next[k]) !== JSON.stringify(before[k])) vm[k] = next[k];
   saveDb();
@@ -295,7 +301,7 @@ export async function startVm(vm) {
   const gone = library.known && [vm.iso, vm.extraIso].find((f) => f && !inLibrary(f));
   if (gone) throw bad(`ISO ${gone} no longer exists; detach it in settings`);
   const fetchingDrivers = vm.iso && vm.bootFromCd !== false ? await ensureVirtioDrivers(vm) : false;
-  const start = () => runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+  const start = () => startWith(vm);
   let started;
   let newPort = null;
   try {

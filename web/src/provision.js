@@ -1,7 +1,7 @@
 // Makes a new VM (new, cloned, imported or restored) and shows a VM with its live status.
 import crypto from 'node:crypto';
 import { PROFILES, CLOUD_IMAGES, resolveCloudImage } from './catalog.js';
-import { LONG, db, saveDb, runner, isBusy, specFor, bad, backupDir, rememberSizes, statusOf } from './core.js';
+import { LONG, db, saveDb, runner, isBusy, specFor, bad, backupDir, rememberSizes, statusOf, startWith } from './core.js';
 import { healthWatch } from './health-watch.js';
 import { cleanLocation, cleanName } from './names.js';
 import { library, refreshLibrary, inLibrary } from './library.js';
@@ -75,7 +75,7 @@ export async function provision(vm, { start = false, cloneFrom = null, linked = 
   // started again (from its page, after fixing whatever stopped it).
   if (start) {
     try {
-      await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+      await startWith(vm);
       delete vm.startError;
     } catch (e) {
       console.error(`starting ${vm.name}:`, e.message);

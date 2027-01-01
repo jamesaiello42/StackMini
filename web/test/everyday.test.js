@@ -145,6 +145,41 @@ test('a suspended VM whose ISO was deleted, or whose port was taken: change that
   }
 });
 
+test('settings saved while a machine is being started: not its hardware, or it could not go on after a suspend', async () => {
+  const vm = await make();
+  const handlers = runner.listeners('request');
+  runner.removeAllListeners('request');
+  let go;
+  const held = new Promise((asked) => {
+    runner.on('request', (req, res) => {
+      const pass = () => handlers.forEach((h) => h(req, res));
+      if (!req.url.startsWith(`/api/vms/${vm.id}/start`)) return pass();
+      go = pass;
+      return asked();
+    });
+  });
+  const save = (changes) => api('PATCH', `/api/vms/${vm.id}`, changes);
+  try {
+    const start = api('POST', `/api/vms/${vm.id}/start`);
+    await held;
+    for (const changes of [{ memoryMB: 2048 }, { iso: 'test.iso' }, { diskGB: 6 }]) {
+      const r = await save(changes);
+      assert.equal(r.status, 409, JSON.stringify(changes));
+      assert.match((await r.json()).error, /^This VM is busy: it's being started/);
+    }
+    assert.equal((await save({ notes: 'on its way' })).status, 200);
+    go();
+    assert.equal((await start).status, 200);
+    const now = await (await api('GET', `/api/vms/${vm.id}`)).json();
+    assert.deepEqual([now.memoryMB, now.iso ?? null, now.diskGB, now.notes], [1024, null, 5, 'on its way']);
+  } finally {
+    runner.removeAllListeners('request');
+    for (const h of handlers) runner.on('request', h);
+    await api('POST', `/api/vms/${vm.id}/stop`, { force: true });
+  }
+  assert.equal((await save({ memoryMB: 2048 })).status, 200);
+});
+
 test("a suspended bridged VM can move to the Mac's other network connection", async () => {
   const vm = await (await api('POST', '/api/vms', { name: 'other-net', os: 'linux', diskGB: 4, network: { mode: 'bridged', iface: 'en0' } })).json();
   await api('POST', `/api/vms/${vm.id}/start`);

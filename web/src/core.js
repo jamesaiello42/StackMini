@@ -210,6 +210,20 @@ export function specFor(vm) {
     sourceImage: sourceImage ? `isos/${sourceImage}` : null,
     iso: iso ? `isos/${iso}` : null, extraIso: extraIso ? `isos/${extraIso}` : null };
 }
+
+const starting = new Set(); // { id, what }: VMs that the runner is starting, and why
+/** Has the runner start a VM with its settings as they are now. */
+export async function startWith(vm, { path = '/start', body = specFor(vm), timeout, what = 'being started' } = {}) {
+  const mine = { id: vm.id, what };
+  starting.add(mine);
+  try { return await runner('POST', `/api/vms/${vm.id}${path}`, body, timeout); } finally { starting.delete(mine); }
+}
+/** Saved now, hardware would differ from what the VM is getting, and it couldn't go on any more after a suspend. */
+export function refuseWhileStarting(vm) {
+  const now = [...starting].find((x) => x.id === vm.id);
+  if (now) throw bad(`This VM is busy: it's ${now.what}. Try again when that has finished.`, 409);
+}
+
 // A malformed value (a stray "%") must not throw: in the WebSocket upgrade handler that would
 // stop the whole server.
 const decodeCookie = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
