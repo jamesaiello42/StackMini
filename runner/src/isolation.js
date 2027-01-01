@@ -12,10 +12,11 @@
 // shared folders on a running isolated VM, so a setting changed in the web app can't loosen it.
 import fs from 'node:fs';
 import path from 'node:path';
+import { err } from './util.js';
 
 const NET_MODES = ['none', 'internal'];
 
-const refuse = (message) => Object.assign(new Error(message), { status: 409 });
+const refuse = (message) => err(409, message);
 
 /** The spec an isolated VM really starts with. Throws for a network mode that isn't allowed. */
 export function lockDown(spec) {

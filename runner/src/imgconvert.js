@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Transform } from 'node:stream';
-import { which, DEFAULT_VMS_DIR, vmsDir, templateMissing } from './util.js';
+import { which, DEFAULT_VMS_DIR, vmsDir, templateMissing, err } from './util.js';
 import { freeBytes } from './storage.js';
 
 const KEEP_FREE = 2 * 1024 ** 3;
@@ -24,7 +24,7 @@ export function roomCheck(dir, { keepFree = KEEP_FREE } = {}) {
   return () => {
     const free = freeBytes(dir);
     if (free != null && free < keepFree) {
-      throw Object.assign(new Error('Stopped before this filled the drive your VMs are on, which would freeze them. Free some space on it, or use a folder on another drive.'), { status: 409 });
+      throw err(409, 'Stopped before this filled the drive your VMs are on, which would freeze them. Free some space on it, or use a folder on another drive.');
     }
   };
 }
@@ -50,7 +50,7 @@ export function roomStream(room, { everyMs = 1000 } = {}) {
 export function convert(args, { onPct = null, room = roomCheck(path.dirname(args.at(-1))), everyMs = 1000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(which('qemu-img'), ['convert', ...(onPct ? ['-p'] : []), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
-    let err = '';
+    let stderr = '';
     let stopped = null;
     const watch = setInterval(() => {
       try { room(); } catch (e) { stopped = e; clearInterval(watch); child.kill(); }
@@ -59,13 +59,13 @@ export function convert(args, { onPct = null, room = roomCheck(path.dirname(args
       const m = String(d).match(/\(([\d.]+)\/100%\)/g);
       if (m && onPct) onPct(parseFloat(m.at(-1).slice(1)));
     });
-    child.stderr.on('data', (d) => (err += d));
+    child.stderr.on('data', (d) => (stderr += d));
     child.on('error', (e) => { clearInterval(watch); reject(e); });
     child.on('close', (code, signal) => {
       clearInterval(watch);
       if (stopped) reject(stopped);
       else if (code === 0) resolve();
-      else reject(templateMissing(err) || new Error(`qemu-img failed: ${err.trim() || signal || code}`));
+      else reject(templateMissing(stderr) || new Error(`qemu-img failed: ${stderr.trim() || signal || code}`));
     });
   });
 }

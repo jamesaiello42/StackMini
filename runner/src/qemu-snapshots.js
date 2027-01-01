@@ -2,7 +2,7 @@
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { which, run, sleep } from './util.js';
+import { which, run, sleep, err, readJsonFile } from './util.js';
 import { QmpSession } from './qmp.js';
 import { paths, allDisks, status, requireStopped, err409 } from './qemu-paths.js';
 import { diskSnapshots } from './qemu-disks.js';
@@ -24,10 +24,9 @@ import { copyWhole, writeWhole } from './durable.js';
 const SNAP_RE = /^[\w.\-]{1,40}$/;
 /** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers, tpm, shares, hardware, firmware } (samemachine.js). */
 const hadFile = (p, name) => path.join(p.snapDir, `${name}.had.json`);
-const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 /** The same of the VM as it runs. All but machine are missing when an older StackMini started it. */
 async function hasNow(s, p) {
-  const { usb, drivers, tpm, shares, hardware, firmware } = readJson(`${p.stateInfo}.next`) || {};
+  const { usb, drivers, tpm, shares, hardware, firmware } = readJsonFile(`${p.stateInfo}.next`) || {};
   return { machine: await runningMachine(s), usb, drivers, tpm, shares, hardware, firmware };
 }
 
@@ -81,7 +80,7 @@ export function roomForMemory(memory, free) {
 }
 
 export async function createSnapshot(id, name) {
-  if (!SNAP_RE.test(name || '')) throw Object.assign(new Error('Snapshot names: letters, numbers, . _ - (max 40)'), { status: 400 });
+  if (!SNAP_RE.test(name || '')) throw err(400, 'Snapshot names: letters, numbers, . _ - (max 40)');
   const p = paths(id);
   const st = status(id);
   if (st.suspended) throw err409('The VM is suspended. Start it first, then take the snapshot');
@@ -142,13 +141,13 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
   if (!SNAP_RE.test(name || '')) throw new Error('bad snapshot name');
   const p = paths(id);
   const snap = (await listSnapshots(id)).find((x) => x.name === name);
-  if (!snap) throw Object.assign(new Error('No such snapshot'), { status: 404 });
+  if (!snap) throw err(404, 'No such snapshot');
   const st = status(id);
   if (st.suspended) throw err409('The VM is suspended. Start it and shut it down (or discard its saved state) before you restore a snapshot');
   if (st.running && !snap.live) throw err409('This snapshot was taken while the VM was shut down. Shut the VM down to restore it.');
   if (!st.running) {
     if (snap.live && spec) {
-      const like = readJson(hadFile(p, name));
+      const like = readJsonFile(hadFile(p, name));
       const why = otherFirmware(like?.firmware, firmwareOf(spec));
       if (why) throw err409(`${why}, so it can't be loaded. Change that back in the VM's settings, then restore the snapshot.`);
       const before = fs.existsSync(p.vars) ? { bytes: fs.readFileSync(p.vars), kind: varsKind(p) } : null;
@@ -216,7 +215,7 @@ const otherFirmware = (had, now) => (had && now && had !== now ? `The VM had ${F
 
 /** Why the running VM can't load this live snapshot, or null. Started for it, the VM gets what it had then. */
 async function otherHardware(p, name) {
-  const had = readJson(hadFile(p, name));
+  const had = readJsonFile(hadFile(p, name));
   if (!had) return null;
   const s = await QmpSession.open(p.qmp);
   const now = await hasNow(s, p).finally(() => s.close());
@@ -249,7 +248,7 @@ async function loadLive(id, name) {
     const devices = nodes.map((n) => n.node);
     const wasRunning = (await s.cmd('query-status')).status === 'running';
     const undo = `before-restore-${Date.now()}`;
-    const note = (more) => writeWhole(goingBack(p), JSON.stringify({ ...readJson(goingBack(p)), undo, ...more }));
+    const note = (more) => writeWhole(goingBack(p), JSON.stringify({ ...readJsonFile(goingBack(p)), undo, ...more }));
     note();
     const dropUndo = () => runJob(s, 'snapshot-delete', { tag: undo, devices })
       .catch((e) => console.error(`snapshots: ${id}: couldn't delete ${undo}: ${e.message}`));
@@ -305,7 +304,7 @@ const goingBack = (p) => path.join(p.dir, 'going-back.json');
 /** The runner starts, and an earlier one was in the middle of loading a live snapshot: without this the VM stays frozen. Returns what was done, or null. */
 export async function settleRestore(id) {
   const p = paths(id);
-  const was = readJson(goingBack(p));
+  const was = readJsonFile(goingBack(p));
   if (!was) return null;
   let did = null;
   if (status(id).running) {
@@ -341,7 +340,7 @@ export async function deleteSnapshot(id, name) {
   if (!SNAP_RE.test(name || '')) throw new Error('bad snapshot name');
   const p = paths(id);
   // deleted already, on another page for one
-  if (!(await listSnapshots(id)).some((x) => x.name === name)) throw Object.assign(new Error('No such snapshot'), { status: 404 });
+  if (!(await listSnapshots(id)).some((x) => x.name === name)) throw err(404, 'No such snapshot');
   if (status(id).running) {
     const s = await QmpSession.open(p.qmp);
     try {

@@ -4,9 +4,9 @@
 // is next to it in the image library (a VMDK that comes in several files is fine).
 import fs from 'node:fs';
 import path from 'node:path';
-import { which, run } from './util.js';
+import { which, run, err } from './util.js';
 
-const refused = (image, other) => Object.assign(new Error(`${image} isn't a complete disk image: it reads part of its data from another file (${other}). For safety StackMini only uses images whose files are all in the image library.`), { status: 400 });
+const refused = (image, other) => err(400, `${image} isn't a complete disk image: it reads part of its data from another file (${other}). For safety StackMini only uses images whose files are all in the image library.`);
 
 /** The pieces a VMDK in several files consists of. */
 function piecesOf(info, source) {
@@ -46,7 +46,7 @@ export async function checkImage(source, { args = [], folder = null, name = path
 export function checkIsImage(info, name) {
   const ext = /\.(qcow2|vmdk|vdi|vhdx)$/i.exec(name)?.[1];
   const why = !info['virtual-size'] ? 'is empty' : ext && info.format === 'raw' && !/-flat\.vmdk$/i.test(name) ? `isn't a .${ext} disk image inside` : null;
-  if (why) throw Object.assign(new Error(`${name} ${why}. Its download may have gone wrong: get it again.`), { status: 400 });
+  if (why) throw err(400, `${name} ${why}. Its download may have gone wrong: get it again.`);
 }
 
 const QCOW2_MAGIC = 0x514649fb; // "QFI\xfb"
@@ -60,7 +60,7 @@ export function checkBackupDisk(file, name = path.basename(file)) {
   const h = Buffer.alloc(80);
   const fd = fs.openSync(file, 'r');
   try { fs.readSync(fd, h, 0, h.length, 0); } finally { fs.closeSync(fd); }
-  const bad = (why) => Object.assign(new Error(`${name} in this backup ${why}, so it wasn't restored`), { status: 400 });
+  const bad = (why) => err(400, `${name} in this backup ${why}, so it wasn't restored`);
   if (h.readUInt32BE(0) !== QCOW2_MAGIC) throw bad("isn't a StackMini disk");
   if (h.readBigUInt64BE(8) !== 0n || h.readUInt32BE(16) !== 0) throw bad('reads part of its data from another file');
   if (h.readUInt32BE(4) >= 3 && h.readUInt32BE(76) & EXTERNAL_DATA) throw bad('keeps its data in another file');

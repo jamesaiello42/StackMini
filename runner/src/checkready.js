@@ -5,6 +5,7 @@
 // programs, and on Windows a working Microsoft Defender: Defender stays on, and what it
 // detects counts as a red flag in the report.
 import { powershell, exec, psString } from './guestagent.js';
+import { err } from './util.js';
 
 // Prints one line of JSON. Nothing from outside the VM goes into the script.
 export const WINDOWS_SCRIPT = `
@@ -86,16 +87,14 @@ export async function readiness(a, info) {
 // a signed-in user it runs as SYSTEM behind the lock screen. Turning it on keeps the account's
 // password in the VM's registry (Winlogon's DefaultPassword): use an account made for this VM.
 
-const fail = (status, message) => Object.assign(new Error(message), { status });
-
 /** { user, password } from a request body, or an error with status 400. */
 export function autoSignInRequest(body) {
   const user = typeof body?.user === 'string' ? body.user.trim() : '';
   const password = body?.password;
-  if (typeof password !== 'string') throw fail(400, "Give that account's password (leave it empty if it has none)");
+  if (typeof password !== 'string') throw err(400, "Give that account's password (leave it empty if it has none)");
   // a local account name: no \ / [ ] : ; | = , + * ? < > " and at most 20 characters
-  if (!/^[A-Za-z0-9._ -]{1,20}$/.test(user) || /^[. ]+$/.test(user)) throw fail(400, 'Give the name of a local Windows account (letters, digits, . _ - and spaces)');
-  if (password.length > 127 || /[\u0000-\u001f\u007f]/.test(password)) throw fail(400, "Give that account's password (leave it empty if it has none)");
+  if (!/^[A-Za-z0-9._ -]{1,20}$/.test(user) || /^[. ]+$/.test(user)) throw err(400, 'Give the name of a local Windows account (letters, digits, . _ - and spaces)');
+  if (password.length > 127 || /[\u0000-\u001f\u007f]/.test(password)) throw err(400, "Give that account's password (leave it empty if it has none)");
   return { user, password };
 }
 
@@ -203,19 +202,19 @@ if ((Get-ItemProperty -Path $w).PSObject.Properties.Name -contains 'DefaultPassw
 
 /** Turn auto sign-in on (or off, with { off: true }) in a running Windows VM. { on, user? } or an error. */
 export async function autoSignIn(a, info, body) {
-  if (info.os !== 'windows') throw fail(400, 'Auto sign-in is for Windows VMs');
+  if (info.os !== 'windows') throw err(400, 'Auto sign-in is for Windows VMs');
   if (body?.off === true) {
     const r = await powershell(a, AUTO_SIGNIN_OFF_SCRIPT, { timeoutMs: 60000 });
-    if (String(r.out || '').trim().split(/\s+/).pop() !== 'off') throw fail(502, 'The VM could not turn auto sign-in off');
+    if (String(r.out || '').trim().split(/\s+/).pop() !== 'off') throw err(502, 'The VM could not turn auto sign-in off');
     return { on: false };
   }
   const { user, password } = autoSignInRequest(body);
   const r = await powershell(a, autoSignInScript(user, password), { timeoutMs: 60000 });
   const word = String(r.out || '').trim().split(/\s+/).pop();
-  if (word === 'nouser') throw fail(400, `There's no enabled local account named ${user} in the VM`);
-  if (word === 'badpassword') throw fail(400, `That isn't ${user}'s password`);
-  if (word === 'nosecret') throw fail(502, 'The VM could not store the password for auto sign-in');
-  if (word !== 'on') throw fail(502, 'The VM could not turn auto sign-in on');
+  if (word === 'nouser') throw err(400, `There's no enabled local account named ${user} in the VM`);
+  if (word === 'badpassword') throw err(400, `That isn't ${user}'s password`);
+  if (word === 'nosecret') throw err(502, 'The VM could not store the password for auto sign-in');
+  if (word !== 'on') throw err(502, 'The VM could not turn auto sign-in on');
   return { on: true, user };
 }
 

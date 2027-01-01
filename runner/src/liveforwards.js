@@ -4,27 +4,27 @@ import fs from 'node:fs';
 import { qmp } from './qmp.js';
 import { paths, status, err409 } from './qemu-paths.js';
 import { addFront, dropFront, withInnerPorts, validPort } from './fronts.js';
+import { err, readJsonFile } from './util.js';
 
 /** { proto, host, guest } with nothing else in it: these end up in a monitor command. */
 function clean(list) {
-  if (!Array.isArray(list ?? [])) throw Object.assign(new Error('bad ports'), { status: 400 });
+  if (!Array.isArray(list ?? [])) throw err(400, 'bad ports');
   return (list || []).map((f) => {
-    if (!validPort(f?.host) || !validPort(f?.guest) || !['tcp', 'udp'].includes(f.proto)) throw Object.assign(new Error('bad ports'), { status: 400 });
+    if (!validPort(f?.host) || !validPort(f?.guest) || !['tcp', 'udp'].includes(f.proto)) throw err(400, 'bad ports');
     return { proto: f.proto, host: f.host, guest: f.guest };
   });
 }
-const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
 
 /** Change a running VM's forwards: { add: [{ proto, host, guest }], remove: [same] }. All of `add` or none. */
 export async function forwardsLive(id, { add, remove } = {}) {
   const adding = clean(add), removing = clean(remove);
   const p = paths(id);
   if (!status(id).running) throw err409('The VM is not running');
-  if (readJson(p.net).mode !== 'nat') throw err409('Only a VM on NAT has forwarded ports');
-  if (!readJson(`${p.stateInfo}.next`).loose) throw err409('This machine was started by an older StackMini. Shut it down and start it again once; then its ports can be opened while it runs.');
+  if (readJsonFile(p.net)?.mode !== 'nat') throw err409('Only a VM on NAT has forwarded ports');
+  if (!readJsonFile(`${p.stateInfo}.next`)?.loose) throw err409('This machine was started by an older StackMini. Shut it down and start it again once; then its ports can be opened while it runs.');
   const hmp = async (line) => String(await qmp(p.qmp, 'human-monitor-command', { 'command-line': line }) || '').trim();
-  const fronts = () => readJson(p.net).fronts || [];
-  const saveFronts = (list) => fs.writeFileSync(p.net, JSON.stringify({ ...readJson(p.net), fronts: list }));
+  const fronts = () => readJsonFile(p.net)?.fronts || [];
+  const saveFronts = (list) => fs.writeFileSync(p.net, JSON.stringify({ ...readJsonFile(p.net), fronts: list }));
 
   const close = async (f) => {
     const front = f.proto === 'tcp' && fronts().find((x) => x.port === f.host && x.guest === f.guest);

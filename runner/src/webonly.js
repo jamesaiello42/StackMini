@@ -11,7 +11,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import dns from 'node:dns/promises';
-import { which } from './util.js';
+import { which, err } from './util.js';
 
 const AT = '10.0.2.100:3128';
 const PORTS = [80, 443];
@@ -42,14 +42,14 @@ export function isPublic(address, interfaces = os.networkInterfaces()) {
   return !own.check(address, type);
 }
 
-const refuse = (message) => Object.assign(new Error(message), { status: 403 });
+const refuse = (message) => err(403, message);
 
 /** The checked address for a host and port. Throws when it isn't a web address on the public internet. */
 export async function publicAddress(host, port, lookup = (h) => dns.lookup(h, { all: true })) {
   const name = String(host).replace(/^\[(.*)\]$/, '$1');
   if (!/^[A-Za-z0-9._:-]{1,253}$/.test(name)) throw refuse('not a valid address');
   if (!PORTS.includes(port)) throw refuse(`port ${port} is closed for sandbox runs (only ${PORTS.join(' and ')} are open)`);
-  const found = net.isIP(name) ? [{ address: name }] : await lookup(name).catch(() => { throw Object.assign(new Error('name not found'), { status: 502 }); });
+  const found = net.isIP(name) ? [{ address: name }] : await lookup(name).catch(() => { throw err(502, 'name not found'); });
   const ok = found.find((a) => isPublic(a.address));
   if (!ok) throw refuse('it is on this Mac or a private network');
   return ok.address;

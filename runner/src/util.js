@@ -31,6 +31,8 @@ export function hostArch() {
 }
 
 /** An error with the HTTP status the runner's API answers it with. */
+/** A JSON file's contents, or null when it isn't there or can't be read. */
+export const readJsonFile = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 export const err = (status, message) => Object.assign(new Error(message), { status });
 /** The same for a request that can't be done as asked: 400, unless another status says it better. */
 export const bad = (message, status = 400) => err(status, message);
@@ -93,7 +95,7 @@ export const LIBRARY_RE = /^[\w.\-]+\.(iso|img|qcow2|vmdk|vdi|vhdx|raw|ova)$/i;
 
 /** A file in the image library, by name. */
 export function libraryPath(name) {
-  if (typeof name !== 'string' || !LIBRARY_RE.test(name) || name.startsWith('.')) throw Object.assign(new Error('bad image name'), { status: 400 });
+  if (typeof name !== 'string' || !LIBRARY_RE.test(name) || name.startsWith('.')) throw err(400, 'bad image name');
   return path.join(isoDir(), name);
 }
 

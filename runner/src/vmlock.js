@@ -5,9 +5,11 @@
 //
 // `shared` jobs only read the VM's files (a backup, an export, being cloned): several can run
 // together, but not next to one that changes the VM.
+import { err } from './util.js';
+
 const held = new Map(); // VM id -> [{ what, shared, done }]
 
-const busy = (what) => Object.assign(new Error(`This VM is busy: it's ${what}. Try again when that has finished.`), { status: 409 });
+const busy = (what) => err(409, `This VM is busy: it's ${what}. Try again when that has finished.`);
 
 /** What a VM is busy with ("being moved"), or null. */
 export const busyWith = (id) => held.get(id)?.[0].what || null;

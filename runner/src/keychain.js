@@ -8,7 +8,7 @@
 // Only the VM's owner uses it (the web app's /api/vms/:id/rdp routes). Share links never do:
 // their route never passes useSaved or remember to the runner.
 import { spawn } from 'node:child_process';
-import { run } from './util.js';
+import { run, err } from './util.js';
 
 export const SERVICE = 'StackMini-RDP';
 const ID = /^[a-z0-9]{1,64}$/;
@@ -43,7 +43,7 @@ export function addCommand(id, cred) {
 export function makeKeychain({ bin = 'security', platform = process.platform } = {}) {
   const available = platform === 'darwin';
   const need = () => {
-    if (!available) throw Object.assign(new Error("Remembering the Windows password needs the Mac's Keychain, so it's only on macOS."), { status: 501 });
+    if (!available) throw err(501, "Remembering the Windows password needs the Mac's Keychain, so it's only on macOS.");
   };
 
   /** The saved sign-in for this VM, or null. */
@@ -53,13 +53,13 @@ export function makeKeychain({ bin = 'security', platform = process.platform } =
       return decodeSecret((await run(bin, ['find-generic-password', '-s', SERVICE, '-a', account(id), '-w'])).stdout);
     } catch (e) {
       if (e.code === NOT_FOUND) return null;
-      throw Object.assign(new Error("Couldn't read the saved password from the Keychain."), { status: 500 });
+      throw err(500, "Couldn't read the saved password from the Keychain.");
     }
   }
 
   async function save(id, cred) {
     need();
-    if (!cred?.username || !cred.password) throw Object.assign(new Error('Type the user name and password to remember them'), { status: 400 });
+    if (!cred?.username || !cred.password) throw err(400, 'Type the user name and password to remember them');
     const line = addCommand(id, cred);
     await new Promise((resolve, reject) => {
       const p = spawn(bin, ['-i'], { stdio: ['pipe', 'ignore', 'ignore'] });
@@ -70,7 +70,7 @@ export function makeKeychain({ bin = 'security', platform = process.platform } =
     // `security -i` doesn't report a failed command in its exit code: read it back to be sure
     const back = await load(id).catch(() => null);
     if (!back || back.username !== cred.username || back.password !== cred.password || back.domain !== (cred.domain || '')) {
-      throw Object.assign(new Error("Couldn't save the password in the Keychain."), { status: 500 });
+      throw err(500, "Couldn't save the password in the Keychain.");
     }
   }
 
@@ -79,7 +79,7 @@ export function makeKeychain({ bin = 'security', platform = process.platform } =
     try {
       await run(bin, ['delete-generic-password', '-s', SERVICE, '-a', account(id)]);
     } catch (e) {
-      if (e.code !== NOT_FOUND) throw Object.assign(new Error("Couldn't remove the saved password from the Keychain."), { status: 500 });
+      if (e.code !== NOT_FOUND) throw err(500, "Couldn't remove the saved password from the Keychain.");
     }
   }
 
