@@ -7,7 +7,7 @@ import { QmpSession } from './qmp.js';
 import { paths, allDisks, status, requireStopped, err409 } from './qemu-paths.js';
 import { diskSnapshots } from './qemu-disks.js';
 import { freeBytes } from './storage.js';
-import { start, stop } from './qemu.js';
+import { start, stop, pausedAt } from './qemu.js';
 import { restoreCable } from './qemu-live.js';
 import { endAtRestart } from './freshrestart.js';
 import { unplugSound, plugSound } from './usbsound.js';
@@ -315,7 +315,9 @@ export async function settleRestore(id) {
       let job = await load();
       while (job && !['concluded', 'null'].includes(job.status)) { await sleep(200); job = await load(); }
       if (job) await s.cmd('job-dismiss', { id: job.id }).catch(() => {});
-      const running = (await s.cmd('query-status')).status === 'running';
+      // paused by hand after it: it had gone on, and its disks must never be put back then
+      const pausedSince = pausedAt(id) > fs.statSync(goingBack(p)).mtimeMs;
+      const running = pausedSince || (await s.cmd('query-status')).status === 'running';
       const nodes = [];
       for (const n of was.undo ? await diskNodes(s, id) : []) if ((await diskSnapshots(n.file)).includes(was.undo)) nodes.push(n.node);
       // loaded, or nothing was done to it yet
@@ -325,7 +327,7 @@ export async function settleRestore(id) {
           await restoreCable(s, p);
           await s.cmd('cont');
         }
-        if (was.loading) fs.rmSync(p.paused, { force: true });
+        if (was.loading && !pausedSince) fs.rmSync(p.paused, { force: true });
         did = 'went on with its snapshot';
       }
     } finally { s.close(); }

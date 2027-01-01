@@ -1187,6 +1187,7 @@ test('a VM that was going back to a live snapshot when StackMini stopped is neve
     [4, { undo, loading: true }, 'running', null, true, true],
     [5, { undo, loading: true }, 'paused', null, false, true],
     [6, { undo }, 'paused', null, true, true],
+    [7, { undo, loading: true }, 'paused', null, true, null], // it had gone on, and was paused by hand later
   ]) {
     const id = `goback0${n}`;
     const jobs = job ? [{ id: 'load', type: 'snapshot-load', ...job }] : [];
@@ -1201,8 +1202,14 @@ test('a VM that was going back to a live snapshot when StackMini stopped is neve
     fs.writeFileSync(p.pid, String(qemu.pid));
     fs.writeFileSync(p.disk, '');
     fs.writeFileSync(path.join(p.dir, 'going-back.json'), JSON.stringify(was));
+    if (goesOn === null) fs.writeFileSync(p.paused, '');
+    if (goesOn === null) fs.utimesSync(p.paused, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
     await settleRestore(id);
     const commands = asked.map(([what]) => what);
+    if (goesOn === null) {
+      assert.deepEqual([commands.includes('cont'), commands.includes('quit'), fs.existsSync(did), fs.existsSync(p.paused)], [false, false, false, true], 'left as it is');
+      continue;
+    }
     assert.deepEqual([commands.includes('cont') || state === 'running', commands.includes('quit')], [goesOn, !goesOn], `${n}`);
     assert.equal(commands.includes('snapshot-delete'), goesOn && kept, `${n}: the copy from before isn't needed any more`);
     assert.equal(fs.existsSync(did), !goesOn && kept, `${n}: the disks are put back`);
