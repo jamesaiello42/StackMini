@@ -504,7 +504,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
     closeFronts(spec.id);
     const taken = /host forwarding rule '(?:tcp|udp):[^:']*:(\d+)-/.exec(e.message);
     if (taken) throw Object.assign(new Error(`Port ${taken[1]} is used by another program or VM. Choose another port under Forwarded ports.`), { status: 409 });
-    throw new Error(e.message.replace(/\s+/g, ' ').slice(0, 800));
+    throw Object.assign(new Error(e.message.replace(/\s+/g, ' ').slice(0, 800)), e.status ? { status: e.status } : {});
   } finally {
     if (encrypted) fs.rmSync(keyFile, { force: true });
   }

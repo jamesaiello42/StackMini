@@ -137,11 +137,22 @@ test('a suspended VM whose ISO was deleted, or whose port was taken: change that
     const portForwards = [{ proto: 'tcp', host: 24681, guest: 80 }];
     assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { portForwards })).status, 200);
     assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { portForwards, memoryMB: 3000 })).status, 409, 'real hardware still waits');
+    assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { network: { mode: 'bridged', iface: 'en1' } })).status, 409, 'another kind of network too');
     assert.equal((await api('POST', `/api/vms/${vm.id}/start`)).status, 200);
   } finally {
     fs.renameSync(`${file}.away`, file);
     await api('POST', `/api/vms/${vm.id}/stop`, { force: true });
   }
+});
+
+test("a suspended bridged VM can move to the Mac's other network connection", async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'other-net', os: 'linux', diskGB: 4, network: { mode: 'bridged', iface: 'en0' } })).json();
+  await api('POST', `/api/vms/${vm.id}/start`);
+  await api('POST', `/api/vms/${vm.id}/suspend`);
+  const r = await api('PATCH', `/api/vms/${vm.id}`, { network: { mode: 'bridged', iface: 'en1' } });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).network.iface, 'en1');
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { network: { mode: 'nat' } })).status, 409);
 });
 
 test('a copied port never goes past 65535', async () => {

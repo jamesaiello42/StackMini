@@ -1131,6 +1131,19 @@ test('after a runner restart: half-made copies of the disks go, and the ones tha
   assert.deepEqual(has(), ['disk-d1.qcow2', 'disk-d1.qcow2.crypt', 'disk.qcow2', 'notes.tmp']);
 });
 
+test("a linked VM whose template's disk is gone says so, where QEMU only names a file", async (t) => {
+  const { run } = await import('../src/util.js');
+  const { convert } = await import('../src/imgconvert.js');
+  const link = vmDir('tplaway1');
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync('/nowhere/Drive/My template-tplaway1', link); // on a drive that isn't connected
+  t.after(() => fs.rmSync(link, { force: true }));
+  tools(t, { 'qemu-img': `echo "qemu-img: Could not open '/x/disk.qcow2': Could not open backing file: Could not open '${link}/disk.qcow2': No such file or directory" >&2; exit 1` });
+  const said = (e) => e.status === 409 && /linked to a template.*isn't there: \/nowhere\/Drive\/My template-tplaway1\/disk\.qcow2\. Connect its drive/.test(e.message);
+  await assert.rejects(run(which('qemu-img'), ['info']), said);
+  await assert.rejects(convert(['a', path.join(os.tmpdir(), 'b')], { room: () => {} }), said);
+});
+
 test('cloning a locked VM leaves no folder behind', async () => {
   const { clone } = await import('../src/qemu.js');
   const { markEncrypted } = await import('../src/crypt.js');

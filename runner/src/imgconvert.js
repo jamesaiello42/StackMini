@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Transform } from 'node:stream';
-import { which, DEFAULT_VMS_DIR, vmsDir } from './util.js';
+import { which, DEFAULT_VMS_DIR, vmsDir, templateMissing } from './util.js';
 import { freeBytes } from './storage.js';
 
 const KEEP_FREE = 2 * 1024 ** 3;
@@ -65,7 +65,7 @@ export function convert(args, { onPct = null, room = roomCheck(path.dirname(args
       clearInterval(watch);
       if (stopped) reject(stopped);
       else if (code === 0) resolve();
-      else reject(new Error(`qemu-img failed: ${err.trim() || signal || code}`));
+      else reject(templateMissing(err) || new Error(`qemu-img failed: ${err.trim() || signal || code}`));
     });
   });
 }

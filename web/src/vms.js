@@ -209,8 +209,10 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   }
   const mediaChanged = ['iso', 'extraIso'].filter((k) => changes[k] !== undefined && (next[k] || null) !== (vm[k] || null));
   const usbChanged = changes.usb !== undefined && JSON.stringify(next.usb) !== JSON.stringify(vm.usb);
-  // what would keep it from going on can change: a disc that's gone from the library, and a port that another program has now
-  if (st.status.suspended && (newHardware.some((k) => k !== 'portForwards') || mediaChanged.some((k) => next[k]) || usbChanged)) {
+  // what would keep it from going on can change: a disc that's gone from the library, a port that another
+  // program has now, and the Mac's network connection that it's bridged to
+  const sameNetwork = asText({ ...vm.network, iface: null }) === asText({ ...next.network, iface: null });
+  if (st.status.suspended && (newHardware.some((k) => k !== 'portForwards' && !(k === 'network' && sameNetwork)) || mediaChanged.some((k) => next[k]) || usbChanged)) {
     throw bad('This VM is suspended. Start it (or discard its saved state) before you change its hardware or discs.', 409);
   }
   // a running QEMU VM gets the new disc right away
