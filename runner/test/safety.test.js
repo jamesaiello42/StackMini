@@ -1173,6 +1173,40 @@ test('a snapshot brings back the boot settings of its own firmware when Secure B
   assert.deepEqual(fs.readdirSync(p.snapDir), []);
 });
 
+test('a VM that was going back to a live snapshot when StackMini stopped is never left frozen', async (t) => {
+  const { settleRestore } = await import('../src/qemu-snapshots.js');
+  const undo = 'before-restore-1';
+  // what was noted, what QEMU says, whether the copy from before is still there, and whether the VM goes on
+  for (const [n, was, state, job, kept, goesOn] of [
+    [1, { off: true }, 'prelaunch', null, false, false],
+    [2, { off: true, undo, loading: true }, 'paused', { status: 'concluded' }, true, true],
+    [3, { off: true, undo, loading: true }, 'paused', { status: 'concluded', error: 'Error -22' }, true, false],
+    [4, { undo, loading: true }, 'running', null, true, true],
+    [5, { undo, loading: true }, 'paused', null, false, true],
+    [6, { undo }, 'paused', null, true, true],
+  ]) {
+    const id = `goback0${n}`;
+    const jobs = job ? [{ id: 'load', type: 'snapshot-load', ...job }] : [];
+    const qemu = spawn('sleep', ['60']);
+    t.after(() => qemu.kill());
+    const { p, asked } = await fakeQemu(id, {
+      'query-jobs': () => jobs, 'job-dismiss': () => { jobs.length = 0; return {}; }, 'query-status': { status: state },
+      'query-block': [{ device: 'hd0', inserted: { 'node-name': 'node0' } }], quit: () => { qemu.kill(); return {}; },
+    });
+    const did = path.join(p.dir, 'did');
+    tools(t, { 'qemu-img': `case "$1" in info) echo '{"snapshots": [${kept ? `{"name": "${undo}"}` : ''}]}';; *) echo "$*" >> '${did}';; esac` });
+    fs.writeFileSync(p.pid, String(qemu.pid));
+    fs.writeFileSync(p.disk, '');
+    fs.writeFileSync(path.join(p.dir, 'going-back.json'), JSON.stringify(was));
+    await settleRestore(id);
+    const commands = asked.map(([what]) => what);
+    assert.deepEqual([commands.includes('cont') || state === 'running', commands.includes('quit')], [goesOn, !goesOn], `${n}`);
+    assert.equal(commands.includes('snapshot-delete'), goesOn && kept, `${n}: the copy from before isn't needed any more`);
+    assert.equal(fs.existsSync(did), !goesOn && kept, `${n}: the disks are put back`);
+    assert.equal(await settleRestore(id), null, 'once');
+  }
+});
+
 test('the network cable stays as the page says it is when a saved memory comes back', async () => {
   const { restoreCable } = await import('../src/qemu-live.js');
   const { QmpSession } = await import('../src/qmp.js');

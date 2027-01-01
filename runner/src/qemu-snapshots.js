@@ -153,6 +153,7 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
       if (why) throw err409(`${why}, so it can't be loaded. Change that back in the VM's settings, then restore the snapshot.`);
       const before = fs.existsSync(p.vars) ? { bytes: fs.readFileSync(p.vars), kind: varsKind(p) } : null;
       const putBack = () => { if (before) putVars(p, before.bytes, before.kind); };
+      writeWhole(goingBack(p), JSON.stringify({ off: true })); // for settleRestore
       restoreVars(p, name);
       const startAndLoad = async (withSpec) => {
         const started = await start(withSpec, { paused: true, like }).catch((e) => { putBack(); throw e; });
@@ -170,7 +171,7 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
         if (!e.again || spec.clipboard === false) throw e;
         restoreVars(p, name);
         return startAndLoad({ ...spec, clipboard: false }).catch(() => { throw e; });
-      });
+      }).finally(() => fs.rmSync(goingBack(p), { force: true }));
     }
     // disks added after the snapshot have no copy of it and keep their contents
     await crypt.withKey(id, async (k) => {
@@ -193,6 +194,8 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
     const { said } = await turnOffAndPutBack(id, e);
     fs.rmSync(p.paused, { force: true });
     throw err409(`${failed} Its hardware may have changed since. The VM had to be turned off. ${said}`);
+  } finally {
+    fs.rmSync(goingBack(p), { force: true });
   }
   fs.rmSync(p.paused, { force: true });
   return { ok: true, live: true };
@@ -246,6 +249,8 @@ async function loadLive(id, name) {
     const devices = nodes.map((n) => n.node);
     const wasRunning = (await s.cmd('query-status')).status === 'running';
     const undo = `before-restore-${Date.now()}`;
+    const note = (more) => writeWhole(goingBack(p), JSON.stringify({ ...readJson(goingBack(p)), undo, ...more }));
+    note();
     const dropUndo = () => runJob(s, 'snapshot-delete', { tag: undo, devices })
       .catch((e) => console.error(`snapshots: ${id}: couldn't delete ${undo}: ${e.message}`));
     await s.cmd('transaction', { actions: devices.map((device) => ({ type: 'blockdev-snapshot-internal-sync', data: { device, name: undo } })) });
@@ -254,6 +259,7 @@ async function loadLive(id, name) {
       if (wasRunning && fs.existsSync(p.linkDown)) await s.cmd('stop');
       liveUsb = await unplugLiveUsb(s);
       sound = await unplugSound(s, p);
+      try { note({ loading: true }); } catch { /* its drive is full: it only matters if StackMini stops right now */ }
       await runJob(s, 'snapshot-load', { tag: name, vmstate: devices[0], devices });
     } catch (e) {
       if (!NOTHING_LOADED.test(e.message)) throw Object.assign(e, { undo });
@@ -291,6 +297,42 @@ async function turnOffAndPutBack(id, { undo }) {
     console.error(`snapshots: ${id}: putting the disks back: ${e.message}`);
     return { back: false, said: `The disks as they were before are in the snapshot ${undo}: restore that one.` };
   }
+}
+
+/** There while a VM goes back to a live snapshot: { off: it was off, undo: as in loadLive, loading: the load has begun }. */
+const goingBack = (p) => path.join(p.dir, 'going-back.json');
+
+/** The runner starts, and an earlier one was in the middle of loading a live snapshot: without this the VM stays frozen. Returns what was done, or null. */
+export async function settleRestore(id) {
+  const p = paths(id);
+  const was = readJson(goingBack(p));
+  if (!was) return null;
+  let did = null;
+  if (status(id).running) {
+    const s = await QmpSession.open(p.qmp);
+    try {
+      const load = async () => (await s.cmd('query-jobs')).find((j) => j.type === 'snapshot-load');
+      let job = await load();
+      while (job && !['concluded', 'null'].includes(job.status)) { await sleep(200); job = await load(); }
+      if (job) await s.cmd('job-dismiss', { id: job.id }).catch(() => {});
+      const running = (await s.cmd('query-status')).status === 'running';
+      const nodes = [];
+      for (const n of was.undo ? await diskNodes(s, id) : []) if ((await diskSnapshots(n.file)).includes(was.undo)) nodes.push(n.node);
+      // loaded, or nothing was done to it yet
+      if (running || (was.loading ? (job ? !job.error : !nodes.length) : !was.off)) {
+        if (nodes.length) await runJob(s, 'snapshot-delete', { tag: was.undo, devices: nodes });
+        if (!running && (was.loading || !fs.existsSync(p.paused))) {
+          await restoreCable(s, p);
+          await s.cmd('cont');
+        }
+        if (was.loading) fs.rmSync(p.paused, { force: true });
+        did = 'went on with its snapshot';
+      }
+    } finally { s.close(); }
+    if (!did) did = `turned off in the middle of going back to a snapshot (${(await turnOffAndPutBack(id, was)).said})`;
+  }
+  fs.rmSync(goingBack(p), { force: true });
+  return did;
 }
 
 export async function deleteSnapshot(id, name) {
