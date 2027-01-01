@@ -196,6 +196,8 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
   if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
   let live = null;
+  // what a running VM already has is saved at once: a later step can fail
+  const done = (...keys) => { for (const k of keys) vm[k] = next[k]; saveDb(); };
   if (sharesChanged && st.status.running) {
     if (vm.engine !== 'qemu') throw bad("macOS and Rosetta VMs (Tart) get their shared folders when they start. Shut the VM down to change them.", 409);
     if (vm.os === 'windows') throw bad('Windows has no driver for this kind of shared folder. Shut the VM down to change them.', 409);
@@ -203,6 +205,7 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
     audit(req, 'shares-live', vm, { added: (live.added || []).map((a) => a.tag), removed: live.removed || [] });
     // the runner may move a new folder to another slot (a removed one's stays taken until restart)
     for (const sh of next.shares || []) if (Number.isInteger(live.slots?.[sh.tag])) sh.slot = live.slots[sh.tag];
+    done('shares');
   }
   const mediaChanged = ['iso', 'extraIso'].filter((k) => changes[k] !== undefined && (next[k] || null) !== (vm[k] || null));
   const usbChanged = changes.usb !== undefined && JSON.stringify(next.usb) !== JSON.stringify(vm.usb);
@@ -211,15 +214,17 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   }
   // a running QEMU VM gets the new disc right away
   if (st.status.running && vm.engine === 'qemu') {
-    for (const k of mediaChanged) await runner('POST', `/api/vms/${vm.id}/media`, { slot: k === 'extraIso' ? 1 : 0, iso: next[k] ? `isos/${next[k]}` : null });
+    for (const k of mediaChanged) {
+      await runner('POST', `/api/vms/${vm.id}/media`, { slot: k === 'extraIso' ? 1 : 0, iso: next[k] ? `isos/${next[k]}` : null });
+      done(k);
+    }
   }
   // the CPU limit changes on a running VM right away
   const cpuChanged = ['cpuCap', 'cpuPriority'].some((k) => changes[k] !== undefined && next[k] !== vm[k]);
   if (cpuChanged && st.status.running && vm.engine === 'qemu') {
     await runner('POST', `/api/vms/${vm.id}/cpu-limit`, { cap: next.cpuCap || 100, priority: next.cpuPriority || 'normal' });
+    done('cpuCap', 'cpuPriority');
   }
-  if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
-  if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
   if (next.diskGB > vm.diskGB && vm.engine === 'qemu') await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: next.diskGB });
   // only what this request changed: a backup or another page may have changed the rest meanwhile
   for (const k of Object.keys(next)) if (JSON.stringify(next[k]) !== JSON.stringify(before[k])) vm[k] = next[k];
