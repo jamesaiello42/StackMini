@@ -19,7 +19,7 @@ import { moveToTrash } from './trash.js';
 import * as isolation from './isolation.js';
 import { paths, diskErrors, DISK_ID_RE, extraDiskFile, monitorSock, status, err409, withMovedSockets } from './qemu-paths.js';
 import { BIN, accelFor, deviceSupported, deviceHasProp, vdagentSupported } from './qemu-features.js';
-import { secureBootOf, secureFirmware, findFirmware, ensureVars, startTpm, stopTpm, isoEfiArch } from './qemu-firmware.js';
+import { firmwareOf, secureFirmware, findFirmware, ensureVars, startTpm, stopTpm, isoEfiArch } from './qemu-firmware.js';
 import { prepare, oldWindowsDisk } from './qemu-disks.js';
 import { roomCheck } from './imgconvert.js';
 import { onDisk } from './durable.js';
@@ -354,9 +354,10 @@ async function checkInstallerCpu(spec) {
 
 /** The UEFI firmware's code for a VM, with its variables in place, or null for a BIOS. */
 function uefiCode(spec, p, bin) {
-  if (spec.arch !== 'aarch64' && spec.firmware !== 'uefi') return null;
-  const secure = secureBootOf(spec) ? secureFirmware(spec.arch) : null;
-  if (secure) {
+  const kind = firmwareOf(spec);
+  if (kind === 'bios') return null;
+  if (kind === 'secure') {
+    const secure = secureFirmware(spec.arch);
     ensureVars(p, secure, 'secure');
     return secure.code;
   }
@@ -387,7 +388,7 @@ async function tpmFor(spec, p, { bin, accel, password, had }) {
   return { tpm: tpmWarning ? false : await startTpm(p, password), tpmDevice, tpmWarning };
 }
 
-/** like: what the VM had when a live snapshot was taken, for loading that: { machine, usb, drivers, tpm, shares, hardware } (samemachine.js). */
+/** like: what the VM had when a live snapshot was taken, for loading that: { machine, usb, drivers, tpm, shares, hardware, firmware } (samemachine.js). */
 async function launch(spec, { paused = false, shareChange = false, like = null } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
@@ -490,7 +491,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   if (block.warning && !warning) warning = block.warning;
   const cmd = [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), nameless: namelessHashes(plainArgs), usb: spec.usb || [], drivers: !!drivers.file, hardware: hardwareOf(args), shares: [...shareSlots(spec.shares).map(({ sh, slot }) => ({ tag: sh.tag, slot })), ...ghostShares], tpm: tpm && (tpmDevice || true), ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), nameless: namelessHashes(plainArgs), usb: spec.usb || [], drivers: !!drivers.file, hardware: hardwareOf(args), firmware: firmwareOf(spec), shares: [...shareSlots(spec.shares).map(({ sh, slot }) => ({ tag: sh.tag, slot })), ...ghostShares], tpm: tpm && (tpmDevice || true), ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);

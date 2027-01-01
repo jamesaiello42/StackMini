@@ -13,6 +13,7 @@ import { endAtRestart } from './freshrestart.js';
 import { unplugSound, plugSound } from './usbsound.js';
 import { unplugLiveUsb, plugLiveUsb } from './usb.js';
 import { runningMachine, hardwareChanged } from './samemachine.js';
+import { firmwareOf, putVars, varsKind } from './qemu-firmware.js';
 import { whyNotSaved } from './save-errors.js';
 import { copyWhole, writeWhole } from './durable.js';
 
@@ -21,13 +22,13 @@ import { copyWhole, writeWhole } from './durable.js';
 // snapshot, like VirtualBox and VMware), it also holds the VM's memory and device state, and
 // restoring it puts the VM back exactly where it was, running.
 const SNAP_RE = /^[\w.\-]{1,40}$/;
-/** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers, tpm, shares, hardware } (samemachine.js). */
+/** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers, tpm, shares, hardware, firmware } (samemachine.js). */
 const hadFile = (p, name) => path.join(p.snapDir, `${name}.had.json`);
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 /** The same of the VM as it runs. All but machine are missing when an older StackMini started it. */
 async function hasNow(s, p) {
-  const { usb, drivers, tpm, shares, hardware } = readJson(`${p.stateInfo}.next`) || {};
-  return { machine: await runningMachine(s), usb, drivers, tpm, shares, hardware };
+  const { usb, drivers, tpm, shares, hardware, firmware } = readJson(`${p.stateInfo}.next`) || {};
+  return { machine: await runningMachine(s), usb, drivers, tpm, shares, hardware, firmware };
 }
 
 export async function listSnapshots(id) {
@@ -88,7 +89,9 @@ export async function createSnapshot(id, name) {
   // first: with no room for it, there is no snapshot either
   const keepVars = () => {
     fs.mkdirSync(p.snapDir, { recursive: true });
-    if (fs.existsSync(p.vars)) copyWhole(p.vars, path.join(p.snapDir, `${name}.vars.fd`));
+    if (!fs.existsSync(p.vars)) return;
+    copyWhole(p.vars, path.join(p.snapDir, `${name}.vars.fd`));
+    writeWhole(varsFor(p, name), varsKind(p));
   };
   if (st.running) {
     // the memory would be saved unencrypted, and QEMU can't write it into an encrypted disk
@@ -142,15 +145,17 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
   if (!snap) throw Object.assign(new Error('No such snapshot'), { status: 404 });
   const st = status(id);
   if (st.suspended) throw err409('The VM is suspended. Start it and shut it down (or discard its saved state) before you restore a snapshot');
-  const vars = path.join(p.snapDir, `${name}.vars.fd`);
   if (st.running && !snap.live) throw err409('This snapshot was taken while the VM was shut down. Shut the VM down to restore it.');
   if (!st.running) {
     if (snap.live && spec) {
-      const before = fs.existsSync(p.vars) ? fs.readFileSync(p.vars) : null;
-      const putBack = () => { if (before) writeWhole(p.vars, before); };
-      if (fs.existsSync(vars)) copyWhole(vars, p.vars);
+      const like = readJson(hadFile(p, name));
+      const why = otherFirmware(like?.firmware, firmwareOf(spec));
+      if (why) throw err409(`${why}, so it can't be loaded. Change that back in the VM's settings, then restore the snapshot.`);
+      const before = fs.existsSync(p.vars) ? { bytes: fs.readFileSync(p.vars), kind: varsKind(p) } : null;
+      const putBack = () => { if (before) putVars(p, before.bytes, before.kind); };
+      restoreVars(p, name);
       const startAndLoad = async (withSpec) => {
-        const started = await start(withSpec, { paused: true, like: readJson(hadFile(p, name)) }).catch((e) => { putBack(); throw e; });
+        const started = await start(withSpec, { paused: true, like }).catch((e) => { putBack(); throw e; });
         try {
           await loadLive(id, name);
         } catch (e) {
@@ -163,7 +168,7 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
       return await startAndLoad(spec).catch((e) => {
         // ARM VMs had no shared clipboard for a while, and a snapshot from then only loads without it
         if (!e.again || spec.clipboard === false) throw e;
-        if (fs.existsSync(vars)) copyWhole(vars, p.vars);
+        restoreVars(p, name);
         return startAndLoad({ ...spec, clipboard: false }).catch(() => { throw e; });
       });
     }
@@ -174,7 +179,7 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
         await run(which('qemu-img'), ['snapshot', ...(k ? k.objects : []), '-a', name, ...crypt.imgArgs(k, d.file)]);
       }
     });
-    if (fs.existsSync(vars)) copyWhole(vars, p.vars);
+    restoreVars(p, name);
     return { ok: true, live: false };
   }
   // running: load memory and disks in place (the firmware's variables come back with memory)
@@ -193,6 +198,19 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
   return { ok: true, live: true };
 }
 
+/** Which firmware a snapshot's UEFI variables are for ('secure' or 'standard'). Not noted by an older StackMini. */
+const varsFor = (p, name) => path.join(p.snapDir, `${name}.vars.txt`);
+function restoreVars(p, name) {
+  const vars = path.join(p.snapDir, `${name}.vars.fd`);
+  if (!fs.existsSync(vars)) return;
+  let kind = varsKind(p);
+  try { kind = fs.readFileSync(varsFor(p, name), 'utf8').trim() || kind; } catch { /* older */ }
+  putVars(p, fs.readFileSync(vars), kind);
+}
+
+const FIRMWARE = { secure: 'Secure Boot', standard: 'UEFI without Secure Boot', bios: 'BIOS' };
+const otherFirmware = (had, now) => (had && now && had !== now ? `The VM had ${FIRMWARE[had]} when this snapshot was taken, and has ${FIRMWARE[now]} now` : null);
+
 /** Why the running VM can't load this live snapshot, or null. Started for it, the VM gets what it had then. */
 async function otherHardware(p, name) {
   const had = readJson(hadFile(p, name));
@@ -204,7 +222,7 @@ async function otherHardware(p, name) {
   if (had.usb && now.usb && ids(had.usb) !== ids(now.usb)) return 'The VM had other USB devices at its start when this snapshot was taken';
   if (had.shares && now.shares && had.shares.some((g) => !now.shares.some((n) => n.slot === g.slot))) return 'The VM had a shared folder that was removed after this snapshot was taken';
   if (had.drivers && now.drivers === false) return 'The disc with the Windows drivers was in the VM when this snapshot was taken';
-  return hardwareChanged(had.hardware, now.hardware);
+  return otherFirmware(had.firmware, now.firmware) || hardwareChanged(had.hardware, now.hardware);
 }
 
 // What QEMU says when it refuses before it has changed anything.
@@ -298,6 +316,7 @@ export async function deleteSnapshot(id, name) {
     });
   }
   fs.rmSync(path.join(p.snapDir, `${name}.vars.fd`), { force: true });
+  fs.rmSync(varsFor(p, name), { force: true });
   fs.rmSync(hadFile(p, name), { force: true });
   return { ok: true };
 }

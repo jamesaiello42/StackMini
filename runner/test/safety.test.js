@@ -1137,12 +1137,40 @@ test('a live snapshot from before a QEMU update is refused while the VM runs wit
     [{ machine: 'virt-10.2', usb: [], drivers: false, shares: [{ tag: 'a', slot: 0 }] }, /shared folder that was removed.*Shut the VM down/],
     [{ machine: 'virt-10.2', usb: [], drivers: false, hardware: { cpus: 1, memoryMB: 512, disks: 1, cards: 1 } }, /had 1 processor when this snapshot was taken, and has 2 now.*Shut the VM down/],
     [{ machine: 'virt-10.2', usb: [], drivers: false, hardware: { cpus: 2, memoryMB: 512, disks: 2, cards: 1 } }, /had 2 disks when .* has 1 now/],
+    [{ machine: 'virt-10.2', usb: [], drivers: false, firmware: 'standard' }, /had UEFI without Secure Boot when .* has Secure Boot now/],
   ]) {
-    fs.writeFileSync(`${p.stateInfo}.next`, JSON.stringify({ usb: [], drivers: false, shares: [], hardware: { cpus: 2, memoryMB: 512, disks: 1, cards: 1 } }));
+    fs.writeFileSync(`${p.stateInfo}.next`, JSON.stringify({ usb: [], drivers: false, shares: [], hardware: { cpus: 2, memoryMB: 512, disks: 1, cards: 1 }, firmware: 'secure' }));
     fs.writeFileSync(path.join(p.snapDir, 'before.had.json'), JSON.stringify(had));
     await assert.rejects(restoreSnapshot('oldsnap1', 'before'), (e) => e.status === 409 && why.test(e.message));
     assert.deepEqual(asked.splice(0).map(([what]) => what), ['qom-get']);
   }
+});
+
+test('a snapshot brings back the boot settings of its own firmware when Secure Boot was switched since', async (t) => {
+  const { createSnapshot, restoreSnapshot, deleteSnapshot } = await import('../src/qemu-snapshots.js');
+  const p = paths('snapvars');
+  t.after(() => fs.rmSync(p.dir, { recursive: true, force: true }));
+  const list = path.join(p.dir, 'list');
+  tools(t, { 'qemu-img': `case "$*" in *" -c "*) echo '{"snapshots": [{"name": "before", "date-sec": 1}]}' > '${list}';; info*) cat '${list}';; esac` });
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(list, '{}');
+  fs.writeFileSync(p.disk, '');
+  const template = path.join(p.dir, 'template');
+  fs.writeFileSync(template, 'new');
+  const fw = { code: template, vars: template };
+  const at = () => fs.readFileSync(p.vars, 'utf8');
+  ensureVars(p, fw, 'standard');
+  fs.writeFileSync(p.vars, 'without, then');
+  await createSnapshot('snapvars', 'before');
+  ensureVars(p, fw, 'secure');
+  fs.writeFileSync(p.vars, 'with');
+  await restoreSnapshot('snapvars', 'before');
+  ensureVars(p, fw, 'secure'); // it starts, still with Secure Boot
+  assert.equal(at(), 'with', 'never the ones of the other firmware');
+  ensureVars(p, fw, 'standard');
+  assert.equal(at(), 'without, then', "the snapshot's, once it's off again");
+  await deleteSnapshot('snapvars', 'before');
+  assert.deepEqual(fs.readdirSync(p.snapDir), []);
 });
 
 test('the network cable stays as the page says it is when a saved memory comes back', async () => {
