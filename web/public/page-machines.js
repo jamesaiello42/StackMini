@@ -3,7 +3,7 @@ import { powerTag } from '/power.js';
 import { drawGroupBar } from '/groups.js';
 import { runCommandModal } from '/run-command.js';
 import {
-  $, $$, esc, fmtBytes, OS_LABEL, OS_ICON, ARCH_LABEL, state, copyText, sparkline, REFRESH_TIMEOUT, api, poll, toast, opt,
+  $, $$, esc, fmtBytes, OS_LABEL, OS_ICON, ARCH_LABEL, state, copyText, sparkline, REFRESH_TIMEOUT, api, poll, toast, opt, plural,
 } from '/common.js';
 import { importApplianceModal } from '/import-appliance.js';
 import { diskErrorHint, noAddressHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, userTags, recentVms } from '/vm-info.js';
@@ -36,7 +36,7 @@ function vmSpecs(vm) {
     vm.protected && tag('protected', '', "It can't be deleted, forced off or put back to a snapshot"),
     vm.autostart && tag('autostart'),
     powerTag(vm),
-    vm.updates?.count && !vm.template && tag(`${vm.updates.count} update${vm.updates.count === 1 ? '' : 's'}`, '', `Updates waiting, seen ${new Date(vm.updates.at).toLocaleString()}`),
+    vm.updates?.count && !vm.template && tag(plural(vm.updates.count, 'update'), '', `Updates waiting, seen ${new Date(vm.updates.at).toLocaleString()}`),
     full && tag('nearly full', 'warn-tag', `Little space is left on ${full.mount} in the VM`),
     status?.notAnswering && tag('not answering', 'err-tag', 'Its health check gets no answer'),
     vm.network?.mode === 'bridged' && tag(status?.ip ? esc(status.ip) : 'bridged', 'accent'),

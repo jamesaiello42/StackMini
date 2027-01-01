@@ -1,6 +1,6 @@
 // The Settings page: storage, backups, API tokens, share links, sign-in, recently deleted.
 import { jumpBar } from '/jump.js';
-import { $, $$, esc, fmtBytes, state, copyText, api, toast, act } from '/common.js';
+import { $, $$, esc, fmtBytes, state, copyText, api, toast, act, plural } from '/common.js';
 import { backupRows, bindBackupRows } from '/backups.js';
 import { alertsCard, bindAlerts } from '/alerts.js';
 import { shareRows } from '/shares.js';
@@ -230,7 +230,7 @@ function bindTrash() {
   $('#trash-empty').onclick = async (e) => {
     if (!confirm('Erase every machine in Recently deleted, with their disks?\n\nThis can\'t be undone.')) return;
     const r = await act(e.target, () => api('DELETE', '/api/trash'));
-    if (r) toast(r.errors.length ? `Erased ${r.erased}; not erased: ${r.errors.join('; ')}` : `Erased ${r.erased} machine${r.erased === 1 ? '' : 's'}`, r.errors.length ? 'err' : 'ok');
+    if (r) toast(r.errors.length ? `Erased ${r.erased}; not erased: ${r.errors.join('; ')}` : `Erased ${plural(r.erased, 'machine')}`, r.errors.length ? 'err' : 'ok');
     loadTrash();
   };
   loadTrash();

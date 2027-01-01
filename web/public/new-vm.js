@@ -1,5 +1,5 @@
 // The New machine, Quick create and Deploy dialogs.
-import { $, $$, esc, OS_ICON, ARCH_LABEL, state, api, toast, act, modal, opt } from '/common.js';
+import { $, $$, esc, OS_ICON, ARCH_LABEL, state, api, toast, act, modal, opt, plural } from '/common.js';
 import { locationField } from '/folder-picker.js';
 import { openConsole } from '/vm-info.js';
 import {
@@ -20,7 +20,7 @@ export function setupGithubImport(root) {
       const existing = new Set(ta.value.split('\n').map((x) => x.trim()).filter(Boolean));
       keys.forEach((k) => existing.add(k));
       ta.value = [...existing].join('\n');
-      $('#gh-msg', root).textContent = `Added ${keys.length} key${keys.length === 1 ? '' : 's'} from @${user}`;
+      $('#gh-msg', root).textContent = `Added ${plural(keys.length, 'key')} from @${user}`;
     } catch (e) {
       $('#gh-msg', root).textContent = e.message;
     }

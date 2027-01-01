@@ -8,6 +8,7 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 // element.style from script is fine. Runs whenever the page's markup changes.
 export const fillBars = () => $$('[data-pct]').forEach((el) => { el.style.width = `${Math.max(0, Math.min(100, Number(el.dataset.pct) || 0))}%`; });
 new MutationObserver(fillBars).observe(document.body, { childList: true, subtree: true });
+export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const fmtBytes = (n) => {
   if (!n) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];

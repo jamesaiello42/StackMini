@@ -1,12 +1,11 @@
 // A Linux machine's updates: a card on its page that looks for them and installs them.
-import { $, esc, api, act, lastCall } from '/common.js';
+import { $, esc, api, act, lastCall, plural } from '/common.js';
 
 const DOING = { checking: 'Looking for updates…', snapshot: 'Taking a snapshot first…', installing: 'Installing updates… It goes on if you leave.' };
 
 export const updatesCard = (vm) => (vm.os === 'linux' && vm.engine === 'qemu' && !vm.template && !vm.isolated
   ? '<div class="card stack" id="updates-card"><h2 class="u-h2">Updates</h2><div class="stack" id="updates-now"></div></div>' : '');
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function body(vm, { updates: u, job }) {
   const busy = !!DOING[job?.state];

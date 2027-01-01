@@ -1,5 +1,5 @@
 // The power schedule and the timer: their card on a VM's page and its tag on the Machines page.
-import { $, $$, esc, api, act, opt, modal } from '/common.js';
+import { $, $$, esc, api, act, opt, modal, plural } from '/common.js';
 
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 
@@ -58,7 +58,7 @@ export function timerModal(vm, after) {
   drawTimer(vm, () => { m.close(); after(); });
 }
 
-const IDLE = [[0, 'Keep it on'], ...[1, 2, 3, 4, 6, 8, 12].map((h) => [h, `Suspend after ${h} hour${h === 1 ? '' : 's'}`])];
+const IDLE = [[0, 'Keep it on'], ...[1, 2, 3, 4, 6, 8, 12].map((h) => [h, `Suspend after ${plural(h, 'hour')}`])];
 const idleLine = (vm) => {
   const l = vm.lastIdle;
   if (!l) return '';
@@ -125,7 +125,7 @@ export function bindPower(root, vm, saved) {
   const idle = $('#idle-hours', card);
   if (idle) idle.onchange = async () => {
     const hours = Number(idle.value);
-    const r = await act(null, () => api('PATCH', `/api/vms/${id}`, { idle: hours ? { hours } : null }), hours ? `It is suspended after ${hours} idle hour${hours === 1 ? '' : 's'}` : 'It stays on when idle');
+    const r = await act(null, () => api('PATCH', `/api/vms/${id}`, { idle: hours ? { hours } : null }), hours ? `It is suspended after ${plural(hours, 'idle hour')}` : 'It stays on when idle');
     if (r) saved(r);
   };
   $('#power-save', card).onclick = async (e) => {
