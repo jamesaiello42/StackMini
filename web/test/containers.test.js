@@ -179,4 +179,9 @@ test('what is refused before anything is sent', async () => {
   assert.equal((await api('GET', '/api/apps/pihole/compose')).status, 404, 'it needs changes to the server itself');
   const start = await json(await api('GET', '/api/apps/immich/compose'));
   assert.match(start.env, /^DB_PASSWORD=[0-9a-f]{36}$/m);
+  // from version 18 on, PostgreSQL doesn't start with its data one folder deeper
+  const { APPS } = await import('../src/app-catalog.js');
+  for (const { id, compose } of APPS) {
+    if (Number(/image: \S*postgres:(\d+)/.exec(compose)?.[1]) >= 18) assert.match(compose, /:\/var\/lib\/postgresql$/m, id);
+  }
 });
