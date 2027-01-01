@@ -410,6 +410,35 @@ function startRecord(spec, { args, plainArgs, bin, tpm, drivers, ghostShares }) 
   };
 }
 
+/**
+ * The arguments that load a suspended VM's saved state: args when they describe the hardware it
+ * was suspended with. Throws when that has changed. argsWith(vdagent): builds args again.
+ */
+function argsLikeSaved(spec, { args, argsWith, saved, fronts, bin, shareChange }) {
+  // a live shared-folder change (sharesLive) may differ in its shared folders only
+  const fits = (now) => {
+    const loose = looseHashes(now);
+    if (saved?.nameless && saved.nameless[shareChange ? 'base' : 'args'] === namelessHashes(now)[shareChange ? 'base' : 'args']) return true;
+    return shareChange ? (saved?.baseHash && saved.baseHash === baseArgsHash(now)) || (saved?.loose && saved.loose.base === loose.base)
+      : saved?.argsHash === argsHash(now) || (saved?.loose && saved.loose.args === loose.args)
+        || (!!spec.looksLike && !!saved?.copy && saved.copy === copyHash(now, spec.id));
+  };
+  // moved to or from another drive since: the same hardware, with its sockets elsewhere
+  const fitsSaved = (list) => {
+    const now = withoutFronts(list, fronts);
+    return fits(now) || fits(withMovedSockets(now, spec.id));
+  };
+  // ARM VMs suspended before StackMini gave them the shared clipboard go on without it until their next real start
+  if (saved && !fitsSaved(args)) {
+    const without = argsWith(false);
+    if (fitsSaved(without)) args = without;
+  }
+  if (!saved || !fitsSaved(args) || saved.bin !== path.basename(bin)) {
+    throw err409("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh.");
+  }
+  return args;
+}
+
 /** like: what the VM had when a live snapshot was taken, for loading that: { machine, usb, drivers, tpm, shares, hardware, firmware } (samemachine.js). */
 async function launch(spec, { paused = false, shareChange = false, like = null } = {}) {
   const p = paths(spec.id);
@@ -473,27 +502,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   // Suspended earlier: load the saved memory instead of booting. The hardware must be exactly
   // what it was when the VM was suspended, or QEMU can't load the state.
   if (resuming) {
-    // a live shared-folder change (sharesLive) may differ in its shared folders only
-    const fits = (now) => {
-      const loose = looseHashes(now);
-      if (saved?.nameless && saved.nameless[shareChange ? 'base' : 'args'] === namelessHashes(now)[shareChange ? 'base' : 'args']) return true;
-      return shareChange ? (saved?.baseHash && saved.baseHash === baseArgsHash(now)) || (saved?.loose && saved.loose.base === loose.base)
-        : saved?.argsHash === argsHash(now) || (saved?.loose && saved.loose.args === loose.args)
-          || (!!spec.looksLike && !!saved?.copy && saved.copy === copyHash(now, spec.id));
-    };
-    // moved to or from another drive since: the same hardware, with its sockets elsewhere
-    const fitsSaved = (list) => {
-      const now = withoutFronts(list, fronts);
-      return fits(now) || fits(withMovedSockets(now, spec.id));
-    };
-    // ARM VMs suspended before StackMini gave them the shared clipboard go on without it until their next real start
-    if (saved && !fitsSaved(args)) {
-      const without = argsWith(false);
-      if (fitsSaved(without)) args = without;
-    }
-    if (!saved || !fitsSaved(args) || saved.bin !== path.basename(bin)) {
-      throw err409("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh.");
-    }
+    args = argsLikeSaved(spec, { args, argsWith, saved, fronts, bin, shareChange });
     args.push('-incoming', `file:${p.state}`);
   } else if (paused) {
     args.push('-S'); // CPUs stay stopped until told to run (used to load a snapshot first)
