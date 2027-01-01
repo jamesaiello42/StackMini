@@ -30,6 +30,26 @@ export async function runningMachine(s) {
   return NAME_RE.test(name) ? name : null;
 }
 
+/** What a saved memory can't do without, in numbers, from QEMU's arguments. */
+export function hardwareOf(args) {
+  const after = (what) => Number(args[args.indexOf(what) + 1]);
+  const count = (what, re) => args.filter((x, i) => args[i - 1] === what && re.test(x)).length;
+  // more of these moves no other device: an extra IDE disk, and a card that comes last (9x has no agent)
+  const more = [...(count('-device', /^ide-hd,/) ? ['disks'] : []), ...(count('-device', /^virtio-serial-pci,/) ? [] : ['cards'])];
+  return { more, cpus: after('-smp'), memoryMB: after('-m'), disks: count('-drive', /^if=none,id=hd/), cards: count('-netdev', /./) };
+}
+
+/** Why a VM with the hardware `now` can't load a memory saved with `had`, or null. */
+export function hardwareChanged(had, now) {
+  const names = { cpus: ['processor', 'processors'], memoryMB: ['MB of memory', 'MB of memory'], disks: ['disk', 'disks'], cards: ['network card', 'network cards'] };
+  for (const [k, [one, more]] of Object.entries(names)) {
+    if (!Number.isFinite(had?.[k]) || !Number.isFinite(now?.[k]) || had[k] === now[k]) continue;
+    if (now[k] > had[k] && now.more?.includes(k)) continue;
+    return `The VM had ${had[k]} ${had[k] === 1 ? one : more} when this snapshot was taken, and has ${now[k]} now`;
+  }
+  return null;
+}
+
 /** QEMU's arguments with that exact machine in them. */
 export const withMachine = (args, machine) => (!machine ? args
   : args.map((x, i) => (args[i - 1] === '-machine' ? x.replace(/^(virt|q35|pc)(?=,|$)/, machine) : x)));

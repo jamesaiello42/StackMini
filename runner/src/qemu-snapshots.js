@@ -12,7 +12,7 @@ import { restoreCable } from './qemu-live.js';
 import { endAtRestart } from './freshrestart.js';
 import { unplugSound, plugSound } from './usbsound.js';
 import { unplugLiveUsb, plugLiveUsb } from './usb.js';
-import { runningMachine } from './samemachine.js';
+import { runningMachine, hardwareChanged } from './samemachine.js';
 import { whyNotSaved } from './save-errors.js';
 import { copyWhole, writeWhole } from './durable.js';
 
@@ -21,13 +21,13 @@ import { copyWhole, writeWhole } from './durable.js';
 // snapshot, like VirtualBox and VMware), it also holds the VM's memory and device state, and
 // restoring it puts the VM back exactly where it was, running.
 const SNAP_RE = /^[\w.\-]{1,40}$/;
-/** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers, tpm, shares } (samemachine.js). */
+/** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers, tpm, shares, hardware } (samemachine.js). */
 const hadFile = (p, name) => path.join(p.snapDir, `${name}.had.json`);
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 /** The same of the VM as it runs. All but machine are missing when an older StackMini started it. */
 async function hasNow(s, p) {
-  const { usb, drivers, tpm, shares } = readJson(`${p.stateInfo}.next`) || {};
-  return { machine: await runningMachine(s), usb, drivers, tpm, shares };
+  const { usb, drivers, tpm, shares, hardware } = readJson(`${p.stateInfo}.next`) || {};
+  return { machine: await runningMachine(s), usb, drivers, tpm, shares, hardware };
 }
 
 export async function listSnapshots(id) {
@@ -203,7 +203,8 @@ async function otherHardware(p, name) {
   const ids = (usb) => usb.map((d) => `${d.vendorId}:${d.productId}`).join();
   if (had.usb && now.usb && ids(had.usb) !== ids(now.usb)) return 'The VM had other USB devices at its start when this snapshot was taken';
   if (had.shares && now.shares && had.shares.some((g) => !now.shares.some((n) => n.slot === g.slot))) return 'The VM had a shared folder that was removed after this snapshot was taken';
-  return had.drivers && now.drivers === false ? 'The disc with the Windows drivers was in the VM when this snapshot was taken' : null;
+  if (had.drivers && now.drivers === false) return 'The disc with the Windows drivers was in the VM when this snapshot was taken';
+  return hardwareChanged(had.hardware, now.hardware);
 }
 
 // What QEMU says when it refuses before it has changed anything.

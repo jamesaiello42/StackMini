@@ -1083,6 +1083,14 @@ test('a suspended VM goes on after a rename, other discs, other USB devices and 
   assert.match(command(), /-machine pc-q35-8\.1 .*win-drivers\.iso/, 'for a live snapshot: what the VM had when it was taken');
   await stop('goeson01', { force: true });
 
+  const hardware = { more: [], cpus: 1, memoryMB: 512, disks: 1, cards: 1 };
+  assert.deepEqual(JSON.parse(fs.readFileSync(`${p.stateInfo}.next`, 'utf8')).hardware, hardware);
+  await assert.rejects(start({ ...spec, memoryMB: 1024 }, { paused: true, like: { machine: null, usb: [], hardware } }), /had 512 MB of memory when .* has 1024 now.*Change that back/);
+  assert.equal(status('goeson01').running, false, 'and nothing was started');
+  const { hardwareChanged } = await import('../src/samemachine.js');
+  assert.equal(hardwareChanged(hardware, { ...hardware, more: ['disks'], disks: 2 }), null, 'Windows 7 and older load it with an extra IDE disk');
+  assert.match(hardwareChanged({ ...hardware, disks: 2 }, { ...hardware, more: ['disks'] }), /had 2 disks/);
+
   // shared folders removed since the snapshot stay as empty devices: its memory has a place for them
   const shares = [{ tag: 'kept', path: dir, slot: 1 }];
   const hadShares = [{ tag: 'old', slot: 0 }, { tag: 'kept', slot: 1 }];
@@ -1127,8 +1135,10 @@ test('a live snapshot from before a QEMU update is refused while the VM runs wit
     [{ machine: 'virt-10.2', usb: [stick], drivers: false }, /other USB devices.*Shut the VM down/],
     [{ machine: 'virt-10.2', usb: [], drivers: true }, /Windows drivers.*Shut the VM down/],
     [{ machine: 'virt-10.2', usb: [], drivers: false, shares: [{ tag: 'a', slot: 0 }] }, /shared folder that was removed.*Shut the VM down/],
+    [{ machine: 'virt-10.2', usb: [], drivers: false, hardware: { cpus: 1, memoryMB: 512, disks: 1, cards: 1 } }, /had 1 processor when this snapshot was taken, and has 2 now.*Shut the VM down/],
+    [{ machine: 'virt-10.2', usb: [], drivers: false, hardware: { cpus: 2, memoryMB: 512, disks: 2, cards: 1 } }, /had 2 disks when .* has 1 now/],
   ]) {
-    fs.writeFileSync(`${p.stateInfo}.next`, JSON.stringify({ usb: [], drivers: false, shares: [] }));
+    fs.writeFileSync(`${p.stateInfo}.next`, JSON.stringify({ usb: [], drivers: false, shares: [], hardware: { cpus: 2, memoryMB: 512, disks: 1, cards: 1 } }));
     fs.writeFileSync(path.join(p.snapDir, 'before.had.json'), JSON.stringify(had));
     await assert.rejects(restoreSnapshot('oldsnap1', 'before'), (e) => e.status === 409 && why.test(e.message));
     assert.deepEqual(asked.splice(0).map(([what]) => what), ['qom-get']);

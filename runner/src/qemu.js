@@ -8,7 +8,7 @@ import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readP
 import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
 import { persistentUsbArgs, unplugLiveUsb, plugLiveUsb } from './usb.js';
-import { machineInState, withMachine } from './samemachine.js';
+import { machineInState, withMachine, hardwareOf, hardwareChanged } from './samemachine.js';
 import { identity } from './disguise.js';
 import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub } from './network.js';
 import { hostBlock } from './hostblock.js';
@@ -387,7 +387,7 @@ async function tpmFor(spec, p, { bin, accel, password, had }) {
   return { tpm: tpmWarning ? false : await startTpm(p, password), tpmDevice, tpmWarning };
 }
 
-/** like: what the VM had when a live snapshot was taken, for loading that: { machine, usb, drivers, tpm, shares } (samemachine.js). */
+/** like: what the VM had when a live snapshot was taken, for loading that: { machine, usb, drivers, tpm, shares, hardware } (samemachine.js). */
 async function launch(spec, { paused = false, shareChange = false, like = null } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
@@ -476,6 +476,8 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   } else if (paused) {
     args.push('-S'); // CPUs stay stopped until told to run (used to load a snapshot first)
   }
+  const changed = !resuming && hardwareChanged(like?.hardware, hardwareOf(args));
+  if (changed) throw err409(`${changed}, so it can't be loaded. Change that back in the VM's settings, then restore the snapshot.`);
   const exact = withMachine(args, resuming ? machineInState(p.state) : like?.machine);
   const launchArgs = resuming ? withoutUsbSound(exact) : exact; // the sound comes back once the state is loaded
   const env = { ...process.env };
@@ -488,7 +490,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   if (block.warning && !warning) warning = block.warning;
   const cmd = [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), nameless: namelessHashes(plainArgs), usb: spec.usb || [], drivers: !!drivers.file, shares: [...shareSlots(spec.shares).map(({ sh, slot }) => ({ tag: sh.tag, slot })), ...ghostShares], tpm: tpm && (tpmDevice || true), ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), nameless: namelessHashes(plainArgs), usb: spec.usb || [], drivers: !!drivers.file, hardware: hardwareOf(args), shares: [...shareSlots(spec.shares).map(({ sh, slot }) => ({ tag: sh.tag, slot })), ...ghostShares], tpm: tpm && (tpmDevice || true), ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);
