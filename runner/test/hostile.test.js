@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -207,6 +208,36 @@ test('sandbox run with internet: a download is whole when the VM reads slower th
   site.close();
   proxy.close();
   assert.equal(got, size);
+});
+
+test('sandbox run with internet: a download that is cut off does not look finished', async (t) => {
+  const { openWeb } = await import('../src/webonly.js');
+  const site = net.createServer((s) => {
+    s.on('error', () => {});
+    s.once('data', () => {
+      s.write('HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n');
+      setTimeout(() => s.resetAndDestroy(), 100);
+    });
+  });
+  await new Promise((r) => site.listen(0, '127.0.0.1', r));
+  const real = http.request;
+  t.mock.method(http, 'request', (o, cb) => real({ ...o, host: '127.0.0.1', port: site.address().port }, cb)); // in place of a public address
+  const sock = path.join(scratch(), 'cut.sock');
+  const close = await openWeb(sock);
+  try {
+    const got = await new Promise((resolve) => {
+      let text = '';
+      const c = net.connect(sock, () => c.write('GET http://1.1.1.1/file HTTP/1.1\r\nhost: 1.1.1.1\r\nconnection: close\r\n\r\n'));
+      c.on('data', (d) => { text += d; });
+      c.on('error', () => {});
+      c.on('close', () => resolve(text));
+    });
+    assert.match(got, /hello/);
+    assert.doesNotMatch(got, /\r\n0\r\n\r\n$/, 'the sign that it is complete');
+  } finally {
+    close();
+    site.close();
+  }
 });
 
 test('sandbox run with internet: only the public web, never the Mac, the home network or another port', async () => {

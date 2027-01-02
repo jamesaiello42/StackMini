@@ -85,11 +85,15 @@ export async function openWeb(file, { onRefused = () => {}, lookup } = {}) {
       const out = http.request({ host, port, method: req.method, path: url.pathname + url.search, headers: { ...headers, host: url.host, connection: 'close' } }, (answer) => {
         const { connection, 'keep-alive': keep, ...rest } = answer.headers;
         res.writeHead(answer.statusCode, rest);
-        answer.on('error', () => res.destroy()); // cut off halfway: the program has to notice
+        answer.on('error', () => res.destroy());
         answer.pipe(res);
       });
       out.on('socket', track);
-      out.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+      out.on('error', () => {
+        if (res.headersSent) return res.destroy(); // cut off halfway: the program has to notice
+        res.writeHead(502);
+        res.end();
+      });
       res.on('close', () => out.destroy());
       req.pipe(out);
     } catch (e) {
