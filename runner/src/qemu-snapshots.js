@@ -134,6 +134,8 @@ export async function createSnapshot(id, name) {
   return { ok: true, live: st.running };
 }
 
+const FORCED_OFF = 'The VM was forced off while it went back to the snapshot.';
+
 /**
  * Go back to a snapshot. A live snapshot is loaded into the running VM, or, with the VM shut
  * down, the VM is started (with the spec) and the snapshot loaded before it runs.
@@ -166,7 +168,8 @@ export async function restoreSnapshot(id, name, { spec = null, disksOnly = false
           const { said, back } = await turnOffAndPutBack(id, e);
           putBack();
           const other = madeByOther(like?.machine);
-          const again = !!e.undo && back && !byHand;
+          const again = !!e.undo && back;
+          if (byHand) throw err409(`${FORCED_OFF} ${said}`);
           throw Object.assign(err409(`Couldn't load the snapshot's memory (${whyNotSaved(e.message)}). ${other || 'Its hardware may have changed since.'} ${said}`), { again, notLoaded: again && !other });
         }
         return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };
@@ -194,11 +197,12 @@ export async function restoreSnapshot(id, name, { spec = null, disksOnly = false
     await loadLive(id, name);
   } catch (e) {
     const failed = `Couldn't restore the snapshot: ${whyNotSaved(e.message)}.`;
-    if (!e.undo) throw err409(`${failed} The VM goes on as it was.`);
     const byHand = wasTurnedOff(st.pid);
+    if (!e.undo && !byHand) throw err409(`${failed} The VM goes on as it was.`);
     const { said, back } = await turnOffAndPutBack(id, e);
     fs.rmSync(p.paused, { force: true });
     if (back && !byHand && spec && monitorsOf(spec) > 1) return await restoreSnapshot(id, name, { spec }); // it may load into a new QEMU
+    if (byHand) throw err409(`${FORCED_OFF} ${said}`);
     throw err409(`${failed} Its hardware may have changed since. The VM had to be turned off. ${said}`);
   } finally {
     fs.rmSync(goingBack(p), { force: true });

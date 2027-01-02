@@ -318,7 +318,7 @@ test("a live snapshot that can't be loaded: the disks go back to how they were, 
   process.env.PATH = `${bin}${path.delimiter}${before}`;
   t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); });
 
-  const go = async (id, error) => {
+  const go = async (id, error, { forced = false } = {}) => {
     keep('live');
     fs.writeFileSync(log, '');
     const vm = spawn('sleep', ['60'], { stdio: 'ignore' });
@@ -327,7 +327,7 @@ test("a live snapshot that can't be loaded: the disks go back to how they were, 
     const { p, asked } = await fakeQemu(id, {
       'query-block': [{ device: 'hd0', inserted: { 'node-name': 'n0' } }], 'query-status': { status: 'running' },
       transaction: () => { keep('live', 'before-restore-1'); return {}; },
-      'snapshot-load': () => { job = { id: 'vmm-snapshot-load-1', status: 'concluded', error }; return {}; },
+      'snapshot-load': () => { if (forced) stop(id, { force: true }); job = { id: 'vmm-snapshot-load-1', status: 'concluded', error }; return {}; },
       'snapshot-delete': () => { job = { id: 'vmm-snapshot-delete-1', status: 'concluded' }; return {}; },
       'query-jobs': () => [job],
       quit: () => { vm.kill('SIGKILL'); fs.rmSync(p.pid); return {}; },
@@ -347,6 +347,10 @@ test("a live snapshot that can't be loaded: the disks go back to how they were, 
   assert.deepEqual(bad.asked, ['transaction', 'qom-list', 'snapshot-load', 'job-dismiss', 'quit']);
   assert.deepEqual(bad.did, ['-a before-restore-1', '-d before-restore-1']);
   assert.equal(bad.on, false);
+
+  const forced = await go('snapload4', 'Error -5 while loading VM state', { forced: true });
+  assert.equal(forced.r.message, 'The VM was forced off while it went back to the snapshot. The disks are as they were before.');
+  assert.deepEqual(forced.did, ['-a before-restore-1', '-d before-restore-1']);
 
   const refused = await go('snapload2', "Snapshot 'live' does not exist in one or more devices");
   assert.match(refused.r.message, /The VM goes on as it was/);
