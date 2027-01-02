@@ -68,10 +68,13 @@ export function drawShareLinks(box, vm) {
         minutes, perm: f.perm.value, maxOpens: f.maxOpens.value || null, label: f.label.value, files: f.files.checked }));
       if (!made) return;
       const url = `${location.origin}${made.path}`;
+      // browsers add http:// themselves, but not https:// with a port
+      const typed = `${location.protocol === 'https:' && location.port ? location.origin : location.host}${made.shortPath}`;
       let qr = '';
       try { qr = qrSvg(url); } catch { /* too long for a QR code */ }
       $('#share-made', m.root).innerHTML = `<div class="share-made">
-        <label>Link <span class="hint">(shown only now)</span><div class="btn-row u-nowrap-flex"><input readonly class="mono" value="${esc(url)}"><button type="button" class="btn" id="share-copy">Copy</button></div></label>
+        <div>Type this in a browser <span class="hint">(shown only now)</span><div class="mono share-typed" id="share-typed">${esc(typed)}</div></div>
+        <label>Or send this link <span class="hint">(shown only now)</span><div class="btn-row u-nowrap-flex"><input readonly class="mono" value="${esc(url)}"><button type="button" class="btn" id="share-copy">Copy</button></div></label>
         ${qr ? `<div class="share-qr">${qr}</div>` : ''}
         <div class="hint">Ends ${esc(new Date(made.expiresAt).toLocaleString())}.${/^(localhost|127\.)/.test(location.hostname) ? ' This address only works on this Mac: open StackMini by its network address to share it.' : ''}</div></div>`;
       $('#share-copy', m.root).onclick = async () => {

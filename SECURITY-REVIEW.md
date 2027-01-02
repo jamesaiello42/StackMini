@@ -56,6 +56,10 @@ memory figures, and the others were found by reading. Tests are in
   rate-limited, re-checked on every request and console message. View-only links drop keyboard
   and mouse on the server (`RfbInputFilter`), not just in the page. Revoked or expired links close
   open consoles within 5 seconds.
+- **Short share addresses** (`/s/k7mp-4xqd`): 8 random characters out of 31 (about 40 bits), stored
+  only as a scrypt hash. At most 20 tries a minute per address and 100 from everyone together, so
+  even 30 days of guessing finds a given link with a chance of about 1 in 200,000. The code only
+  opens the link: the browser gets its own 256-bit token, and no API or console accepts the code.
 - **Runner:** listens on `127.0.0.1`, needs the shared `RUNNER_TOKEN` (16+ characters,
   constant-time compare), and runs programs with argument lists, never shell strings (enforced by
   `scripts/guard.mjs`). Guest-agent commands pass values as arguments or base64.

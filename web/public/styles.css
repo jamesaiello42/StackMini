@@ -454,6 +454,7 @@ nav .short { display: none; }
 
 /* share links */
 .share-made { display: grid; gap: 10px; }
+.share-typed { margin-top: 4px; font-size: 20px; font-weight: 600; overflow-wrap: anywhere; user-select: all; }
 .share-qr svg { display: block; width: 180px; height: 180px; border-radius: 8px; }
 .pill.warn { color: #e0a040; border-color: rgba(224,160,64,.4); }
 .share-msg main { max-width: 420px; margin: 18vh auto; padding: 24px; text-align: center; }

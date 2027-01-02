@@ -2,14 +2,26 @@
 // A link carries a random token; only its SHA-256 hash is stored (shares.json), so a copy of
 // the data folder can't be turned back into working links. Every request and every open
 // console checks the share again: expired, used-up or revoked links stop working at once.
+// A link also has a short code to type in a browser (/s/k7mp-4xqd). It only opens the link: each
+// browser that types it gets a long token of its own, and nothing else accepts the code.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import { writeWhole } from './whole-file.js';
 
 const PERMS = ['view', 'use', 'power']; // look only · use the console · also start/stop/restart
 const MAX_MINUTES = 30 * 24 * 60;
 
 const MAX_VISITS = 1000; // the most opens a link can be limited to
+
+const CODE_LETTERS = '23456789abcdefghjkmnpqrstuvwxyz'; // none that look alike: no 0/o, 1/i/l
+const CODE_LENGTH = 8; // 31^8 = 850 billion codes, and share-links.js limits how many can be tried
+const MAX_TYPED = 1000; // the most tokens kept for browsers that typed the code
+
+const newCode = () => Array.from({ length: CODE_LENGTH }, () => CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)]).join('');
+// a code is short enough to be guessed from a plain hash in a copy of the data folder, so its hash is a slow one
+const CODE_SALT = 'stackmini share code';
+const slowHash = promisify(crypto.scrypt);
 
 const hash = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 
@@ -35,16 +47,17 @@ export class ShareStore {
     files = files === true;
     if (files && perm === 'view') throw new Error('A view-only link can\'t copy files');
     const token = crypto.randomBytes(32).toString('base64url');
+    const code = newCode();
     const share = {
       id: crypto.randomBytes(6).toString('hex'),
-      hash: hash(token), vmId, perm, label, maxOpens, files, opens: 0,
+      hash: hash(token), codeHash: crypto.scryptSync(code, CODE_SALT, 32).toString('hex'), vmId, perm, label, maxOpens, files, opens: 0,
       createdAt: new Date(this.now()).toISOString(),
       expiresAt: new Date(this.now() + Math.round(minutes * 60_000)).toISOString(),
       revokedAt: null,
     };
     this.list.push(share);
     this.save();
-    return { token, share: this.public(share) };
+    return { token, code: `${code.slice(0, 4)}-${code.slice(4)}`, share: this.public(share) };
   }
 
   /** Why a share can't be used now, or null if it can. */
@@ -58,7 +71,24 @@ export class ShareStore {
   find(token) {
     if (typeof token !== 'string' || !/^[\w-]{43}$/.test(token)) return null;
     const h = hash(token);
-    return this.list.find((s) => s.hash.length === h.length && crypto.timingSafeEqual(Buffer.from(s.hash), Buffer.from(h))) || null;
+    const same = (x) => x.length === h.length && crypto.timingSafeEqual(Buffer.from(x), Buffer.from(h));
+    return this.list.find((s) => same(s.hash) || (s.typed || []).some(same)) || null;
+  }
+
+  /** The share with this short code, typed with or without the dash and in any case. */
+  async findCode(typed) {
+    const code = String(typed).toLowerCase().replace(/[\s-]/g, '');
+    if (code.length !== CODE_LENGTH || [...code].some((c) => !CODE_LETTERS.includes(c))) return null;
+    const h = await slowHash(code, CODE_SALT, 32);
+    return this.list.find((s) => s.codeHash && crypto.timingSafeEqual(Buffer.from(s.codeHash, 'hex'), h)) || null;
+  }
+
+  /** A new token for a browser that typed the code, because the link's first token isn't kept. */
+  addToken(s) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    s.typed = [...(s.typed || []), hash(token)].slice(-MAX_TYPED);
+    this.save();
+    return token;
   }
 
   /** A share that may be used right now, or { error }. `open` counts one more open against maxOpens. */
@@ -109,7 +139,7 @@ export class ShareStore {
   }
 
   public(s) {
-    const { hash: _h, expiredLogged: _e, visits: _v, ...rest } = s;
+    const { hash: _h, codeHash: _c, typed: _t, expiredLogged: _e, visits: _v, ...rest } = s;
     return rest;
   }
 }
