@@ -172,4 +172,18 @@ export function tailFile(file, maxBytes = 64 * 1024) {
   }
 }
 
+/** The start of a log, up to maxBytes. */
+export function headFile(file, maxBytes) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(maxBytes);
+    return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, maxBytes, 0));
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

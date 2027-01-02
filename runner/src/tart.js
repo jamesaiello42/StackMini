@@ -17,7 +17,7 @@ import { checkImage, checkIsImage } from './imagecheck.js';
 import { autoInterface } from './network.js';
 import { vncScreenshot } from './vncshot.js';
 import { writeWhole } from './durable.js';
-import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR, bad, err } from './util.js';
+import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, headFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR, bad, err } from './util.js';
 
 const jobs = new Map(); // id -> the promise of its setup
 const setups = new Map(); // id -> { child, cancelled }: a setup that is going on, so deleting the VM can stop it
@@ -354,9 +354,9 @@ export async function start(spec) {
   return { ok: true, accel: 'Virtualization.framework' };
 }
 
-/** Parse "vnc://:password@127.0.0.1:5900" from tart's output. */
+/** Parse "vnc://:password@127.0.0.1:5900" from tart's output. It's among the first lines: later ones can be many. */
 function vncInfo(id) {
-  const text = tailFile(paths(id).runLog, 16 * 1024);
+  const text = headFile(paths(id).runLog, 16 * 1024);
   const m = text.match(/vnc:\/\/([^@\s]*)@([\w.\-]+):(\d+)/);
   if (!m) return null;
   const creds = decodeURIComponent(m[1]);
