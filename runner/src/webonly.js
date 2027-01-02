@@ -57,6 +57,12 @@ export async function publicAddress(host, port, lookup = (h) => dns.lookup(h, { 
   return ok.address;
 }
 
+/** When one of two joined connections closes, so does the other, after what is still on its way to it: a slow VM is behind with reading. */
+export function closeTogether(a, b) {
+  a.on('close', () => b.destroySoon());
+  b.on('close', () => a.destroySoon());
+}
+
 /** Start the proxy on a socket file. `onRefused(text)` hears what was refused. Returns close(). */
 export async function openWeb(file, { onRefused = () => {}, lookup } = {}) {
   const told = new Set();
@@ -104,8 +110,7 @@ export async function openWeb(file, { onRefused = () => {}, lookup } = {}) {
         out.pipe(client);
         client.pipe(out);
       });
-      out.on('close', () => client.destroy());
-      client.on('close', () => out.destroy());
+      closeTogether(out, client);
     } catch (e) {
       client.end(`HTTP/1.1 ${failed(m[1] || req.url, m[2] || '?', e)} Refused\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nStackMini sandbox: ${e.message}\n`);
     }

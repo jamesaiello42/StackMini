@@ -12,7 +12,7 @@ import { untilLoaded } from './manymonitors.js';
 import { placesOf, keepPlaces, lastPlaces, notePlaces } from './cardplace.js';
 import { machineInState, withMachine, hardwareOf, hardwareChanged, madeByOther } from './samemachine.js';
 import { identity } from './disguise.js';
-import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub } from './network.js';
+import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub, leaveInternalNetworks } from './network.js';
 import { hostBlock } from './hostblock.js';
 import { removeVmDir, inside } from './storage.js';
 import { windowsDriversDisc, DRIVERS_ISO, legacyWindows, LEGACY_NAME } from './windrivers.js';
@@ -485,6 +485,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   const wraps = [netw, ...extraNets].filter((n) => n.wrap);
   if (wraps.length > 1) throw bad('On a Mac, only one network card per VM can be bridged');
   if (!netw.wrap && wraps.length) netw.wrap = wraps[0].wrap;
+  leaveInternalNetworks(spec.id);
   for (const n of [netw, ...extraNets]) if (n.hub) await internalHub(n.hub);
   for (const sh of spec.shares || []) {
     if (resuming && !fs.existsSync(sh.path)) throw err409(`The shared folder ${sh.path} is gone. This suspended VM can only go on with it: put it back, or make an empty folder there.`);
@@ -794,6 +795,7 @@ export async function remove(id, { trash = null } = {}) {
   for (let i = 0; i < 20 && status(id).running; i++) await sleep(100);
   // never delete the files of a VM that is still using them
   if (status(id).running) throw err409("The VM couldn't be turned off, so it wasn't deleted. Try Force off first.");
+  leaveInternalNetworks(id);
   // the socket folder of a VM on another drive (see sockDir); a restored VM makes a new one
   if (p.sockDir !== p.dir) fs.rmSync(p.sockDir, { recursive: true, force: true });
   if (trash) return { ok: true, trash: moveToTrash(id, { entry: trash.entry || null }) };

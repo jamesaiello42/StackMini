@@ -42,6 +42,32 @@ test('internal network: a sender that is not one of its cards is not heard and h
   outsider.close();
 });
 
+test('internal network: a VM that moves to another one no longer hears the first', async () => {
+  const { internalPorts, internalHub, leaveInternalNetworks } = await import('../src/network.js');
+  const [moved, stays] = [internalPorts('old-lab', 'mover1', 'net0'), internalPorts('old-lab', 'stayer1', 'net1')];
+  const open = (port) => new Promise((resolve) => {
+    const s = dgram.createSocket('udp4');
+    s.got = [];
+    s.on('message', (m) => s.got.push(String(m)));
+    s.bind(port, '127.0.0.1', () => resolve(s));
+  });
+  const [a, b] = await Promise.all([open(moved.peer), open(stays.peer)]);
+  await internalHub(moved);
+  await internalHub(stays);
+  a.send('hello', moved.port, '127.0.0.1');
+  await wait(150);
+  assert.deepEqual(b.got, ['hello']);
+  leaveInternalNetworks('mover1'); // it starts with another network in its settings
+  const other = internalPorts('new-lab', 'mover1', 'net0');
+  await internalHub(other);
+  b.send('for the old lab only', stays.port, '127.0.0.1');
+  a.send('from the new lab', stays.port, '127.0.0.1');
+  await wait(150);
+  assert.deepEqual([a.got, b.got], [[], ['hello']]);
+  a.close();
+  b.close();
+});
+
 test('guest agent: a guest that never stops talking is cut off, a long answer still arrives', async () => {
   const { withAgent } = await import('../src/guestagent.js');
   const sock = `/tmp/vmm-hostile-${process.pid}.sock`;
@@ -156,6 +182,31 @@ test('a serial log that grows without end is emptied', async () => {
     const { log } = await import('../src/qemu-live.js');
     assert.equal(log('serial01').serial, 'Booting');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('sandbox run with internet: a download is whole when the VM reads slower than it comes in', async () => {
+  const { closeTogether } = await import('../src/webonly.js');
+  const sock = path.join(scratch(), 'slow.sock');
+  const listen = (on, at = 0) => new Promise((resolve) => { const s = net.createServer({ allowHalfOpen: true }, on).listen(at, () => resolve(s)); });
+  const size = 3e6;
+  const site = await listen((s) => { s.on('error', () => {}); s.end(Buffer.alloc(size, 1)); });
+  const proxy = await listen((client) => {
+    client.on('error', () => {});
+    const out = net.connect(site.address().port, '127.0.0.1');
+    out.on('error', () => {});
+    out.once('connect', () => { out.pipe(client); client.pipe(out); });
+    closeTogether(out, client);
+  }, sock);
+  const got = await new Promise((resolve) => {
+    let n = 0;
+    const vm = net.connect(sock);
+    vm.on('data', (d) => { n += d.length; vm.pause(); setTimeout(() => vm.resume(), 5); });
+    vm.on('error', () => {});
+    vm.on('close', () => resolve(n));
+  });
+  site.close();
+  proxy.close();
+  assert.equal(got, size);
 });
 
 test('sandbox run with internet: only the public web, never the Mac, the home network or another port', async () => {
