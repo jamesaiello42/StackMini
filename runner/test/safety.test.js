@@ -544,6 +544,17 @@ test('the image library lists what it can when a file is gone', async () => {
   assert.ok(names.includes('here.iso') && !names.includes('unplugged.iso'));
 });
 
+test('the image library names the files it leaves out because of their name', async () => {
+  const { listLibrary } = await import('../src/isos.js');
+  fs.mkdirSync(isoDir(), { recursive: true });
+  const put = ['My Windows 11.iso', 'Büro.qcow2', 'notes of mine.txt', '.half a file.iso', 'named-well.iso'].map((n) => path.join(isoDir(), n));
+  cleanups.push(() => put.forEach((f) => fs.rmSync(f, { force: true })));
+  for (const f of put) fs.writeFileSync(f, 'x');
+  const lib = listLibrary();
+  assert.deepEqual(lib.badNames, ['Büro.qcow2', 'My Windows 11.iso']);
+  assert.ok(!lib.isos.some((i) => lib.badNames.includes(i.name)));
+});
+
 test("deleting: a VM that can't be recorded stays where it is", async () => {
   const { moveToTrash, TRASH_DIR } = await import('../src/trash.js');
   fs.mkdirSync(vmDir('trashfail1'), { recursive: true });

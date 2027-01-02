@@ -95,7 +95,7 @@ function runnerAnswer(url, method, body) {
     return { host: { cpuPct: 12, memoryMB: 65536, usedMemoryMB: 40000, freeMemoryMB: 25536, cachedMemoryMB: 9000, load: [1.2, 1.1, 1] },
       vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], { running: v[2].running, ...v[3] }])) };
   }
-  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'Win11_25H2_English_Arm64.iso', size: 5 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }, ...(drivers ? [{ name: 'virtio-win.iso', size: GB, kind: 'iso' }] : [])] };
+  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], badNames: ['My <b>very</b> long Windows 11 installer name (1).iso'], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'Win11_25H2_English_Arm64.iso', size: 5 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }, ...(drivers ? [{ name: 'virtio-win.iso', size: GB, kind: 'iso' }] : [])] };
   if (url.pathname === '/api/power') return { supported: true, source: 'ups', percent: 80, present: true };
   if (url.pathname.endsWith('/health')) return health;
   if (url.pathname === '/api/usb/devices') return { available: true, devices: usbDevices };
@@ -362,6 +362,12 @@ check('image library: images for the other kind of processor are folded away', a
     open: document.querySelector('#other-arch').open,
   });
   assert.deepEqual(seen, { main: false, other: true, some: true, open: false });
+});
+
+check('image library: a file that must be renamed first is not left out without a word', async () => {
+  await open('#/isos', 'mage');
+  const note = await page.until('the note', () => document.querySelector('#iso-rows .warn')?.textContent);
+  assert.match(note, /Rename these files.*My <b>very<\/b> long Windows 11 installer name \(1\)\.iso/);
 });
 
 check('phone: space inside a VM, the health check, a power cut, and a network graph only when it is known', async () => {

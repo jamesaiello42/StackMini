@@ -102,7 +102,8 @@ export async function viewIsos() {
       <td class="u-right u-nowrap">${i.kind === 'appliance' ? `<button class="btn small primary" data-import="${esc(i.name)}">Import…</button> ` : ''}<a class="btn small" href="/api/isos/${encodeURIComponent(i.name)}/download" download title="Download to this computer">⬇</a>
         <button class="btn small danger" data-del="${esc(i.name)}" ${i.usedBy.length ? 'disabled title="Detach it from its machines first"' : ''}>Delete</button></td></tr>`));
     const html = (data.available === false ? `<tr><td colspan="4"><div class="warn">The library folder <code>${esc(data.dir)}</code> isn't available. Connect its drive, or change the folder in Settings.</div></td></tr>` : '')
-      + (rows.join('') || '<tr><td colspan="4" class="hint">No images yet. Download one below or upload your own.</td></tr>');
+      + (rows.join('') || '<tr><td colspan="4" class="hint">No images yet. Download one below or upload your own.</td></tr>')
+      + (data.badNames?.length ? `<tr><td colspan="4"><div class="warn">Rename these files in the folder to use them. Names can have letters without accents, numbers and . _ - but no spaces: ${data.badNames.map((n) => `<code>${esc(n)}</code>`).join(', ')}</div></td></tr>` : '');
     if (html === drawn && $('#iso-rows').firstChild) return; // replacing the same rows would swallow a tap at that moment
     drawn = html;
     $('#iso-rows').innerHTML = html;
