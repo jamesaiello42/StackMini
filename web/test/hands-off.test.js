@@ -215,6 +215,9 @@ test('Linux updates: counted, a snapshot first, installed, and counted again', a
   checkCode = 3;
   await api('POST', `${url}/check`, {});
   assert.match((await done()).job.error, /Could not get lock/);
+  // going back to a snapshot from before the updates: they wait again, so it isn't called up to date
+  assert.equal((await api('POST', '/api/vms/cccc0001/snapshots/a/restore', {})).status, 200);
+  assert.deepEqual((({ updates, job }) => ({ updates, job }))(await get(url)), { updates: null, job: null });
   for (const id of ['cccc0002', 'cccc0003']) assert.ok([400, 409].includes((await api('POST', `/api/vms/${id}/updates/install`, {})).status), id);
   assert.ok(scripts.every((s) => s.length < 4000), 'the runner takes commands of up to 4000 characters');
 });
@@ -222,6 +225,8 @@ test('Linux updates: counted, a snapshot first, installed, and counted again', a
 test('what the update scripts print', () => {
   assert.throws(() => readCheck({ code: 4, output: '' }), /apt or dnf/);
   assert.throws(() => readCheck({ code: 0, output: 'nonsense' }), /couldn't look/);
+  const long = ['E: The first line, which is too much', ...Array.from({ length: 5 }, (_, i) => `E: Failed to fetch number ${i} of the lists ${'x'.repeat(40)}`)].join('\n');
+  assert.throws(() => readCheck({ code: 3, output: long }), (e) => e.message.startsWith("The machine couldn't look for updates: E: Failed to fetch"), 'whole lines');
   assert.deepEqual(readCheck({ code: 0, output: 'manager=dnf\ncount=0' }), { manager: 'dnf', count: 0, security: null, reboot: false, stale: false });
   assert.deepEqual(readProgress('running\nline 1\nline 2'), { done: false, log: 'line 1\nline 2' });
   assert.deepEqual(readProgress('100\nE: broken'), { done: true, code: 100, log: 'E: broken' });

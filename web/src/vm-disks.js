@@ -7,6 +7,7 @@ import { withStatus } from './provision.js';
 import { stamp } from './schedule.js';
 import { refuseIfProtected } from './protect.js';
 import { noteOf, setNote } from './snap-notes.js';
+import { forgetUpdates } from './os-updates.js';
 
 export const vmDisksRoutes = express.Router();
 
@@ -55,6 +56,7 @@ vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res)
   audit(req, 'snapshot-restore', vm, { snapshot: req.params.name });
   // a disk that was made bigger after the snapshot has its old size again
   rememberSizes(vm, r.sizes);
+  forgetUpdates(vm);
   if (r.started) {
     delete vm.startError;
     vm.lastAction = { action: 'start', at: new Date().toISOString() };

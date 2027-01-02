@@ -46,11 +46,18 @@ export const PROGRESS = `cd ${DIR} 2>/dev/null || { echo gone; exit 0; }
 cat code 2>/dev/null || echo running
 tail -c 3000 log`;
 
+/** The end of a text, in whole lines. */
+function lastLines(text, most = 400) {
+  const all = String(text).trim();
+  const end = all.slice(-most);
+  return end === all || !end.includes('\n') ? end : end.slice(end.indexOf('\n') + 1);
+}
+
 export function readCheck({ code, output }) {
   if (code === 4) throw new Error('StackMini knows how to update Linux systems with apt or dnf, and this one has neither');
   if (code === 6) throw new Error('The machine is still being set up (its first start). Look again in a few minutes.');
   const said = Object.fromEntries([...String(output).matchAll(/^(manager|count|security|reboot|stale)=(\w+)\s*$/gm)].map((m) => [m[1], m[2]]));
-  if (code !== 0 || !said.manager) throw new Error(`The machine couldn't look for updates: ${String(output).trim().slice(-400) || `ended with ${code}`}`);
+  if (code !== 0 || !said.manager) throw new Error(`The machine couldn't look for updates: ${lastLines(output) || `ended with ${code}`}`);
   return { manager: said.manager, count: Number(said.count) || 0, security: said.security === undefined ? null : Number(said.security) || 0, reboot: said.reboot === 'yes', stale: said.stale === 'yes' };
 }
 

@@ -156,5 +156,9 @@ export const removal = (name, data) => `dir=${APPS_DIR}/${name}
 [ -e $dir ] || exit 0
 [ -e $dir/${MARK} ] || { echo "$dir wasn't made by StackMini"; exit 4; }
 cd $dir || exit 1
-if [ -e compose.yaml ]; then docker compose -p ${name} down --remove-orphans${data ? ' --volumes' : ''} || exit 1; fi
+if [ -e compose.yaml ]; then
+  # Docker refuses a file with a mistake; without the file it goes by the name alone
+  if docker compose -p ${name} -f compose.yaml config --quiet > /dev/null 2>&1; then set -- -f compose.yaml; else cd /; fi
+  docker compose -p ${name} "$@" down --remove-orphans${data ? ' --volumes' : ''} || exit 1
+fi
 ${data ? 'cd / && rm -rf -- "$dir"' : 'exit 0'}`;

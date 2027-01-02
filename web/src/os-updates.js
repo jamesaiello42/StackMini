@@ -70,6 +70,12 @@ function begin(req, vm, state, work) {
   return job;
 }
 
+/** What was found or installed says nothing about a system that went back to a snapshot. Saving is up to the caller. */
+export function forgetUpdates(vm) {
+  delete vm.updates;
+  if (!BUSY.includes(jobs.get(vm.id)?.state)) jobs.delete(vm.id);
+}
+
 const answer = (vm) => ({ updates: vm.updates || null, job: jobs.get(vm.id) || null });
 function linuxVm(req) {
   if (!findVm(req.params.id)) throw bad('not found', 404);
