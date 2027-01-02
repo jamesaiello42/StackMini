@@ -93,6 +93,8 @@ export function usbCard(vm) {
   </div>`;
 }
 
+const isDrive = (d) => /MassStorage|\bUAS/i.test(d.macosDriver || '');
+
 /** A wired controller in the list can't be attached; say what works instead. */
 const controllerHint = (devices) => (!devices.some((d) => d.kind === 'gamepad' && d.macosDriver) ? ''
   : `<div class="hint u-mt8">🎮 <b>Wired game controller?</b> macOS uses it itself, so a VM can't have it. For Xbox controllers, plug in an
@@ -126,8 +128,8 @@ async function bindUsb(card, vm) {
     return `<tr><td class="name"><b>${icon}${esc(d.name || 'USB device')}</b> ${state}
         <div class="hint mono">${esc(d.vendor || '')} ${d.vendorId}:${d.productId}</div></td>
       <td class="u-right u-nowrap">${btn}
-        <label class="check u-iflex u-ml8" title="Attach this device each time the VM starts, if it's plugged in">
-          <input type="checkbox" data-usb-save="${i}" ${isSaved(d) ? 'checked' : ''}> At every start</label></td></tr>`;
+        <label class="check u-iflex u-ml8" title="${isDrive(d) ? "A VM can't take a drive from macOS" : "Attach this device each time the VM starts, if it's plugged in"}">
+          <input type="checkbox" data-usb-save="${i}" ${isSaved(d) ? 'checked' : isDrive(d) ? 'disabled' : ''}> At every start</label></td></tr>`;
   }).join('')}</tbody></table>`
     : `<div class="hint">${esc(host.hint || 'No USB devices found on the host.')}</div>`;
   rows.insertAdjacentHTML('beforeend', controllerHint(all));

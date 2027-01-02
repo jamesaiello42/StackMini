@@ -18,6 +18,22 @@ const GUEST_TOOLS = {
   linux: 'In the VM run <code>sudo apt install qemu-guest-agent spice-vdagent</code> (Fedora: <code>sudo dnf install qemu-guest-agent spice-vdagent</code>), then restart the VM. The clipboard needs a desktop session; files work on servers too.',
 };
 
+/** What this VM needs for copying files, or (clipboard) for the shared clipboard. */
+export function guestToolsHint({ os, arch, winVersion } = {}, clipboard = false) {
+  if (os !== 'windows') return GUEST_TOOLS.linux;
+  const byTyping = 'so turn on <b>Paste by typing</b> instead.';
+  if (['7', 'xp', '9x'].includes(winVersion)) {
+    return clipboard ? `The installer for it is for Windows 10 and later, ${byTyping}`
+      : "Its installer is for Windows 10 and later. To bring files into an older Windows, put them on a disc image (.iso), add that to the Image library and put it in the VM's CD drive, under <b>Drives &amp; disks</b> on its page.";
+  }
+  // the disc has no agents for ARM, and its x64 installer fails there
+  if (arch === 'aarch64') {
+    return clipboard ? `Its installer doesn't work on Windows on ARM, ${byTyping}`
+      : 'The virtio-win installer doesn\'t work on Windows on ARM. A new VM with a local account installs the agent by itself at its first sign-in. For another one, follow "Guest agent on Windows 11 ARM64" in the README.';
+  }
+  return GUEST_TOOLS.windows;
+}
+
 export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info }) {
   const state = {
     guest: null, // { agent, os, user, downloads } once loaded
@@ -153,7 +169,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
   }
 
   const noAgentHtml = (g) => `<div class="hint u-mt8">
-    <b>The guest agent isn't answering.</b> ${GUEST_TOOLS[info.os === 'windows' ? 'windows' : 'linux']}
+    <b>The guest agent isn't answering.</b> ${guestToolsHint(info)}
     ${g?.reason && !/not answering/.test(g.reason) ? `<div class="u-mt6">${esc(g.reason)}</div>` : ''}</div>`;
 
   // ---------- clipboard ----------
@@ -173,7 +189,7 @@ export function initConsoleTools({ id, apiBase = `/api/vms/${id}`, getRfb, info 
       </div>
       <label class="check u-mt14"><input type="checkbox" id="clip-mode" ${state.pasteMode === 'type' ? 'checked' : ''}>
         Paste by typing (use this if the VM has no guest tools)</label>
-      <p class="hint u-mt12">Clipboard sync needs the SPICE agent in the VM. ${GUEST_TOOLS[info.os === 'windows' ? 'windows' : 'linux']}</p>`;
+      <p class="hint u-mt12">Clipboard sync needs the SPICE agent in the VM. ${guestToolsHint(info, true)}</p>`;
     $('[data-close]', drawer).onclick = closePanel;
     $('#clip-copy', drawer).onclick = () => copyText($('#clip-from', drawer).value);
     $('#clip-send', drawer).onclick = () => {

@@ -3,6 +3,8 @@ import './scratch-data.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
 
 test('USB: devices are read from the macOS ioreg plist', async () => {
   const { parsePlist, devicesFromIoreg, persistentUsbArgs, usbDeviceId } = await import('../src/usb.js');
@@ -66,6 +68,26 @@ test('USB on macOS: a device a macOS driver holds is found, so an attach that ca
   // USB capture is gone: nothing may tell you to turn it on
   for (const hint of [pad, drive]) assert.doesNotMatch(hint, /capture|At every start/);
   assert.doesNotMatch(pad, /eject/);
+});
+
+test('USB drives that macOS has are never tried in a VM: that alone makes them drop off the Mac', async () => {
+  const { attachUsb, withoutDrives } = await import('../src/usb.js');
+  const drivers = new Map([['0781:5567:1048576', 'IOUSBMassStorageInterfaceNub'], ['174c:55aa:2097152', 'IOUSBMassStorageUASDriver'], ['057e:2009:3145728', 'AppleUserHIDDevice']]);
+  let asked = 0;
+  const sock = path.join(fs.mkdtempSync('/tmp/vmm-usb-'), 'q.sock');
+  const vm = net.createServer((c) => { asked++; c.destroy(); }).listen(sock);
+  await new Promise((r) => vm.once('listening', r));
+  try {
+    await assert.rejects(attachUsb(sock, { vendorId: '0781', productId: '5567', bus: 0, addr: 3 }, { drivers }), (e) => e.status === 409 && /macOS is using this drive/.test(e.message));
+    assert.equal(asked, 0, 'QEMU never heard of it');
+    await assert.rejects(attachUsb(sock, { vendorId: '2341', productId: '0043' }, { drivers }));
+    assert.equal(asked, 1, 'anything else is tried');
+  } finally {
+    vm.close();
+    fs.rmSync(path.dirname(sock), { recursive: true, force: true });
+  }
+  const [stick, disk, pad, board] = [['0781', '5567'], ['174c', '55aa'], ['057e', '2009'], ['2341', '0043']].map(([vendorId, productId]) => ({ vendorId, productId }));
+  assert.deepEqual(await withoutDrives([stick, disk, pad, board], drivers), { usb: [pad, board], drives: [stick, disk] });
 });
 
 test('USB capture that an older version installed is noticed, and its script only removes', async () => {

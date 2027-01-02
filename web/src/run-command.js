@@ -56,6 +56,12 @@ async function runAll(run) {
   }));
 }
 
+const going = (run) => run.vms.some((r) => r.state === 'waiting' || r.state === 'running');
+/** Forgets the oldest results, but none that someone is still waiting for. */
+function tidy() {
+  for (let i = runs.length - 1; i > 0 && runs.length > KEEP_RUNS; i--) if (!going(runs[i])) runs.splice(i, 1);
+}
+
 export const runCommandRoutes = express.Router();
 runCommandRoutes.use('/api/runs', (req, res, next) => (req.viaToken ? res.status(403).json({ error: 'Commands run from a signed-in browser, not with an API token' }) : next()));
 
@@ -71,7 +77,7 @@ runCommandRoutes.post('/api/runs', wrap(async (req, res) => {
   // not the command itself: it can hold a password
   for (const vm of vms) audit(req, 'run-command', vm, { run: run.id, characters: command.length });
   runs.unshift(run);
-  runs.length = Math.min(runs.length, KEEP_RUNS);
+  tidy();
   runAll(run);
   res.json(run);
 }));

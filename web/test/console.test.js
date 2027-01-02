@@ -137,6 +137,11 @@ test('console: the VM follows the window (VirtIO GPU), or says where its size is
   const win9x = cannotResize({ engine: 'qemu', os: 'windows', arch: 'x86_64', winVersion: '9x' }, false);
   const win10 = cannotResize({ engine: 'qemu', os: 'windows', arch: 'x86_64', winVersion: '10' }, false);
   assert.deepEqual([win9x.includes('Screen area'), win10.includes('Display resolution'), !win9x.includes('Display resolution'), !win10.includes('Screen area')], [true, true, true, true], 'Windows 9x uses the old Control Panel path; Windows 10 keeps the Settings path');
+  for (const winVersion of ['xp', '7']) {
+    const old = cannotResize({ engine: 'qemu', os: 'windows', arch: 'x86_64', winVersion }, false);
+    assert.match(old, /right-click the desktop/, `Windows ${winVersion} has no Settings app`);
+    assert.doesNotMatch(old, /Settings › System/);
+  }
   assert.match(cannotResize({ engine: 'qemu', os: 'linux' }, false), /VirtIO GPU/);
   // QEMU's VNC offers SetDesktopSize for every display: the server says which ones follow it
   const mk = async (body) => (await (await api('POST', '/api/vms', { arch: 'aarch64', diskGB: 8, ...body })).json()).id;

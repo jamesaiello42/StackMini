@@ -62,7 +62,13 @@ export function startDownload(url, name, { room = roomCheck(isoDir()) } = {}) {
     try {
       const res = await fetch(url, { signal: controller.signal, redirect: 'follow' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      d.total = Number(res.headers.get('content-length')) || 0;
+      // a download page, or a page that asks to sign in: it would be kept as if it were the image
+      if (/^text\/html\b/i.test(res.headers.get('content-type') || '')) {
+        res.body?.cancel().catch(() => {});
+        throw new Error("that address is a web page, not a file. Open it in a browser and copy the address of the file's own download link");
+      }
+      // unpacked on the way in, so its length says nothing about what will arrive
+      d.total = res.headers.get('content-encoding') ? 0 : Number(res.headers.get('content-length')) || 0;
       const body = Readable.fromWeb(res.body);
       body.on('data', (c) => { d.received += c.length; });
       await pipeline(body, roomStream(room), fs.createWriteStream(part));

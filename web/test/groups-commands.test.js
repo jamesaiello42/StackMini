@@ -15,11 +15,11 @@ const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const SECRET = 'hunter2-in-a-command';
 const STATUS = { dddd0001: { running: true }, dddd0002: { running: true, backup: { phase: 'copying', progress: 5 } }, dddd0003: { running: true, paused: true }, dddd0004: { running: false }, dddd0005: { running: false, encryption: { encrypted: true, locked: true } } };
-const VMS = { ...Object.fromEntries(Object.keys(STATUS).map((id) => [id, {}])), cccc0001: {}, cccc0002: {}, cccc0003: {}, cccc0004: { isolated: true, network: { mode: 'none' } }, cccc0005: { template: true }, cccc0006: { engine: 'tart', os: 'macos' } };
+const VMS = { ...Object.fromEntries(Object.keys(STATUS).map((id) => [id, {}])), cccc0001: {}, cccc0002: {}, cccc0003: {}, cccc0004: { isolated: true, network: { mode: 'none' } }, cccc0005: { template: true }, cccc0006: { engine: 'tart', os: 'macos' }, cccc0007: {} };
 VMS.dddd0005.encrypted = true;
 const started = [];
 const actions = [];
-let runner, web, dataDir, cookie, polls = 0;
+let runner, web, dataDir, cookie, polls = 0, slow = true;
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-run-'));
@@ -34,6 +34,7 @@ before(async () => {
       if (id && !pid) { started.push([id, JSON.parse(body).command]); out = { pid: 5 }; }
       if (id === 'cccc0003') { status = 503; out = { error: 'The guest agent is not answering' }; }
       if (id && pid) out = id === 'cccc0001' && ++polls < 3 ? { done: false } : { done: true, code: id === 'cccc0002' ? 100 : 0, output: `from ${id}`, truncated: false };
+      if (id === 'cccc0007' && pid && slow) out = { done: false };
       const [, on, what] = req.url.match(/^\/api\/vms\/(dddd\w+)\/(\w+)/) || [];
       if (what === 'status') out = STATUS[on];
       else if (on) {
@@ -83,6 +84,27 @@ test('runs in each VM and reports every result, also when one fails', async () =
   const everything = fs.readdirSync(dataDir).filter((f) => fs.statSync(path.join(dataDir, f)).isFile()).map((f) => fs.readFileSync(path.join(dataDir, f), 'utf8')).join('\n');
   assert.match(everything, /run-command/);
   assert.ok(!everything.includes(SECRET));
+});
+
+test('a command that is still running keeps its place when others are started', async () => {
+  const start = async (id) => (await (await api('POST', '/api/runs', { command: 'id', ids: [id] })).json()).id;
+  const get = (id) => api('GET', `/api/runs/${id}`);
+  const settle = async (id) => {
+    let run;
+    for (let i = 0; i < 100; i++) {
+      run = await (await get(id)).json();
+      if (!run.vms || !['waiting', 'running'].includes(run.vms[0].state)) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return run;
+  };
+  const long = await start('cccc0007');
+  const short = [];
+  for (let i = 0; i < 6; i++) { short.push(await start('cccc0002')); await settle(short[i]); }
+  assert.equal((await get(long)).status, 200);
+  assert.equal((await get(short[0])).status, 404, 'the oldest finished results make room');
+  slow = false;
+  assert.equal((await settle(long)).vms[0].output, 'from cccc0007');
 });
 
 test('refused: isolated VMs, templates, macOS VMs, bad input, API tokens and visitors', async () => {

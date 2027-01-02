@@ -16,6 +16,7 @@ const urlOf = (server) => `http://127.0.0.1:${server.address().port}`;
 const asked = [];
 const runner = await listen((req, res) => {
   asked.push(req.url);
+  if (req.url === '/whole') return res.writeHead(200, { 'content-length': 8 }).end('an image');
   res.writeHead(200, { 'content-type': 'application/octet-stream' }); // no length: only the end tells that it's all there
   res.write('the first half');
   setTimeout(() => res.destroy(), 50);
@@ -49,4 +50,11 @@ test('a browser that left before the transfer began ends it', { timeout: 10_000 
   await assert.rejects(fetch(`${urlOf(web)}/`, { method: 'PUT', body: 'x' }));
   await over;
   assert.ok(!asked.includes('/left'));
+});
+
+test('the browser hears how long a download is, so it can show how far it is', { timeout: 10_000 }, async () => {
+  const web = await patched((req, res) => runnerStream('GET', '/whole', null, res));
+  const r = await fetch(`${urlOf(web)}/`);
+  assert.equal(r.headers.get('content-length'), '8');
+  assert.equal(await r.text(), 'an image');
 });

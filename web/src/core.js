@@ -349,7 +349,8 @@ export function runnerStream(method, p, req, res) {
       },
     }, (r) => {
       res.status(r.statusCode === 401 ? 502 : r.statusCode);
-      for (const h of ['content-type', 'content-disposition', 'cache-control']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
+      // the length too: without it the browser can't show how far a big download is
+      for (const h of ['content-type', 'content-length', 'content-disposition', 'cache-control']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
       r.pipe(res);
       r.on('end', resolve);
       // it was cut off halfway: end it here too, or the browser waits forever for the rest

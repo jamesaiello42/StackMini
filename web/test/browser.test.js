@@ -1817,6 +1817,19 @@ check('console clipboard: text copied in the VM again arrives again, but not whe
   assert.deepEqual(seen, ['one', 'one', 'two']);
 });
 
+check('console help: an installer that does not work in this Windows is not recommended', async () => {
+  const [now, old, oldClip, arm, linux] = await page.run(async () => {
+    const { guestToolsHint: h } = await import('/console-tools.js');
+    return [h({ os: 'windows', arch: 'x86_64', winVersion: '10' }), h({ os: 'windows', arch: 'x86_64', winVersion: 'xp' }), h({ os: 'windows', arch: 'x86_64', winVersion: '7' }, true),
+      h({ os: 'windows', arch: 'aarch64', winVersion: '11' }), h({ os: 'linux' })];
+  });
+  assert.match(now, /virtio-win-guest-tools\.exe/);
+  for (const hint of [old, oldClip, arm]) assert.doesNotMatch(hint, /guest-tools\.exe/);
+  assert.match(old, /disc image/);
+  assert.match(oldClip, /Paste by typing/);
+  assert.match(linux, /qemu-guest-agent/);
+});
+
 check('Remote Desktop: a password that was just remembered is offered when the connection ends', async () => {
   await page.goto(`${BASE}/rdp.html?vm=aaaa0002`);
   try {

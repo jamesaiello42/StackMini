@@ -15,7 +15,11 @@ export function qmp(socketPath, execute, args, timeoutMs = 5000) {
       sock.end();
       fn(v);
     };
-    sock.on('error', (e) => done(reject, e));
+    sock.on('error', (e) => {
+      if (e.code !== 'ECONNRESET' && e.code !== 'EPIPE') return done(reject, e);
+      if (execute === 'quit') done(resolve, {});
+      else done(reject, new Error('The VM turned off before it could answer'));
+    });
     sock.on('data', (chunk) => {
       buf += chunk.toString('utf8');
       let idx;
@@ -43,9 +47,10 @@ export function qmp(socketPath, execute, args, timeoutMs = 5000) {
         }
       }
     });
-    // "quit" closes the socket without a reply sometimes
+    // "quit" closes the socket without a reply sometimes; anything else gets no answer any more
     sock.on('close', () => {
       if (stage === 2 && execute === 'quit') done(resolve, {});
+      else done(reject, new Error('The VM turned off before it could answer'));
     });
   });
 }

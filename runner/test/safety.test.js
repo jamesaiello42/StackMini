@@ -1432,6 +1432,44 @@ test("a file check's Linux VM gets its network settings for the card it really h
   assert.equal(fs.existsSync(paths('chknone1').seed), false, 'nothing to set up without a network');
 });
 
+test('image library: a link to a web page is refused, not kept as if it were the image', async () => {
+  const isos = await import('../src/isos.js');
+  fs.mkdirSync(isoDir(), { recursive: true });
+  const web = http.createServer((req, res) => {
+    res.setHeader('content-type', req.url === '/page' ? 'text/html; charset=utf-8' : 'application/octet-stream');
+    res.end('<html>Choose a mirror</html>');
+  }).listen(0, '127.0.0.1');
+  cleanups.push(() => web.close());
+  await new Promise((r) => web.once('listening', r));
+  const get = async (what, name) => {
+    const { id } = isos.startDownload(`http://127.0.0.1:${web.address().port}/${what}`, name);
+    const now = () => isos.listLibrary().downloads.find((d) => d.id === id);
+    while (now().state === 'downloading') await wait(10);
+    return now();
+  };
+  const page = await get('page', 'webpage.iso');
+  assert.equal(page.state, 'error');
+  assert.match(page.error, /web page, not a file/);
+  assert.equal(fs.existsSync(path.join(isoDir(), 'webpage.iso')), false);
+  assert.equal((await get('file', 'realfile.iso')).state, 'done');
+  fs.rmSync(path.join(isoDir(), 'realfile.iso'));
+});
+
+test('a VM that turns off before it answers a command says so at once', async () => {
+  const { qmp } = await import('../src/qmp.js');
+  const sock = path.join(fs.mkdtempSync('/tmp/vmm-q-'), 'q.sock');
+  const vm = net.createServer((c) => {
+    c.write('{"QMP":{}}\n');
+    c.once('data', () => { c.write('{"return":{}}\n'); c.once('data', () => c.end()); });
+  }).listen(sock);
+  cleanups.push(() => vm.close(), () => fs.rmSync(path.dirname(sock), { recursive: true, force: true }));
+  await new Promise((r) => vm.once('listening', r));
+  const from = Date.now();
+  await assert.rejects(qmp(sock, 'system_reset'), /turned off before it could answer/);
+  assert.ok(Date.now() - from < 3000, 'without waiting for the time limit');
+  assert.deepEqual(await qmp(sock, 'quit'), {}, 'told to quit, turning off is the answer');
+});
+
 test('image library: nothing new while it is being moved, a finished download never replaces a file, and a cut-off export goes', async (t) => {
   const isos = await import('../src/isos.js');
   const { setStorage } = await import('../src/storage.js');

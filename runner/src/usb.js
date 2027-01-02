@@ -103,6 +103,17 @@ async function macosDrivers() {
 const driverOf = (drivers, d) => drivers.get(`${d.vendorId}:${d.productId}:${Number(d.location || 0)}`)
   || (!d.location ? [...drivers].find(([k]) => k.startsWith(`${d.vendorId}:${d.productId}:`))?.[1] : null) || null;
 
+// A drive that is merely tried in a VM drops off the Mac and comes back: what macOS hadn't written to it yet is lost.
+const isDrive = (driver) => /MassStorage|\bUAS/i.test(driver || '');
+
+/** The devices "At every start" may hand over, and the drives among them that macOS has: those stay with macOS. */
+export async function withoutDrives(list = [], drivers = null) {
+  if (!list.length || (!drivers && process.platform !== 'darwin')) return { usb: list, drives: [] };
+  const now = drivers || await macosDrivers();
+  const held = (d) => [...now].some(([k, driver]) => k.startsWith(`${d.vendorId}:${d.productId}:`) && isDrive(driver));
+  return { usb: list.filter((d) => !held(d)), drives: list.filter(held) };
+}
+
 // ---------- game controllers ----------
 
 // Microsoft product IDs: Xbox 360, Xbox One, Elite, Series X|S controllers and wireless adapters.
@@ -194,9 +205,11 @@ export function vmUsb(qmpSock) {
 }
 
 /** Plug a host device into the running VM. Fails (and cleans up) if QEMU can't open it. */
-export function attachUsb(qmpSock, dev) {
+export async function attachUsb(qmpSock, dev, { drivers = null } = {}) {
   if (!/^[0-9a-f]{4}$/.test(dev.vendorId || '') || !/^[0-9a-f]{4}$/.test(dev.productId || '')) throw err(400, 'invalid device');
   const id = usbDeviceId(dev);
+  const holder = drivers || process.platform === 'darwin' ? driverOf(drivers || await macosDrivers(), dev) : null;
+  if (isDrive(holder)) throw err(409, attachFailHint({ ...dev, macosDriver: holder }, 'darwin'));
   return withQmp(qmpSock, async (s) => {
     const args = { driver: 'usb-host', id, bus: 'xhci.0', vendorid: parseInt(dev.vendorId, 16), productid: parseInt(dev.productId, 16) };
     if (Number.isInteger(dev.bus) && Number.isInteger(dev.addr)) Object.assign(args, { hostbus: dev.bus, hostaddr: dev.addr });

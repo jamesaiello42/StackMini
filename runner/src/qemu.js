@@ -7,7 +7,7 @@ import path from 'node:path';
 import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readPid, sleep, bad, readJsonFile } from './util.js';
 import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
-import { persistentUsbArgs, unplugLiveUsb, plugLiveUsb } from './usb.js';
+import { persistentUsbArgs, withoutDrives, unplugLiveUsb, plugLiveUsb } from './usb.js';
 import { untilLoaded } from './manymonitors.js';
 import { placesOf, keepPlaces, lastPlaces, notePlaces } from './cardplace.js';
 import { machineInState, withMachine, hardwareOf, hardwareChanged, madeByOther } from './samemachine.js';
@@ -459,6 +459,9 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   const had = saved || like;
   // "At every start" may have been ticked or unticked since: that is for the next real start
   if (had?.usb) spec = { ...spec, usb: had.usb };
+  const { usb, drives } = had ? { usb: spec.usb, drives: [] } : await withoutDrives(spec.usb);
+  if (drives.length) spec = { ...spec, usb };
+  const usbWarning = drives.length ? `${drives.map((d) => d.name || 'A USB drive').join(', ')} stayed with macOS: a VM can't take a drive from it. Untick "At every start" for it.` : null;
   // an isolated VM starts locked down, whatever its saved settings say (see isolation.js)
   if (spec.isolated) {
     if (shareChange) throw err409("This VM is isolated, so it can't have shared folders.");
@@ -530,7 +533,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   // classes in that child (saving the GIC state when suspending), and the Objective-C runtime
   // kills a forked child that does that. QEMU never relies on what the check protects.
   if (process.platform === 'darwin') env.OBJC_DISABLE_INITIALIZE_FORK_SAFETY = 'YES';
-  let warning = [tpmWarning, drivers.warning].filter(Boolean).join(' ') || null;
+  let warning = [tpmWarning, drivers.warning, usbWarning].filter(Boolean).join(' ') || null;
   const block = hostBlock(spec, { hubs: [netw, ...extraNets].filter((n) => n.hub).map((n) => n.hub.port) });
   if (block.warning && !warning) warning = block.warning;
   const cmd = [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
