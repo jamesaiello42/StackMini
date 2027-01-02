@@ -75,7 +75,7 @@ function bindShares(card, vm, changed) {
   }));
   $$('[data-mount]', card).forEach((b) => (b.onclick = async () => {
     const r = await act(b, () => api('POST', `/api/vms/${id}/shares/${encodeURIComponent(b.dataset.mount)}/mount`, {}), null);
-    if (r) toast(r.already ? `Already mounted at ${r.mountpoint}` : `Mounted at ${r.mountpoint} (and at every boot)`, 'ok');
+    if (r) toast(r.already ? `Already mounted at ${r.mountpoint}` : `Mounted at ${r.mountpoint} ${r.onlyNow ? "until the VM restarts: its system doesn't let /etc/fstab be changed" : '(and at every boot)'}`, 'ok');
   }));
 }
 

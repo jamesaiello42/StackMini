@@ -120,6 +120,11 @@ export function makeIso(files, label = 'cidata', date = new Date()) {
 
 const q = (s) => JSON.stringify(String(s)); // JSON strings are valid YAML scalars
 
+// Groups that Linux has before the user is made. A user of that name gets the group that is there: the system
+// wants to make one, which fails, and then there is no user to log in as. "admin" is one in Ubuntu.
+const LINUX_GROUPS = ['admin', 'audio', 'cdrom', 'clock', 'crontab', 'dialout', 'dip', 'disk', 'docker', 'fax', 'floppy', 'input', 'kmem', 'kvm', 'lock', 'lxd',
+  'netdev', 'nogroup', 'plugdev', 'rdma', 'render', 'sasl', 'sgx', 'shadow', 'src', 'staff', 'sudo', 'tape', 'tty', 'users', 'utmp', 'video', 'voice', 'wheel'];
+
 /** Generate cloud-config for a simple "user + ssh keys" VM. */
 export function buildUserData(ci, hostname, shares = [], { rosetta = false } = {}) {
   if (ci.customUserData && ci.customUserData.trim()) return ci.customUserData;
@@ -129,6 +134,8 @@ export function buildUserData(ci, hostname, shares = [], { rosetta = false } = {
     '    sudo: "ALL=(ALL) NOPASSWD:ALL"',
     '    shell: /bin/bash',
     `    lock_passwd: ${ci.passwordHash || ci.password ? 'false' : 'true'}`];
+  // "groups" as well: cloud-init makes the ones that aren't there yet, but not the primary one alone
+  if (LINUX_GROUPS.includes(ci.username)) lines.push(`    groups: [${q(ci.username)}]`, `    primary_group: ${q(ci.username)}`);
   // the web app sends a SHA-512 crypt hash; a plain password only comes from older callers
   if (ci.passwordHash) lines.push(`    passwd: ${q(ci.passwordHash)}`);
   else if (ci.password) lines.push(`    plain_text_passwd: ${q(ci.password)}`);
@@ -197,11 +204,30 @@ const ROSETTA_FILES = {
 // NAT) records no MAC address and `tart ip` can't find the VM. Ask for the lease by MAC instead.
 const NETWORK_BY_MAC = 'version: 2\nethernets:\n  all:\n    match:\n      name: "en*"\n    dhcp4: true\n    dhcp-identifier: mac\n';
 
-export function buildSeed(ci, { id, hostname, shares, rosetta = false, dhcpByMac = false }) {
+// Ubuntu and Debian name themselves to a DHCP server by their machine-id, which a copy has in common with
+// the machine it was made from: a bridged copy got its IP address as well. With the card's own it doesn't.
+const networkOf = (mac) => `version: 2\nethernets:\n  net0:\n    match:\n      macaddress: "${mac}"\n    dhcp4: true\n    dhcp6: true\n    dhcp-identifier: mac\n`;
+
+/**
+ * For a VM that is a copy of one that has run, and stays as it was: a restored backup. Its network card has
+ * another address, and cloud-init only looks for the card again in what it takes for a new machine. In one,
+ * it would also set the user, the password, the SSH host keys and the host name again, and run the owner's
+ * commands a second time. So it gets a list of what to do that has none of that in it.
+ */
+export function buildCopySeed(id, mac) {
+  return makeIso({
+    'user-data': '#cloud-config\ncloud_init_modules: [growpart, resizefs]\ncloud_config_modules: []\ncloud_final_modules: [scripts_per_boot]\n',
+    'meta-data': `instance-id: vmm-${id}-${Date.now()}\n`,
+    'network-config': networkOf(mac),
+  });
+}
+
+/** copyMac: the first network card's address, for a clone. */
+export function buildSeed(ci, { id, hostname, shares, rosetta = false, dhcpByMac = false, copyMac = null }) {
   const host = String(hostname || id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, '').slice(0, 63).replace(/-+$/, '') || `vm-${id}`;
   return makeIso({
     'user-data': buildUserData(ci, host, shares, { rosetta }),
     'meta-data': `instance-id: vmm-${id}-${Date.now()}\nlocal-hostname: ${host}\n`,
-    ...(dhcpByMac ? { 'network-config': NETWORK_BY_MAC } : {}),
+    ...(dhcpByMac ? { 'network-config': NETWORK_BY_MAC } : copyMac ? { 'network-config': networkOf(copyMac) } : {}),
   });
 }

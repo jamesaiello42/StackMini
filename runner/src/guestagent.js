@@ -161,8 +161,12 @@ class Agent {
 
 // ---------- helpers built on the agent ----------
 
+/** A start for shell scripts: on some systems (NixOS) the agent's own PATH lacks most programs, mount and awk among them. */
+export const FULL_PATH = 'export PATH="$PATH:/run/wrappers/bin:/run/current-system/sw/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"; ';
+
 /** Run a program in the guest and wait for it (as the agent's user: root / SYSTEM). */
 export async function exec(a, file, args = [], { timeoutMs = 20000 } = {}) {
+  if (file === '/bin/sh' && args[0] === '-c') args = ['-c', FULL_PATH + args[1], ...args.slice(2)];
   const { pid } = await a.cmd('guest-exec', { path: file, arg: args, 'capture-output': true });
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -211,7 +215,7 @@ export async function flushDisks(sock, { timeoutMs = 30000 } = {}) {
   try {
     return await withAgent(sock, async (a) => {
       if (isWindows(await a.cmd('guest-get-osinfo'))) return false;
-      return (await exec(a, '/bin/sync', [], { timeoutMs })).code === 0;
+      return (await sh(a, 'sync', [], { timeoutMs })).code === 0;
     });
   } catch {
     return false;
@@ -344,6 +348,9 @@ try { Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop | Select-Object -Fi
   return { dir, sep: win ? '\\' : '/', entries };
 }
 
+// the group by its number: in "user:", Ubuntu 26.04's own chown leaves the group as it was
+export const OWN_SCRIPT = 'chmod 644 "$1"; [ -z "$2" ] || chown "$2:$(id -g "$2")" "$1"';
+
 /** Copy a stream of bytes into a new file in the guest. Never overwrites: picks "name (1).ext" etc. */
 export async function writeFile(a, info, dir, name, stream) {
   const win = info.os === 'windows';
@@ -399,8 +406,8 @@ export async function writeFile(a, info, dir, name, stream) {
     }
     throw e;
   }
-  // Linux: the agent runs as root; hand the file to the user
-  if (!win && info.user && info.canExec) await sh(a, 'chown -- "$1": "$2"', [info.user, target]).catch(() => {});
+  // Linux: the agent runs as root and lets everyone write to a file it makes; hand it to the user alone
+  if (!win && info.canExec) await sh(a, OWN_SCRIPT, [target, info.user || '']).catch(() => {});
   return { path: target, bytes };
 }
 
@@ -442,11 +449,12 @@ if [ -z "$target" ]; then
   mount -t 9p -o "$3" "$1" "$target"
   # remember it for every boot (nofail: boot normally even if the share is removed later)
   boot=$(awk -v t="$1" '$1==t '"$mode" /etc/fstab 2>/dev/null || true)
-  if [ -n "$boot" ] && [ "$boot" != "$5" ]; then sed -i "/^$1[[:space:]]/d" /etc/fstab; boot=; fi
-  [ -n "$boot" ] || printf '%s %s 9p %s,nofail 0 0\\n' "$1" "$(printf '%s' "$target" | sed 's/ /\\\\040/g')" "$3" >> /etc/fstab
+  # some systems keep this file to themselves (NixOS): then it's mounted for now only
+  if [ -n "$boot" ] && [ "$boot" != "$5" ]; then sed -i "/^$1[[:space:]]/d" /etc/fstab 2>/dev/null || true; boot=; fi
+  [ -n "$boot" ] || (printf '%s %s 9p %s,nofail 0 0\\n' "$1" "$(printf '%s' "$target" | sed 's/ /\\\\040/g')" "$3" >> /etc/fstab) 2>/dev/null || echo 'this time only' >&2
 fi
 # with mapped-xattr, ownership lives in the guest: let the user write to the share's top folder
-if [ -n "$4" ] && [ "$5" != ro ]; then chown "$4": "$target" 2>/dev/null || true; fi
+if [ -n "$4" ] && [ "$5" != ro ]; then chown "$4:$(id -g "$4")" "$target" 2>/dev/null || true; fi
 printf '%s' "$target"`;
 
 /** Linux guests: mount a 9p shared folder now and at every boot. */
@@ -458,5 +466,5 @@ export async function mountShare(a, info, { tag, mountpoint, readonly }) {
   const r = await sh(a, MOUNT_SCRIPT, [tag, mountpoint, opts, info.user || '', readonly ? 'ro' : 'rw']);
   if (r.code !== 0) throw err(500, (r.err || r.out).trim() || 'mount failed');
   const where = r.out.trim() || mountpoint;
-  return { ok: true, mountpoint: where, already: where !== mountpoint };
+  return { ok: true, mountpoint: where, already: where !== mountpoint, ...(/^this time only$/m.test(r.err) ? { onlyNow: true } : {}) };
 }

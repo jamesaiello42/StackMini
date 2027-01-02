@@ -32,7 +32,9 @@ export function listLibrary() {
     try { st = fs.statSync(path.join(dir, n)); } catch { return []; } // deleted just now, or a link to a missing drive
     return { name: n, size: st.size, modified: st.mtime, kind: kindOf(n) };
   }).sort((a, b) => a.name.localeCompare(b.name));
-  return { dir, available: true, isos, downloads: publicDownloads() };
+  // put there by hand: a name with spaces or the like would leave its file out without a word
+  const badNames = names.filter((n) => !n.startsWith('.') && !LIBRARY_RE.test(n) && LIBRARY_RE.test(`x${path.extname(n)}`)).sort().slice(0, 20);
+  return { dir, available: true, isos, badNames, downloads: publicDownloads() };
 }
 
 const publicDownload = ({ controller: _stop, ...d }) => d;

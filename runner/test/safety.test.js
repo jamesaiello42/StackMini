@@ -144,6 +144,60 @@ test('resume: the saved memory is gone before the guest runs, however long loadi
   assert.deepEqual(asked.at(-1), ['cont', false], 'the file went before the guest was let go');
 });
 
+test('resume: a saved memory that another version of QEMU made, and this one refuses, says so and stays', async (t) => {
+  tools(t, { 'qemu-system-aarch64': 'echo "QEMU emulator version 11.0.3"' });
+  const { p } = await fakeQemu('resume02', { 'query-status': { status: 'inmigrate' }, 'query-migrate': { status: 'failed', 'error-desc': 'bad register' }, quit: () => { qemu.kill(); return {}; } });
+  let qemu; // it is stopped after each try
+  const saved = (machine) => {
+    const b = Buffer.alloc(200);
+    b.write('QEVM', 0, 'latin1');
+    b[8] = 7;
+    b.writeUInt32BE(machine.length, 9);
+    b.write(machine, 13, 'latin1');
+    fs.writeFileSync(p.state, b);
+    qemu = spawn('sleep', ['60']);
+    fs.writeFileSync(p.pid, String(qemu.pid));
+  };
+  saved('virt-10.2');
+  await assert.rejects(finishResume(p, 'resume02'), /bad register\. QEMU 10\.2 made it, and this is QEMU 11\.0\. It's kept, so nothing is lost\. If it never loads, discard it/);
+  saved('virt-11.0');
+  await assert.rejects(finishResume(p, 'resume02'), /bad register\. It's kept, so nothing is lost\.$/);
+  assert.equal(fs.existsSync(p.state), true);
+});
+
+test('a memory that did not load is tried again for a VM with several monitors, where QEMU only sometimes loads it', async (t) => {
+  const { untilLoaded } = await import('../src/manymonitors.js');
+  const notLoaded = () => Object.assign(new Error('not loaded'), { notLoaded: true });
+  const tries = async (spec, fails, opts, e = notLoaded) => {
+    let n = 0;
+    const load = async () => { if (++n <= fails) throw e(); return 'on'; };
+    return [await untilLoaded(spec, load, opts).catch((x) => x.message), n];
+  };
+  const two = { os: 'linux', monitors: 2 };
+  assert.deepEqual(await tries(two, 3), ['on', 4]);
+  assert.deepEqual(await tries(two, 99, { tries: 5 }), ['not loaded', 5], 'not forever');
+  assert.deepEqual(await tries(two, 99, { forMs: -1 }), ['not loaded', 1], 'nor for long');
+  assert.deepEqual(await tries(two, 1, {}, () => new Error('ISO not found')), ['ISO not found', 1], 'only what another try can help');
+  assert.deepEqual(await tries({ os: 'linux', monitors: 1 }, 1), ['not loaded', 1]);
+
+  // a start that loads a suspended VM says which kind of failure it was
+  tools(t, { 'qemu-system-aarch64': 'echo "QEMU emulator version 11.0.3"' });
+  const p = paths('resume03');
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.state, 'x');
+  const gone = spawn('true');
+  await new Promise((r) => gone.on('exit', r));
+  fs.writeFileSync(p.pid, String(gone.pid));
+  await assert.rejects(finishResume(p, 'resume03'), (e) => e.notLoaded === true && /QEMU stopped while loading/.test(e.message));
+
+  // turned off by hand while it loads: that isn't a reason to start it again
+  const qemu = spawn('sleep', ['60']);
+  fs.writeFileSync(p.pid, String(qemu.pid));
+  const loading = finishResume(p, 'resume03').catch((e) => e);
+  await stop('resume03', { force: true });
+  assert.equal((await loading).notLoaded, false);
+});
+
 test('Windows 95 that goes on at its own screen gets its full speed, and a start waits for the small screens', async () => {
   const { startSlow } = await import('../src/slowstart.js');
   const said = {};
@@ -264,7 +318,7 @@ test("a live snapshot that can't be loaded: the disks go back to how they were, 
   process.env.PATH = `${bin}${path.delimiter}${before}`;
   t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); });
 
-  const go = async (id, error) => {
+  const go = async (id, error, { forced = false } = {}) => {
     keep('live');
     fs.writeFileSync(log, '');
     const vm = spawn('sleep', ['60'], { stdio: 'ignore' });
@@ -273,7 +327,7 @@ test("a live snapshot that can't be loaded: the disks go back to how they were, 
     const { p, asked } = await fakeQemu(id, {
       'query-block': [{ device: 'hd0', inserted: { 'node-name': 'n0' } }], 'query-status': { status: 'running' },
       transaction: () => { keep('live', 'before-restore-1'); return {}; },
-      'snapshot-load': () => { job = { id: 'vmm-snapshot-load-1', status: 'concluded', error }; return {}; },
+      'snapshot-load': () => { if (forced) stop(id, { force: true }); job = { id: 'vmm-snapshot-load-1', status: 'concluded', error }; return {}; },
       'snapshot-delete': () => { job = { id: 'vmm-snapshot-delete-1', status: 'concluded' }; return {}; },
       'query-jobs': () => [job],
       quit: () => { vm.kill('SIGKILL'); fs.rmSync(p.pid); return {}; },
@@ -293,6 +347,10 @@ test("a live snapshot that can't be loaded: the disks go back to how they were, 
   assert.deepEqual(bad.asked, ['transaction', 'qom-list', 'snapshot-load', 'job-dismiss', 'quit']);
   assert.deepEqual(bad.did, ['-a before-restore-1', '-d before-restore-1']);
   assert.equal(bad.on, false);
+
+  const forced = await go('snapload4', 'Error -5 while loading VM state', { forced: true });
+  assert.equal(forced.r.message, 'The VM was forced off while it went back to the snapshot. The disks are as they were before.');
+  assert.deepEqual(forced.did, ['-a before-restore-1', '-d before-restore-1']);
 
   const refused = await go('snapload2', "Snapshot 'live' does not exist in one or more devices");
   assert.match(refused.r.message, /The VM goes on as it was/);
@@ -402,6 +460,7 @@ test("backups: the VM's settings files match its disks, old ones go after a rena
   fs.mkdirSync(vmDir(id), { recursive: true });
   fs.writeFileSync(path.join(vmDir(id), 'disk.qcow2'), 'disk');
   fs.writeFileSync(path.join(vmDir(id), 'efi-vars.fd'), 'as copied');
+  fs.writeFileSync(path.join(vmDir(id), 'efi-vars.secure.fd'), 'for Secure Boot');
   cleanups.push(() => { for (const d of [vmDir(id), dest]) fs.rmSync(d, { recursive: true, force: true }); });
   // while it compresses, the VM changes
   tools(t, { 'qemu-img': `for last; do :; done
@@ -419,6 +478,7 @@ echo copy > "$last"` });
   assert.equal(job.error, undefined);
   const set = path.join(dest, job.result.path);
   assert.equal(fs.readFileSync(path.join(set, 'efi-vars.fd'), 'utf8'), 'as copied');
+  assert.equal(fs.readFileSync(path.join(set, 'efi-vars.secure.fd'), 'utf8'), 'for Secure Boot', 'the ones kept aside too');
   assert.equal(fs.existsSync(path.join(set, 'encryption.json')), false, 'its disk was copied before it was encrypted');
   assert.deepEqual(fs.readdirSync(path.join(dest, `before-${id}`)), ['2026-01-03T00-00-00']);
   assert.equal(fs.readdirSync(path.join(dest, 'before-another1')).length, 1, 'of another VM');
@@ -482,6 +542,17 @@ test('the image library lists what it can when a file is gone', async () => {
   cleanups.push(() => { fs.rmSync(link, { force: true }); fs.rmSync(path.join(isoDir(), 'here.iso'), { force: true }); });
   const names = listLibrary().isos.map((i) => i.name);
   assert.ok(names.includes('here.iso') && !names.includes('unplugged.iso'));
+});
+
+test('the image library names the files it leaves out because of their name', async () => {
+  const { listLibrary } = await import('../src/isos.js');
+  fs.mkdirSync(isoDir(), { recursive: true });
+  const put = ['My Windows 11.iso', 'Büro.qcow2', 'notes of mine.txt', '.half a file.iso', 'named-well.iso'].map((n) => path.join(isoDir(), n));
+  cleanups.push(() => put.forEach((f) => fs.rmSync(f, { force: true })));
+  for (const f of put) fs.writeFileSync(f, 'x');
+  const lib = listLibrary();
+  assert.deepEqual(lib.badNames, ['Büro.qcow2', 'My Windows 11.iso']);
+  assert.ok(!lib.isos.some((i) => lib.badNames.includes(i.name)));
 });
 
 test("deleting: a VM that can't be recorded stays where it is", async () => {
@@ -1034,6 +1105,35 @@ test('what QEMU can do: asked again after an update at the same path, and after 
   assert.equal(deviceSupported(bin, 'tpm-crb-device'), true);
 });
 
+test('a VM suspended when two NAT cards still had the same network goes on with that', async (t) => {
+  const { start, suspend } = await import('../src/qemu.js');
+  const p = paths('twonats1');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-nats-'));
+  const fake = controlLineQemu(dir);
+  t.after(() => {
+    try { process.kill(Number(fs.readFileSync(p.pid, 'utf8')), 'SIGKILL'); } catch {}
+    for (const d of [p.dir, dir]) fs.rmSync(d, { recursive: true, force: true });
+  });
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.disk, '');
+  tools(t, { 'qemu-system-x86_64': quietQemu(fake, p), 'qemu-img': `echo '{"virtual-size": 1073741824, "actual-size": 1, "format": "qcow2"}'` });
+  const spec = { id: 'twonats1', name: 'vm', os: 'linux', arch: 'x86_64', firmware: 'bios', cpus: 1, memoryMB: 512, diskGB: 1, nics: [{ mode: 'nat' }] };
+  const command = () => fs.readFileSync(path.join(p.dir, 'last-command.txt'), 'utf8');
+  const own = /,net=10\.0\.3\.0\/24,ipv6-net=fec0:0:0:3::\/64/;
+
+  await start(spec);
+  assert.match(command(), own);
+  await suspend('twonats1');
+  const before = command().trim().replace(own, '').split(' ').slice(1);
+  fs.writeFileSync(p.stateInfo, JSON.stringify({ ...JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')), argsHash: argsHash(before), baseHash: undefined, loose: undefined, nameless: undefined }));
+  assert.equal((await start(spec)).resumed, true);
+  assert.match(command(), /user,id=net1 /);
+  await stop('twonats1', { force: true });
+  await start(spec);
+  assert.match(command(), own, 'and has its own after a real start');
+  await stop('twonats1', { force: true });
+});
+
 test('a suspended VM goes on after a rename, other discs, other USB devices and a new QEMU', async (t) => {
   const { start, suspend } = await import('../src/qemu.js');
   const p = paths('goeson01');
@@ -1172,6 +1272,11 @@ test('a snapshot brings back the boot settings of its own firmware when Secure B
   assert.equal(at(), 'with', 'never the ones of the other firmware');
   ensureVars(p, fw, 'standard');
   assert.equal(at(), 'without, then', "the snapshot's, once it's off again");
+  // the memory of a live one may never load again (QEMU was updated): its disks still come back, without a start
+  const asked = path.join(p.dir, 'asked');
+  tools(t, { 'qemu-img': `echo "$*" >> '${asked}'; case "$*" in info*) echo '{"snapshots": [{"name": "before", "date-sec": 1, "vm-state-size": 5}]}';; esac` });
+  assert.deepEqual(await restoreSnapshot('snapvars', 'before', { spec: { id: 'snapvars' }, disksOnly: true }), { ok: true, live: false });
+  assert.match(fs.readFileSync(asked, 'utf8'), /^snapshot -a before .*disk\.qcow2/m);
   await deleteSnapshot('snapvars', 'before');
   assert.deepEqual(fs.readdirSync(p.snapDir), []);
 });
@@ -1283,6 +1388,48 @@ test('a copy of a VM has its TPM too: without it Windows asks for the BitLocker 
   await clone(spec.id, { ...spec, id: 'tpmcpy01' });
   await clone(spec.id, { ...spec, id: 'tpmlnk01' }, { linked: true });
   for (const id of ['tpmcpy01', 'tpmlnk01']) assert.deepEqual(fs.readdirSync(paths(id).tpmDir), ['tpm2-00.permall'], id);
+});
+
+test('a copy of a template can have a bigger disk, also when it is a full or an encrypted one', async (t) => {
+  const { clone, paths } = await import('../src/qemu.js');
+  const { encrypt } = await import('../src/qemu-encryption.js');
+  const img = which('qemu-img');
+  if (!img) return t.skip('needs qemu-img');
+  const spec = { id: 'bigsrc01', name: 'big', os: 'linux', arch: 'x86_64', cpus: 1, memoryMB: 512, diskGB: 1 };
+  for (const id of ['bigsrc01', 'bigcpy01', 'biglnk01', 'bigsame1', 'bigenc01']) cleanups.push(() => fs.rmSync(vmDir(id), { recursive: true, force: true }));
+  fs.mkdirSync(vmDir(spec.id), { recursive: true });
+  spawnSync(img, ['create', '-q', '-f', 'qcow2', paths(spec.id).disk, '1G']);
+  const size = (id) => JSON.parse(spawnSync(img, ['info', '--output=json', paths(id).disk]).stdout)['virtual-size'] / 1024 ** 3;
+  await clone(spec.id, { ...spec, id: 'bigcpy01', diskGB: 3 });
+  assert.equal(size('bigcpy01'), 3);
+  await clone(spec.id, { ...spec, id: 'biglnk01', diskGB: 3 }, { linked: true });
+  assert.equal(size('biglnk01'), 3);
+  await clone(spec.id, { ...spec, id: 'bigsame1' });
+  assert.equal(size('bigsame1'), 1);
+  await encrypt(spec.id, 'long enough 1');
+  await clone(spec.id, { ...spec, id: 'bigenc01', diskGB: 3 });
+  assert.equal(size('bigenc01'), 3);
+  assert.equal(size(spec.id), 1, 'the template stays as it is');
+});
+
+test("a file check's Linux VM gets its network settings for the card it really has", async (t) => {
+  const { clone, paths } = await import('../src/qemu.js');
+  const { identity } = await import('../src/disguise.js');
+  const img = which('qemu-img');
+  if (!img) return t.skip('needs qemu-img');
+  const spec = { id: 'chksrc01', name: 'chk', os: 'linux', arch: 'x86_64', cpus: 1, memoryMB: 512, diskGB: 1 };
+  for (const id of ['chksrc01', 'chkfake1', 'chkwoke1', 'chknone1']) cleanups.push(() => fs.rmSync(vmDir(id), { recursive: true, force: true }));
+  fs.mkdirSync(vmDir(spec.id), { recursive: true });
+  spawnSync(img, ['create', '-q', '-f', 'qcow2', paths(spec.id).disk, '1G']);
+  fs.writeFileSync(paths(spec.id).seed, 'of the template');
+  const seed = (id) => fs.readFileSync(paths(id).seed, 'latin1');
+  const check = { ...spec, cloudInit: null, disguise: true, network: { mode: 'internal', name: 'fakenet' } };
+  await clone(spec.id, { ...check, id: 'chkfake1' }, { linked: true });
+  assert.ok(seed('chkfake1').includes(`macaddress: "${identity({ ...check, id: 'chkfake1' }).mac}"`), 'it looks like another PC, so its card has another address');
+  await clone('chkfake1', { ...check, id: 'chkwoke1', looksLike: 'chkfake1' }, { linked: true });
+  assert.equal(seed('chkwoke1'), seed('chkfake1'), 'woken from a ready copy, it has the disc that it knows');
+  await clone(spec.id, { ...check, id: 'chknone1', network: { mode: 'none' } }, { linked: true });
+  assert.equal(fs.existsSync(paths('chknone1').seed), false, 'nothing to set up without a network');
 });
 
 test('image library: nothing new while it is being moved, a finished download never replaces a file, and a cut-off export goes', async (t) => {

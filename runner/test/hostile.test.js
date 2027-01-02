@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,6 +41,32 @@ test('internal network: a sender that is not one of its cards is not heard and h
   assert.deepEqual(internalHubs().find((h) => h.port === card.port).peers, [card.peer]);
   vm.close();
   outsider.close();
+});
+
+test('internal network: a VM that moves to another one no longer hears the first', async () => {
+  const { internalPorts, internalHub, leaveInternalNetworks } = await import('../src/network.js');
+  const [moved, stays] = [internalPorts('old-lab', 'mover1', 'net0'), internalPorts('old-lab', 'stayer1', 'net1')];
+  const open = (port) => new Promise((resolve) => {
+    const s = dgram.createSocket('udp4');
+    s.got = [];
+    s.on('message', (m) => s.got.push(String(m)));
+    s.bind(port, '127.0.0.1', () => resolve(s));
+  });
+  const [a, b] = await Promise.all([open(moved.peer), open(stays.peer)]);
+  await internalHub(moved);
+  await internalHub(stays);
+  a.send('hello', moved.port, '127.0.0.1');
+  await wait(150);
+  assert.deepEqual(b.got, ['hello']);
+  leaveInternalNetworks('mover1'); // it starts with another network in its settings
+  const other = internalPorts('new-lab', 'mover1', 'net0');
+  await internalHub(other);
+  b.send('for the old lab only', stays.port, '127.0.0.1');
+  a.send('from the new lab', stays.port, '127.0.0.1');
+  await wait(150);
+  assert.deepEqual([a.got, b.got], [[], ['hello']]);
+  a.close();
+  b.close();
 });
 
 test('guest agent: a guest that never stops talking is cut off, a long answer still arrives', async () => {
@@ -158,6 +185,61 @@ test('a serial log that grows without end is emptied', async () => {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('sandbox run with internet: a download is whole when the VM reads slower than it comes in', async () => {
+  const { closeTogether } = await import('../src/webonly.js');
+  const sock = path.join(scratch(), 'slow.sock');
+  const listen = (on, at = 0) => new Promise((resolve) => { const s = net.createServer({ allowHalfOpen: true }, on).listen(at, () => resolve(s)); });
+  const size = 3e6;
+  const site = await listen((s) => { s.on('error', () => {}); s.end(Buffer.alloc(size, 1)); });
+  const proxy = await listen((client) => {
+    client.on('error', () => {});
+    const out = net.connect(site.address().port, '127.0.0.1');
+    out.on('error', () => {});
+    out.once('connect', () => { out.pipe(client); client.pipe(out); });
+    closeTogether(out, client);
+  }, sock);
+  const got = await new Promise((resolve) => {
+    let n = 0;
+    const vm = net.connect(sock);
+    vm.on('data', (d) => { n += d.length; vm.pause(); setTimeout(() => vm.resume(), 5); });
+    vm.on('error', () => {});
+    vm.on('close', () => resolve(n));
+  });
+  site.close();
+  proxy.close();
+  assert.equal(got, size);
+});
+
+test('sandbox run with internet: a download that is cut off does not look finished', async (t) => {
+  const { openWeb } = await import('../src/webonly.js');
+  const site = net.createServer((s) => {
+    s.on('error', () => {});
+    s.once('data', () => {
+      s.write('HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n');
+      setTimeout(() => s.resetAndDestroy(), 100);
+    });
+  });
+  await new Promise((r) => site.listen(0, '127.0.0.1', r));
+  const real = http.request;
+  t.mock.method(http, 'request', (o, cb) => real({ ...o, host: '127.0.0.1', port: site.address().port }, cb)); // in place of a public address
+  const sock = path.join(scratch(), 'cut.sock');
+  const close = await openWeb(sock);
+  try {
+    const got = await new Promise((resolve) => {
+      let text = '';
+      const c = net.connect(sock, () => c.write('GET http://1.1.1.1/file HTTP/1.1\r\nhost: 1.1.1.1\r\nconnection: close\r\n\r\n'));
+      c.on('data', (d) => { text += d; });
+      c.on('error', () => {});
+      c.on('close', () => resolve(text));
+    });
+    assert.match(got, /hello/);
+    assert.doesNotMatch(got, /\r\n0\r\n\r\n$/, 'the sign that it is complete');
+  } finally {
+    close();
+    site.close();
+  }
+});
+
 test('sandbox run with internet: only the public web, never the Mac, the home network or another port', async () => {
   const { isPublic, publicAddress, openWeb, webForward } = await import('../src/webonly.js');
   const { netdevFor } = await import('../src/network.js');
@@ -167,9 +249,10 @@ test('sandbox run with internet: only the public web, never the Mac, the home ne
   for (const a of ['93.184.215.14', '1.1.1.1', '2606:4700::1111']) assert.equal(isPublic(a, home), true, a);
 
   // a name is judged by the address it leads to, and that address is what gets used
-  const names = { 'inside.example': [{ address: '192.168.1.1' }], 'both.example': [{ address: '127.0.0.1' }, { address: '1.1.1.1' }] };
+  const names = { 'inside.example': [{ address: '192.168.1.1' }], 'both.example': [{ address: '127.0.0.1' }, { address: '1.1.1.1' }], 'six.example': [{ address: '2606:4700::1111' }, { address: '1.1.1.1' }] };
   const lookup = async (h) => names[h] || Promise.reject(new Error('ENOTFOUND'));
   assert.equal(await publicAddress('both.example', 443, lookup), '1.1.1.1');
+  assert.equal(await publicAddress('six.example', 443, lookup), '1.1.1.1', 'the Mac may have no way out over IPv6');
   for (const [h, p] of [['inside.example', 443], ['1.1.1.1', 22], ['1.1.1.1', 25], ['[::1]', 80], ['0x7f000001', 80], ['a b', 80]]) await assert.rejects(publicAddress(h, p, lookup), undefined, `${h}:${p}`);
 
   // through the socket, as the VM's programs use it

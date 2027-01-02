@@ -1,6 +1,6 @@
 // Runs a command that the owner typed, inside a VM, through its guest agent. Starting it and asking
 // for its result are separate, so a long command doesn't keep the agent from its other work.
-import { psString } from './guestagent.js';
+import { psString, FULL_PATH } from './guestagent.js';
 import { err } from './util.js';
 
 const MAX_OUTPUT = 64 * 1024; // characters; the end is kept
@@ -19,7 +19,7 @@ if ($global:failed) { exit 1 }`;
     return { path: 'powershell.exe', arg: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] };
   }
   // the command is an argument, never part of the script around it
-  return { path: '/bin/sh', arg: ['-c', 'export DEBIAN_FRONTEND=noninteractive; exec 2>&1; exec /bin/sh -c "$1"', 'sh', command] };
+  return { path: '/bin/sh', arg: ['-c', `${FULL_PATH}export DEBIAN_FRONTEND=noninteractive; exec 2>&1; exec /bin/sh -c "$1"`, 'sh', command] };
 }
 
 export async function startCommand(a, info, command) {

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { gzipSync } from 'node:zlib';
+import { gzipSync, gunzipSync } from 'node:zlib';
 
 process.env.CONTAINERS_POLL_MS = '20';
 const { api, bodies, busyPorts, calls, dataDir, running, runner, waitFor, BASE } = await import('./web-app.js');
@@ -39,6 +39,30 @@ test('what is sent: short commands that are valid shell, and the files arrive wh
     for (const c of [look(['a', 'b']), removal('a', true), removal('a', false)]) assert.equal(spawnSync('/bin/sh', ['-n', '-c', c]).status, 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   for (const name of ['../x', 'a b', 'A', '', '-rf', 'a;b', 'x'.repeat(41), 'a\nb']) assert.ok(!NAME_RE.test(name), name);
+});
+
+test('a container whose file has a mistake can be removed', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-containers-'));
+  try {
+    fs.mkdirSync(`${dir}/bin`);
+    // like Docker: a file with a mistake stops every command that reads it
+    fs.writeFileSync(`${dir}/bin/docker`, `#!/bin/sh
+case "$*" in *' -f '*) file=compose.yaml ;; *) [ -e compose.yaml ] && file=compose.yaml ;; esac
+[ -n "$file" ] && grep -q mistake $file && { echo 'yaml: line 1' >&2; exit 15; }
+case "$*" in *' down '*) echo "$@" >> ${dir}/log ;; esac
+exit 0
+`, { mode: 0o755 });
+    const remove = (data) => spawnSync('/bin/sh', ['-c', removal('web', data).replaceAll('/opt/apps', dir)], { env: { ...process.env, PATH: `${dir}/bin:${process.env.PATH}` }, encoding: 'utf8' });
+    for (const [text, data, down] of [['mistake', true, 'compose -p web down --remove-orphans --volumes'], ['mistake', false, 'compose -p web down --remove-orphans'], ['services: {}', true, 'compose -p web -f compose.yaml down --remove-orphans --volumes']]) {
+      fs.mkdirSync(`${dir}/web`, { recursive: true });
+      fs.writeFileSync(`${dir}/web/.stackmini-container`, '');
+      fs.writeFileSync(`${dir}/web/compose.yaml`, text);
+      const r = remove(data);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(fs.readFileSync(`${dir}/log`, 'utf8').trim().split('\n').at(-1), down);
+      assert.equal(fs.existsSync(`${dir}/web`), !data);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('what a machine says about its containers: their state and the ports that others can reach', () => {
@@ -138,8 +162,12 @@ test('a Dockerfile, a failure, and an older runner say what is going on', async 
   const url = `/api/vms/${id}/containers`;
   running.add(id);
   machine.code = '1';
-  await api('POST', url, { name: 'web', kind: 'dockerfile', dockerfile: 'FROM nginx\nEXPOSE 80 443/tcp\n' });
+  await api('POST', url, { name: 'web', kind: 'dockerfile', dockerfile: 'FROM nginx\nEXPOSE 80 443/tcp \\\n  9000-9002/udp\n' });
   assert.ok(await finished(id));
+  const packed = [...machine.ran.join('\n').matchAll(/printf %s '([^']+)' >> \S+\/web\/new\/compose\.yaml\.b64/g)].map((m) => m[1]).join('');
+  const file = gunzipSync(Buffer.from(packed, 'base64')).toString();
+  assert.deepEqual(file.match(/"\d+:.*(?=")/g), ['"80:80', '"443:443/tcp', '"9000:9000/udp', '"9001:9001/udp', '"9002:9002/udp'], 'also a range, and a line that goes on');
+  assert.match(file, /^services:\n {2}"web":\n/, 'a name like 123 stays text');
   let now = await json(await api('GET', url));
   assert.match(now.containers[0].error, /The log says why/);
   assert.equal(now.job.log, 'the log');

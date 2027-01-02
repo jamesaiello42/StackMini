@@ -81,6 +81,7 @@ sandboxRoutes.post('/api/sandbox/runs/:id/cancel', wrap(async (req, res) => {
 }));
 sandboxRoutes.post('/api/sandbox/runs/:id/rerun', wrap(async (req, res) => {
   const old = await runner('GET', `/api/sandbox/runs/${encodeURIComponent(req.params.id)}`);
+  if (!sandboxTemplates().some((t) => t.id === old.template.id)) throw bad(`The template of this run (${old.template.name}) isn't there any more. Start a new run with another one.`, 409);
   const body = { template: old.template.id, source: old.source, command: old.command, timeoutSec: old.timeoutSec, network: old.network, keep: old.keep, label: old.label };
   res.json(await runner('POST', '/api/sandbox/runs', sandboxRequest(body), 60000));
 }));

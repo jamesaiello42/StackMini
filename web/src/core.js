@@ -215,16 +215,26 @@ export function specFor(vm) {
 }
 
 const starting = new Set(); // { id, what }: VMs that the runner is starting, and why
+const changing = new Set(); // the same for VMs whose disks it is adding or deleting
+const isNow = (list, vm) => {
+  const now = [...list].find((x) => x.id === vm.id);
+  if (now) throw bad(`This VM is busy: it's ${now.what}. Try again when that has finished.`, 409);
+};
 /** Has the runner start a VM with its settings as they are now. */
 export async function startWith(vm, { path = '/start', body = specFor(vm), timeout, what = 'being started' } = {}) {
+  isNow(changing, vm); // it would start with the disks it had before
   const mine = { id: vm.id, what };
   starting.add(mine);
   try { return await runner('POST', `/api/vms/${vm.id}${path}`, body, timeout); } finally { starting.delete(mine); }
 }
 /** Saved now, hardware would differ from what the VM is getting, and it couldn't go on any more after a suspend. */
-export function refuseWhileStarting(vm) {
-  const now = [...starting].find((x) => x.id === vm.id);
-  if (now) throw bad(`This VM is busy: it's ${now.what}. Try again when that has finished.`, 409);
+export const refuseWhileStarting = (vm) => isNow(starting, vm);
+/** Runs fn(), which adds or deletes a disk and notes that in the VM. Nobody starts the VM in between. */
+export async function changeDisks(vm, what, fn) {
+  isNow(starting, vm);
+  const mine = { id: vm.id, what };
+  changing.add(mine);
+  try { return await fn(); } finally { changing.delete(mine); }
 }
 
 // A malformed value (a stray "%") must not throw: in the WebSocket upgrade handler that would
@@ -243,7 +253,7 @@ export function sameOrigin(req) {
 export const actionOf = (...names) => (req, _res, next) => (names.includes(req.params.action) ? next() : next('route'));
 
 export const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
-  console.error(req.method, req.path.replace(/\/share\/[\w-]+/, '/share/…').replace(/^\/s\/.+/, '/s/…'), e.message, ...(e.why ? [`(${e.why})`] : [])); // never log a share token or code
+  console.error(req.method, req.path.replace(/\/share\/[\w-]+/i, '/share/…').replace(/^\/s\/.+/i, '/s/…'), e.message, ...(e.why ? [`(${e.why})`] : [])); // never log a share token or code
   res.status(e.status || 500).json({ error: e.message });
 });
 export function bad(msg, status = 400) {

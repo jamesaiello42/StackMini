@@ -51,6 +51,9 @@ function help(bin, args) {
   return text;
 }
 
+/** "11.1", or null. */
+export const qemuVersion = (bin) => /version (\d+\.\d+)/.exec(help(bin, ['--version']))?.[1] || null;
+
 /** Whether this QEMU binary has a -device of that name. */
 export const deviceSupported = (bin, name) => help(bin, ['-device', 'help']).includes(`name "${name}"`);
 

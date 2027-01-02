@@ -245,7 +245,7 @@ Start-Service qemu-ga
 
 **Snapshots** are stored inside each qcow2 disk, with the UEFI variables saved next to them. A disk added after a snapshot keeps its contents when you restore it.
 - Taken while the VM is **shut down**, a snapshot holds the disks. Restore it while the VM is shut down.
-- Taken while the VM **runs** (QEMU VMs), it's a **live snapshot** that also holds the VM's memory, marked *with memory*. Restoring it on a running VM jumps back to that moment; restoring it on a shut-down VM starts the VM from that moment. After a QEMU update, or when the USB devices, a shared folder or the Windows drivers disc changed, shut the VM down first: it then starts with what it had in the snapshot. Live snapshots need the same limits as Suspend: QEMU 10.1+ with the shared clipboard on, no mounted shared folder. With other processors, memory, disks, network cards or firmware than it had then, the memory can't be loaded: StackMini says what to change back, and a VM that is running stays on. With some rarer changes, such as the kind of display, it only finds out by trying: the disks are put back as they were just before, and a VM that was running is turned off. On a Mac, the next restart after a live snapshot turns the VM off and on again, because QEMU can't restart it there.
+- Taken while the VM **runs** (QEMU VMs), it's a **live snapshot** that also holds the VM's memory, marked *with memory*. Restoring it on a running VM jumps back to that moment; restoring it on a shut-down VM starts the VM from that moment. After a QEMU update, or when the USB devices, a shared folder or the Windows drivers disc changed, shut the VM down first: it then starts with what it had in the snapshot. Live snapshots need the same limits as Suspend: QEMU 10.1+ with the shared clipboard on, no mounted shared folder. With other processors, memory, disks, network cards or firmware than it had then, the memory can't be loaded: StackMini says what to change back, and a VM that is running stays on. With some rarer changes, such as the kind of display, it only finds out by trying: the disks are put back as they were just before, and a VM that was running is turned off. Memory that another version of QEMU saved can fail as well, on ARM above all. For a VM that is off, StackMini then offers to put back only the disks of the snapshot, for a fresh start like after a power cut. On a Mac, the next restart after a live snapshot turns the VM off and on again, because QEMU can't restart it there.
 - Snapshots can be deleted while the VM runs.
 
 **Storage locations** (**Settings → Storage locations**)
@@ -269,7 +269,21 @@ Start-Service qemu-ga
 - Snapshots (taken while shut down), backups, full clones, extra disks, resizing and compacting all work while it's unlocked, and backups and clones stay encrypted with the same password. Exported `.ova` files are **not** encrypted.
 - Encrypted VMs can't be suspended, take live snapshots, be templates, or have linked clones, because the memory or the template's disk would be readable without the password. **Change password…** and **Remove encryption…** are on the same card. The UEFI variables (boot entries) aren't encrypted. macOS VMs can't be encrypted this way; use FileVault inside them.
 
-**More than one network card:** under **Advanced hardware → + Add network card** (up to 3 more, so 4 in all). Each card has its own mode (NAT, Bridged or Internal network), model and MAC address. On a Mac, only one card per VM can be bridged.
+**More than one network card:** under **Advanced hardware → + Add network card** (up to 3 more, so 4 in all). Each card has its own mode (NAT, Bridged or Internal network), model and MAC address. On a Mac, only one card per VM can be bridged. With two NAT cards, the first is on 10.0.2.x, where the Mac is 10.0.2.2, and the second on 10.0.3.x.
+
+Windows and desktop Linux set up an added card by themselves. Ubuntu from Quick create only uses its first one until you tell it about the others. `ip -br link` shows the new card's name, for example `enp0s7`; put it in a file and apply that:
+
+```bash
+sudo tee /etc/netplan/60-more-cards.yaml > /dev/null <<'END'
+network:
+  version: 2
+  ethernets:
+    enp0s7:
+      dhcp4: true      # an internal network has no DHCP: write addresses: [10.10.0.1/24] instead
+      optional: true
+END
+sudo chmod 600 /etc/netplan/60-more-cards.yaml && sudo netplan apply
+```
 
 **Screen size:** the console's size menu (⋯ bar) can make the VM follow the window (**VM follows the window**, or the **sharp (HiDPI)** version that uses your screen's real pixels), keep a fixed size (1280 × 800 to 2560 × 1440), or keep the VM's own size. This works for QEMU VMs with the VirtIO GPU display, which Linux VMs use; a Linux text console can't grow past the size it booted with. Quick Create VMs start with **Keep the VM's size**, because a Linux text console keeps its number of lines, so a smaller screen would hide the last ones; pick another size any time and the browser remembers it. **Screen size at start** (VM settings, VM shut down) sets the size a VM boots with, and for macOS VMs it has a **Retina** option. Windows on ARM keeps its default display (ramfb), whose size is set in the VM firmware: turn on **Boot menu at start**, press Esc as the VM starts, then **Device Manager › OVMF Platform Configuration › Change Preferred Resolution** (up to 1024 × 768). Windows 11 on ARM (build 26300) didn't boot past the firmware screen with the VirtIO GPU display, so don't switch a Windows VM to it.
 
@@ -351,7 +365,7 @@ sensor:
     unit_of_measurement: "%"
 ```
 
-**Discs and extra disks** (QEMU VMs): use the VM page's **Drives & disks** card.
+**Discs and extra disks** (QEMU VMs): use the VM page's **Drives & disks** card. An added disk, or sound switched on, leaves the VM's network cards in their places, so an installed Linux or Windows keeps its network settings.
 - Every QEMU VM has two CD drives. Discs change immediately on a running VM and are remembered for the next start. VMs started before 3.7.0 need one restart before discs can change while running.
 - Extra disks are added and removed while the VM is shut down, and use the same controller as the boot disk (`/dev/vdb`… or `nvme1n1`… in Linux). They're new and unformatted: partition and format them in the guest. **Remove** deletes the disk's contents permanently.
 
@@ -438,7 +452,7 @@ sensor:
 - Set the backup folder under **Settings, Backups & API**. Use an external drive (`/Volumes/Backup/VMs`) or a mounted network share. The default is `~/VMManager/backups`, on the same disk, which won't protect you if that disk dies. There a backup stops when less than 2 GB is left, because a full drive freezes your VMs. Clones, exports and imports do the same.
 - On a VM's page, choose **daily** or **weekly**, the time, and how many backups to keep, or click **Back up now**. A backup missed because the Mac was off or asleep is made as soon as StackMini runs again.
 - Running QEMU VMs are copied live (QEMU `blockdev-backup`), so you get a point-in-time copy of all its disks without stopping the VM. The copy is like the disk after a power cut. On Linux with the guest agent, StackMini first has the VM write its unsaved files to disk, so files saved just before the backup are in it. Stopped VMs and macOS guests are copied offline (`tart export`), so shut a macOS VM down before its backup runs (otherwise that backup fails with a clear message).
-- Each backup is a self-contained folder (disk, UEFI vars, TPM state, `vm.json`). **Restore as new VM** never overwrites the original.
+- Each backup is a self-contained folder (disk, UEFI vars, TPM state, `vm.json`). **Restore as new VM** never overwrites the original. The new VM has its own network address. One made from a cloud image (Quick create) finds its network again at its first start, and keeps its name, users and SSH host keys.
 - Schedules use the time zone in `.env` (`TZ`), which `setup.sh` fills in from your Mac.
 
 **Templates**

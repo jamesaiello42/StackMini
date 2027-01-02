@@ -83,7 +83,7 @@ export function qemuNetwork(spec, forwards) {
   return netdevFor(spec.network, 'net0', forwards, spec.id);
 }
 
-/** The netdev for one network card (net0 is the first; forwards only apply to NAT). */
+/** The netdev for one network card (net0 is the first; forwards, and a network of its own, only apply to NAT). */
 export function netdevFor(net, id, forwards = '', vmId = '') {
   const want = net?.mode;
   if (want === 'none') return { netdev: null, wrap: null };
@@ -153,6 +153,14 @@ export function internalHub({ port, peer }) {
   }
   if (peer) hub.peers.add(peer);
   return hub.ready;
+}
+/**
+ * Takes a VM's cards off every internal network, before it starts again or when it's deleted. QEMU takes frames
+ * from anyone, so a VM that was put on another network would go on hearing what is said on the one from before.
+ */
+export function leaveInternalNetworks(vmId) {
+  const cards = ['net0', 'net1', 'net2', 'net3'].map((id) => internalPorts('', vmId, id).peer);
+  for (const hub of hubs.values()) for (const c of cards) hub.peers.delete(c);
 }
 export function internalHubs() {
   return [...hubs].map(([port, h]) => ({ port, peers: [...h.peers] }));

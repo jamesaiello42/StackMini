@@ -23,6 +23,19 @@ test('macOS (Tart): an install cut off by a runner restart shows as failed, not 
   fs.rmSync(vmDir(id), { recursive: true, force: true });
 });
 
+test('macOS (Tart): the console is still found when Tart has written much to its log', async () => {
+  const tart = await import('../src/tart.js');
+  const { vmDir } = await import('../src/util.js');
+  const id = 'tartlog1';
+  fs.mkdirSync(vmDir(id), { recursive: true });
+  fs.writeFileSync(`${vmDir(id)}/tart-run.log`, 'Opening vnc://:some-word@127.0.0.1:5901...\n');
+  const want = { host: '127.0.0.1', port: 5901, password: 'some-word' };
+  assert.deepEqual(tart.consoleTarget(id), want);
+  fs.appendFileSync(`${vmDir(id)}/tart-run.log`, 'a warning of the system\n'.repeat(3000));
+  assert.deepEqual(tart.consoleTarget(id), want);
+  fs.rmSync(vmDir(id), { recursive: true, force: true });
+});
+
 test('VNC screenshot client: DES, the VNC password answer and PNG output', async (t) => {
   const { desEncryptBlock, vncAuthResponse, encodePng, vncScreenshot } = await import('../src/vncshot.js');
   // FIPS 46 worked example
@@ -189,6 +202,12 @@ test('macOS (Tart): a bigger disk in Settings makes the disk bigger at the next 
   assert.deepEqual(await asked(120), ['set vmm-tartgrow1 --disk-size 120']);
   assert.deepEqual(await asked(80), []);
   assert.deepEqual(await asked(40), []);
+  // one from a cloud image was made in GB of 1024³: 20 to 21 is more than 21 of Tart's GB already
+  fs.truncateSync(disk, 20 * 1024 ** 3);
+  for (const [gb, now] of [[21, 21], [20, 21]]) {
+    await assert.rejects(tart.start({ id: 'tartgrow1', os: 'linux', cpus: 2, memoryMB: 2048, diskGB: gb }), /tart run exited/);
+    assert.equal(fs.statSync(disk).size, now * 1024 ** 3);
+  }
 });
 
 test("macOS (Tart): a tart that can't run is an error of that start, not the end of the runner", async (t) => {

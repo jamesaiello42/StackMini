@@ -38,7 +38,13 @@ export async function loadSnaps(page) {
   $$('[data-restore]', box).forEach((b) => (b.onclick = async () => {
     const isLive = b.dataset.live === '1';
     if (!confirm(`Roll "${page.vm.name}" back to snapshot "${b.dataset.restore}"? Changes since then will be lost.${isLive && !running ? '\n\nThis snapshot includes memory, so the VM starts and carries on from that moment.' : ''}`)) return;
-    const r = await act(b, () => api('POST', `/api/vms/${id}/snapshots/${encodeURIComponent(b.dataset.restore)}/restore`), 'Snapshot restored');
+    const restore = (body) => api('POST', `/api/vms/${id}/snapshots/${encodeURIComponent(b.dataset.restore)}/restore`, body);
+    const r = await act(b, () => restore().catch((e) => {
+      // its memory may never load again, after an update of QEMU for example: what is on its disks is still there
+      if (!isLive || running || !/memory|can't be loaded/.test(e.message)
+        || !confirm(`${e.message}\n\nPut back only the disks of this snapshot? The VM stays off, and its next start is a fresh one, like after a power cut.`)) throw e;
+      return restore({ disksOnly: true });
+    }), 'Snapshot restored');
     if (r?.warning) toast(r.warning, 'err');
     if (r?.started) setTimeout(() => openConsole(id), 600);
     page.refresh();

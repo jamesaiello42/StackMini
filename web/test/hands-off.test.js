@@ -44,6 +44,7 @@ const scripts = []; // what was run in cccc0001
 let waiting = 3; // its updates
 let polls = 0;
 let checkCode = 0;
+let started = {}; // what the runner adds when it starts one
 let agentRestarts = false; // right after an installation started
 let runner, web, dataDir, cookie, token;
 
@@ -70,7 +71,7 @@ before(async () => {
       let out = { ok: true };
       if (req.method !== 'GET' && id) calls.push([id, what, Date.now(), body && JSON.parse(body)]);
       if (what === 'status') out = VMS[id][1];
-      if (what === 'start') VMS[id][1].running = true;
+      if (what === 'start') { VMS[id][1].running = true; out = { ok: true, ...started }; }
       if (what === 'stop') setTimeout(() => { VMS[id][1].running = false; }, 1500);
       if (what === 'suspend' && id === 'aaaa0005') { status = 500; out = { error: 'the drive is full' }; }
       if (what === 'snapshots' && req.method === 'GET') out = id === 'cccc0001' ? [{ name: 'a', memoryBytes: 500 }, { name: 'b', memoryBytes: 0 }] : [];
@@ -212,9 +213,21 @@ test('Linux updates: counted, a snapshot first, installed, and counted again', a
   const failed = await until('the failure', async () => { const u = await get('/api/vms/cccc0004/updates'); return u.job?.state === 'failed' && u; });
   assert.match(failed.job.error, /live snapshot/);
   assert.ok(!did('cccc0004').includes('exec'), 'without its snapshot nothing is installed');
+  // the restart that the updates asked for: done by a start or a reset, but not by going on after a suspend
+  for (const [action, says, left] of [['start', { resumed: true }, true], ['start', { already: true }, true], ['start', {}, false], ['reset', {}, false]]) {
+    await api('POST', `${url}/check`, {});
+    assert.equal((await done()).updates.reboot, true);
+    started = says;
+    assert.equal((await api('POST', `/api/vms/cccc0001/${action}`, {})).status, 200);
+    assert.equal((await get(url)).updates.reboot, left, `${action} ${JSON.stringify(says)}`);
+  }
+  started = {};
   checkCode = 3;
   await api('POST', `${url}/check`, {});
   assert.match((await done()).job.error, /Could not get lock/);
+  // going back to a snapshot from before the updates: they wait again, so it isn't called up to date
+  assert.equal((await api('POST', '/api/vms/cccc0001/snapshots/a/restore', {})).status, 200);
+  assert.deepEqual((({ updates, job }) => ({ updates, job }))(await get(url)), { updates: null, job: null });
   for (const id of ['cccc0002', 'cccc0003']) assert.ok([400, 409].includes((await api('POST', `/api/vms/${id}/updates/install`, {})).status), id);
   assert.ok(scripts.every((s) => s.length < 4000), 'the runner takes commands of up to 4000 characters');
 });
@@ -222,6 +235,8 @@ test('Linux updates: counted, a snapshot first, installed, and counted again', a
 test('what the update scripts print', () => {
   assert.throws(() => readCheck({ code: 4, output: '' }), /apt or dnf/);
   assert.throws(() => readCheck({ code: 0, output: 'nonsense' }), /couldn't look/);
+  const long = ['E: The first line, which is too much', ...Array.from({ length: 5 }, (_, i) => `E: Failed to fetch number ${i} of the lists ${'x'.repeat(40)}`)].join('\n');
+  assert.throws(() => readCheck({ code: 3, output: long }), (e) => e.message.startsWith("The machine couldn't look for updates: E: Failed to fetch"), 'whole lines');
   assert.deepEqual(readCheck({ code: 0, output: 'manager=dnf\ncount=0' }), { manager: 'dnf', count: 0, security: null, reboot: false, stale: false });
   assert.deepEqual(readProgress('running\nline 1\nline 2'), { done: false, log: 'line 1\nline 2' });
   assert.deepEqual(readProgress('100\nE: broken'), { done: true, code: 100, log: 'E: broken' });

@@ -501,7 +501,7 @@ async function snapshot(qga, info) {
   try {
     const res = await withAgent(qga, (a) => (info.os === 'windows'
       ? powershell(a, behaviour.WINDOWS_SNAPSHOT, { timeoutMs: 90000 })
-      : exec(a, '/bin/sh', ['-c', behaviour.LINUX_SNAPSHOT, 'sh'], { timeoutMs: 60000 })));
+      : exec(a, '/bin/sh', ['-c', behaviour.LINUX_SNAPSHOT, 'sh'], { timeoutMs: 90000 })));
     return behaviour.parseSnapshot(res.out);
   } catch {
     return null;

@@ -10,6 +10,7 @@ import { inOrder, nextWaits, pauseAfter } from './start-order.js';
 
 const WAS_ON = 'It was already on.';
 const WAS_OFF = 'It was already off.';
+const WAS_PAUSED = 'It was already on, but paused. Resume it by itself.';
 const ACTIONS = ['start', 'stop', 'suspend', 'backup', 'snapshot'];
 const MAX_VMS = 100;
 let job = null; // the one that runs, or the last one
@@ -28,7 +29,7 @@ export async function runOne(action, vm, { snapshot } = {}) {
   }
   const st = await statusOf(vm);
   if (action === 'start') {
-    if (st.running) return WAS_ON;
+    if (st.running) return st.paused ? WAS_PAUSED : WAS_ON;
     try {
       return (await startVm(vm)).warning;
     } catch (e) {
@@ -70,7 +71,7 @@ async function runJob(j, req) {
     try {
       if (!vm) throw bad('It no longer exists');
       const note = await runOne(j.action, vm, j);
-      const did = note !== WAS_ON && note !== WAS_OFF;
+      const did = ![WAS_ON, WAS_OFF, WAS_PAUSED].includes(note);
       if (did) await giveTime(j.action, vm, findVm(j.vms[i + 1]?.id));
       Object.assign(r, { state: 'done', ...(note ? { note } : {}) });
       saveDb();

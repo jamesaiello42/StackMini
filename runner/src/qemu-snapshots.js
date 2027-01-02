@@ -7,12 +7,13 @@ import { QmpSession } from './qmp.js';
 import { paths, allDisks, status, requireStopped, err409 } from './qemu-paths.js';
 import { diskSnapshots } from './qemu-disks.js';
 import { freeBytes } from './storage.js';
-import { start, stop, pausedAt } from './qemu.js';
+import { start, stop, pausedAt, monitorsOf, wasTurnedOff } from './qemu.js';
+import { untilLoaded } from './manymonitors.js';
 import { restoreCable } from './qemu-live.js';
 import { endAtRestart } from './freshrestart.js';
 import { unplugSound, plugSound } from './usbsound.js';
 import { unplugLiveUsb, plugLiveUsb } from './usb.js';
-import { runningMachine, hardwareChanged } from './samemachine.js';
+import { runningMachine, hardwareChanged, madeByOther } from './samemachine.js';
 import { firmwareOf, putVars, varsKind } from './qemu-firmware.js';
 import { whyNotSaved } from './save-errors.js';
 import { copyWhole, writeWhole } from './durable.js';
@@ -22,12 +23,12 @@ import { copyWhole, writeWhole } from './durable.js';
 // snapshot, like VirtualBox and VMware), it also holds the VM's memory and device state, and
 // restoring it puts the VM back exactly where it was, running.
 const SNAP_RE = /^[\w.\-]{1,40}$/;
-/** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers, tpm, shares, hardware, firmware } (samemachine.js). */
+/** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers, tpm, shares, hardware, places, firmware } (samemachine.js). */
 const hadFile = (p, name) => path.join(p.snapDir, `${name}.had.json`);
 /** The same of the VM as it runs. All but machine are missing when an older StackMini started it. */
 async function hasNow(s, p) {
-  const { usb, drivers, tpm, shares, hardware, firmware } = readJsonFile(`${p.stateInfo}.next`) || {};
-  return { machine: await runningMachine(s), usb, drivers, tpm, shares, hardware, firmware };
+  const { usb, drivers, tpm, shares, hardware, places, firmware } = readJsonFile(`${p.stateInfo}.next`) || {};
+  return { machine: await runningMachine(s), usb, drivers, tpm, shares, hardware, places, firmware };
 }
 
 export async function listSnapshots(id) {
@@ -133,11 +134,13 @@ export async function createSnapshot(id, name) {
   return { ok: true, live: st.running };
 }
 
+const FORCED_OFF = 'The VM was forced off while it went back to the snapshot.';
+
 /**
  * Go back to a snapshot. A live snapshot is loaded into the running VM, or, with the VM shut
  * down, the VM is started (with the spec) and the snapshot loaded before it runs.
  */
-export async function restoreSnapshot(id, name, { spec = null } = {}) {
+export async function restoreSnapshot(id, name, { spec = null, disksOnly = false } = {}) {
   if (!SNAP_RE.test(name || '')) throw new Error('bad snapshot name');
   const p = paths(id);
   const snap = (await listSnapshots(id)).find((x) => x.name === name);
@@ -145,30 +148,35 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
   const st = status(id);
   if (st.suspended) throw err409('The VM is suspended. Start it and shut it down (or discard its saved state) before you restore a snapshot');
   if (st.running && !snap.live) throw err409('This snapshot was taken while the VM was shut down. Shut the VM down to restore it.');
+  if (st.running && disksOnly) throw err409('Shut the VM down to put back only its disks.');
   if (!st.running) {
-    if (snap.live && spec) {
+    if (snap.live && spec && !disksOnly) {
       const like = readJsonFile(hadFile(p, name));
       const why = otherFirmware(like?.firmware, firmwareOf(spec));
       if (why) throw err409(`${why}, so it can't be loaded. Change that back in the VM's settings, then restore the snapshot.`);
       const before = fs.existsSync(p.vars) ? { bytes: fs.readFileSync(p.vars), kind: varsKind(p) } : null;
       const putBack = () => { if (before) putVars(p, before.bytes, before.kind); };
       writeWhole(goingBack(p), JSON.stringify({ off: true })); // for settleRestore
-      restoreVars(p, name);
-      const startAndLoad = async (withSpec) => {
+      const startAndLoad = (withSpec) => untilLoaded(withSpec, async () => {
+        restoreVars(p, name);
         const started = await start(withSpec, { paused: true, like }).catch((e) => { putBack(); throw e; });
+        const { pid } = status(id);
         try {
           await loadLive(id, name);
         } catch (e) {
+          const byHand = wasTurnedOff(pid);
           const { said, back } = await turnOffAndPutBack(id, e);
           putBack();
-          throw Object.assign(err409(`Couldn't load the snapshot's memory (${whyNotSaved(e.message)}). Its hardware may have changed since. ${said}`), { again: !!e.undo && back });
+          const other = madeByOther(like?.machine);
+          const again = !!e.undo && back;
+          if (byHand) throw err409(`${FORCED_OFF} ${said}`);
+          throw Object.assign(err409(`Couldn't load the snapshot's memory (${whyNotSaved(e.message)}). ${other || 'Its hardware may have changed since.'} ${said}`), { again, notLoaded: again && !other });
         }
         return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };
-      };
+      });
       return await startAndLoad(spec).catch((e) => {
         // ARM VMs had no shared clipboard for a while, and a snapshot from then only loads without it
         if (!e.again || spec.clipboard === false) throw e;
-        restoreVars(p, name);
         return startAndLoad({ ...spec, clipboard: false }).catch(() => { throw e; });
       }).finally(() => fs.rmSync(goingBack(p), { force: true }));
     }
@@ -189,9 +197,12 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
     await loadLive(id, name);
   } catch (e) {
     const failed = `Couldn't restore the snapshot: ${whyNotSaved(e.message)}.`;
-    if (!e.undo) throw err409(`${failed} The VM goes on as it was.`);
-    const { said } = await turnOffAndPutBack(id, e);
+    const byHand = wasTurnedOff(st.pid);
+    if (!e.undo && !byHand) throw err409(`${failed} The VM goes on as it was.`);
+    const { said, back } = await turnOffAndPutBack(id, e);
     fs.rmSync(p.paused, { force: true });
+    if (back && !byHand && spec && monitorsOf(spec) > 1) return await restoreSnapshot(id, name, { spec }); // it may load into a new QEMU
+    if (byHand) throw err409(`${FORCED_OFF} ${said}`);
     throw err409(`${failed} Its hardware may have changed since. The VM had to be turned off. ${said}`);
   } finally {
     fs.rmSync(goingBack(p), { force: true });

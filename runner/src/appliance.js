@@ -10,6 +10,8 @@ import { allDisks, paths, extraDiskFile, status } from './qemu.js';
 import { ensureVmDir, removeVmDir } from './storage.js';
 import { withVm } from './vmlock.js';
 import { checkImage } from './imagecheck.js';
+import { buildCopySeed } from './cloudinit.js';
+import { macFor } from './network.js';
 import { convert, roomCheck, roomStream } from './imgconvert.js';
 
 const xmlEsc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
@@ -170,7 +172,7 @@ ${disks.map((d, i) => `    <Disk ovf:capacity="${d.capacity}" ovf:diskId="vmdisk
 ${items.join('\n')}
       <vmw:Config ovf:required="false" vmw:key="firmware" vmw:value="${efi ? 'efi' : 'bios'}"/>
     </VirtualHardwareSection>
-    <vmm:Settings ovf:required="false" vmm:os="${xmlEsc(spec.os || 'other')}" vmm:arch="${spec.arch === 'aarch64' ? 'aarch64' : 'x86_64'}" vmm:firmware="${efi ? 'uefi' : 'bios'}" vmm:tpm="${spec.tpm ? 'true' : 'false'}"${spec.winVersion ? ` vmm:winVersion="${xmlEsc(spec.winVersion)}"` : ''}/>${spec.notes ? `
+    <vmm:Settings ovf:required="false" vmm:os="${xmlEsc(spec.os || 'other')}" vmm:arch="${spec.arch === 'aarch64' ? 'aarch64' : 'x86_64'}" vmm:firmware="${efi ? 'uefi' : 'bios'}" vmm:tpm="${spec.tpm ? 'true' : 'false'}" vmm:cloudInit="${spec.cloudInit ? 'true' : 'false'}"${spec.winVersion ? ` vmm:winVersion="${xmlEsc(spec.winVersion)}"` : ''}/>${spec.notes ? `
     <AnnotationSection ovf:required="false">
       <Info>Notes</Info>
       <Annotation>${xmlEsc(String(spec.notes).slice(0, 4000))}</Annotation>
@@ -241,18 +243,20 @@ export function parseOvf(xml) {
   let arch = /\barm|aarch64/i.test(osText) ? 'aarch64' : 'x86_64';
   let firmware = /vmw:key="firmware"\s+vmw:value="efi"|vmw:value="efi"\s+vmw:key="firmware"|<Firmware\b[^>]*type="EFI/i.test(body) ? 'uefi' : 'bios';
   let tpm = false;
+  let cloudInit = false;
   let winVersion = WIN_NAMES.find(([, re]) => re.test(osText))?.[0] || null;
   if (vmm) {
     os = ['linux', 'windows', 'other'].includes(attr(vmm, 'os')) ? attr(vmm, 'os') : os;
     arch = attr(vmm, 'arch') === 'aarch64' ? 'aarch64' : attr(vmm, 'arch') === 'x86_64' ? 'x86_64' : arch;
     firmware = attr(vmm, 'firmware') === 'uefi' ? 'uefi' : firmware;
     tpm = attr(vmm, 'tpm') === 'true';
+    cloudInit = os === 'linux' && attr(vmm, 'cloudInit') !== 'false'; // an older StackMini didn't say
     winVersion = WIN_NAMES.find(([v]) => v === attr(vmm, 'winVersion'))?.[0] || null;
   }
   if (arch === 'aarch64') firmware = 'uefi';
   if (os !== 'windows' || arch !== 'x86_64') winVersion = null;
   const notes = (body.match(/<(?:\w+:)?Annotation>([\s\S]*?)<\/(?:\w+:)?Annotation>/) || [])[1] || '';
-  return { name: name.trim().slice(0, 64), os, ...(winVersion ? { winVersion } : {}), arch, firmware, tpm, cpus, memoryMB, disks, notes: unxml(notes).trim() };
+  return { name: name.trim().slice(0, 64), os, ...(winVersion ? { winVersion } : {}), arch, firmware, tpm, ...(cloudInit ? { cloudInit } : {}), cpus, memoryMB, disks, notes: unxml(notes).trim() };
 }
 
 // ---------- import ----------
@@ -333,6 +337,7 @@ export async function importDisks(id, name, { location = null, vmName = null } =
         if (unpacked) fs.rmSync(unpacked, { force: true });
       }
     }
+    if (ovf.cloudInit) fs.writeFileSync(p.seed, buildCopySeed(id, macFor(id)));
   } catch (e) {
     removeVmDir(id);
     throw e;

@@ -12,7 +12,7 @@ let lastHost = null; // { idle, all, at, cpuPct }
 /** "1-02:03:04", "02:03:04", "03:04.56" -> seconds */
 export function parseCpuTime(s) {
   let days = 0;
-  let t = String(s).trim();
+  let t = String(s).trim().replace(',', '.'); // ps writes 03,04 in some languages
   if (t.includes('-')) {
     const [d, rest] = t.split('-');
     days = parseInt(d, 10) || 0;

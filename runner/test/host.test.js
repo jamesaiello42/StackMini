@@ -12,6 +12,7 @@ test('ps cpu time parsing (Linux and macOS formats)', () => {
   assert.equal(parseCpuTime('00:01:05'), 65);
   assert.equal(parseCpuTime('1-00:00:01'), 86401);
   assert.equal(parseCpuTime('3:04.50'), 184.5);
+  assert.equal(parseCpuTime('3:04,50'), 184.5, 'a Mac set to a language with decimal commas');
 });
 
 test('dropped file names are safe on Windows and Linux', async () => {
@@ -112,14 +113,16 @@ test('RAM on a card: asked from the guest in the background, null without an age
   // a stand-in for qemu-ga on a unix socket
   const agentFor = async (os, name) => {
     const seen = [];
+    let program;
     const answer = ({ execute, arguments: a }) => {
       seen.push(execute);
       if (execute === 'guest-sync') return a.id;
       if (execute === 'guest-get-osinfo') return os === 'windows' ? { id: 'mswindows' } : { id: 'ubuntu' };
       if (execute === 'guest-file-open') return 7;
       if (execute === 'guest-file-read') return { count: meminfo.length, 'buf-b64': Buffer.from(meminfo).toString('base64'), eof: true };
-      if (execute === 'guest-exec') return { pid: 9 };
-      if (execute === 'guest-exec-status') return { exited: true, exitcode: 0, 'out-data': Buffer.from('16700000 10556000\r\n').toString('base64') };
+      if (execute === 'guest-exec') { program = a.path; return { pid: 9 }; }
+      // some Linux systems (NixOS) have only sh in /bin
+      if (execute === 'guest-exec-status') return { exited: true, exitcode: os === 'linux' && program !== '/bin/sh' ? 127 : 0, 'out-data': Buffer.from('16700000 10556000\r\n').toString('base64') };
       return {};
     };
     const sock = path_.join(os_.tmpdir(), `vmm-${process.pid}-${name}.sock`);
@@ -175,6 +178,19 @@ test('RAM on a card: asked from the guest in the background, null without an age
   fs.writeFileSync(stale, '');
   await assert.rejects(withAgent(stale, () => {}), (e) => e.status === 503 && !e.message.includes(stale));
   fs.rmSync(stale);
+});
+
+test('scripts in a Linux VM find its programs, also when the agent has a short PATH', async () => {
+  const { exec } = await import('../src/guestagent.js');
+  const { guestCommand } = await import('../src/guestrun.js');
+  const { spawnSync } = await import('node:child_process');
+  const inGuest = { cmd: async (what, a) => {
+    if (what === 'guest-exec') { inGuest.r = spawnSync(a.path, a.arg, { env: { PATH: '/nix/store/only/bin' } }); return { pid: 1 }; }
+    return { exited: true, exitcode: inGuest.r.status, 'out-data': inGuest.r.stdout.toString('base64') };
+  } };
+  assert.deepEqual(await exec(inGuest, '/bin/sh', ['-c', 'printf "%s|" "$1" "$2" | cut -d"|" -f1,2', 'sh', 'a b', '$c']), { code: 0, out: 'a b|$c\n', err: '' });
+  const { path: file, arg } = guestCommand('linux', 'echo "$PATH" | cut -d: -f1');
+  assert.deepEqual([file, spawnSync(file, arg, { env: { PATH: '/nix/store/only/bin' }, encoding: 'utf8' }).stdout], ['/bin/sh', '/nix/store/only/bin\n'], "its own come first");
 });
 
 test('a VM whose QEMU died is told apart from one that was turned off', async () => {

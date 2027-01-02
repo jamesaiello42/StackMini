@@ -28,6 +28,11 @@ test('sandbox: needs a Linux template, resolves it by name, sends a locked-down 
   delete bodies['POST /api/sandbox/runs'];
   assert.equal((await api('POST', `/api/sandbox/runs/${run.id}/rerun`)).status, 200);
   assert.equal(JSON.parse(bodies['POST /api/sandbox/runs']).command, 'npm test');
+  sandboxRuns.push({ ...run, id: 'sbxgone1', template: { id: 'gone0001', name: 'old one' }, final: true });
+  r = await api('POST', '/api/sandbox/runs/sbxgone1/rerun');
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /old one/);
+  sandboxRuns.pop();
   for (const x of sandboxRuns) await api('POST', `/api/sandbox/runs/${x.id}/cancel`);
   // a file check makes its copy from a template too
   fileChecks.push({ id: 'fck00000001', state: 'running', final: false, template: { id: vm.id, name: 'sbx-base' } });

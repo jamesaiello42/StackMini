@@ -59,6 +59,8 @@ const groupCalls = [];
 let drivers = false; // is virtio-win.iso in the library?
 const snaps = [{ name: `before-${'x'.repeat(33)}`, created: '2026-03-01T10:00:00.000Z', live: true, memoryBytes: GB }];
 let containersOut = null; // what the command that looks at the containers prints
+const offSnaps = []; // of a VM that is off
+const restores = []; // of that one: only its disks?
 let serialLog = 'login: first line';
 let lastCommand = '';
 let updateScript = false; // the last command looked for updates
@@ -80,6 +82,11 @@ function runnerAnswer(url, method, body) {
   const vm = VMS.find((v) => v[0] === id);
   if (url.pathname.endsWith('/status') && vm) return vm[2];
   if (url.pathname === '/api/vms/aaaa0001/snapshots') return snaps;
+  if (url.pathname === '/api/vms/aaaa0005/snapshots' && offSnaps.length) return offSnaps;
+  if (url.pathname === '/api/vms/aaaa0005/snapshots/awake/restore') {
+    restores.push(body?.disksOnly === true);
+    return body?.disksOnly ? { ok: true, live: false } : { status: 409, error: "The VM's memory in this snapshot can't be loaded. QEMU 10.2 made it, and this is QEMU 11.0." };
+  }
   if (url.pathname.endsWith('/log') && vm) return { serial: serialLog, command: 'qemu-system-aarch64 -name x' };
   if (/\/(snapshots|usb)$/.test(url.pathname)) return [];
   if (url.pathname === '/api/info') return { hostname: 'test-mac', hostArch: 'aarch64', platform: 'darwin', cpus: 10, memoryMB: 65536, freeMemoryMB: 20000, dataDir,
@@ -88,12 +95,12 @@ function runnerAnswer(url, method, body) {
     return { host: { cpuPct: 12, memoryMB: 65536, usedMemoryMB: 40000, freeMemoryMB: 25536, cachedMemoryMB: 9000, load: [1.2, 1.1, 1] },
       vms: Object.fromEntries(VMS.filter((v) => v[3]).map((v) => [v[0], { running: v[2].running, ...v[3] }])) };
   }
-  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'Win11_25H2_English_Arm64.iso', size: 5 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }, ...(drivers ? [{ name: 'virtio-win.iso', size: GB, kind: 'iso' }] : [])] };
+  if (url.pathname === '/api/isos') return { dir: dataDir, available: true, downloads: [], badNames: ['My <b>very</b> long Windows 11 installer name (1).iso'], isos: [{ name: 'a-long-installer-name-24.04.1-live-server-arm64.iso', size: 3 * GB, kind: 'iso' }, { name: 'Win11_25H2_English_Arm64.iso', size: 5 * GB, kind: 'iso' }, { name: 'from-virtualbox.ova', size: GB, kind: 'appliance' }, ...(drivers ? [{ name: 'virtio-win.iso', size: GB, kind: 'iso' }] : [])] };
   if (url.pathname === '/api/power') return { supported: true, source: 'ups', percent: 80, present: true };
   if (url.pathname.endsWith('/health')) return health;
   if (url.pathname === '/api/usb/devices') return { available: true, devices: usbDevices };
   if (url.pathname === '/api/ports/busy') return { busy: [] };
-  if (url.pathname === '/api/storage') return { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false } };
+  if (url.pathname === '/api/storage') return { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false }, defaults: { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos` }, available: { vmsDir: true, isoDir: true }, freeBytes: {} };
   if (url.pathname === '/api/appliances/inspect') return { name: 'From VirtualBox', os: 'linux', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
   if (url.pathname === '/api/fs/list') return { path: dataDir, parent: '/tmp', dirs: ['vms', 'isos'], files: [], writable: true, ...folder, sep: '/', roots: [{ label: 'Home', path: '/Users/me' }] };
   if (url.pathname === '/api/trash') return { days: 7, items: longNames ? [{ key: 'aaaa0099-1767225600000', id: 'aaaa0099', name: longNames, deletedAt: new Date().toISOString(), purgeAt: new Date().toISOString(), available: true, bytes: GB }] : [], totalBytes: 0 };
@@ -357,6 +364,12 @@ check('image library: images for the other kind of processor are folded away', a
   assert.deepEqual(seen, { main: false, other: true, some: true, open: false });
 });
 
+check('image library: a file that must be renamed first is not left out without a word', async () => {
+  await open('#/isos', 'mage');
+  const note = await page.until('the note', () => document.querySelector('#iso-rows .warn')?.textContent);
+  assert.match(note, /Rename these files.*My <b>very<\/b> long Windows 11 installer name \(1\)\.iso/);
+});
+
 check('phone: space inside a VM, the health check, a power cut, and a network graph only when it is known', async () => {
   await page.size(390, 844, true);
   const st = VMS.find((v) => v[0] === 'aaaa0001')[2];
@@ -486,6 +499,23 @@ check('phone: a jump still ends at its card when a card above it loads late', as
   });
   await open('#/', 'Machines');
   await page.size(1280, 900);
+});
+
+check('settings that did not load are not saved over what is there', async () => {
+  const saves = () => page.run(() => ['#st-form', '#bk-form', '#alerts-form'].map((f) => document.querySelector(`${f} button.primary`)?.disabled));
+  await open('#/', 'Machines');
+  await page.run(() => {
+    const real = window.fetch;
+    window.fetch = (url, ...more) => (/\/api\/(storage|settings|alerts)$/.test(String(url)) ? Promise.resolve(new Response('{"error":"The runner is not answering"}', { status: 502, headers: { 'content-type': 'application/json' } })) : real(url, ...more));
+    window.fetchAgain = () => { window.fetch = real; };
+  });
+  await open('#/settings', 'ettings');
+  await page.until('why', () => ['#st-msg', '#bk-msg', '#al-last'].every((x) => /not answering/.test(document.querySelector(x).textContent)));
+  assert.deepEqual(await saves(), [true, true, true], 'empty folders would be saved as the default ones');
+  await page.run(() => window.fetchAgain());
+  await open('#/', 'Machines');
+  await open('#/settings', 'ettings');
+  await page.until('they can be saved', () => ['#st-form', '#bk-form', '#alerts-form'].every((f) => document.querySelector(`${f} button.primary`).disabled === false));
 });
 
 check('Save stays in sight while settings have changes that are not saved, and Discard drops them', async () => {
@@ -725,6 +755,20 @@ check('a machine\'s page: a backup that fails at once is told, and a snapshot ge
     await page.until('the snapshots', (n) => [...document.querySelectorAll('[data-dsnap]')].some((b) => b.dataset.dsnap === n), today);
     assert.equal(await name(), `${today}-2`);
   } finally { snaps.pop(); }
+  assert.deepEqual(page.problems, []);
+});
+
+check("a live snapshot whose memory doesn't load any more: its disks can still be put back", async () => {
+  offSnaps.push({ name: 'awake', created: '2026-03-01T10:00:00.000Z', live: true, memoryBytes: GB });
+  try {
+    await open('#/', 'Machines');
+    await open('#/vm/aaaa0005', 'Stopped');
+    page.answer('awake');
+    page.answer('Put back only the disks');
+    await page.click('[data-restore="awake"]');
+    await page.until('the result', () => /Snapshot restored/.test(document.body.textContent));
+    assert.deepEqual(restores, [false, true]);
+  } finally { offSnaps.pop(); }
   assert.deepEqual(page.problems, []);
 });
 
@@ -1367,6 +1411,7 @@ check('phone: updates of a Linux machine, suspending when idle, the start order,
   await page.run(() => { const s = document.querySelector('#idle-hours'); s.value = '2'; s.dispatchEvent(new Event('change')); });
   for (let i = 0; i < 50 && !saved('idle'); i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(saved('idle').hours, 2);
+  assert.equal(await page.run(() => document.querySelector('#settings [name=startWait]').disabled), true, 'a wait needs a place in the order');
   await page.fill('#settings [name=startOrder]', '1');
   await page.fill('#settings [name=startWait]', '30');
   await page.click('#settings button[type=submit]');

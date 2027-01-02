@@ -3,14 +3,18 @@ import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { which, run, dataPath, err } from './util.js';
-import { buildSeed } from './cloudinit.js';
+import { buildSeed, buildCopySeed } from './cloudinit.js';
+import { macFor } from './network.js';
+import { identity } from './disguise.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
 import { saveUnattend, legacyWindows } from './windrivers.js';
 import { hardwareSetupPatch, diskGeometry, isWindows95 } from './win9x.js';
 import { withVm } from './vmlock.js';
+import { lastPlaces, notePlaces } from './cardplace.js';
 import { checkImage, checkIsImage } from './imagecheck.js';
 import { onDisk } from './durable.js';
 import { convert, roomCheck } from './imgconvert.js';
+import { PARKED_VARS } from './qemu-firmware.js';
 import { paths, DISK_ID_RE, extraDiskFile, allDisks, requireStopped, err409 } from './qemu-paths.js';
 
 /**
@@ -69,7 +73,7 @@ export async function prepare(spec, { regenerateSeed = false } = {}) {
   });
   saveUnattend(spec, p.dir);
   if (spec.cloudInit && (regenerateSeed || !fs.existsSync(p.seed))) {
-    fs.writeFileSync(p.seed, buildSeed(spec.cloudInit, { id: spec.id, hostname: spec.name, shares: spec.shares }));
+    fs.writeFileSync(p.seed, buildSeed(spec.cloudInit, { id: spec.id, hostname: spec.name, shares: spec.shares, copyMac: regenerateSeed ? macFor(spec.id) : null }));
   }
   return { ok: true };
 }
@@ -223,6 +227,12 @@ async function compactWith(id, k) {
 /** The source is only read, but it mustn't start or change until its disks are copied. */
 export const clone = (id, spec, opts) => withVm(id, 'being cloned', () => cloneFrom(id, spec, opts), { shared: true });
 
+/** A copy may be asked for with a bigger boot disk than the template's. k: its key, when it's encrypted. */
+async function growTo(file, diskGB, k = null) {
+  const gb = parseInt(diskGB, 10) || 0;
+  if (gb * 1024 ** 3 > await virtualSize(file)) await run(which('qemu-img'), ['resize', ...(k ? k.objects : []), ...crypt.imgArgs(k, file), `${gb}G`]);
+}
+
 async function cloneFrom(id, spec, { linked = false } = {}) {
   requireStopped(id, 'clone it', { allowSuspended: true });
   const src = paths(id);
@@ -239,8 +249,7 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
     if (linked) {
       // linked clone: a thin overlay on top of the template's (read-only) disk; instant and tiny
       await run(which('qemu-img'), ['create', '-f', 'qcow2', '-F', 'qcow2', '-b', base('disk.qcow2'), dst.disk]);
-      const want = Math.max(1, parseInt(spec.diskGB, 10) || 0) * 1024 ** 3;
-      if (want > (await virtualSize(dst.disk))) await run(which('qemu-img'), ['resize', dst.disk, `${spec.diskGB}G`]);
+      await growTo(dst.disk, spec.diskGB);
       for (const d of allDisks(id).filter((x) => x.diskId)) {
         await run(which('qemu-img'), ['create', '-f', 'qcow2', '-F', 'qcow2', '-b', base(`disk-${d.diskId}.qcow2`), extraDiskFile(spec.id, d.diskId)]);
       }
@@ -251,6 +260,7 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
         for (const d of allDisks(id)) {
           await convert([...(k ? k.objects : []), '-O', 'qcow2', ...(k ? k.create : []), ...crypt.imgArgs(k, d.file), d.diskId ? extraDiskFile(spec.id, d.diskId) : dst.disk]);
         }
+        await growTo(dst.disk, spec.diskGB, k);
       });
       if (encrypted) {
         crypt.markEncrypted(spec.id, true);
@@ -260,13 +270,19 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
     if (fs.existsSync(src.vars)) fs.copyFileSync(src.vars, dst.vars);
     // without the keys in it, Windows asks for the BitLocker recovery key and forgets the PIN
     if (fs.existsSync(src.tpmDir)) fs.cpSync(src.tpmDir, dst.tpmDir, { recursive: true, filter: (f) => !/\.(sock|pid|lock)$/.test(f) });
-    for (const f of ['efi-firmware.txt', 'efi-vars.standard.fd', 'efi-vars.secure.fd']) {
+    for (const f of ['efi-firmware.txt', ...PARKED_VARS]) {
       if (fs.existsSync(path.join(src.dir, f))) fs.copyFileSync(path.join(src.dir, f), path.join(dst.dir, f));
     }
+    notePlaces(dst.dir, lastPlaces(src.dir));
     const padded = path.join(src.dir, 'efi-code.fd');
     if (fs.existsSync(padded)) fs.copyFileSync(padded, path.join(dst.dir, 'efi-code.fd'));
-    // new cloud-init instance-id => the clone regenerates SSH host keys, machine-id, hostname
+    // a new cloud-init instance-id: the clone makes new SSH host keys and gets its own host name
     await prepare(spec, { regenerateSeed: true });
+    if (!spec.cloudInit && fs.existsSync(src.seed)) { // the source was imported, or this is for a file check
+      if (spec.looksLike) fs.copyFileSync(src.seed, dst.seed); // it wakes with this disc in its memory
+      else if (!spec.disguise) fs.writeFileSync(dst.seed, buildCopySeed(spec.id, macFor(spec.id)));
+      else if (spec.network?.mode !== 'none') fs.writeFileSync(dst.seed, buildCopySeed(spec.id, identity(spec).mac));
+    }
   } catch (e) {
     removeVmDir(spec.id);
     throw e;

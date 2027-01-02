@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import { vmDir, which, run as runCmd, sleep, err } from './util.js';
 import { lexists } from './storage.js';
 import * as qemu from './qemu.js';
-import { withAgent, exec, writeFile } from './guestagent.js';
+import { withAgent, exec, writeFile, FULL_PATH } from './guestagent.js';
 import { runStore } from './runstore.js';
 import { openWeb, EXPORTS, SETUP } from './webonly.js';
 
@@ -217,7 +217,7 @@ async function copyProject(r, qga, tgz) {
   note(r, 'Copying the project into /work');
   await withAgent(qga, async (a) => {
     const put = await writeFile(a, { os: 'linux' }, '/tmp', 'vmm-project.tgz', fs.createReadStream(tgz));
-    const x = await sh(a, 'rm -rf /work && mkdir -p /work && tar -xzf "$2" -C /work && rm -f "$2" && chown -R "$1": /work', [r.user, put.path], 600e3);
+    const x = await sh(a, 'rm -rf /work && mkdir -p /work && tar -xzf "$2" -C /work && rm -f "$2" && chown -R "$1:$(id -g "$1")" /work', [r.user, put.path], 600e3);
     if (x.code) throw new Error(`Unpacking in the VM failed: ${(x.err || x.out).trim().slice(0, 500)}`);
   });
 }
@@ -225,7 +225,7 @@ async function copyProject(r, qga, tgz) {
 async function cloneProject(r, qga, timeoutMs) {
   note(r, `Cloning ${r.source.url}${r.source.ref ? ` (${r.source.ref})` : ''} into /work`);
   const x = await withAgent(qga, (a) => sh(a,
-    EXPORTS + 'command -v git >/dev/null 2>&1 || { echo "git is not installed in the template" >&2; exit 9; }; rm -rf /work && git clone --quiet -- "$1" /work 2>&1 && { [ -z "$2" ] || git -C /work checkout --quiet "$2"; } && chown -R "$3": /work',
+    EXPORTS + 'command -v git >/dev/null 2>&1 || { echo "git is not installed in the template" >&2; exit 9; }; rm -rf /work && git clone --quiet -- "$1" /work 2>&1 && { [ -z "$2" ] || git -C /work checkout --quiet "$2"; } && chown -R "$3:$(id -g "$3")" /work',
     [r.source.url, r.source.ref, r.user], timeoutMs));
   if (x.code) throw new Error(`git failed: ${(x.err || x.out).trim().slice(0, 800)}`);
 }
@@ -354,7 +354,7 @@ export async function runCommand(r, ctl, p, remaining) {
     const script = (r.network === 'internet' ? EXPORTS : '') + (r.user === 'root'
       ? 'cd /work && exec bash -lc "$2" > "$1" 2>&1 < /dev/null'
       : RUN_AS_USER);
-    const res = await a.cmd('guest-exec', { path: '/bin/sh', arg: ['-c', script, 'sh', logPath, r.command, r.user] });
+    const res = await a.cmd('guest-exec', { path: '/bin/sh', arg: ['-c', FULL_PATH + script, 'sh', logPath, r.command, r.user] });
     return res.pid;
   });
   let offset = 0;

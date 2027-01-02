@@ -171,19 +171,28 @@ export function addStarted(w, started, sample) {
 }
 
 // ---------- Linux ----------
+// Writes a value the way JSON has it. Only an odd one needs other programs for that.
+const Q = `q() { case "$1" in *[\\\\\\"[:cntrl:]]*) printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | tr -d '\\000-\\037';; *) printf '%s' "$1";; esac; }`;
 // Prints the same JSON, built by hand with the tools every distro has. The kernel's own threads
 // (kworker and others, children of process 2) aren't programs, and get another name all the time.
+// It starts as few programs as it can: in an emulated VM each one takes a while, and a look that takes
+// longer than a minute is given up.
 export const LINUX_SNAPSHOT = `
-q() { printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | tr -d '\\000-\\037'; }
+${Q}
 printf '{"now":"%s","agent":%s,"self":%s,"processes":[' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PPID" "$$"
-s=''; for d in /proc/[0-9]*; do n=$(cat "$d/comm" 2>/dev/null) || continue; e=$(readlink "$d/exe" 2>/dev/null); pp=$(awk '/^PPid:/{print $2}' "$d/status" 2>/dev/null); [ "$pp" != 2 ] || [ -n "$e" ] || continue; c=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null | cut -c1-400)
+s=''; for d in /proc/[0-9]*; do
+  { IFS= read -r n < "$d/comm" && IFS= read -r pp < "$d/stat"; } 2>/dev/null || continue
+  pp=\${pp##*) }; pp=\${pp#* }; pp=\${pp%% *}; case "$pp" in ''|*[!0-9]*) pp=$(awk '/^PPid:/{print $2}' "$d/status" 2>/dev/null);; esac
+  [ "$pp" != 2 ] || [ -e "$d/exe" ] || continue
+  e=$(readlink "$d/exe" 2>/dev/null); c=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); [ "\${#c}" -le 400 ] || c=$(printf '%s' "$c" | cut -c1-400)
   printf '%s{"pid":%s,"name":"%s","path":"%s","parent":%s,"cmd":"%s"}' "$s" "\${d#/proc/}" "$(q "$n")" "$(q "$e")" "\${pp:-0}" "$(q "$c")"; s=','; done
 printf '],"autoruns":['
-s=''; for f in /etc/crontab /etc/cron.d/* /etc/cron.hourly/* /etc/cron.daily/* /etc/cron.weekly/* /etc/cron.monthly/* /var/spool/cron/crontabs/* /var/spool/cron/* \\
+s=''; set --; for f in /etc/crontab /etc/cron.d/* /etc/cron.hourly/* /etc/cron.daily/* /etc/cron.weekly/* /etc/cron.monthly/* /var/spool/cron/crontabs/* /var/spool/cron/* \\
   /etc/systemd/system/*.service /etc/systemd/system/*.timer /etc/systemd/system/*/*.service /etc/systemd/system/*/*.timer /home/*/.config/systemd/user/*.* /home/*/.config/systemd/user/*/*.* /root/.config/systemd/user/*.* /root/.config/systemd/user/*/*.* \\
   /etc/xdg/autostart/* /home/*/.config/autostart/* /root/.config/autostart/* /etc/rc.local /etc/init.d/* \\
   /etc/profile /etc/profile.d/* /etc/bash.bashrc /etc/bashrc /home/*/.bashrc /home/*/.profile /home/*/.bash_profile /home/*/.bash_login /home/*/.zshrc /home/*/.zprofile /root/.bashrc /root/.profile /root/.bash_profile /root/.bash_login /root/.zshrc /root/.zprofile; do
-  [ -f "$f" ] || continue; printf '%s"%s %s"' "$s" "$(q "$f")" "$(sha256sum "$f" 2>/dev/null | cut -c1-12)"; s=','; done
+  [ ! -f "$f" ] || set -- "$@" "$f"; done
+[ $# = 0 ] || sha256sum "$@" 2>/dev/null | { while IFS= read -r l; do printf '%s"%s %.12s"' "$s" "$(q "\${l#*  }")" "$(q "$l")"; s=','; done; }
 printf '],"connections":['
 # Alpine and other small systems have no ss, but BusyBox's netstat: its lines are put in the same order
 conns() {
@@ -201,7 +210,7 @@ printf '],"dns":[]}\\n'
 // find of Alpine and other small systems (BusyBox) has no -newermt: there a file with that time is compared with.
 export const LINUX_FILES_SCRIPT = `
 sample="$1"; now=$(date +%s); since=\${2:-$(( now - $(awk '{print int($1)}' /proc/uptime) ))}
-q() { printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | tr -d '\\000-\\037'; }
+${Q}
 ref=; m=$(( (now - since) / 60 ))
 if find / -maxdepth 0 -newermt "@$since" >/dev/null 2>&1; then set -- -newermt "@$since" -o -newerct "@$since"
 else

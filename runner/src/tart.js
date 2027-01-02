@@ -17,7 +17,7 @@ import { checkImage, checkIsImage } from './imagecheck.js';
 import { autoInterface } from './network.js';
 import { vncScreenshot } from './vncshot.js';
 import { writeWhole } from './durable.js';
-import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR, bad, err } from './util.js';
+import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, headFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR, bad, err } from './util.js';
 
 const jobs = new Map(); // id -> the promise of its setup
 const setups = new Map(); // id -> { child, cancelled }: a setup that is going on, so deleting the VM can stop it
@@ -277,11 +277,14 @@ async function applySettings(spec) {
   await growDisk(spec);
 }
 
-/** A bigger disk chosen in Settings, or for a copy. Tart's GB are 1000³ bytes, and it refuses to make a disk smaller. */
+/** A bigger disk chosen in Settings, or for a copy. For macOS, Tart's GB are 1000³ bytes, and it refuses to make a disk smaller. */
 async function growDisk(spec) {
   const gb = parseInt(spec.diskGB, 10) || 0;
+  const file = path.join(tartVmDir(vmName(spec.id)), 'disk.img');
   let size;
-  try { ({ size } = fs.statSync(path.join(tartVmDir(vmName(spec.id)), 'disk.img'))); } catch { return; } // another kind of disk
+  try { ({ size } = fs.statSync(file)); } catch { return; } // another kind of disk
+  // createLinux made this one, in GB of 1024³ like the other Linux VMs: its disk is a plain file, so making it longer is enough
+  if (isLinux(spec)) { if (size < gb * 1024 ** 3) fs.truncateSync(file, gb * 1024 ** 3); return; }
   if (size < gb * 1000 ** 3) await run(which('tart'), ['set', vmName(spec.id), '--disk-size', String(gb)]);
 }
 
@@ -351,9 +354,9 @@ export async function start(spec) {
   return { ok: true, accel: 'Virtualization.framework' };
 }
 
-/** Parse "vnc://:password@127.0.0.1:5900" from tart's output. */
+/** Parse "vnc://:password@127.0.0.1:5900" from tart's output. It's among the first lines: later ones can be many. */
 function vncInfo(id) {
-  const text = tailFile(paths(id).runLog, 16 * 1024);
+  const text = headFile(paths(id).runLog, 16 * 1024);
   const m = text.match(/vnc:\/\/([^@\s]*)@([\w.\-]+):(\d+)/);
   if (!m) return null;
   const creds = decodeURIComponent(m[1]);

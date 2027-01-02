@@ -50,9 +50,17 @@ export async function publicAddress(host, port, lookup = (h) => dns.lookup(h, { 
   if (!/^[A-Za-z0-9._:-]{1,253}$/.test(name)) throw refuse('not a valid address');
   if (!PORTS.includes(port)) throw refuse(`port ${port} is closed for sandbox runs (only ${PORTS.join(' and ')} are open)`);
   const found = net.isIP(name) ? [{ address: name }] : await lookup(name).catch(() => { throw err(502, 'name not found'); });
-  const ok = found.find((a) => isPublic(a.address));
+  // one address is tried: IPv4 first, because a Mac can have IPv6 addresses without a way out over it
+  const open = found.filter((a) => isPublic(a.address));
+  const ok = open.find((a) => net.isIPv4(a.address)) || open[0];
   if (!ok) throw refuse('it is on this Mac or a private network');
   return ok.address;
+}
+
+/** When one of two joined connections closes, so does the other, after what is still on its way to it: a slow VM is behind with reading. */
+export function closeTogether(a, b) {
+  a.on('close', () => b.destroySoon());
+  b.on('close', () => a.destroySoon());
 }
 
 /** Start the proxy on a socket file. `onRefused(text)` hears what was refused. Returns close(). */
@@ -77,11 +85,15 @@ export async function openWeb(file, { onRefused = () => {}, lookup } = {}) {
       const out = http.request({ host, port, method: req.method, path: url.pathname + url.search, headers: { ...headers, host: url.host, connection: 'close' } }, (answer) => {
         const { connection, 'keep-alive': keep, ...rest } = answer.headers;
         res.writeHead(answer.statusCode, rest);
-        answer.on('error', () => res.destroy()); // cut off halfway: the program has to notice
+        answer.on('error', () => res.destroy());
         answer.pipe(res);
       });
       out.on('socket', track);
-      out.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+      out.on('error', () => {
+        if (res.headersSent) return res.destroy(); // cut off halfway: the program has to notice
+        res.writeHead(502);
+        res.end();
+      });
       res.on('close', () => out.destroy());
       req.pipe(out);
     } catch (e) {
@@ -102,8 +114,7 @@ export async function openWeb(file, { onRefused = () => {}, lookup } = {}) {
         out.pipe(client);
         client.pipe(out);
       });
-      out.on('close', () => client.destroy());
-      client.on('close', () => out.destroy());
+      closeTogether(out, client);
     } catch (e) {
       client.end(`HTTP/1.1 ${failed(m[1] || req.url, m[2] || '?', e)} Refused\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nStackMini sandbox: ${e.message}\n`);
     }

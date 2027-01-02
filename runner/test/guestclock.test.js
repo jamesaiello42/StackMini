@@ -2,6 +2,7 @@ import './scratch-data.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { catchUp, watchSleep } from '../src/guestclock.js';
+import { FULL_PATH } from '../src/guestagent.js';
 
 const HOUR = 3600e3;
 /** A guest agent whose clock is `late` ms behind; what it was asked is in `said`. */
@@ -13,7 +14,7 @@ const agent = (late, { windows = false, noExec = false } = {}) => {
     if (name === 'guest-get-osinfo') return windows ? { id: 'mswindows' } : { id: 'alpine' };
     if (name === 'guest-exec') {
       if (noExec) throw Object.assign(new Error('guest agent: disabled'), { status: 501 });
-      assert.equal(args.arg[1], 'date -u -s "@$1"');
+      assert.equal(args.arg[1], `${FULL_PATH}date -u -s "@$1"`);
       assert.ok(Math.abs(args.arg.at(-1) - Date.now() / 1000) < 5);
       return { pid: 1 };
     }

@@ -2,7 +2,11 @@ import './scratch-data.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 import { buildArgs, monitorsOf } from '../src/qemu.js';
+import { placesOf, keepPlaces, lastPlaces, notePlaces } from '../src/cardplace.js';
 import { macFor, parseArpDarwin, qemuNetwork } from '../src/network.js';
 import { args, p } from './qemu-args.js';
 
@@ -182,6 +186,15 @@ test('extra network cards: own netdev, MAC and model each; no -nic none when the
   const macs = a.match(/mac=([\da-f:]+)/g);
   assert.equal(new Set(macs).size, macs.length);
   assert.ok(args({ os: 'linux', arch: 'aarch64', network: { mode: 'none' } }).includes('-nic none'));
+});
+
+test('a second NAT card has a network of its own, so both never get the same address', async () => {
+  const { extraNetworks } = await import('../src/qemu.js');
+  const nets = (spec) => extraNetworks({ id: 'x', ...spec }).map((n) => n.netdev.replace(/^dgram.*/, 'dgram'));
+  assert.deepEqual(nets({ nics: [{ mode: 'nat' }, { mode: 'internal' }, { mode: 'nat' }] }),
+    ['user,id=net1,net=10.0.3.0/24,ipv6-net=fec0:0:0:3::/64', 'dgram', 'user,id=net3,net=10.0.4.0/24,ipv6-net=fec0:0:0:4::/64']);
+  // the first NAT card stays 10.0.2.x, also when it isn't the first card: the Mac is at 10.0.2.2
+  assert.deepEqual(nets({ network: { mode: 'internal' }, nics: [{ mode: 'nat' }, {}] }), ['user,id=net1', 'user,id=net2,net=10.0.3.0/24,ipv6-net=fec0:0:0:3::/64']);
 });
 
 test('several monitors: one VirtIO GPU with N outputs and a VNC server for each extra one', () => {
@@ -455,6 +468,29 @@ test('mounting a shared folder in a VM: at every boot, and again when Read-only 
   assert.equal(busy.status, 1);
   assert.match(busy.stderr, /is using .*my docs/);
   is(mount('rw'), 'rw');
+  // a system that lets nobody write to fstab (NixOS): mounted all the same
+  fs.rmSync(`${dir}/busy`);
+  fs.rmSync(fstab);
+  fs.mkdirSync(fstab);
+  const now = mount('ro');
+  assert.deepEqual([now.status, now.stdout, now.stderr], [0, at, 'this time only\n']);
+  assert.equal(fs.readFileSync(mounts, 'utf8'), line('ro', ' 0 0\n'));
+});
+
+test('a file copied into a Linux VM belongs to its user and group, and nobody else can change it', async () => {
+  const { OWN_SCRIPT } = await import('../src/guestagent.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-own-'));
+  try {
+    for (const [name, does] of [['chown', `echo "$@" >> '${dir}/log'`], ['id', '[ "$*" = "-g dev" ] && echo 1234']]) fs.writeFileSync(`${dir}/${name}`, `#!/bin/sh\n${does}\n`, { mode: 0o755 });
+    const file = `${dir}/it's $(here).txt`;
+    fs.writeFileSync(file, 'x');
+    for (const user of ['dev', '']) {
+      fs.chmodSync(file, 0o666); // as the guest agent makes them
+      execFileSync('/bin/sh', ['-c', OWN_SCRIPT, 'sh', file, user], { env: { PATH: `${dir}:${process.env.PATH}` } });
+      assert.equal(fs.statSync(file).mode & 0o777, 0o644);
+    }
+    assert.equal(fs.readFileSync(`${dir}/log`, 'utf8'), `dev:1234 ${file}\n`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a file copied into a VM: half of one never stays there', async () => {
@@ -472,7 +508,7 @@ test('a file copied into a VM: half of one never stays there', async () => {
   const linux = { os: 'linux', canExec: true };
   const ok = agent();
   assert.deepEqual(await writeFile(ok, linux, '/home/dev', 'a.txt', [Buffer.from('hello')]), { path: '/home/dev/a.txt', bytes: 5 });
-  assert.deepEqual(ok.said, ['open', 'open', 'write', 'close']);
+  assert.deepEqual(ok.said, ['open', 'open', 'write', 'close', '', 'guest-exec-status'], 'no user is known: it gets its rights only');
   // the last bytes are only written when the file is closed
   const full = agent({ 'guest-file-close': 'No space left on device' });
   await assert.rejects(writeFile(full, linux, '/home/dev', 'a.txt', [Buffer.from('hello')]), /written to the end.*No space left/);
@@ -500,4 +536,46 @@ test('a VM that can\'t be saved: says what is in the way and what to do', async 
   assert.match(blocked('3/usb-net'), /another network card/);
   assert.match(blocked('15/usb-audio'), /start it once/);
   assert.equal(whyNotSaved('no space left'), 'no space left');
+});
+
+test('a disk or sound added to a VM leaves its network cards where they were', () => {
+  // an installed Linux has its network settings for enp0s4, and would find enp0s5 instead
+  const ctx = { p, accel: 'hvf', fwCode: '/fw/code.fd', tpm: false, vdagent: true };
+  const build = (spec) => buildArgs({ id: 'abcd1234', name: 'vm', cpus: 2, memoryMB: 2048, audio: 'off', ...spec }, ctx);
+  const card = (args, n = 0) => args.find((x) => x.includes(`,netdev=net${n},`));
+  const disks = [{ id: 'd1' }, { id: 'd2' }];
+  for (const base of [{ os: 'linux', arch: 'aarch64' }, { os: 'linux', arch: 'x86_64' }, { os: 'windows', arch: 'x86_64' }, { os: 'windows', arch: 'aarch64' }]) {
+    const nics = [{ mode: 'nat' }];
+    const before = build({ ...base, nics });
+    const were = placesOf(before);
+    assert.equal(were.net1, were.net0 + 1);
+    for (const more of [{ disks }, { audio: 'hda' }, { disks, audio: 'hda' }]) {
+      const natural = build({ ...base, nics, ...more });
+      assert.notDeepEqual(placesOf(natural), were, 'QEMU would move them');
+      const args = keepPlaces(natural, were);
+      assert.deepEqual(placesOf(args), were);
+      assert.ok(card(args).endsWith(`,addr=0x${were.net0.toString(16)}`), card(args));
+      assert.equal(args.length, natural.length, 'nothing is lost or doubled');
+      assert.deepEqual(args.map((x) => x.replace(/,addr=0x[\da-f]+$/, '')).sort(), natural.map((x) => x.replace(/,addr=0x[\da-f]+$/, '')).sort());
+      assert.deepEqual(placesOf(keepPlaces(before, placesOf(args))), were, 'and back again');
+    }
+    assert.equal(keepPlaces(before, were), before, 'nothing changes for a VM whose cards stay');
+    assert.equal(keepPlaces(before, null), before, 'or for a new one');
+  }
+  // the card's old place is taken by a shared folder's fixed one: QEMU chooses, as before
+  const shared = build({ os: 'linux', arch: 'aarch64', shares: [{ tag: 'docs', path: '/Users/Shared' }] });
+  assert.equal(keepPlaces(shared, { net0: 0x17 }), shared);
+  // a board of Windows 7 and older has its disk controller in slot 1
+  assert.deepEqual(placesOf(build({ os: 'windows', arch: 'x86_64', winVersion: '9x', firmware: 'bios' })), { net0: 3 });
+});
+
+test('the places of the network cards are read from the last start of an older StackMini', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-places-'));
+  try {
+    assert.equal(lastPlaces(dir), null, 'never started');
+    fs.writeFileSync(path.join(dir, 'last-command.txt'), 'qemu-system-aarch64 -name "my vm" -machine virt -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device virtio-gpu-pci -device virtio-blk-pci,drive=hd0 -device virtio-net-pci,netdev=net0,mac=52:54:00:00:00:01\n');
+    assert.deepEqual(lastPlaces(dir), { net0: 4 });
+    notePlaces(dir, { net0: 6 });
+    assert.deepEqual(lastPlaces(dir), { net0: 6 });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

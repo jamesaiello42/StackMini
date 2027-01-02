@@ -8,9 +8,11 @@ import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readP
 import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
 import { persistentUsbArgs, unplugLiveUsb, plugLiveUsb } from './usb.js';
-import { machineInState, withMachine, hardwareOf, hardwareChanged } from './samemachine.js';
+import { untilLoaded } from './manymonitors.js';
+import { placesOf, keepPlaces, lastPlaces, notePlaces } from './cardplace.js';
+import { machineInState, withMachine, hardwareOf, hardwareChanged, madeByOther } from './samemachine.js';
 import { identity } from './disguise.js';
-import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub } from './network.js';
+import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub, leaveInternalNetworks } from './network.js';
 import { hostBlock } from './hostblock.js';
 import { removeVmDir, inside } from './storage.js';
 import { windowsDriversDisc, DRIVERS_ISO, legacyWindows, LEGACY_NAME } from './windrivers.js';
@@ -64,10 +66,20 @@ function screenProps(spec) {
 }
 
 const NIC_MODELS = ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'pcnet', 'usb-net'];
-/** Netdevs for the extra network cards (net1…net3). */
+/**
+ * Netdevs for the extra network cards (net1…net3). Every NAT card after the first has a network of its own
+ * (10.0.3.x, 10.0.4.x…): with the same address on two cards, a system answers a forwarded port through the wrong one.
+ */
 export function extraNetworks(spec) {
-  return (spec.nics || []).slice(0, 3).map((n, i) => netdevFor(n, `net${i + 1}`, '', spec.id));
+  const isNat = (n) => (n?.mode || 'nat') === 'nat';
+  let nats = isNat(spec.network) ? 1 : 0;
+  return (spec.nics || []).slice(0, 3).map((n, i) => {
+    const own = isNat(n) && nats++ ? `,net=10.0.${nats + 1}.0/24,ipv6-net=fec0:0:0:${nats + 1}::/64` : '';
+    return netdevFor(n, `net${i + 1}`, own, spec.id);
+  });
 }
+/** What these arguments were before NAT cards had networks of their own: a system that was suspended then goes on with that. */
+const withoutOwnNats = (args) => args.map((x, i) => (args[i - 1] === '-netdev' ? x.replace(/^(user,id=net[1-3]),net=[^,]+,ipv6-net=[^,]+/, '$1') : x));
 
 const SHARE_SLOT0 = 0x17; // PCI slots 0x17-0x1e: free on both q35 (ICH9 is at 0x1f) and virt
 export const MAX_SHARES = 8;
@@ -330,14 +342,12 @@ export function buildArgs(spec, ctx) {
   return a;
 }
 
-export async function start(spec, opts) {
-  try {
-    return await launch(spec, opts);
-  } catch (e) {
+export function start(spec, opts) {
+  return untilLoaded(spec, () => launch(spec, opts).catch(async (e) => {
     // without a QEMU, the TPM started for it would go on for good
     if (!status(spec.id).running) await stopTpm(paths(spec.id));
     throw e;
-  }
+  }));
 }
 
 /** Installing from a disc made for the other kind of CPU ends in the UEFI shell: say so. */
@@ -392,7 +402,7 @@ async function tpmFor(spec, p, { bin, accel, password, had }) {
  * What this start gave the VM, kept beside it: a suspended state or a live snapshot only loads
  * into the same hardware. plainArgs: args without the front ports and what only this start needs.
  */
-function startRecord(spec, { args, plainArgs, bin, tpm, drivers, ghostShares }) {
+function startRecord(spec, { args, plainArgs, bin, tpm, drivers, ghostShares, places }) {
   return {
     argsHash: argsHash(plainArgs),
     baseHash: baseArgsHash(plainArgs),
@@ -401,6 +411,7 @@ function startRecord(spec, { args, plainArgs, bin, tpm, drivers, ghostShares }) 
     usb: spec.usb || [],
     drivers,
     hardware: hardwareOf(args),
+    places,
     firmware: firmwareOf(spec),
     shares: [...shareSlots(spec.shares).map(({ sh, slot }) => ({ tag: sh.tag, slot })), ...ghostShares],
     tpm,
@@ -431,7 +442,7 @@ function argsLikeSaved(spec, { args, argsWith, saved, fronts, bin, shareChange }
   // ARM VMs suspended before StackMini gave them the shared clipboard go on without it until their next real start
   if (saved && !fitsSaved(args)) {
     const without = argsWith(false);
-    if (fitsSaved(without)) args = without;
+    args = [without, withoutOwnNats(args), withoutOwnNats(without)].find(fitsSaved) || args;
   }
   if (!saved || !fitsSaved(args) || saved.bin !== path.basename(bin)) {
     throw err409("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh.");
@@ -474,6 +485,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   const wraps = [netw, ...extraNets].filter((n) => n.wrap);
   if (wraps.length > 1) throw bad('On a Mac, only one network card per VM can be bridged');
   if (!netw.wrap && wraps.length) netw.wrap = wraps[0].wrap;
+  leaveInternalNetworks(spec.id);
   for (const n of [netw, ...extraNets]) if (n.hub) await internalHub(n.hub);
   for (const sh of spec.shares || []) {
     if (resuming && !fs.existsSync(sh.path)) throw err409(`The shared folder ${sh.path} is gone. This suspended VM can only go on with it: put it back, or make an empty folder there.`);
@@ -495,7 +507,9 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   const ghostShares = spec.isolated ? [] : removedShares(spec.id);
   const emptyShare = path.join(p.dir, 'removed-share');
   if (ghostShares.length) fs.mkdirSync(emptyShare, { recursive: true, mode: 0o500 });
-  const argsWith = (vdagent) => buildArgs(spec, { p, accel, geometry, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent, platform: process.platform, keyFile: encrypted ? keyFile : null });
+  // a saved memory needs its cards where they were when it was saved; a file check's VM looks like another one
+  const places = spec.disguise ? null : had ? had.places : lastPlaces(p.dir);
+  const argsWith = (vdagent) => keepPlaces(buildArgs(spec, { p, accel, geometry, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent, platform: process.platform, keyFile: encrypted ? keyFile : null }), places);
   let args = argsWith(vdagentSupported(bin));
   if (spec.isolated) isolation.checkArgs(args);
   isolation.mark(p.dir, !!spec.isolated);
@@ -521,7 +535,8 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   if (block.warning && !warning) warning = block.warning;
   const cmd = [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify(startRecord(spec, { args, plainArgs, bin, tpm: tpm && (tpmDevice || true), drivers: !!drivers.file, ghostShares })));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify(startRecord(spec, { args, plainArgs, bin, tpm: tpm && (tpmDevice || true), drivers: !!drivers.file, ghostShares, places })));
+  notePlaces(p.dir, placesOf(args));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);
@@ -558,10 +573,15 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   return { ok: true, accel, tpm, ...(resuming ? { resumed: true } : {}), ...(warning ? { warning } : {}) };
 }
 
+const turnedOff = new Set(); // pids of QEMUs that stop() ended by force
+/** Did somebody turn this QEMU off? Then it didn't fail, and it isn't started again. */
+export const wasTurnedOff = (pid) => turnedOff.has(pid);
+
 export async function stop(id, { force = false } = {}) {
   const p = paths(id);
   const st = status(id);
   if (!st.running) return { ok: true, already: true };
+  if (force) turnedOff.add(st.pid);
   cpulimit.release(id); // a VM held in SIGSTOP can't shut down
   if (force) {
     try { await qmp(p.qmp, 'quit'); } catch {}
@@ -664,6 +684,10 @@ export async function suspend(id) {
  * ended before the file is kept for another try.
  */
 export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
+  const other = madeByOther(machineInState(p.state));
+  const kept = `${other ? ` ${other}` : ''} It's kept, so nothing is lost.${other ? ' If it never loads, discard it to start the VM fresh.' : ''}`;
+  const pid = readPid(p.pid);
+  const refused = (why) => Object.assign(new Error(`${why}${kept}`), { notLoaded: !other && !wasTurnedOff(pid) });
   const until = Date.now() + timeoutMs; // a lot of memory on a slow drive takes minutes
   for (let i = 0; ; i++) {
     const st = await qmp(p.qmp, 'query-status').catch(() => null);
@@ -682,12 +706,13 @@ export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
       return;
     }
     // QEMU quit while loading (it rejected the state): keep the saved state for another try
-    if (!st && i > 20 && !pidAlive(readPid(p.pid))) throw new Error("QEMU stopped while loading the saved state. It's kept, so nothing is lost.");
+    if (!st && i > 5 && !pidAlive(readPid(p.pid))) throw refused('QEMU stopped while loading the saved state.');
     const m = await qmp(p.qmp, 'query-migrate').catch(() => null);
     const why = m?.status === 'failed' ? `Couldn't load the saved state: ${m['error-desc'] || 'failed'}.` : Date.now() > until ? "The saved state didn't load in time." : null;
     if (why) {
+      const e = refused(why);
       await stop(id, { force: true }).catch(() => {});
-      throw new Error(`${why} It's kept, so nothing is lost.`);
+      throw e;
     }
     await sleep(100);
   }
@@ -770,6 +795,7 @@ export async function remove(id, { trash = null } = {}) {
   for (let i = 0; i < 20 && status(id).running; i++) await sleep(100);
   // never delete the files of a VM that is still using them
   if (status(id).running) throw err409("The VM couldn't be turned off, so it wasn't deleted. Try Force off first.");
+  leaveInternalNetworks(id);
   // the socket folder of a VM on another drive (see sockDir); a restored VM makes a new one
   if (p.sockDir !== p.dir) fs.rmSync(p.sockDir, { recursive: true, force: true });
   if (trash) return { ok: true, trash: moveToTrash(id, { entry: trash.entry || null }) };

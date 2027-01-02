@@ -51,5 +51,8 @@ export function bindSettings(page, redraw) {
     const r = await act($('button[type=submit]', form), () => api('PATCH', `/api/vms/${id}`, body), 'Saved');
     if (r) { drawn = now; page.vm = r; page.saved(); page.drawHead(); if ('iso' in body || 'extraIso' in body || 'diskGB' in body) drawDrives(page); }
   };
+  // the wait belongs to a place in the start order
+  const order = $('[name=startOrder]', form);
+  if (order) (order.oninput = () => { $('[name=startWait]', form).disabled = !order.value; })();
   $('#discard').onclick = redraw;
 }

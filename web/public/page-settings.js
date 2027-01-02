@@ -1,6 +1,6 @@
 // The Settings page: storage, backups, API tokens, share links, sign-in, recently deleted.
 import { jumpBar } from '/jump.js';
-import { $, $$, esc, fmtBytes, state, copyText, api, toast, act, plural } from '/common.js';
+import { $, $$, esc, fmtBytes, state, copyText, api, toast, act, saveAfter, plural } from '/common.js';
 import { backupRows, bindBackupRows } from '/backups.js';
 import { alertsCard, bindAlerts } from '/alerts.js';
 import { shareRows } from '/shares.js';
@@ -133,11 +133,13 @@ function bindBackups() {
     $('#all-backups').innerHTML = data.error ? `<div class="error">${esc(data.error)}</div>` : `<h3 class="u-h3">All backups</h3>${backupRows(data.backups, { showVm: true })}`;
     bindBackupRows($('#all-backups'), loadAll);
   };
-  api('GET', '/api/settings').then((st) => {
+  const loaded = api('GET', '/api/settings').then((st) => {
     $('[name=dir]').value = st.backupDir || '';
     $('[name=compress]').checked = st.compress;
     $('#bk-msg').textContent = `Schedules use the ${st.timezone} time zone (set TZ in .env to change it).`;
-  }).catch((e) => { if ($('#bk-msg')) $('#bk-msg').textContent = e.message; });
+  });
+  loaded.catch((e) => { if ($('#bk-msg')) $('#bk-msg').textContent = e.message; });
+  saveAfter(loaded, $('#bk-form button.primary'));
   $('#bk-test').onclick = (e) => act(e.target, async () => {
     const r = await api('POST', '/api/settings/check-backup-dir', { dest: $('[name=dir]').value.trim() });
     $('#bk-msg').textContent = `✓ Writable${r.freeBytes != null ? `, ${fmtBytes(r.freeBytes)} free` : ''}`;
@@ -154,6 +156,7 @@ function bindBackups() {
 function bindStorage() {
   let storage = null;
   const showStorage = (st) => {
+    if (!$('#st-msg')) return; // another page by now
     storage = st;
     $('[name=vmsDir]').value = st.custom.vmsDir ? st.vmsDir : '';
     $('[name=isoDir]').value = st.custom.isoDir ? st.isoDir : '';
@@ -163,7 +166,9 @@ function bindStorage() {
     $('#st-msg').innerHTML = `Machines: <code>${esc(st.vmsDir)}</code> ${st.available.vmsDir ? free('vmsDir') : '<span class="error">not available</span>'} · Library: <code>${esc(st.isoDir)}</code> ${st.available.isoDir ? free('isoDir') : '<span class="error">not available</span>'}`;
     if (state.host) state.host.storage = st;
   };
-  api('GET', '/api/storage').then(showStorage).catch((e) => ($('#st-msg').textContent = e.message));
+  const loaded = api('GET', '/api/storage').then(showStorage);
+  saveAfter(loaded, $('#st-form button.primary'));
+  loaded.catch((e) => { if ($('#st-msg')) $('#st-msg').textContent = e.message; });
 
   $$('[data-test]').forEach((b) => (b.onclick = (e) => act(e.target, async () => {
     const p = $(`[name=${b.dataset.test}]`).value.trim();
@@ -208,8 +213,9 @@ function bindLinks() {
 function bindTrash() {
   const when = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   const loadTrash = async () => {
-    let t;
-    try { t = await api('GET', '/api/trash'); } catch (e) { $('#trash-sum').textContent = e.message; return; }
+    const t = await api('GET', '/api/trash').catch((e) => ({ error: e.message }));
+    if (!$('#trash-sum')) return; // another page by now
+    if (t.error) { $('#trash-sum').textContent = t.error; return; }
     $('#trash-sum').textContent = t.items.length
       ? `${t.items.length} deleted machine${t.items.length === 1 ? '' : 's'}, using ${fmtBytes(t.totalBytes)}. Each is erased ${t.days} days after it was deleted.`
       : `Nothing here. Deleted machines stay here for ${t.days} days so you can restore them.`;

@@ -93,7 +93,7 @@ export function deployCommands(name, files) {
     for (let i = 0; i < packed.length; i += 3000) lines.push(`printf %s '${packed.slice(i, i + 3000)}' >> ${work}/${f}.b64 || exit 1`);
   }
   for (const [f] of all) lines.push(`base64 -d < ${work}/${f}.b64 | gzip -d > ${work}/${f} && rm ${work}/${f}.b64 || exit 1`);
-  lines.push(`: > ${work}/log`, `systemd-run --quiet --collect --unit=stackmini-container-${name} /bin/bash ${work}/run.sh ${name}`);
+  lines.push(`: > ${work}/log`, `systemd-run --quiet --collect --unit=stackmini-container-${name} --setenv=PATH="$PATH" "$(command -v bash)" ${work}/run.sh ${name}`);
   const commands = [];
   for (const line of lines) {
     const last = commands.at(-1);
@@ -156,5 +156,9 @@ export const removal = (name, data) => `dir=${APPS_DIR}/${name}
 [ -e $dir ] || exit 0
 [ -e $dir/${MARK} ] || { echo "$dir wasn't made by StackMini"; exit 4; }
 cd $dir || exit 1
-if [ -e compose.yaml ]; then docker compose -p ${name} down --remove-orphans${data ? ' --volumes' : ''} || exit 1; fi
+if [ -e compose.yaml ]; then
+  # Docker refuses a file with a mistake; without the file it goes by the name alone
+  if docker compose -p ${name} -f compose.yaml config --quiet > /dev/null 2>&1; then set -- -f compose.yaml; else cd /; fi
+  docker compose -p ${name} "$@" down --remove-orphans${data ? ' --volumes' : ''} || exit 1
+fi
 ${data ? 'cd / && rm -rf -- "$dir"' : 'exit 0'}`;

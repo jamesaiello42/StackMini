@@ -13,7 +13,14 @@ const settings = () => ({ ...DEFAULTS, ...(db.settings.battery || {}) });
 // [{ id, at, how }] of the VMs that were put away: saved, because the Mac itself may go off meanwhile
 const away = () => db.settings.batteryAway || [];
 let watch = null;
-let left = []; // ids still to be put away
+// ids still to be put away: saved too, because the web app may restart in the middle
+let left = [];
+function setLeft(ids) {
+  left = ids;
+  if (JSON.stringify(ids) === JSON.stringify(db.settings.batteryLeft || [])) return;
+  db.settings.batteryLeft = ids;
+  saveDb();
+}
 let bringing = null; // the power is back: { since, started, failed }
 
 /** Suspends it, or shuts it down when it can't be suspended. False: something is in the way, try again. */
@@ -38,7 +45,7 @@ async function putAway(vm) {
 async function putAllAway() {
   for (const id of [...left]) {
     const vm = findVm(id);
-    if (!vm || await putAway(vm)) left = left.filter((x) => x !== id);
+    if (!vm || await putAway(vm)) setLeft(left.filter((x) => x !== id));
   }
 }
 
@@ -74,20 +81,23 @@ async function bringBack() {
 
 async function tick() {
   const cfg = settings();
-  if (!cfg.on) { watch = null; left = []; bringing = null; return; }
+  if (!cfg.on) { watch = null; setLeft([]); bringing = null; return; }
   const p = await runner('GET', '/api/power');
   if (!p.supported) return;
-  watch ||= new BatteryWatch(away().length > 0);
+  if (!watch) {
+    left = db.settings.batteryLeft || [];
+    watch = new BatteryWatch(away().length > 0 || left.length > 0);
+  }
   const news = watch.check(p, cfg);
   if (news === 'out') {
     const on = await Promise.all(db.vms.filter((v) => !v.pending && !v.template).map(async (vm) => {
       const st = await statusOf(vm).catch(() => null);
       return st?.running && !st.paused ? vm.id : null;
     }));
-    left = inOrder(on.filter(Boolean).map(findVm), 'suspend').map((vm) => vm.id);
+    setLeft(inOrder(on.filter(Boolean).map(findVm), 'suspend').map((vm) => vm.id));
     if (left.length) alertOwner('power', 'The Mac runs on battery', `StackMini is suspending ${left.length === 1 ? 'the VM that is on' : `the ${left.length} VMs that are on`}${p.percent != null ? ` (${p.percent}% left)` : ''}.${cfg.resume ? ' They start again when the power is back.' : ''}`);
   }
-  if (news === 'back') left = [];
+  if (news === 'back') setLeft([]);
   // the power may be back for a moment only: then the rest is still to be put away
   if (left.length && p.source !== 'mains') await putAllAway();
   if (news === 'back' && away().length) {
