@@ -1346,6 +1346,28 @@ test('a copy of a VM has its TPM too: without it Windows asks for the BitLocker 
   for (const id of ['tpmcpy01', 'tpmlnk01']) assert.deepEqual(fs.readdirSync(paths(id).tpmDir), ['tpm2-00.permall'], id);
 });
 
+test('a copy of a template can have a bigger disk, also when it is a full or an encrypted one', async (t) => {
+  const { clone, paths } = await import('../src/qemu.js');
+  const { encrypt } = await import('../src/qemu-encryption.js');
+  const img = which('qemu-img');
+  if (!img) return t.skip('needs qemu-img');
+  const spec = { id: 'bigsrc01', name: 'big', os: 'linux', arch: 'x86_64', cpus: 1, memoryMB: 512, diskGB: 1 };
+  for (const id of ['bigsrc01', 'bigcpy01', 'biglnk01', 'bigsame1', 'bigenc01']) cleanups.push(() => fs.rmSync(vmDir(id), { recursive: true, force: true }));
+  fs.mkdirSync(vmDir(spec.id), { recursive: true });
+  spawnSync(img, ['create', '-q', '-f', 'qcow2', paths(spec.id).disk, '1G']);
+  const size = (id) => JSON.parse(spawnSync(img, ['info', '--output=json', paths(id).disk]).stdout)['virtual-size'] / 1024 ** 3;
+  await clone(spec.id, { ...spec, id: 'bigcpy01', diskGB: 3 });
+  assert.equal(size('bigcpy01'), 3);
+  await clone(spec.id, { ...spec, id: 'biglnk01', diskGB: 3 }, { linked: true });
+  assert.equal(size('biglnk01'), 3);
+  await clone(spec.id, { ...spec, id: 'bigsame1' });
+  assert.equal(size('bigsame1'), 1);
+  await encrypt(spec.id, 'long enough 1');
+  await clone(spec.id, { ...spec, id: 'bigenc01', diskGB: 3 });
+  assert.equal(size('bigenc01'), 3);
+  assert.equal(size(spec.id), 1, 'the template stays as it is');
+});
+
 test('image library: nothing new while it is being moved, a finished download never replaces a file, and a cut-off export goes', async (t) => {
   const isos = await import('../src/isos.js');
   const { setStorage } = await import('../src/storage.js');

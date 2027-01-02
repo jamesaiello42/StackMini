@@ -226,6 +226,12 @@ async function compactWith(id, k) {
 /** The source is only read, but it mustn't start or change until its disks are copied. */
 export const clone = (id, spec, opts) => withVm(id, 'being cloned', () => cloneFrom(id, spec, opts), { shared: true });
 
+/** A copy may be asked for with a bigger boot disk than the template's. k: its key, when it's encrypted. */
+async function growTo(file, diskGB, k = null) {
+  const gb = parseInt(diskGB, 10) || 0;
+  if (gb * 1024 ** 3 > await virtualSize(file)) await run(which('qemu-img'), ['resize', ...(k ? k.objects : []), ...crypt.imgArgs(k, file), `${gb}G`]);
+}
+
 async function cloneFrom(id, spec, { linked = false } = {}) {
   requireStopped(id, 'clone it', { allowSuspended: true });
   const src = paths(id);
@@ -242,8 +248,7 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
     if (linked) {
       // linked clone: a thin overlay on top of the template's (read-only) disk; instant and tiny
       await run(which('qemu-img'), ['create', '-f', 'qcow2', '-F', 'qcow2', '-b', base('disk.qcow2'), dst.disk]);
-      const want = Math.max(1, parseInt(spec.diskGB, 10) || 0) * 1024 ** 3;
-      if (want > (await virtualSize(dst.disk))) await run(which('qemu-img'), ['resize', dst.disk, `${spec.diskGB}G`]);
+      await growTo(dst.disk, spec.diskGB);
       for (const d of allDisks(id).filter((x) => x.diskId)) {
         await run(which('qemu-img'), ['create', '-f', 'qcow2', '-F', 'qcow2', '-b', base(`disk-${d.diskId}.qcow2`), extraDiskFile(spec.id, d.diskId)]);
       }
@@ -254,6 +259,7 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
         for (const d of allDisks(id)) {
           await convert([...(k ? k.objects : []), '-O', 'qcow2', ...(k ? k.create : []), ...crypt.imgArgs(k, d.file), d.diskId ? extraDiskFile(spec.id, d.diskId) : dst.disk]);
         }
+        await growTo(dst.disk, spec.diskGB, k);
       });
       if (encrypted) {
         crypt.markEncrypted(spec.id, true);
