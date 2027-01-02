@@ -179,6 +179,19 @@ test('RAM on a card: asked from the guest in the background, null without an age
   fs.rmSync(stale);
 });
 
+test('scripts in a Linux VM find its programs, also when the agent has a short PATH', async () => {
+  const { exec } = await import('../src/guestagent.js');
+  const { guestCommand } = await import('../src/guestrun.js');
+  const { spawnSync } = await import('node:child_process');
+  const inGuest = { cmd: async (what, a) => {
+    if (what === 'guest-exec') { inGuest.r = spawnSync(a.path, a.arg, { env: { PATH: '/nix/store/only/bin' } }); return { pid: 1 }; }
+    return { exited: true, exitcode: inGuest.r.status, 'out-data': inGuest.r.stdout.toString('base64') };
+  } };
+  assert.deepEqual(await exec(inGuest, '/bin/sh', ['-c', 'printf "%s|" "$1" "$2" | cut -d"|" -f1,2', 'sh', 'a b', '$c']), { code: 0, out: 'a b|$c\n', err: '' });
+  const { path: file, arg } = guestCommand('linux', 'echo "$PATH" | cut -d: -f1');
+  assert.deepEqual([file, spawnSync(file, arg, { env: { PATH: '/nix/store/only/bin' }, encoding: 'utf8' }).stdout], ['/bin/sh', '/nix/store/only/bin\n'], "its own come first");
+});
+
 test('a VM whose QEMU died is told apart from one that was turned off', async () => {
   const qemu = await import('../src/qemu.js');
   const { vmDir } = await import('../src/util.js');

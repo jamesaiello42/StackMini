@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import { vmDir, which, run as runCmd, sleep, err } from './util.js';
 import { lexists } from './storage.js';
 import * as qemu from './qemu.js';
-import { withAgent, exec, writeFile } from './guestagent.js';
+import { withAgent, exec, writeFile, FULL_PATH } from './guestagent.js';
 import { runStore } from './runstore.js';
 import { openWeb, EXPORTS, SETUP } from './webonly.js';
 
@@ -354,7 +354,7 @@ export async function runCommand(r, ctl, p, remaining) {
     const script = (r.network === 'internet' ? EXPORTS : '') + (r.user === 'root'
       ? 'cd /work && exec bash -lc "$2" > "$1" 2>&1 < /dev/null'
       : RUN_AS_USER);
-    const res = await a.cmd('guest-exec', { path: '/bin/sh', arg: ['-c', script, 'sh', logPath, r.command, r.user] });
+    const res = await a.cmd('guest-exec', { path: '/bin/sh', arg: ['-c', FULL_PATH + script, 'sh', logPath, r.command, r.user] });
     return res.pid;
   });
   let offset = 0;

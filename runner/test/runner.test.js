@@ -468,6 +468,13 @@ test('mounting a shared folder in a VM: at every boot, and again when Read-only 
   assert.equal(busy.status, 1);
   assert.match(busy.stderr, /is using .*my docs/);
   is(mount('rw'), 'rw');
+  // a system that lets nobody write to fstab (NixOS): mounted all the same
+  fs.rmSync(`${dir}/busy`);
+  fs.rmSync(fstab);
+  fs.mkdirSync(fstab);
+  const now = mount('ro');
+  assert.deepEqual([now.status, now.stdout, now.stderr], [0, at, 'this time only\n']);
+  assert.equal(fs.readFileSync(mounts, 'utf8'), line('ro', ' 0 0\n'));
 });
 
 test('a file copied into a Linux VM belongs to its user and group, and nobody else can change it', async () => {
