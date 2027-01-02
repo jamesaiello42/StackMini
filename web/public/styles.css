@@ -330,7 +330,7 @@ table.runs td.run-main { width: 100%; max-width: 0; }
   .vm-filter select { max-width: 130px; }
   .link-add { grid-template-columns: 1fr; }
   .drive-row select { max-width: 100%; }
-  .pf-row { grid-template-columns: 70px 1fr 1fr 36px; gap: 6px; }
+  .pf-row { grid-template-columns: 78px 1fr 1fr 36px; gap: 6px; }
   /* the first machine should be on the first screen: three short figures, no graph or small print (the Host page has them) */
   .host-strip { grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .host-strip .stat { padding: 10px; min-width: 0; }

@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isIdle } from '../src/idle-watch.js';
 import { inOrder, pauseAfter } from '../src/start-order.js';
-import { CHECK, readCheck, readProgress } from '../src/updates-script.js';
+import { CHECK, asShown, readCheck, readProgress } from '../src/updates-script.js';
 import { freePort } from './free-port.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -241,6 +241,9 @@ test('what the update scripts print', () => {
   assert.deepEqual(readProgress('running\nline 1\nline 2'), { done: false, log: 'line 1\nline 2' });
   assert.deepEqual(readProgress('100\nE: broken'), { done: true, code: 100, log: 'E: broken' });
   assert.deepEqual(readProgress('gone'), { done: true, code: null, log: '' });
+  // apt writes its progress over the same line, which a web page shows as one long row
+  assert.equal(readProgress('running\nA\n(Reading ... \r(Reading ... 5%\r(Reading ... 100%\r(Reading ... 65087 files)\nB').log, 'A\n(Reading ... 65087 files)\nB');
+  assert.equal(asShown('one\r\ntwo\r\r\n\u001b[1;32mgreen\u001b[0m 50%\r'), 'one\r\ntwo\r\r\ngreen 50%\r', 'Windows line ends and a last unfinished line stay');
 });
 
 test('updates: a machine that is still being set up is not called up to date', () => {

@@ -8,7 +8,7 @@ import { saveDb, findVm, vmOf, runner, wrap, bad, audit, statusOf, sleep } from 
 import { vmForRun, runInVm } from './run-command.js';
 import { usedHostPorts, freePort } from './vm-fields.js';
 import { appById } from './app-catalog.js';
-import { readProgress } from './updates-script.js';
+import { asShown, readProgress } from './updates-script.js';
 import { alertOwner } from './alerts.js';
 import { NAME_RE, deployCommands, progress, look, readLook, readFiles, logOf, removal } from './container-script.js';
 
@@ -298,7 +298,7 @@ containersRoutes.get('/api/vms/:id/containers/:name', wrap(async (req, res) => {
 containersRoutes.get('/api/vms/:id/containers/:name/log', wrap(async (req, res) => {
   const { vm, entry } = entryOf(req);
   const r = await runInVm(vm.id, logOf(entry.name));
-  res.json({ log: r.output.replace(/\u001b\[[\d;]*m/g, '') }); // without the colours some apps write
+  res.json({ log: asShown(r.output) });
 }));
 
 containersRoutes.delete('/api/vms/:id/containers/:name', wrap(async (req, res) => {

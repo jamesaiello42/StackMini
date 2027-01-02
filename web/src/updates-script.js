@@ -46,6 +46,13 @@ export const PROGRESS = `cd ${DIR} 2>/dev/null || { echo gone; exit 0; }
 cat code 2>/dev/null || echo running
 tail -c 3000 log`;
 
+/** What a command wrote, as a terminal would leave it: without colours, and of a line that was written over and over (apt's "5%", "10%") only the last. */
+export const asShown = (text) => String(text).replace(/\u001b\[[\d;]*[mK]/g, '').split('\n').map((line) => {
+  let end = line.length;
+  while (line[end - 1] === '\r') end--;
+  return end ? line.slice(line.lastIndexOf('\r', end - 1) + 1) : line;
+}).join('\n');
+
 /** The end of a text, in whole lines. */
 function lastLines(text, most = 400) {
   const all = String(text).trim();
@@ -63,7 +70,7 @@ export function readCheck({ code, output }) {
 
 export function readProgress(output) {
   const [first, ...rest] = String(output).split('\n');
-  const log = rest.join('\n').trim();
+  const log = asShown(rest.join('\n')).trim();
   if (/^\d+$/.test(first.trim())) return { done: true, code: Number(first), log };
   if (first.trim() === 'gone') return { done: true, code: null, log };
   return { done: false, log };

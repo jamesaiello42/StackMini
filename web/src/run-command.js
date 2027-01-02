@@ -3,6 +3,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { findVm, runner, wrap, bad, audit, sleep } from './core.js';
+import { asShown } from './updates-script.js';
 
 const MAX_VMS = 50, MAX_COMMAND = 4000, KEEP_RUNS = 5, AT_ONCE = 4;
 const WAIT_MS = 10 * 60e3;
@@ -43,7 +44,8 @@ export async function runInVm(id, command) {
 async function runOne(r, command) {
   r.state = 'running';
   try {
-    Object.assign(r, { state: 'done', ...(await runInVm(r.id, command)) });
+    const { output, ...rest } = await runInVm(r.id, command);
+    Object.assign(r, { state: 'done', ...rest, output: asShown(output || '') });
   } catch (e) {
     Object.assign(r, { state: 'failed', error: e.message });
   }

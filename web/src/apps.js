@@ -3,6 +3,7 @@
 import express from 'express';
 import { findVm, runner, wrap, bad, audit } from './core.js';
 import { vmForRun, runInVm } from './run-command.js';
+import { asShown } from './updates-script.js';
 import { freePort } from './vm-fields.js';
 import { appById } from './app-catalog.js';
 import { APPS_DIR, STATE_DIR } from './app-setup.js';
@@ -62,5 +63,5 @@ appsRoutes.get('/api/vms/:id/apps/:app/log', wrap(async (req, res) => {
   vmForRun(vm.id);
   const r = await runInVm(vm.id, `cd ${APPS_DIR}/${app.id} 2> /dev/null && docker compose logs --no-color --no-log-prefix --tail 80 2>&1
 [ "$(cat ${STATE_DIR}/${app.id} 2> /dev/null)" = done ] || { echo; echo "Installing:"; journalctl -u stackmini-apps --no-pager -o cat -n 30; }`);
-  res.json({ log: r.output.replace(/\u001b\[[\d;]*m/g, '') }); // without the colours some apps write
+  res.json({ log: asShown(r.output) });
 }));
