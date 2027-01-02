@@ -1412,6 +1412,26 @@ test('a copy of a template can have a bigger disk, also when it is a full or an 
   assert.equal(size(spec.id), 1, 'the template stays as it is');
 });
 
+test("a file check's Linux VM gets its network settings for the card it really has", async (t) => {
+  const { clone, paths } = await import('../src/qemu.js');
+  const { identity } = await import('../src/disguise.js');
+  const img = which('qemu-img');
+  if (!img) return t.skip('needs qemu-img');
+  const spec = { id: 'chksrc01', name: 'chk', os: 'linux', arch: 'x86_64', cpus: 1, memoryMB: 512, diskGB: 1 };
+  for (const id of ['chksrc01', 'chkfake1', 'chkwoke1', 'chknone1']) cleanups.push(() => fs.rmSync(vmDir(id), { recursive: true, force: true }));
+  fs.mkdirSync(vmDir(spec.id), { recursive: true });
+  spawnSync(img, ['create', '-q', '-f', 'qcow2', paths(spec.id).disk, '1G']);
+  fs.writeFileSync(paths(spec.id).seed, 'of the template');
+  const seed = (id) => fs.readFileSync(paths(id).seed, 'latin1');
+  const check = { ...spec, cloudInit: null, disguise: true, network: { mode: 'internal', name: 'fakenet' } };
+  await clone(spec.id, { ...check, id: 'chkfake1' }, { linked: true });
+  assert.ok(seed('chkfake1').includes(`macaddress: "${identity({ ...check, id: 'chkfake1' }).mac}"`), 'it looks like another PC, so its card has another address');
+  await clone('chkfake1', { ...check, id: 'chkwoke1', looksLike: 'chkfake1' }, { linked: true });
+  assert.equal(seed('chkwoke1'), seed('chkfake1'), 'woken from a ready copy, it has the disc that it knows');
+  await clone(spec.id, { ...check, id: 'chknone1', network: { mode: 'none' } }, { linked: true });
+  assert.equal(fs.existsSync(paths('chknone1').seed), false, 'nothing to set up without a network');
+});
+
 test('image library: nothing new while it is being moved, a finished download never replaces a file, and a cut-off export goes', async (t) => {
   const isos = await import('../src/isos.js');
   const { setStorage } = await import('../src/storage.js');

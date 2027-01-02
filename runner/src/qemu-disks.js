@@ -5,6 +5,7 @@ import path from 'node:path';
 import { which, run, dataPath, err } from './util.js';
 import { buildSeed, buildCopySeed } from './cloudinit.js';
 import { macFor } from './network.js';
+import { identity } from './disguise.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
 import { saveUnattend, legacyWindows } from './windrivers.js';
 import { hardwareSetupPatch, diskGeometry, isWindows95 } from './win9x.js';
@@ -277,7 +278,11 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
     if (fs.existsSync(padded)) fs.copyFileSync(padded, path.join(dst.dir, 'efi-code.fd'));
     // a new cloud-init instance-id: the clone makes new SSH host keys and gets its own host name
     await prepare(spec, { regenerateSeed: true });
-    if (!spec.cloudInit && fs.existsSync(src.seed)) fs.writeFileSync(dst.seed, buildCopySeed(spec.id, macFor(spec.id))); // the source was imported
+    if (!spec.cloudInit && fs.existsSync(src.seed)) { // the source was imported, or this is for a file check
+      if (spec.looksLike) fs.copyFileSync(src.seed, dst.seed); // it wakes with this disc in its memory
+      else if (!spec.disguise) fs.writeFileSync(dst.seed, buildCopySeed(spec.id, macFor(spec.id)));
+      else if (spec.network?.mode !== 'none') fs.writeFileSync(dst.seed, buildCopySeed(spec.id, identity(spec).mac));
+    }
   } catch (e) {
     removeVmDir(spec.id);
     throw e;

@@ -47,8 +47,10 @@ const stamp = (f) => { try { const s = fs.statSync(f); return [fs.realpathSync(f
  */
 export function keyOf(spec, templateId, scripts) {
   const { id, name, ...hardware } = spec;
+  // Linux ones on the fake internet had no network until their disc named the right card: those are made again
+  const withNetwork = spec.os === 'linux' && spec.network?.mode === 'internal' ? ['own card'] : [];
   const files = [...allDisks(templateId).map((d) => d.file), qemu.paths(templateId).vars, which(BIN[spec.arch]) || ''];
-  return crypto.createHash('sha256').update(JSON.stringify([VERSION, hardware, files.map(stamp), scripts, os.release()])).digest('hex');
+  return crypto.createHash('sha256').update(JSON.stringify([VERSION, hardware, files.map(stamp), scripts, os.release(), ...withNetwork])).digest('hex');
 }
 
 const complete = (id) => {
