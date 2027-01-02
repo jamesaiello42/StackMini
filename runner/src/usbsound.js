@@ -1,9 +1,8 @@
 // USB sound (what Windows on ARM gets) can't be saved: QEMU refuses to suspend a VM that has it, or to
 // take or load a live snapshot. So it is unplugged for that moment and plugged in again, as you
 // would with a USB headset. It has a port of its own, so that no other device moves without it.
-import fs from 'node:fs';
 import { QmpSession } from './qmp.js';
-import { sleep } from './util.js';
+import { sleep, readJsonFile } from './util.js';
 
 const ID = 'usbsnd';
 const DEVICE = { driver: 'usb-audio', bus: 'xhci.0', audiodev: 'snd0', port: '15', id: ID };
@@ -18,7 +17,7 @@ const plugged = async (s) => (await s.cmd('qom-list', { path: '/machine/peripher
 
 /** Was this VM started with it? */
 function wanted(p) {
-  try { return !!JSON.parse(fs.readFileSync(p.stateInfo + '.next', 'utf8')).usbSound; } catch { return false; }
+  return !!readJsonFile(p.stateInfo + '.next')?.usbSound;
 }
 
 /** Unplugs it. True when it was there. */

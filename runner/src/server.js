@@ -11,7 +11,7 @@ import * as fsbrowse from './fsbrowse.js';
 import * as qemu from './qemu.js';
 import * as qemuSnapshots from './qemu-snapshots.js';
 import * as tart from './tart.js';
-import { DATA_DIR, hostArch } from './util.js';
+import { DATA_DIR, hostArch, err } from './util.js';
 import { Win9xMouse } from './win9x-mouse.js';
 import { processStats, hostStats, refreshMemory, memory } from './stats.js';
 import { bridgedInfo, busyPorts } from './network.js';
@@ -389,11 +389,11 @@ const routes = [
     return out;
   }],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/rdp\/enable$/, (m) => agentDo(m[1], async (a, info) => {
-    if (info.os !== 'windows') throw Object.assign(new Error('Remote Desktop is for Windows VMs'), { status: 400 });
+    if (info.os !== 'windows') throw err(400, 'Remote Desktop is for Windows VMs');
     const r = await ga.powershell(a, rdp.ENABLE_SCRIPT, { timeoutMs: 60000 });
     const st = rdp.parseRdpOutput(r.out);
-    if (st.home) throw Object.assign(new Error(`This VM runs Windows ${/^Core/.test(st.edition || '') ? 'Home' : st.edition}, which can't be a Remote Desktop host. Windows Pro, Enterprise and Education can.`), { status: 409 });
-    if (r.code !== 0 || !st.on) throw Object.assign(new Error(`Turning on Remote Desktop failed: ${(r.err || r.out).trim().slice(-600)}`), { status: 500 });
+    if (st.home) throw err(409, `This VM runs Windows ${/^Core/.test(st.edition || '') ? 'Home' : st.edition}, which can't be a Remote Desktop host. Windows Pro, Enterprise and Education can.`);
+    if (r.code !== 0 || !st.on) throw err(500, `Turning on Remote Desktop failed: ${(r.err || r.out).trim().slice(-600)}`);
     return { ok: true, ...st };
   })],
   // "Allow Remote Desktop from my network": open or close the LAN forward of a running VM
@@ -405,13 +405,13 @@ const routes = [
   // a one-time ticket for the browser's RDP tunnel; the password stays in memory for 60 s at most
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/rdp\/ticket$/, async (m, req) => {
     const b = await readJson(req);
-    if (!rdp.rdpTarget(qemu.paths(m[1]).net) || !qemu.status(m[1]).running) throw Object.assign(new Error('Remote Desktop is off for this VM, or the VM is not running'), { status: 409 });
+    if (!rdp.rdpTarget(qemu.paths(m[1]).net) || !qemu.status(m[1]).running) throw err(409, 'Remote Desktop is off for this VM, or the VM is not running');
     // the guest's Remote Desktop certificate, read inside Windows by the guest agent and pinned
     const pin = await rdp.currentPin(qemu.paths(m[1]).dir,
       () => agentDo(m[1], async (a) => rdp.parseCertOutput((await ga.powershell(a, rdp.CERT_SCRIPT, { timeoutMs: 20000 })).out)),
       { doubt: rdpFailed.delete(m[1]) });
     if (!pin) {
-      throw Object.assign(new Error("StackMini couldn't read Windows' Remote Desktop certificate through the guest agent (install the virtio-win guest tools in Windows), so it can't check who it's talking to. Use the Windows App on the Mac instead."), { status: 409 });
+      throw err(409, "StackMini couldn't read Windows' Remote Desktop certificate through the guest agent (install the virtio-win guest tools in Windows), so it can't check who it's talking to. Use the Windows App on the Mac instead.");
     }
     const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : '');
     const num = (v, lo, hi, d) => (Number.isInteger(v) && v >= lo && v <= hi ? v : d);
@@ -419,7 +419,7 @@ const routes = [
     // "Remember password": the owner's sign-in from the Mac's Keychain (the web app never asks for it from a share link)
     if (b.useSaved === true) {
       cred = await keychain.load(m[1]);
-      if (!cred) throw Object.assign(new Error('There is no saved password for this VM any more. Type it in.'), { status: 409 });
+      if (!cred) throw err(409, 'There is no saved password for this VM any more. Type it in.');
     } else if (b.remember === true) {
       await keychain.save(m[1], cred);
     }
@@ -458,7 +458,7 @@ const routes = [
   })],
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/trash$/, locked('being deleted', async (m, req) => {
     const b = await readJson(req);
-    if (b.engine === 'tart') throw Object.assign(new Error('macOS VMs live in Tart\'s own storage and can\'t go to Recently deleted; delete them permanently'), { status: 400 });
+    if (b.engine === 'tart') throw err(400, 'macOS VMs live in Tart\'s own storage and can\'t go to Recently deleted; delete them permanently');
     await filecheck.dropReady(m[1]);
     return qemu.remove(m[1], { trash: { entry: b.entry || null } });
   })],

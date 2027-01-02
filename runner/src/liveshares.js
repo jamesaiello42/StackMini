@@ -10,11 +10,10 @@
 //   4. in the guest: rescan the PCI bus, mount the shares again where they were, and mount
 //      new ones at /mnt/<name>.
 // Programs keep running; the VM pauses for as long as saving and loading its memory takes.
-import fs from 'node:fs';
 import * as qemu from './qemu.js';
 import * as ga from './guestagent.js';
 import * as crypt from './crypt.js';
-import { err } from './util.js';
+import { err, readJsonFile } from './util.js';
 
 const key = (s) => `${s.tag}\0${s.path}\0${!!s.readonly}`;
 const sh = (a, script, values = [], opts) => ga.exec(a, '/bin/sh', ['-c', script, 'sh', ...values.map(String)], opts);
@@ -117,8 +116,7 @@ export async function sharesLive(spec, oldShares, agentDo) {
   if (why) throw err(409, why);
   for (const s of spec.shares || []) qemu.checkSharePath(s.path);
   const p = qemu.paths(spec.id);
-  let next = null;
-  try { next = JSON.parse(fs.readFileSync(p.stateInfo + '.next', 'utf8')); } catch {}
+  const next = readJsonFile(p.stateInfo + '.next');
   if (!next?.baseHash) throw err(409, 'This VM was started by an older StackMini. Restart it once, then its shared folders can change while it runs.');
   const now = new Set((spec.shares || []).map(key));
   const removed = (oldShares || []).filter((o) => !now.has(key(o)));

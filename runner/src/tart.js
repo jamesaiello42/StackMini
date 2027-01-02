@@ -17,7 +17,7 @@ import { checkImage, checkIsImage } from './imagecheck.js';
 import { autoInterface } from './network.js';
 import { vncScreenshot } from './vncshot.js';
 import { writeWhole } from './durable.js';
-import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR, bad } from './util.js';
+import { which, run, vmDir, pidAlive, vmProcessAlive, readPid, tailFile, sleep, hostArch, dataPath, DEFAULT_VMS_DIR, bad, err } from './util.js';
 
 const jobs = new Map(); // id -> the promise of its setup
 const setups = new Map(); // id -> { child, cancelled }: a setup that is going on, so deleting the VM can stop it
@@ -152,10 +152,11 @@ function paths(id) {
 const isLinux = (spec) => spec.os === 'linux';
 /** Whether Tart's VM is a Linux one, from its config.json (stop() only has the id). */
 function linuxVm(id) {
-  try { return JSON.parse(fs.readFileSync(path.join(tartVmDir(vmName(id)), 'config.json'), 'utf8')).os === 'linux'; } catch { return false; }
+  try { return JSON.parse(fs.readFileSync(tartConfig(vmName(id)), 'utf8')).os === 'linux'; } catch { return false; }
 }
 /** Tart's own folder for a VM (disk.img, config.json). */
 const tartVmDir = (name) => path.join(process.env.TART_HOME || path.join(process.env.HOME || '', '.tart'), 'vms', name);
+const tartConfig = (name) => path.join(tartVmDir(name), 'config.json');
 
 /** The cloud-init seed for a Linux VM: user, Rosetta setup, and DHCP by MAC address. */
 export function linuxSeed(spec) {
@@ -289,9 +290,9 @@ export async function start(spec) {
   const { install, running } = status(spec.id);
   if (install === 'creating') { // "This VM is busy" is not a failed start: the page doesn't keep it as one
     const what = isLinux(spec) ? "it's still being set up" : 'macOS is still being installed';
-    throw Object.assign(new Error(`This VM is busy: ${what}. Try again when that has finished.`), { status: 409 });
+    throw err(409, `This VM is busy: ${what}. Try again when that has finished.`);
   }
-  if (install !== 'ready') throw Object.assign(new Error('VM is not ready'), { status: 409 });
+  if (install !== 'ready') throw err(409, 'VM is not ready');
   if (running) return { ok: true, already: true };
   if (!which('tart')) throw new Error('tart not found. Install it with: brew install openai/tools/tart');
   await undoCutOffRestore(spec.id);
@@ -306,7 +307,7 @@ export async function start(spec) {
   const iface = bridged ? spec.network.iface || autoInterface() : null;
   if (bridged) runArgs.push(`--net-bridged=${iface}`);
   if (isLinux(spec)) {
-    if ((spec.shares || []).length) throw Object.assign(new Error('Shared folders are not available yet for Linux VMs with Rosetta'), { status: 400 });
+    if ((spec.shares || []).length) throw bad('Shared folders are not available yet for Linux VMs with Rosetta');
     // Rosetta appears in the guest as a virtiofs share tagged "rosetta"; cloud-init mounts it at
     // /media/rosetta and registers it for x86_64 programs. Needs Rosetta on the Mac.
     if (spec.rosetta) runArgs.push('--rosetta=rosetta');
@@ -314,7 +315,7 @@ export async function start(spec) {
   }
   // shared folders: macOS guests see them under /Volumes/My Shared Files/<tag>
   for (const sh of isLinux(spec) ? [] : spec.shares || []) {
-    if (sh.path.includes(':')) throw Object.assign(new Error(`Tart can't share a folder whose path contains ":" (${sh.path})`), { status: 400 });
+    if (sh.path.includes(':')) throw bad(`Tart can't share a folder whose path contains ":" (${sh.path})`);
     runArgs.push(`--dir=${sh.tag}:${checkSharePath(sh.path)}${sh.readonly ? ':ro' : ''}`);
   }
   fs.writeFileSync(path.join(p.dir, 'net.json'), JSON.stringify({ mode: bridged ? 'bridged' : 'nat', ...(bridged ? { iface } : {}) }));
@@ -415,13 +416,13 @@ export async function stop(id, { force = false } = {}) {
 }
 
 export async function reset() {
-  throw Object.assign(new Error('Reset is not supported for VMs run by Virtualization.framework; stop and start instead'), { status: 400 });
+  throw bad('Reset is not supported for VMs run by Virtualization.framework; stop and start instead');
 }
 
 /** Deletes a VM from Tart's storage. One that isn't there is fine; one that stays there isn't. */
 async function deleteFromTart(name) {
   const e = await run(which('tart'), ['delete', name]).then(() => null, (x) => x);
-  if (e && fs.existsSync(tartVmDir(name))) throw Object.assign(new Error(`Tart couldn't delete ${name}, so its disk is still there. Try again. (${e.message})`), { status: 409 });
+  if (e && fs.existsSync(tartVmDir(name))) throw err(409, `Tart couldn't delete ${name}, so its disk is still there. Try again. (${e.message})`);
 }
 
 /**
@@ -516,12 +517,6 @@ function requireReady(id, what) {
   if (status(id).running) throw bad(`Shut the VM down before you ${what}`, 409);
   const st = readState(paths(id));
   if (!st || st.state !== 'ready') throw bad('The VM is not ready', 409);
-}
-
-/** The VM's config.json in Tart's storage (for keeping its MAC address across a restore). */
-function tartConfig(name) {
-  const home = process.env.TART_HOME || path.join(process.env.HOME || '', '.tart');
-  return path.join(home, 'vms', name, 'config.json');
 }
 
 export async function listSnapshots(id) {

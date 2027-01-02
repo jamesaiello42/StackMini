@@ -198,14 +198,13 @@ async function drawFileChecks(force = false) {
     const shots = Array.from({ length: Math.min(taken, 60) }, (_, i) => Math.max(0, taken - 60) + i + 1); // the newest; Open has them all
     return `<div class="stack u-mb16" data-fc="${esc(r.id)}">
       <div class="u-between u-gap8"><div><b>${esc(r.fileName)}</b> <span class="status ${cls}">${esc(label)}</span>
-        <div class="hint">${r.sha256 ? `SHA-256 <code>${esc(r.sha256)}</code> · ` : ''}${esc(r.template?.name || '')} · ${r.network === 'fakenet' ? 'fake internet' : 'no network'} · ${Math.round((r.durationSec || 0) / 60)} min${r.openedAs ? ` · opened as ${esc(r.openedAs)}` : ''}${r.state === 'running' && r.endsAt ? ` · ends at ${esc(new Date(r.endsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}` : ''}</div>
+        <div class="hint">${checkFacts(r)}</div>
         ${reportBlock(r.report)}
         ${defenderLine(r.defender)}
         ${vtLine(vtResults.get(r.id))}
         ${r.openedAs === 'system' ? '<div class="hint">Nobody was signed in to Windows, so the file ran behind the lock screen and the screenshots show only that. Turn on auto sign-in under Test templates to see its windows.</div>' : ''}
         ${r.error ? `<div class="hint">${esc(r.error)}</div>` : ''}</div>
-        <div class="btn-row">${r.state !== 'uploading' ? `<a class="btn small ${r.final ? '' : 'primary'}" href="/console.html?check=${id}" title="${r.final ? 'The screenshots to step through, with everything the file did' : 'Its screen, which you can use, with everything the file does beside it'}">${r.final ? '📄 Open' : '🖥 Open live'}</a>` : ''}${r.state === 'running' && r.endsAt ? '<button class="btn small ghost" data-fc-more>+5 min</button><button class="btn small ghost" data-fc-finish title="Stop watching and make the report">Finish now</button>' : ''}${r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>'}
-          <button class="btn small ghost" data-fc-log>Log</button>${r.sha256 ? '<button class="btn small ghost" data-fc-vt title="Sends only the file\'s SHA-256">Ask VirusTotal</button>' : ''}</div></div>
+        <div class="btn-row">${checkButtons(r)}</div></div>
       ${shots.length ? `<div class="btn-row">${shots.map((n) => `<a href="/api/filechecks/${id}/shots/${n}" target="_blank" rel="noopener"><img src="/api/filechecks/${id}/shots/${n}" alt="Screenshot ${n}" width="120" loading="lazy"></a>`).join('')}</div>` : ''}
       <pre class="log ${openLogs.has(r.id) ? '' : 'hidden'} u-mh480" data-fc-logtext>${esc(openLogs.get(r.id) || '')}</pre></div>`;
   }).join('') : '<div class="hint">No file checks yet.</div>';
@@ -313,6 +312,33 @@ async function drawFileCheckForm() {
     start(e.target, new Blob([t.text], { type: 'application/octet-stream' }), t.name);
   };
   drawFileChecks(true);
+}
+
+/** What a file check ran, in one line: the file's hash, the template, the network, how long. */
+function checkFacts(r) {
+  const ends = r.state === 'running' && r.endsAt && new Date(r.endsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return [
+    r.sha256 && `SHA-256 <code>${esc(r.sha256)}</code>`,
+    esc(r.template?.name || ''),
+    r.network === 'fakenet' ? 'fake internet' : 'no network',
+    `${Math.round((r.durationSec || 0) / 60)} min`,
+    r.openedAs && `opened as ${esc(r.openedAs)}`,
+    ends && `ends at ${esc(ends)}`,
+  ].filter(Boolean).join(' · ');
+}
+
+/** The buttons of a file check in the list. */
+function checkButtons(r) {
+  const open = r.final
+    ? { kind: '', title: 'The screenshots to step through, with everything the file did', label: '📄 Open' }
+    : { kind: 'primary', title: 'Its screen, which you can use, with everything the file does beside it', label: '🖥 Open live' };
+  return [
+    r.state !== 'uploading' && `<a class="btn small ${open.kind}" href="/console.html?check=${encodeURIComponent(r.id)}" title="${open.title}">${open.label}</a>`,
+    r.state === 'running' && r.endsAt && '<button class="btn small ghost" data-fc-more>+5 min</button><button class="btn small ghost" data-fc-finish title="Stop watching and make the report">Finish now</button>',
+    r.final ? '<button class="btn small ghost" data-fc-del>Delete</button>' : '<button class="btn small ghost" data-fc-cancel>Cancel</button>',
+    '<button class="btn small ghost" data-fc-log>Log</button>',
+    r.sha256 && '<button class="btn small ghost" data-fc-vt title="Sends only the file\'s SHA-256">Ask VirusTotal</button>',
+  ].filter(Boolean).join('');
 }
 
 export async function viewSandbox() {

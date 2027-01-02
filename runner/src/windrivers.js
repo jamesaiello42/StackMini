@@ -229,17 +229,17 @@ export function unattendXml(arch, { name, password = '' }, vmName = null, { rdp 
 `;
 }
 
-/**
- * Writes <vm>/autounattend.xml once, when a Windows VM asks for a local account. The password
- * goes only into this file (readable by the Mac user only) and the drivers disc, never into the
- * saved VM list. Later calls without the password leave the file alone.
- */
 export const LEGACY_NAME = { 7: 'Windows 7', xp: 'Windows XP', '9x': 'Windows 95, 98 and Me' };
 /** '9x' (95, 98, Me), 'xp' or '7' for an x86 VM of that Windows (old PC hardware, see qemu.js), else null. */
 export function legacyWindows(spec) {
   return spec.os === 'windows' && spec.arch === 'x86_64' && Object.hasOwn(LEGACY_NAME, spec.winVersion || '') ? spec.winVersion : null;
 }
 
+/**
+ * Writes <vm>/autounattend.xml once, when a Windows VM asks for a local account. The password
+ * goes only into this file (readable by the Mac user only) and the drivers disc, never into the
+ * saved VM list. Later calls without the password leave the file alone.
+ */
 export function saveUnattend(spec, vmDirPath) {
   const acct = spec.localAccount;
   if (spec.os !== 'windows' || !acct?.name || legacyWindows(spec)) return null; // 7 and older: no answer file of this kind

@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import { paths } from './qemu-paths.js';
-import { sleep, vmProcessAlive } from './util.js';
+import { sleep, vmProcessAlive, err } from './util.js';
 
 const KEEP = 64 * 1024; // of what a visitor sent first, for another try
 const WAITS = [20, 50, 100, 200, 400]; // ms before each new try
@@ -130,7 +130,7 @@ export function openFront({ port, inner }) {
     pass(client, connect).catch(() => client.destroy());
   });
   return new Promise((resolve, reject) => {
-    server.once('error', (e) => reject(Object.assign(new Error(e.code === 'EADDRINUSE' ? `Port ${port} is used by another program or VM. Choose another port under Forwarded ports.` : `Port ${port} couldn't be opened: ${e.message}`), { status: 409 })));
+    server.once('error', (e) => reject(err(409, e.code === 'EADDRINUSE' ? `Port ${port} is used by another program or VM. Choose another port under Forwarded ports.` : `Port ${port} couldn't be opened: ${e.message}`)));
     server.listen({ port, host: '0.0.0.0', backlog: 511 }, () => {
       server.on('error', (e) => console.error(`forwarded port ${port}:`, e.message));
       server.unref(); // the runner's HTTP server keeps it running

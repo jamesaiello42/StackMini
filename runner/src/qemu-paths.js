@@ -3,7 +3,7 @@ import * as cpulimit from './cpulimit.js';
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, vmDir, vmProcessAlive, readPid } from './util.js';
+import { DATA_DIR, vmDir, vmProcessAlive, readPid, err } from './util.js';
 import { macFor, bridgedIp } from './network.js';
 import { vmLocation } from './storage.js';
 
@@ -90,7 +90,7 @@ export function status(id) {
     try {
       const n = JSON.parse(fs.readFileSync(p.net, 'utf8'));
       network = n.mode;
-      if (n.mode === 'bridged') ip = bridgedIp(id, { qgaSock: p.qga, iface: process.platform === 'darwin' ? n.iface : n.iface });
+      if (n.mode === 'bridged') ip = bridgedIp(id, { qgaSock: p.qga, iface: n.iface });
     } catch {}
   }
   const loc = vmLocation(id);
@@ -107,12 +107,12 @@ export function status(id) {
 }
 
 export function requireStopped(id, what, { allowSuspended = false } = {}) {
-  if (!fs.existsSync(vmDir(id))) throw Object.assign(new Error("This VM's folder isn't there. Is its drive connected?"), { status: 409 });
+  if (!fs.existsSync(vmDir(id))) throw err409("This VM's folder isn't there. Is its drive connected?");
   const st = status(id);
-  if (st.running) throw Object.assign(new Error(`Shut the VM down before you ${what}`), { status: 409 });
+  if (st.running) throw err409(`Shut the VM down before you ${what}`);
   if (st.suspended && !allowSuspended) {
-    throw Object.assign(new Error(`The VM is suspended. Start it and shut it down (or discard its saved state) before you ${what}`), { status: 409 });
+    throw err409(`The VM is suspended. Start it and shut it down (or discard its saved state) before you ${what}`);
   }
 }
 
-export const err409 = (m) => Object.assign(new Error(m), { status: 409 });
+export const err409 = (m) => err(409, m);

@@ -2,7 +2,7 @@
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { which, run, vmProcessAlive } from './util.js';
+import { which, run, vmProcessAlive, err } from './util.js';
 import { paths, allDisks, requireStopped, err409 } from './qemu-paths.js';
 import { diskSnapshots } from './qemu-disks.js';
 import { onDisk } from './durable.js';
@@ -98,8 +98,8 @@ export async function changePassword(id, oldPw, newPw) {
   requireStopped(id, 'change its password', { allowSuspended: false });
   const p = paths(id);
   requireTpmStopped(p);
-  if (!(await crypt.tryPassword(p.disk, oldPw || ''))) throw Object.assign(new Error('Wrong password'), { status: 403 });
-  if (newPw === oldPw) throw Object.assign(new Error("That's the password it already has"), { status: 400 });
+  if (!(await crypt.tryPassword(p.disk, oldPw || ''))) throw err(403, 'Wrong password');
+  if (newPw === oldPw) throw err(400, "That's the password it already has");
   const o = crypt.secretFile(oldPw);
   const n = crypt.secretFile(newPw);
   try {

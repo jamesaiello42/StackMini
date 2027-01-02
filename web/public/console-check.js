@@ -2,7 +2,7 @@
 // it does it: warnings, programs, network, files and the log. When the check is over, the
 // screen's place shows its screenshots to step through, and the panel shows the report.
 // Everything here comes from a VM that runs a file nobody trusts: text goes in through esc().
-import { esc, fmtBytes } from '/common.js';
+import { esc, fmtBytes, plural } from '/common.js';
 
 const STEPS = { uploading: 'Uploading', queued: 'Waiting for another check', creating: 'Making the sandbox', booting: 'Getting the sandbox ready', copying: 'Copying the file in', running: 'Running', done: 'Finished', error: 'Error', cancelled: 'Cancelled' };
 const VERDICT = { malicious: ['bad', 'Clearly malicious'], suspicious: ['warn', 'Suspicious'], clean: ['ok', 'No red flags found'] };
@@ -141,7 +141,7 @@ export function initCheck({ id, panel, screen }) {
     const { run, live, reporting } = view;
     const rep = run.report || live;
     const [cls, label] = run.report ? VERDICT[run.report.verdict] || ['', '?']
-      : run.final ? ['', 'No report'] : rep?.flags.length ? ['warn', `${rep.flags.length} warning${rep.flags.length === 1 ? '' : 's'} so far`] : ['', rep ? 'Nothing so far' : 'Not started'];
+      : run.final ? ['', 'No report'] : rep?.flags.length ? ['warn', `${plural(rep.flags.length, 'warning')} so far`] : ['', rep ? 'Nothing so far' : 'Not started'];
     $('#ck-verdict').className = `pill ${cls}`;
     $('#ck-verdict').textContent = label;
     $('#ck-step').textContent = reporting ? 'Making the report…' : `${STEPS[run.state] || run.state}${run.final || run.state === 'running' ? '' : '…'}`;

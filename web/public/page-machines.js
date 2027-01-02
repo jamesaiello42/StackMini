@@ -3,7 +3,7 @@ import { powerTag } from '/power.js';
 import { drawGroupBar } from '/groups.js';
 import { runCommandModal } from '/run-command.js';
 import {
-  $, $$, esc, fmtBytes, OS_LABEL, OS_ICON, ARCH_LABEL, state, copyText, sparkline, REFRESH_TIMEOUT, api, poll, toast, opt,
+  $, $$, esc, fmtBytes, OS_LABEL, OS_ICON, ARCH_LABEL, state, copyText, sparkline, REFRESH_TIMEOUT, api, poll, toast, opt, plural,
 } from '/common.js';
 import { importApplianceModal } from '/import-appliance.js';
 import { diskErrorHint, noAddressHint, sshCommand, checkRunner, statusOf, vmActions, bindVmActions, userTags, recentVms } from '/vm-info.js';
@@ -21,6 +21,31 @@ function matchesFilter(vm) {
   const hay = [vm.name, vm.notes, ...(vm.tags || []), OS_LABEL[vm.os], vm.os, vm.arch, vm.status?.ip, vm.iso, statusOf(vm).label, vm.template ? 'template' : '']
     .filter(Boolean).join(' ').toLowerCase();
   return words.every((w) => hay.includes(w));
+}
+
+/** The size of a VM and its tags (protected, autostart, no network…) on its card. */
+function vmSpecs(vm) {
+  const { status, lastBackup } = vm;
+  const disks = (vm.disks || []).length;
+  const full = (status?.space || []).find((d) => d.low);
+  const tag = (text, kind = '', title = '') => `<span class="tag${kind && ` ${kind}`}"${title && ` title="${esc(title)}"`}>${text}</span>`;
+  return [
+    `<span><b>${vm.cpus}</b> vCPU</span>`,
+    `<span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span>`,
+    `<span><b>${vm.diskGB}</b> GB disk</span>`,
+    vm.protected && tag('protected', '', "It can't be deleted, forced off or put back to a snapshot"),
+    vm.autostart && tag('autostart'),
+    powerTag(vm),
+    vm.updates?.count && !vm.template && tag(plural(vm.updates.count, 'update'), '', `Updates waiting, seen ${new Date(vm.updates.at).toLocaleString()}`),
+    full && tag('nearly full', 'warn-tag', `Little space is left on ${full.mount} in the VM`),
+    status?.notAnswering && tag('not answering', 'err-tag', 'Its health check gets no answer'),
+    vm.network?.mode === 'bridged' && tag(status?.ip ? esc(status.ip) : 'bridged', 'accent'),
+    status?.noAddress && tag('no network', 'warn-tag', noAddressHint(vm)),
+    vm.baseTemplate && tag('linked'),
+    disks && tag(`+${disks} disk${disks > 1 ? 's' : ''}`),
+    status?.backup && tag(`backing up ${Math.round(status.backup.progress)}%`, 'warn-tag'),
+    lastBackup && !lastBackup.ok && tag('backup failed', 'err-tag', 'Last backup failed'),
+  ].filter(Boolean).join('');
 }
 
 export async function viewMachines() {
@@ -103,7 +128,7 @@ export async function viewMachines() {
           <span class="status ${st.cls}"><span class="dot"></span>${st.label}</span>
           <button type="button" class="fav${vm.favorite ? ' on' : ''}" data-fav="${vm.id}" aria-pressed="${!!vm.favorite}" aria-label="Keep ${esc(vm.name)} at the top" title="Keep at the top">${vm.favorite ? '★' : '☆'}</button>
         </div>
-        <div class="specs"><span><b>${vm.cpus}</b> vCPU</span><span><b>${(vm.memoryMB / 1024).toFixed(vm.memoryMB % 1024 ? 1 : 0)}</b> GB RAM</span><span><b>${vm.diskGB}</b> GB disk</span>${vm.protected ? '<span class="tag" title="It can\'t be deleted, forced off or put back to a snapshot">protected</span>' : ''}${vm.autostart ? '<span class="tag">autostart</span>' : ''}${powerTag(vm)}${vm.updates?.count && !vm.template ? `<span class="tag" title="${esc(`Updates waiting, seen ${new Date(vm.updates.at).toLocaleString()}`)}">${vm.updates.count} update${vm.updates.count === 1 ? '' : 's'}</span>` : ''}${(vm.status?.space || []).filter((d) => d.low).slice(0, 1).map((d) => `<span class="tag warn-tag" title="${esc(`Little space is left on ${d.mount} in the VM`)}">nearly full</span>`).join('')}${vm.status?.notAnswering ? '<span class="tag err-tag" title="Its health check gets no answer">not answering</span>' : ''}${vm.network?.mode === 'bridged' ? `<span class="tag accent">${vm.status?.ip ? esc(vm.status.ip) : 'bridged'}</span>` : ''}${vm.status?.noAddress ? `<span class="tag warn-tag" title="${esc(noAddressHint(vm))}">no network</span>` : ''}${vm.baseTemplate ? '<span class="tag">linked</span>' : ''}${(vm.disks || []).length ? `<span class="tag">+${vm.disks.length} disk${vm.disks.length > 1 ? 's' : ''}</span>` : ''}${vm.status?.backup ? `<span class="tag warn-tag">backing up ${Math.round(vm.status.backup.progress)}%</span>` : ''}${vm.lastBackup && !vm.lastBackup.ok ? '<span class="tag err-tag" title="Last backup failed">backup failed</span>' : ''}</div>
+        <div class="specs">${vmSpecs(vm)}</div>
         ${userTags(vm)}
         ${linkChips(vm)}
         ${vm.notes ? `<div class="vm-notes" title="${esc(vm.notes)}">${esc(vm.notes.split('\n')[0])}</div>` : ''}

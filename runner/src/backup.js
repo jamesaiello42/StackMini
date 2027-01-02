@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { which, run, vmDir, sleep } from './util.js';
+import { which, run, vmDir, sleep, err } from './util.js';
 import { createVmDir, removeVmDir, freeBytes } from './storage.js';
 import { onDisk } from './durable.js';
 import { convert, roomCheck } from './imgconvert.js';
@@ -21,19 +21,19 @@ const activeByVm = new Map(); // vmId -> jobId
 
 export function checkDest(dest) {
   if (typeof dest !== 'string' || !path.isAbsolute(dest) || dest.split(/[\\/]/).includes('..')) {
-    throw Object.assign(new Error('Backup folder must be an absolute path'), { status: 400 });
+    throw err(400, 'Backup folder must be an absolute path');
   }
   try {
     fs.mkdirSync(dest, { recursive: true });
   } catch (e) {
-    throw Object.assign(new Error(`Can't use the backup folder ${dest} (${e.code || e.message}). Is its drive connected?`), { status: 400 });
+    throw err(400, `Can't use the backup folder ${dest} (${e.code || e.message}). Is its drive connected?`);
   }
   const probe = path.join(dest, `.vmm-write-test-${process.pid}`);
   try {
     fs.writeFileSync(probe, 'ok');
     fs.rmSync(probe);
   } catch (e) {
-    throw Object.assign(new Error(`Can't write to ${dest}: ${e.code || e.message}`), { status: 400 });
+    throw err(400, `Can't write to ${dest}: ${e.code || e.message}`);
   }
   let free = null;
   try {
@@ -75,7 +75,7 @@ const copyingLive = new Set(); // ids of the VMs whose disks QEMU is copying rig
 /** For what can't be done to a VM while QEMU copies its disks: saving its memory, and its snapshots. */
 export const isCopying = (id) => copyingLive.has(id);
 export function refuseWhileCopying(id) {
-  if (isCopying(id)) throw Object.assign(new Error("This VM is busy: it's being backed up. Try again when that has finished."), { status: 409 });
+  if (isCopying(id)) throw err(409, "This VM is busy: it's being backed up. Try again when that has finished.");
 }
 
 const TURNED_OFF = 'The VM was turned off before its disks were copied';
@@ -180,7 +180,7 @@ function removeCutOff(dest, id) {
 /** Start a backup job. spec = the VM's config from the web app (saved as vm.json). */
 export function startBackup(spec, { dest, keep = 7, compress = true }) {
   const id = spec.id;
-  if (activeByVm.has(id)) throw Object.assign(new Error('A backup of this VM is already running'), { status: 409 });
+  if (activeByVm.has(id)) throw err(409, 'A backup of this VM is already running');
   if (spec.engine !== 'tart' && crypt.isEncrypted(id)) crypt.passwordFor(id); // locked: 423
   checkDest(dest);
   const job = { id: crypto.randomBytes(4).toString('hex'), vmId: id, state: 'running', progress: 0, phase: 'starting', startedAt: new Date().toISOString() };
@@ -305,10 +305,10 @@ export function listBackups(dest) {
 
 function resolveSet(dest, rel) {
   // two plain path segments (<vm folder>/<timestamp>); each must start with a letter or digit, so never "." or ".."
-  if (!/^\w[\w.\-]*\/\w[\w.\-]*$/.test(rel || '')) throw Object.assign(new Error('bad backup path'), { status: 400 });
+  if (!/^\w[\w.\-]*\/\w[\w.\-]*$/.test(rel || '')) throw err(400, 'bad backup path');
   const p = path.join(dest, rel);
-  if (path.relative(dest, p).startsWith('..')) throw Object.assign(new Error('bad backup path'), { status: 400 });
-  if (!fs.existsSync(path.join(p, 'vm.json'))) throw Object.assign(new Error('backup not found'), { status: 404 });
+  if (path.relative(dest, p).startsWith('..')) throw err(400, 'bad backup path');
+  if (!fs.existsSync(path.join(p, 'vm.json'))) throw err(404, 'backup not found');
   return p;
 }
 
@@ -328,7 +328,7 @@ export function deleteBackup(dest, rel) {
 function refuseLinks(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     if (e.isDirectory()) refuseLinks(path.join(dir, e.name));
-    else if (!e.isFile()) throw Object.assign(new Error(`${e.name} in this backup is a link to something else, so it wasn't restored`), { status: 400 });
+    else if (!e.isFile()) throw err(400, `${e.name} in this backup is a link to something else, so it wasn't restored`);
   }
 }
 
@@ -344,7 +344,7 @@ export async function restoreBackup(dest, rel, spec) {
     const free = fs.existsSync(path.join(set, 'vm.tvm')) ? null : freeBytes(dir);
     if (free != null && free < need) {
       const gb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
-      throw Object.assign(new Error(`Not enough free space to restore this backup: it needs ${gb(need)}, ${gb(free)} is free`), { status: 409 });
+      throw err(409, `Not enough free space to restore this backup: it needs ${gb(need)}, ${gb(free)} is free`);
     }
     if (fs.existsSync(path.join(set, 'vm.tvm'))) {
       await run(which('tart'), ['import', path.join(set, 'vm.tvm'), `vmm-${spec.id}`]);

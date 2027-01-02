@@ -4,7 +4,7 @@ import * as cpulimit from './cpulimit.js';
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readPid, sleep, bad } from './util.js';
+import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readPid, sleep, bad, readJsonFile } from './util.js';
 import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
 import { persistentUsbArgs, unplugLiveUsb, plugLiveUsb } from './usb.js';
@@ -84,7 +84,7 @@ export function shareSlots(shares = []) {
     if (o.slot != null) continue;
     let k = 0;
     while (used.has(k)) k++;
-    if (k >= MAX_SHARES) throw Object.assign(new Error(`up to ${MAX_SHARES} shared folders`), { status: 400 });
+    if (k >= MAX_SHARES) throw bad(`up to ${MAX_SHARES} shared folders`);
     used.add(k);
     o.slot = k;
   }
@@ -230,7 +230,7 @@ export function buildArgs(spec, ctx) {
   a.push('-drive', `if=none,id=hd0,file=${p.disk},format=qcow2,discard=unmap,cache=writeback${enc}`);
   // IDE on 7 and older: the disk is the primary master, an extra disk the primary slave, the CDs
   // the secondary channel
-  if (legacy && (spec.disks || []).length > 1) throw Object.assign(new Error(`${LEGACY_NAME[legacy]} VMs use IDE, which has room for one extra disk`), { status: 400 });
+  if (legacy && (spec.disks || []).length > 1) throw bad(`${LEGACY_NAME[legacy]} VMs use IDE, which has room for one extra disk`);
   if (legacy) {
     a.push('-device', `ide-hd,bus=ide.0,unit=0,drive=hd0,bootindex=${diskIdx}${(win9x && ctx.geometry) || ''}`);
   } else if ((spec.diskBus || (isWin ? 'nvme' : 'virtio')) === 'nvme') {
@@ -316,7 +316,7 @@ export function buildArgs(spec, ctx) {
   }
   slots.sort((x, y) => x.slot - y.slot);
   for (const { sh, slot } of slots) {
-    if (!/^[\w-]{1,31}$/.test(sh.tag)) throw Object.assign(new Error('Share names use letters, digits, - and _ (up to 31)'), { status: 400 });
+    if (!/^[\w-]{1,31}$/.test(sh.tag)) throw bad('Share names use letters, digits, - and _ (up to 31)');
     const hostPath = String(sh.path).replace(/,/g, ',,'); // QEMU option syntax: a literal comma is ",,"
     a.push('-fsdev', `local,id=fs${slot},path=${hostPath},security_model=mapped-xattr${sh.readonly ? ',readonly=on' : ''}`,
       '-device', `virtio-9p-pci,id=share${slot},fsdev=fs${slot},mount_tag=${sh.tag},addr=0x${(SHARE_SLOT0 + slot).toString(16)}`);
@@ -349,7 +349,7 @@ async function checkInstallerCpu(spec) {
   if (!fresh) return;
   const name = path.basename(spec.iso);
   const want = spec.arch === 'aarch64' ? 'ARM64' : 'x64 (Intel/AMD)';
-  throw Object.assign(new Error(`${name} is an installer for ${isoArch === 'aarch64' ? 'ARM64' : 'x64 (Intel/AMD)'} PCs, but this VM is ${want}, so its firmware can't start it and you'd end up in the UEFI shell. Choose an ${want} ISO as the installer in Settings${spec.os === 'windows' && spec.arch === 'aarch64' ? ' (Windows 11 for ARM64 is at microsoft.com/software-download/windows11arm64)' : ''}, or untick "Boot from the installer ISO".`), { status: 409 });
+  throw err409(`${name} is an installer for ${isoArch === 'aarch64' ? 'ARM64' : 'x64 (Intel/AMD)'} PCs, but this VM is ${want}, so its firmware can't start it and you'd end up in the UEFI shell. Choose an ${want} ISO as the installer in Settings${spec.os === 'windows' && spec.arch === 'aarch64' ? ' (Windows 11 for ARM64 is at microsoft.com/software-download/windows11arm64)' : ''}, or untick "Boot from the installer ISO".`);
 }
 
 /** The UEFI firmware's code for a VM, with its variables in place, or null for a BIOS. */
@@ -388,19 +388,69 @@ async function tpmFor(spec, p, { bin, accel, password, had }) {
   return { tpm: tpmWarning ? false : await startTpm(p, password), tpmDevice, tpmWarning };
 }
 
+/**
+ * What this start gave the VM, kept beside it: a suspended state or a live snapshot only loads
+ * into the same hardware. plainArgs: args without the front ports and what only this start needs.
+ */
+function startRecord(spec, { args, plainArgs, bin, tpm, drivers, ghostShares }) {
+  return {
+    argsHash: argsHash(plainArgs),
+    baseHash: baseArgsHash(plainArgs),
+    loose: looseHashes(plainArgs),
+    nameless: namelessHashes(plainArgs),
+    usb: spec.usb || [],
+    drivers,
+    hardware: hardwareOf(args),
+    firmware: firmwareOf(spec),
+    shares: [...shareSlots(spec.shares).map(({ sh, slot }) => ({ tag: sh.tag, slot })), ...ghostShares],
+    tpm,
+    ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}),
+    bin: path.basename(bin),
+    ...(hasUsbSound(args) ? { usbSound: true } : {}),
+  };
+}
+
+/**
+ * The arguments that load a suspended VM's saved state: args when they describe the hardware it
+ * was suspended with. Throws when that has changed. argsWith(vdagent): builds args again.
+ */
+function argsLikeSaved(spec, { args, argsWith, saved, fronts, bin, shareChange }) {
+  // a live shared-folder change (sharesLive) may differ in its shared folders only
+  const fits = (now) => {
+    const loose = looseHashes(now);
+    if (saved?.nameless && saved.nameless[shareChange ? 'base' : 'args'] === namelessHashes(now)[shareChange ? 'base' : 'args']) return true;
+    return shareChange ? (saved?.baseHash && saved.baseHash === baseArgsHash(now)) || (saved?.loose && saved.loose.base === loose.base)
+      : saved?.argsHash === argsHash(now) || (saved?.loose && saved.loose.args === loose.args)
+        || (!!spec.looksLike && !!saved?.copy && saved.copy === copyHash(now, spec.id));
+  };
+  // moved to or from another drive since: the same hardware, with its sockets elsewhere
+  const fitsSaved = (list) => {
+    const now = withoutFronts(list, fronts);
+    return fits(now) || fits(withMovedSockets(now, spec.id));
+  };
+  // ARM VMs suspended before StackMini gave them the shared clipboard go on without it until their next real start
+  if (saved && !fitsSaved(args)) {
+    const without = argsWith(false);
+    if (fitsSaved(without)) args = without;
+  }
+  if (!saved || !fitsSaved(args) || saved.bin !== path.basename(bin)) {
+    throw err409("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh.");
+  }
+  return args;
+}
+
 /** like: what the VM had when a live snapshot was taken, for loading that: { machine, usb, drivers, tpm, shares, hardware, firmware } (samemachine.js). */
 async function launch(spec, { paused = false, shareChange = false, like = null } = {}) {
   const p = paths(spec.id);
   if (status(spec.id).running) return { ok: true, already: true };
   const resuming = fs.existsSync(p.state);
-  let saved = null;
-  if (resuming) try { saved = JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')); } catch {}
+  const saved = resuming ? readJsonFile(p.stateInfo) : null;
   const had = saved || like;
   // "At every start" may have been ticked or unticked since: that is for the next real start
   if (had?.usb) spec = { ...spec, usb: had.usb };
   // an isolated VM starts locked down, whatever its saved settings say (see isolation.js)
   if (spec.isolated) {
-    if (shareChange) throw Object.assign(new Error("This VM is isolated, so it can't have shared folders."), { status: 409 });
+    if (shareChange) throw err409("This VM is isolated, so it can't have shared folders.");
     spec = isolation.lockDown(spec);
   }
   const bin = which(BIN[spec.arch]);
@@ -422,7 +472,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   const netw = qemuNetwork(spec, forwardsString(spec, fronts));
   const extraNets = extraNetworks(spec);
   const wraps = [netw, ...extraNets].filter((n) => n.wrap);
-  if (wraps.length > 1) throw Object.assign(new Error('On a Mac, only one network card per VM can be bridged'), { status: 400 });
+  if (wraps.length > 1) throw bad('On a Mac, only one network card per VM can be bridged');
   if (!netw.wrap && wraps.length) netw.wrap = wraps[0].wrap;
   for (const n of [netw, ...extraNets]) if (n.hub) await internalHub(n.hub);
   for (const sh of spec.shares || []) {
@@ -452,27 +502,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   // Suspended earlier: load the saved memory instead of booting. The hardware must be exactly
   // what it was when the VM was suspended, or QEMU can't load the state.
   if (resuming) {
-    // a live shared-folder change (sharesLive) may differ in its shared folders only
-    const fits = (now) => {
-      const loose = looseHashes(now);
-      if (saved?.nameless && saved.nameless[shareChange ? 'base' : 'args'] === namelessHashes(now)[shareChange ? 'base' : 'args']) return true;
-      return shareChange ? (saved?.baseHash && saved.baseHash === baseArgsHash(now)) || (saved?.loose && saved.loose.base === loose.base)
-        : saved?.argsHash === argsHash(now) || (saved?.loose && saved.loose.args === loose.args)
-          || (!!spec.looksLike && !!saved?.copy && saved.copy === copyHash(now, spec.id));
-    };
-    // moved to or from another drive since: the same hardware, with its sockets elsewhere
-    const fitsSaved = (list) => {
-      const now = withoutFronts(list, fronts);
-      return fits(now) || fits(withMovedSockets(now, spec.id));
-    };
-    // ARM VMs suspended before StackMini gave them the shared clipboard go on without it until their next real start
-    if (saved && !fitsSaved(args)) {
-      const without = argsWith(false);
-      if (fitsSaved(without)) args = without;
-    }
-    if (!saved || !fitsSaved(args) || saved.bin !== path.basename(bin)) {
-      throw Object.assign(new Error("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh."), { status: 409 });
-    }
+    args = argsLikeSaved(spec, { args, argsWith, saved, fronts, bin, shareChange });
     args.push('-incoming', `file:${p.state}`);
   } else if (paused) {
     args.push('-S'); // CPUs stay stopped until told to run (used to load a snapshot first)
@@ -491,7 +521,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   if (block.warning && !warning) warning = block.warning;
   const cmd = [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify({ argsHash: argsHash(plainArgs), baseHash: baseArgsHash(plainArgs), loose: looseHashes(plainArgs), nameless: namelessHashes(plainArgs), usb: spec.usb || [], drivers: !!drivers.file, hardware: hardwareOf(args), firmware: firmwareOf(spec), shares: [...shareSlots(spec.shares).map(({ sh, slot }) => ({ tag: sh.tag, slot })), ...ghostShares], tpm: tpm && (tpmDevice || true), ...(spec.disguise ? { copy: copyHash(plainArgs, spec.id) } : {}), bin: path.basename(bin), ...(hasUsbSound(args) ? { usbSound: true } : {}) }));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify(startRecord(spec, { args, plainArgs, bin, tpm: tpm && (tpmDevice || true), drivers: !!drivers.file, ghostShares })));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);
@@ -510,7 +540,7 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   } catch (e) {
     closeFronts(spec.id);
     const taken = /host forwarding rule '(?:tcp|udp):[^:']*:(\d+)-/.exec(e.message);
-    if (taken) throw Object.assign(new Error(`Port ${taken[1]} is used by another program or VM. Choose another port under Forwarded ports.`), { status: 409 });
+    if (taken) throw err409(`Port ${taken[1]} is used by another program or VM. Choose another port under Forwarded ports.`);
     throw Object.assign(new Error(e.message.replace(/\s+/g, ' ').slice(0, 800)), e.status ? { status: e.status } : {});
   } finally {
     if (encrypted) fs.rmSync(keyFile, { force: true });
@@ -556,7 +586,7 @@ export function pausedAt(id) {
 
 export async function resume(id) {
   const p = paths(id);
-  if (!status(id).running) throw Object.assign(new Error('The VM is not running'), { status: 409 });
+  if (!status(id).running) throw err409('The VM is not running');
   await qmp(p.qmp, 'cont');
   fs.rmSync(p.paused, { force: true });
   diskErrors.delete(id); // still full? then it freezes again, and the next check says so
@@ -576,7 +606,7 @@ export const argsHash = (args) => crypto.createHash('sha256')
 export async function suspend(id) {
   const p = paths(id);
   const st = status(id);
-  if (!st.running) throw Object.assign(new Error('The VM is not running'), { status: 409 });
+  if (!st.running) throw err409('The VM is not running');
   if (crypt.isEncrypted(id)) throw err409("Encrypted VMs can't be suspended, because their memory would be saved to disk unencrypted. Shut it down instead.");
   const info = JSON.parse(fs.readFileSync(p.stateInfo + '.next', 'utf8'));
   const tmp = p.state + '.partial';
@@ -613,7 +643,7 @@ export async function suspend(id) {
       if (sound) await plugSound(s);
       await plugLiveUsb(s, liveUsb);
       if (!fs.existsSync(p.paused)) await s.cmd('cont').catch(() => {});
-      throw Object.assign(new Error(`Couldn't suspend the VM: ${whyNotSaved(e.message).replace(/\.$/, '')}. It's still running.`), { status: 409 });
+      throw err409(`Couldn't suspend the VM: ${whyNotSaved(e.message).replace(/\.$/, '')}. It's still running.`);
     }
     fs.writeFileSync(p.stateInfo, JSON.stringify({ ...info, suspendedAt: new Date().toISOString(), liveUsb }));
     fs.renameSync(tmp, p.state);
@@ -638,8 +668,7 @@ export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
   for (let i = 0; ; i++) {
     const st = await qmp(p.qmp, 'query-status').catch(() => null);
     if (st && st.status !== 'inmigrate') {
-      let liveUsb = [];
-      try { liveUsb = JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')).liveUsb || []; } catch {}
+      const liveUsb = readJsonFile(p.stateInfo)?.liveUsb || [];
       discardState(p);
       await restoreSound(p);
       const s = await QmpSession.open(p.qmp).catch((e) => console.error(`vm ${id}: couldn't look at its network cable: ${e.message}`));
@@ -726,7 +755,7 @@ function discardState(p) {
 
 /** Throw away a suspended VM's saved memory; the next start boots it fresh. */
 export function discardSuspend(id) {
-  if (status(id).running) throw Object.assign(new Error('The VM is running'), { status: 409 });
+  if (status(id).running) throw err409('The VM is running');
   discardState(paths(id));
   return { ok: true };
 }

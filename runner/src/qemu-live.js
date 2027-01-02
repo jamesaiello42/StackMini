@@ -2,7 +2,7 @@
 import * as cpulimit from './cpulimit.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { which, run, dataPath, pidAlive, readPid, tailFile, sleep } from './util.js';
+import { which, run, dataPath, pidAlive, readPid, tailFile, sleep, err } from './util.js';
 import { qmp, QmpSession } from './qmp.js';
 import { restoreInternalHubs } from './network.js';
 import { restoreFronts } from './fronts.js';
@@ -12,7 +12,7 @@ import { paths, monitorSock, status, err409, diskErrors } from './qemu-paths.js'
 // ---------- pause / resume / suspend ----------
 export async function pause(id) {
   const p = paths(id);
-  if (!status(id).running) throw Object.assign(new Error('The VM is not running'), { status: 409 });
+  if (!status(id).running) throw err409('The VM is not running');
   await qmp(p.qmp, 'stop');
   fs.writeFileSync(p.paused, '');
   return { ok: true };
@@ -53,11 +53,11 @@ export async function changeMedia(id, slot, iso) {
   try {
     const block = (await s.cmd('query-block')).find((b) => b.device === drive);
     if (!block) {
-      throw Object.assign(new Error('This VM was started before StackMini could change discs while running. Shut it down and start it again once, or change the disc while it is off.'), { status: 409 });
+      throw err409('This VM was started before StackMini could change discs while running. Shut it down and start it again once, or change the disc while it is off.');
     }
     if (iso) {
       const file = dataPath(iso);
-      if (!fs.existsSync(file)) throw Object.assign(new Error(`ISO not found: ${path.basename(file)}`), { status: 404 });
+      if (!fs.existsSync(file)) throw err(404, `ISO not found: ${path.basename(file)}`);
       // force: a Linux guest locks the tray while it has the old disc mounted
       await s.cmd('blockdev-change-medium', { device: drive, filename: file, format: 'raw', 'read-only-mode': 'read-only', force: true });
     } else {

@@ -2,7 +2,7 @@
 import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { which, run, dataPath } from './util.js';
+import { which, run, dataPath, err } from './util.js';
 import { buildSeed } from './cloudinit.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
 import { saveUnattend, legacyWindows } from './windrivers.js';
@@ -143,12 +143,12 @@ export async function diskSizes(id) {
 export async function resizeDisk(id, diskGB, diskId = null) {
   requireStopped(id, 'resize its disk');
   const file = diskId ? extraDiskFile(id, checkDiskId(diskId)) : paths(id).disk;
-  if (!fs.existsSync(file)) throw Object.assign(new Error('No such disk'), { status: 404 });
+  if (!fs.existsSync(file)) throw err(404, 'No such disk');
   await crypt.withKey(id, (k) => run(which('qemu-img'), ['resize', ...(k ? k.objects : []), ...crypt.imgArgs(k, file), `${parseInt(diskGB, 10)}G`]));
 }
 
 function checkDiskId(diskId) {
-  if (!DISK_ID_RE.test(diskId || '')) throw Object.assign(new Error('bad disk id'), { status: 400 });
+  if (!DISK_ID_RE.test(diskId || '')) throw err(400, 'bad disk id');
   return diskId;
 }
 
@@ -156,7 +156,7 @@ function checkDiskId(diskId) {
 export async function addDisk(id, { diskId, sizeGB, source } = {}) {
   requireStopped(id, 'add a disk');
   const file = extraDiskFile(id, checkDiskId(diskId));
-  if (fs.existsSync(file)) throw Object.assign(new Error('That disk already exists'), { status: 409 });
+  if (fs.existsSync(file)) throw err409('That disk already exists');
   ensureVmDir(id);
   const img = which('qemu-img');
   const size = Math.max(1, Math.min(4096, parseInt(sizeGB, 10) || 16));
@@ -165,7 +165,7 @@ export async function addDisk(id, { diskId, sizeGB, source } = {}) {
     const kc = k ? k.create : [];
     if (source) {
       const src = dataPath(source);
-      if (!fs.existsSync(src)) throw Object.assign(new Error(`Image not found: ${path.basename(src)}`), { status: 404 });
+      if (!fs.existsSync(src)) throw err(404, `Image not found: ${path.basename(src)}`);
       await diskFromImage(k, src, file, size);
     } else {
       // half a disk would keep this place taken for good
