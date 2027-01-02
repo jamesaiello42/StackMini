@@ -39,6 +39,7 @@ export const lanFails = new Set(); // VMs whose Remote Desktop the runner can't 
 export const diskFiles = new Set(); // "<VM id> <disk id>" of disk files that the VM list doesn't know
 export const noFiles = new Set(); // VM ids whose folder isn't there
 export const startFails = new Map(); // VM id -> status the runner answers a start with
+export const discFails = new Set(); // VM ids whose second CD drive takes no disc
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-test-'));
@@ -142,7 +143,9 @@ before(async () => {
         return res.end(JSON.stringify({ error: "This VM is busy: it's taking a snapshot. Try again when that has finished." }));
       }
       else if (m && req.url.endsWith('/rdp/lan') && lanFails.has(m[1]) && JSON.parse(body).on) { res.writeHead(502, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no network' })); }
+      else if (/\/media$/.test(req.url) && [...discFails].some((id) => req.url.includes(id)) && JSON.parse(body).slot === 1) { res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'The drive is jammed' })); }
       else if (m && m[2] === 'start' && startFails.has(m[1])) { res.writeHead(startFails.get(m[1]), { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no start' })); }
+      else if (m && m[2] === 'start' && busyPorts.includes(JSON.parse(body || '{}').rdp?.port)) { res.writeHead(409, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: `Port ${JSON.parse(body).rdp.port} is used by another program or VM. Choose another port under Forwarded ports.` })); }
       else if (m && m[2] === 'start') { running.add(m[1]); suspended.delete(m[1]); }
       else if (m && m[2] === 'stop') running.delete(m[1]);
       else if (m && m[2] === 'pause') paused.add(m[1]);

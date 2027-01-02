@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { PROFILES } from './catalog.js';
 import {
   RUNNER_URL, RUNNER_TOKEN, LONG, OLD_WINDOWS, db, saveDb, vmOf, runner, specFor, actionOf, wrap, bad,
-  audit, qemuVmFor, refuseIfLocked, isBusy, SUSPEND_MS, statusOf,
+  audit, qemuVmFor, refuseIfLocked, isBusy, SUSPEND_MS, statusOf, startWith, refuseWhileStarting,
 } from './core.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { library, refreshLibrary, inLibrary, ensureVirtioDrivers, VIRTIO_WAIT } from './library.js';
@@ -56,7 +56,7 @@ vmsRoutes.post('/api/vms', wrap(async (req, res) => {
   saveDb();
   const fetchingDrivers = await ensureVirtioDrivers(vm);
   if (req.body.start) {
-    await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm)).catch((e) => { vm.startError = e.message; saveDb(); });
+    await startWith(vm).catch((e) => { vm.startError = e.message; saveDb(); });
   }
   res.json({ ...(await withStatus(vm)), ...(fetchingDrivers ? { warning: VIRTIO_WAIT } : {}) });
 }));
@@ -182,8 +182,8 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
   const before = structuredClone(vm);
   const next = validateVm(changes, vm);
   const changed = (k) => changes[k] !== undefined && asText(orDefault(vm, k, next[k])) !== asText(orDefault(vm, k, vm[k]));
-  const hwChanged = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated', 'reachMac']
-    .some(changed);
+  const newHardware = ['cpus', 'memoryMB', 'diskGB', 'firmware', 'nic', 'display', 'diskBus', 'cdBus', 'tpm', 'secureBoot', 'portForwards', 'network', 'audio', 'clipboard', 'bootMenu', 'nics', 'monitors', 'screen', 'rdp', 'winVersion', 'isolated', 'reachMac']
+    .filter(changed);
   // shared folders can change while a Linux VM runs (the runner says when they can't)
   const sharesChanged = changed('shares') && JSON.stringify((next.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly])) !== JSON.stringify((vm.shares || []).map(({ tag, path: p, readonly }) => [tag, p, !!readonly]));
   // new shared folders must exist on the host (checked by the runner, which sees the host's disk)
@@ -191,11 +191,13 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
     if (!(vm.shares || []).some((o) => o.path === sh.path)) await runner('POST', '/api/shares/check', { path: sh.path });
   }
   const st = await withStatus(vm);
-  if (hwChanged && st.status.running) throw bad('Stop the VM before changing its hardware', 409);
+  if (newHardware.length && st.status.running) throw bad('Stop the VM before changing its hardware', 409);
   if (sharesChanged && st.status.suspended) throw bad('This VM is suspended. Start it (or discard its saved state) before you change its shared folders.', 409);
   if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
   if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
   let live = null;
+  // what a running VM already has is saved at once: a later step can fail
+  const done = (...keys) => { for (const k of keys) vm[k] = next[k]; saveDb(); };
   if (sharesChanged && st.status.running) {
     if (vm.engine !== 'qemu') throw bad("macOS and Rosetta VMs (Tart) get their shared folders when they start. Shut the VM down to change them.", 409);
     if (vm.os === 'windows') throw bad('Windows has no driver for this kind of shared folder. Shut the VM down to change them.', 409);
@@ -203,24 +205,36 @@ vmsRoutes.patch('/api/vms/:id', wrap(async (req, res) => {
     audit(req, 'shares-live', vm, { added: (live.added || []).map((a) => a.tag), removed: live.removed || [] });
     // the runner may move a new folder to another slot (a removed one's stays taken until restart)
     for (const sh of next.shares || []) if (Number.isInteger(live.slots?.[sh.tag])) sh.slot = live.slots[sh.tag];
+    done('shares');
   }
   const mediaChanged = ['iso', 'extraIso'].filter((k) => changes[k] !== undefined && (next[k] || null) !== (vm[k] || null));
   const usbChanged = changes.usb !== undefined && JSON.stringify(next.usb) !== JSON.stringify(vm.usb);
-  if (st.status.suspended && (hwChanged || mediaChanged.length || usbChanged)) {
+  // what would keep it from going on can change: a disc that's gone from the library, a port that another
+  // program has now, and the Mac's network connection that it's bridged to
+  const sameNetwork = asText({ ...vm.network, iface: null }) === asText({ ...next.network, iface: null });
+  if (st.status.suspended && (newHardware.some((k) => k !== 'portForwards' && !(k === 'network' && sameNetwork)) || mediaChanged.some((k) => next[k]) || usbChanged)) {
     throw bad('This VM is suspended. Start it (or discard its saved state) before you change its hardware or discs.', 409);
   }
+  const forNextStart = !st.status.running && (newHardware.length || sharesChanged || mediaChanged.length);
+  if (forNextStart) refuseWhileStarting(vm);
   // a running QEMU VM gets the new disc right away
   if (st.status.running && vm.engine === 'qemu') {
-    for (const k of mediaChanged) await runner('POST', `/api/vms/${vm.id}/media`, { slot: k === 'extraIso' ? 1 : 0, iso: next[k] ? `isos/${next[k]}` : null });
+    for (const k of mediaChanged) {
+      await runner('POST', `/api/vms/${vm.id}/media`, { slot: k === 'extraIso' ? 1 : 0, iso: next[k] ? `isos/${next[k]}` : null });
+      done(k);
+    }
   }
   // the CPU limit changes on a running VM right away
   const cpuChanged = ['cpuCap', 'cpuPriority'].some((k) => changes[k] !== undefined && next[k] !== vm[k]);
   if (cpuChanged && st.status.running && vm.engine === 'qemu') {
     await runner('POST', `/api/vms/${vm.id}/cpu-limit`, { cap: next.cpuCap || 100, priority: next.cpuPriority || 'normal' });
+    done('cpuCap', 'cpuPriority');
   }
-  if (next.diskGB < vm.diskGB) throw bad('Disks can only grow, not shrink');
-  if (next.diskGB > vm.diskGB && vm.template) throw bad('Convert the template back to a VM to grow its disk');
-  if (next.diskGB > vm.diskGB && vm.engine === 'qemu') await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: next.diskGB });
+  if (next.diskGB > vm.diskGB && vm.engine === 'qemu') {
+    await runner('POST', `/api/vms/${vm.id}/resize`, { diskGB: next.diskGB });
+    done('diskGB');
+    if (forNextStart) refuseWhileStarting(vm); // since then
+  }
   // only what this request changed: a backup or another page may have changed the rest meanwhile
   for (const k of Object.keys(next)) if (JSON.stringify(next[k]) !== JSON.stringify(before[k])) vm[k] = next[k];
   saveDb();
@@ -284,11 +298,22 @@ export async function startVm(vm) {
   if (vm.template) throw bad('Templates can\'t be started. Deploy a VM from it instead.', 409);
   if (vm.exportJob?.state === 'running') throw bad('The VM is being exported. Wait for the export to finish before starting it.', 409);
   await refreshLibrary();
-  if (vm.iso && library.known && !inLibrary(vm.iso)) throw bad(`ISO ${vm.iso} no longer exists; detach it in settings`);
+  const gone = library.known && [vm.iso, vm.extraIso].find((f) => f && !inLibrary(f));
+  if (gone) throw bad(`ISO ${gone} no longer exists; detach it in settings`);
   const fetchingDrivers = vm.iso && vm.bootFromCd !== false ? await ensureVirtioDrivers(vm) : false;
+  const start = () => startWith(vm);
   let started;
+  let newPort = null;
   try {
-    started = await runner('POST', `/api/vms/${vm.id}/start`, specFor(vm));
+    started = await start().catch(async (e) => {
+      // nobody can choose the port of Remote Desktop: StackMini did, so it finds another one
+      const { port } = vm.rdp || {};
+      if (!vm.rdp?.enabled || !port || !e.message.startsWith(`Port ${port} is used`)) throw e;
+      vm.rdp = { ...vm.rdp, port: freePort(port + 1, await takenPorts([port + 1])) };
+      saveDb();
+      newPort = `Another program uses port ${port}, so Remote Desktop has port ${vm.rdp.port} now. Download the .rdp file again if you use one.`;
+      return start();
+    });
   } catch (e) {
     // locked is not a failure: the page asks for the password and starts the VM again. Nor is busy: just too early
     if (e.status === 423) delete vm.startError; else if (!isBusy(e)) vm.startError = e.message;
@@ -297,7 +322,7 @@ export async function startVm(vm) {
   }
   delete vm.startError;
   vm.lastAction = { action: 'start', at: new Date().toISOString() };
-  return { warning: (fetchingDrivers ? VIRTIO_WAIT : started?.warning) || null };
+  return { warning: [newPort, fetchingDrivers ? VIRTIO_WAIT : started?.warning].filter(Boolean).join(' ') || null };
 }
 
 vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'), wrap(async (req, res) => {

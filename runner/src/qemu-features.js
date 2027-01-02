@@ -33,34 +33,32 @@ export function accelFor(guestArch) {
   return 'tcg';
 }
 
-const deviceCache = new Map();
+const said = new Map(); // question -> { version, text }
+/**
+ * What this QEMU binary answers to a "help" question, asked once. Homebrew puts a new QEMU at the same path, so
+ * it's asked again when the file changed; and an answer that never came (the first start of a new program can
+ * take long on a Mac) isn't kept, or its devices would be missing until StackMini restarts.
+ */
+function help(bin, args) {
+  const key = [bin, ...args].join('\0');
+  let version = '';
+  try { const st = fs.statSync(bin); version = `${fs.realpathSync(bin)} ${st.mtimeMs} ${st.size}`; } catch { /* gone: asking says so */ }
+  const known = said.get(key);
+  if (known?.version === version) return known.text;
+  const r = spawnSync(bin, args, { encoding: 'utf8', timeout: 10000 });
+  const text = `${r.stdout || ''}${r.stderr || ''}`;
+  if (!r.error && !r.signal) said.set(key, { version, text });
+  return text;
+}
+
 /** Whether this QEMU binary has a -device of that name. */
-export function deviceSupported(bin, name) {
-  if (!deviceCache.has(bin)) {
-    const r = spawnSync(bin, ['-device', 'help'], { encoding: 'utf8', timeout: 10000 });
-    deviceCache.set(bin, new Set([...`${r.stdout}${r.stderr}`.matchAll(/name "([^"]+)"/g)].map((m) => m[1])));
-  }
-  return deviceCache.get(bin).has(name);
-}
+export const deviceSupported = (bin, name) => help(bin, ['-device', 'help']).includes(`name "${name}"`);
 
-const propCache = new Map();
 /** Whether a -device has a property of that name (e.g. tpm-tis-device's "ppi", added in QEMU 10). */
-export function deviceHasProp(bin, dev, prop) {
-  const k = `${bin}\0${dev}`;
-  if (!propCache.has(k)) {
-    const r = spawnSync(bin, ['-machine', 'none', '-device', `${dev},help`], { encoding: 'utf8', timeout: 10000 });
-    propCache.set(k, new Set([...`${r.stdout}${r.stderr}`.matchAll(/^\s*([\w-]+)=/gm)].map((m) => m[1])));
-  }
-  return propCache.get(k).has(prop);
-}
+export const deviceHasProp = (bin, dev, prop) => [...help(bin, ['-machine', 'none', '-device', `${dev},help`]).matchAll(/^\s*([\w-]+)=/gm)].some((m) => m[1] === prop);
 
-const vdagentCache = new Map();
-/** Does this QEMU build have the qemu-vdagent chardev (needs SPICE protocol headers at build time)? */
-export function vdagentSupported(bin) {
-  if (!vdagentCache.has(bin)) {
-    // without a machine, QEMU for ARM only answers "No machine specified": it has no default one
-    const r = spawnSync(bin, ['-machine', 'none', '-chardev', 'help'], { encoding: 'utf8', timeout: 10000 });
-    vdagentCache.set(bin, /qemu-vdagent/.test(`${r.stdout}${r.stderr}`));
-  }
-  return vdagentCache.get(bin);
-}
+/**
+ * Does this QEMU build have the qemu-vdagent chardev (needs SPICE protocol headers at build time)?
+ * Without a machine, QEMU for ARM only answers "No machine specified": it has no default one.
+ */
+export const vdagentSupported = (bin) => help(bin, ['-machine', 'none', '-chardev', 'help']).includes('qemu-vdagent');

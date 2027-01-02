@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { parseCpuTime, parseVmStat, parseMeminfo } from '../src/stats.js';
+import { spawn, spawnSync } from 'node:child_process';
+import { parseCpuTime, parseVmStat, parseMeminfo, processStats, hostStats } from '../src/stats.js';
 
 test('ps cpu time parsing (Linux and macOS formats)', () => {
   assert.equal(parseCpuTime('00:01:05'), 65);
@@ -47,6 +47,25 @@ test('CPU limit: a capped process gets about its share, and is never left stoppe
     assert.notEqual(fs.existsSync(`/proc/${child.pid}/stat`) ? fs.readFileSync(`/proc/${child.pid}/stat`, 'utf8').split(' ')[2] : 'R', 'T');
   } finally {
     child.kill('SIGKILL');
+  }
+});
+
+test('CPU: a second question right after the first gets the same answer, not 0% or 140%', async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => { const until = Date.now() + 40; while (Date.now() < until); }, 80)']);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const ask = async () => ({ vm: (await processStats([child.pid]))[child.pid].cpuPct, host: hostStats().cpuPct });
+  try {
+    await wait(300);
+    assert.equal((await ask()).vm, null, 'nothing to compare with yet');
+    await wait(1100);
+    const first = await ask();
+    assert.ok(first.vm > 15 && first.vm < 90, `about half a CPU, not ${first.vm}%`);
+    for (let i = 0; i < 5; i++) {
+      await wait(7);
+      assert.deepEqual(await ask(), first);
+    }
+  } finally {
+    child.kill();
   }
 });
 
@@ -418,4 +437,16 @@ test('files in a VM: also listed where find has no -printf (Alpine)', async (t) 
   const none = ask(path.join(dir, 'none'));
   assert.equal(none.status, 1);
   assert.match(none.stderr, /No such folder/);
+});
+
+test('bridged VM: its address is the one on the network, not one that its system made up or its containers use', async () => {
+  const { agentAddress } = await import('../src/network.js');
+  const mac = '52:54:00:ab:0c:0e';
+  const card = (name, hw, ...ips) => ({ name, 'hardware-address': hw, 'ip-addresses': ips.map((ip) => ({ 'ip-address-type': ip.includes(':') ? 'ipv6' : 'ipv4', 'ip-address': ip })) });
+  const lo = card('lo', '00:00:00:00:00:00', '127.0.0.1');
+  const docker = card('docker0', '02:42:00:00:00:01', '172.17.0.1');
+  assert.equal(agentAddress([lo, docker, card('eth0', mac, 'fe80::1', '192.168.1.57')], mac), '192.168.1.57');
+  assert.equal(agentAddress([lo, card('Ethernet', mac, '169.254.10.20')], mac), null, 'the router has not answered yet');
+  assert.equal(agentAddress([lo, { name: 'eth0', 'hardware-address': mac }, card('br0', mac, '192.168.1.58')], mac), '192.168.1.58', 'a bridge in the VM has the address');
+  assert.equal(agentAddress([card('Loopback Pseudo-Interface 1', undefined, '127.0.0.1'), card('Ethernet', '52:54:00:00:00:01', '192.168.1.59')], mac), '192.168.1.59');
 });

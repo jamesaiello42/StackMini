@@ -119,6 +119,77 @@ test('a disc whose drive is away: other settings can be saved and it stays chose
   } finally { fs.renameSync(`${file}.away`, file); }
 });
 
+test('a suspended VM whose ISO was deleted, or whose port was taken: change that, and the VM goes on', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'disc-gone', os: 'linux', diskGB: 4, iso: 'test.iso', extraIso: 'test.iso' })).json();
+  const file = path.join(dataDir, 'isos', 'test.iso');
+  assert.equal((await api('POST', `/api/vms/${vm.id}/start`)).status, 200);
+  assert.equal((await api('POST', `/api/vms/${vm.id}/suspend`)).status, 200);
+  fs.renameSync(file, `${file}.away`);
+  try {
+    for (const drive of ['iso', 'extraIso']) {
+      const r = await api('POST', `/api/vms/${vm.id}/start`);
+      assert.equal(r.status, 400);
+      assert.match((await r.json()).error, /test\.iso no longer exists/);
+      const ejected = await api('PATCH', `/api/vms/${vm.id}`, { [drive]: null });
+      assert.equal(ejected.status, 200);
+      assert.equal((await ejected.json()).status.suspended, true, 'its memory is still there');
+    }
+    const portForwards = [{ proto: 'tcp', host: 24681, guest: 80 }];
+    assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { portForwards })).status, 200);
+    assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { portForwards, memoryMB: 3000 })).status, 409, 'real hardware still waits');
+    assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { network: { mode: 'bridged', iface: 'en1' } })).status, 409, 'another kind of network too');
+    assert.equal((await api('POST', `/api/vms/${vm.id}/start`)).status, 200);
+  } finally {
+    fs.renameSync(`${file}.away`, file);
+    await api('POST', `/api/vms/${vm.id}/stop`, { force: true });
+  }
+});
+
+test('settings saved while a machine is being started: not its hardware, or it could not go on after a suspend', async () => {
+  const vm = await make();
+  const handlers = runner.listeners('request');
+  runner.removeAllListeners('request');
+  let go;
+  const held = new Promise((asked) => {
+    runner.on('request', (req, res) => {
+      const pass = () => handlers.forEach((h) => h(req, res));
+      if (!req.url.startsWith(`/api/vms/${vm.id}/start`)) return pass();
+      go = pass;
+      return asked();
+    });
+  });
+  const save = (changes) => api('PATCH', `/api/vms/${vm.id}`, changes);
+  try {
+    const start = api('POST', `/api/vms/${vm.id}/start`);
+    await held;
+    for (const changes of [{ memoryMB: 2048 }, { iso: 'test.iso' }, { diskGB: 6 }]) {
+      const r = await save(changes);
+      assert.equal(r.status, 409, JSON.stringify(changes));
+      assert.match((await r.json()).error, /^This VM is busy: it's being started/);
+    }
+    assert.equal((await save({ notes: 'on its way' })).status, 200);
+    go();
+    assert.equal((await start).status, 200);
+    const now = await (await api('GET', `/api/vms/${vm.id}`)).json();
+    assert.deepEqual([now.memoryMB, now.iso ?? null, now.diskGB, now.notes], [1024, null, 5, 'on its way']);
+  } finally {
+    runner.removeAllListeners('request');
+    for (const h of handlers) runner.on('request', h);
+    await api('POST', `/api/vms/${vm.id}/stop`, { force: true });
+  }
+  assert.equal((await save({ memoryMB: 2048 })).status, 200);
+});
+
+test("a suspended bridged VM can move to the Mac's other network connection", async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'other-net', os: 'linux', diskGB: 4, network: { mode: 'bridged', iface: 'en0' } })).json();
+  await api('POST', `/api/vms/${vm.id}/start`);
+  await api('POST', `/api/vms/${vm.id}/suspend`);
+  const r = await api('PATCH', `/api/vms/${vm.id}`, { network: { mode: 'bridged', iface: 'en1' } });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).network.iface, 'en1');
+  assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { network: { mode: 'nat' } })).status, 409);
+});
+
 test('a copied port never goes past 65535', async () => {
   // the web app's files make their data folder when they are loaded: a scratch one, never the real one
   process.env.DATA_DIR = path.join(dataDir, 'ports-test');

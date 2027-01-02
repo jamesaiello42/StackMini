@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { calls, bodies, api, dataDir, running, diskFiles } from './web-app.js';
+import { calls, bodies, api, dataDir, running, diskFiles, discFails } from './web-app.js';
 
 test('x86 apps (Rosetta): a Linux VM on Tart, with its limits', async () => {
   // the fake runner has no Tart, so Quick create says what's missing
@@ -231,6 +231,20 @@ test('discs: changed live while running, saved for the next start while stopped'
   assert.equal(r.iso, null);
   assert.equal((await api('PATCH', `/api/vms/${vm.id}`, { iso: 'nope.iso' })).status, 400);
   await api('POST', `/api/vms/${vm.id}/stop`);
+});
+
+test('what reached a running VM is saved, also when a later part of the same save fails', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 't-partly', os: 'linux' })).json();
+  await api('POST', `/api/vms/${vm.id}/start`);
+  discFails.add(vm.id);
+  const r = await api('PATCH', `/api/vms/${vm.id}`, { shares: [{ tag: 'code', path: '/Users/me/code' }], iso: 'test.iso', extraIso: 'test.iso', notes: 'new' });
+  assert.match((await r.json()).error, /jammed/);
+  const now = (await (await api('GET', '/api/vms')).json()).find((v) => v.id === vm.id);
+  assert.deepEqual(now.shares.map((x) => x.tag), ['code']);
+  assert.equal(now.iso, 'test.iso');
+  assert.deepEqual([now.extraIso ?? null, now.notes || ''], [null, ''], 'the rest is as it was');
+  await api('POST', `/api/vms/${vm.id}/stop`);
+  await api('DELETE', `/api/vms/${vm.id}?permanent=1`);
 });
 
 test('storage locations are kept by the runner; paths are checked', async () => {

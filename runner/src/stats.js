@@ -3,8 +3,11 @@ import os from 'node:os';
 import fs from 'node:fs';
 import { run } from './util.js';
 
-const last = new Map(); // pid -> { cpuSec, at }
-let lastHost = null;
+// The page and the usage history both ask. So close to the last measurement that one is given again:
+// over a few milliseconds a CPU seems to do nothing at all, or far more than it can.
+const MEASURE_MS = 1000;
+const last = new Map(); // pid -> { cpuSec, at, cpuPct }
+let lastHost = null; // { idle, all, at, cpuPct }
 
 /** "1-02:03:04", "02:03:04", "03:04.56" -> seconds */
 export function parseCpuTime(s) {
@@ -48,12 +51,15 @@ export async function processStats(pids) {
       if (pid) rows.push({ pid, cpuSec: parseCpuTime(time), rssKB: parseInt(rss, 10) || 0 });
     }
   }
-  const now = Date.now();
+  const now = performance.now(); // not the time of day: that can be set back
   for (const { pid, cpuSec, rssKB } of rows) {
     const prev = last.get(pid);
-    const cpuPct = prev && now > prev.at ? Math.max(0, ((cpuSec - prev.cpuSec) / ((now - prev.at) / 1000)) * 100) : null;
-    last.set(pid, { cpuSec, at: now });
-    out[pid] = { cpuPct: cpuPct == null ? null : Math.round(cpuPct * 10) / 10, rssMB: Math.round(rssKB / 1024) };
+    let cpuPct = prev ? prev.cpuPct : null;
+    if (!prev || now - prev.at >= MEASURE_MS) {
+      if (prev) cpuPct = Math.round(Math.max(0, ((cpuSec - prev.cpuSec) / ((now - prev.at) / 1000)) * 100) * 10) / 10;
+      last.set(pid, { cpuSec, at: now, cpuPct });
+    }
+    out[pid] = { cpuPct, rssMB: Math.round(rssKB / 1024) };
   }
   return out;
 }
@@ -121,9 +127,12 @@ export function hostStats() {
     a.all += t.user + t.nice + t.sys + t.idle + t.irq;
     return a;
   }, { idle: 0, all: 0 });
-  let cpuPct = null;
-  if (lastHost && tot.all > lastHost.all) cpuPct = Math.round((1 - (tot.idle - lastHost.idle) / (tot.all - lastHost.all)) * 1000) / 10;
-  lastHost = tot;
+  const now = performance.now(); // not the time of day: that can be set back
+  let cpuPct = lastHost ? lastHost.cpuPct : null;
+  if (!lastHost || now - lastHost.at >= MEASURE_MS) {
+    if (lastHost && tot.all > lastHost.all) cpuPct = Math.round((1 - (tot.idle - lastHost.idle) / (tot.all - lastHost.all)) * 1000) / 10;
+    lastHost = { ...tot, at: now, cpuPct };
+  }
   return {
     cpuPct,
     load: os.loadavg().map((x) => Math.round(x * 100) / 100),

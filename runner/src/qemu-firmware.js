@@ -83,8 +83,23 @@ export function findFirmware(arch, bin) {
 
 const fwKindFile = (p) => path.join(p.dir, 'efi-firmware.txt');
 /** Which firmware the VM's UEFI variables belong to: 'secure' or 'standard'. */
-function varsKind(p) {
+export function varsKind(p) {
   try { return fs.readFileSync(fwKindFile(p), 'utf8').trim() || 'standard'; } catch { return 'standard'; }
+}
+
+/** Puts other UEFI variables (the bytes) in place: those of a snapshot, which can be another firmware's than the ones there. */
+export function putVars(p, bytes, kind) {
+  const have = varsKind(p);
+  // like ensureVars: the others stay for when Secure Boot is switched back
+  if (have !== kind && fs.existsSync(p.vars)) copyWhole(p.vars, path.join(p.dir, `efi-vars.${have}.fd`));
+  writeWhole(p.vars, bytes);
+  if (have !== kind) writeWhole(fwKindFile(p), kind);
+}
+
+/** What this VM starts with: 'secure' (UEFI with Secure Boot), 'standard' (without it) or 'bios'. */
+export function firmwareOf(spec) {
+  if (spec.arch !== 'aarch64' && spec.firmware !== 'uefi') return 'bios';
+  return secureBootOf(spec) && secureFirmware(spec.arch) ? 'secure' : 'standard';
 }
 
 export function ensureVars(p, fw, kind = 'standard') {

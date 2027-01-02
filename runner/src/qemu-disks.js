@@ -255,10 +255,11 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
       if (encrypted) {
         crypt.markEncrypted(spec.id, true);
         crypt.remember(spec.id, password);
-        if (fs.existsSync(src.tpmDir)) fs.cpSync(src.tpmDir, dst.tpmDir, { recursive: true, filter: (f) => !/\.(sock|pid|lock)$/.test(f) });
       }
     }
     if (fs.existsSync(src.vars)) fs.copyFileSync(src.vars, dst.vars);
+    // without the keys in it, Windows asks for the BitLocker recovery key and forgets the PIN
+    if (fs.existsSync(src.tpmDir)) fs.cpSync(src.tpmDir, dst.tpmDir, { recursive: true, filter: (f) => !/\.(sock|pid|lock)$/.test(f) });
     for (const f of ['efi-firmware.txt', 'efi-vars.standard.fd', 'efi-vars.secure.fd']) {
       if (fs.existsSync(path.join(src.dir, f))) fs.copyFileSync(path.join(src.dir, f), path.join(dst.dir, f));
     }

@@ -35,6 +35,15 @@ export const err = (status, message) => Object.assign(new Error(message), { stat
 /** The same for a request that can't be done as asked: 400, unless another status says it better. */
 export const bad = (message, status = 400) => err(status, message);
 
+/** QEMU's "Could not open backing file", said in words: a linked VM only has its changes, and the rest is on its template's disk. */
+export function templateMissing(said) {
+  const file = /Could not open backing file: Could not open '([^']+)': No such file/.exec(said)?.[1];
+  if (!file) return null;
+  let dir = path.dirname(file);
+  try { dir = fs.readlinkSync(dir); } catch { /* it isn't on another drive */ }
+  return err(409, `This VM is linked to a template, and the template's disk isn't there: ${path.join(dir, path.basename(file))}. Connect its drive, or put the file back.`);
+}
+
 export function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
     execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, ...opts }, (err, stdout, stderr) => {
@@ -42,7 +51,7 @@ export function run(cmd, args, opts = {}) {
         err.message = `${path.basename(cmd)} failed: ${(stderr || '').trim() || err.message}`;
         err.stdout = stdout;
         err.stderr = stderr;
-        return reject(err);
+        return reject(templateMissing(stderr) || err);
       }
       resolve({ stdout, stderr });
     });

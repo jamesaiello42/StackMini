@@ -87,7 +87,7 @@ services:
       POSTGRES_DB: immich
       POSTGRES_INITDB_ARGS: --data-checksums
     volumes:
-      - ./database:/var/lib/postgresql/data
+      - ./database:/var/lib/postgresql
     shm_size: 128mb
     restart: unless-stopped
 `, { secrets: ['DB_PASSWORD'] }),

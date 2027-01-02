@@ -12,14 +12,14 @@ export const addressUnseenHint = (vm) => vm.status?.ipUnconfirmed ? ADDRESS_SILE
 export const diskErrorHint = (s) => (s.diskError === 'full' ? 'The drive with this VM\'s disk is full, so the VM is frozen to keep its files safe. Free some space on the drive, then click Resume: it carries on where it was.'
   : 'This VM\'s disk couldn\'t be written, so the VM is frozen to keep its files safe. Check that its drive is connected, then click Resume: it carries on where it was.');
 export const noAddressHint = (vm) => `This ${vm.os === 'linux' ? 'Linux VM (x86 apps, Rosetta)' : 'macOS VM'} ${NO_ADDRESS_TEXT}`;
-export function sshCommand(vm) {
+export function sshCommand(vm, host = location.hostname) {
   const user = vm.cloudInit?.username || 'user';
   // bridged VMs and Linux VMs with Rosetta (Virtualization.framework NAT) are reached at their own address
   if (vm.network?.mode === 'bridged' || (vm.engine === 'tart' && vm.os === 'linux')) return vm.status?.ip ? `ssh ${user}@${vm.status.ip}` : null;
   if ((vm.network?.mode || 'nat') !== 'nat') return null; // forwards of before stay saved, but nothing listens on them
   const f = (vm.portForwards || []).find((x) => x.guest === 22 && x.proto === 'tcp');
   if (!f) return null;
-  return `ssh -p ${f.host} ${user}@${location.hostname}`;
+  return `ssh -p ${f.host} ${user}@${host.replace(/^\[|\]$/g, '')}`; // ssh wants an IPv6 address without the brackets of a web address
 }
 
 /** The VMs' own status shows the runner going away or coming back before the pill does. */

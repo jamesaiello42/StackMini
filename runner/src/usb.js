@@ -237,6 +237,32 @@ export function detachUsb(qmpSock, id) {
   });
 }
 
+const LIVE_RE = /^usbh-([0-9a-f]{4})-([0-9a-f]{4})-b(\d+)-a(\d+)$/;
+
+/**
+ * A saved memory with a device in it that was attached while the VM ran loads only where that device is
+ * again. So these are unplugged while it is saved or loaded, and plugged in again after it.
+ * Returns the ids of the ones that were there, for plugLiveUsb().
+ */
+export async function unplugLiveUsb(s) {
+  const attached = async () => (await s.cmd('qom-list', { path: '/machine/peripheral' })).map((x) => x.name).filter((n) => LIVE_RE.test(n));
+  const ids = await attached().catch(() => []);
+  for (const id of ids) await s.cmd('device_del', { id });
+  for (let i = 0; ids.length && i < 50 && (await attached()).length; i++) await new Promise((r) => setTimeout(r, 50));
+  return ids;
+}
+
+/** Plugs them in again. One that is gone by now is no reason to fail: QEMU waits for it. */
+export async function plugLiveUsb(s, ids = []) {
+  for (const id of ids) {
+    const m = LIVE_RE.exec(id);
+    if (!m) continue;
+    const [bus, addr] = [Number(m[3]), Number(m[4])];
+    await s.cmd('device_add', { driver: 'usb-host', id, bus: 'xhci.0', vendorid: parseInt(m[1], 16), productid: parseInt(m[2], 16), ...(addr ? { hostbus: bus, hostaddr: addr } : {}) })
+      .catch((e) => console.error(`USB device ${m[1]}:${m[2]} couldn't be plugged in again: ${e.message}`));
+  }
+}
+
 /** Why a live attach probably failed, and what to do about it. */
 export function attachFailHint(dev, platform = process.platform) {
   if (platform !== 'darwin') {
