@@ -12,6 +12,7 @@ test('ps cpu time parsing (Linux and macOS formats)', () => {
   assert.equal(parseCpuTime('00:01:05'), 65);
   assert.equal(parseCpuTime('1-00:00:01'), 86401);
   assert.equal(parseCpuTime('3:04.50'), 184.5);
+  assert.equal(parseCpuTime('3:04,50'), 184.5, 'a Mac set to a language with decimal commas');
 });
 
 test('dropped file names are safe on Windows and Linux', async () => {
