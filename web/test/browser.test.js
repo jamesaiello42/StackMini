@@ -100,7 +100,7 @@ function runnerAnswer(url, method, body) {
   if (url.pathname.endsWith('/health')) return health;
   if (url.pathname === '/api/usb/devices') return { available: true, devices: usbDevices };
   if (url.pathname === '/api/ports/busy') return { busy: [] };
-  if (url.pathname === '/api/storage') return { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false } };
+  if (url.pathname === '/api/storage') return { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos`, custom: { vmsDir: false, isoDir: false }, defaults: { vmsDir: `${dataDir}/vms`, isoDir: `${dataDir}/isos` }, available: { vmsDir: true, isoDir: true }, freeBytes: {} };
   if (url.pathname === '/api/appliances/inspect') return { name: 'From VirtualBox', os: 'linux', arch: 'x86_64', firmware: 'uefi', tpm: false, cpus: 2, memoryMB: 4096, disks: [{ file: 'a.vmdk', sizeGB: 40 }], notes: '' };
   if (url.pathname === '/api/fs/list') return { path: dataDir, parent: '/tmp', dirs: ['vms', 'isos'], files: [], writable: true, ...folder, sep: '/', roots: [{ label: 'Home', path: '/Users/me' }] };
   if (url.pathname === '/api/trash') return { days: 7, items: longNames ? [{ key: 'aaaa0099-1767225600000', id: 'aaaa0099', name: longNames, deletedAt: new Date().toISOString(), purgeAt: new Date().toISOString(), available: true, bytes: GB }] : [], totalBytes: 0 };
@@ -499,6 +499,23 @@ check('phone: a jump still ends at its card when a card above it loads late', as
   });
   await open('#/', 'Machines');
   await page.size(1280, 900);
+});
+
+check('settings that did not load are not saved over what is there', async () => {
+  const saves = () => page.run(() => ['#st-form', '#bk-form', '#alerts-form'].map((f) => document.querySelector(`${f} button.primary`)?.disabled));
+  await open('#/', 'Machines');
+  await page.run(() => {
+    const real = window.fetch;
+    window.fetch = (url, ...more) => (/\/api\/(storage|settings|alerts)$/.test(String(url)) ? Promise.resolve(new Response('{"error":"The runner is not answering"}', { status: 502, headers: { 'content-type': 'application/json' } })) : real(url, ...more));
+    window.fetchAgain = () => { window.fetch = real; };
+  });
+  await open('#/settings', 'ettings');
+  await page.until('why', () => ['#st-msg', '#bk-msg', '#al-last'].every((x) => /not answering/.test(document.querySelector(x).textContent)));
+  assert.deepEqual(await saves(), [true, true, true], 'empty folders would be saved as the default ones');
+  await page.run(() => window.fetchAgain());
+  await open('#/', 'Machines');
+  await open('#/settings', 'ettings');
+  await page.until('they can be saved', () => ['#st-form', '#bk-form', '#alerts-form'].every((f) => document.querySelector(`${f} button.primary`).disabled === false));
 });
 
 check('Save stays in sight while settings have changes that are not saved, and Discard drops them', async () => {

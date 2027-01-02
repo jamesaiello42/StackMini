@@ -163,6 +163,12 @@ export async function act(btn, fn, okMsg) {
   }
 }
 
+/** Keeps Save off until the form shows what is saved now: empty fields would be put over it. */
+export function saveAfter(loaded, button) {
+  button.disabled = true;
+  loaded.then(() => { button.disabled = false; }, () => {}); // the form says why it didn't load
+}
+
 // ---------------- auth ----------------
 export function showLogin() {
   $('#app').classList.add('hidden');

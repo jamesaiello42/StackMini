@@ -131,6 +131,7 @@ test('a group: each VM as it is now, one after another, and never forced off', a
   assert.equal((await (await api('GET', '/api/vms/dddd0001')).json()).lastAction.action, 'stop', 'so no crash alert is sent for it');
   const start = await group('start');
   assert.deepEqual(start.map((x) => x[0]), ['done', 'done', 'done', 'done', 'failed']);
+  assert.deepEqual(start.slice(0, 3).map((x) => x[1]), ['It was already on.', 'It was already on.', 'It was already on, but paused. Resume it by itself.']);
   assert.match(start[4][1], /encrypted and locked/);
   assert.deepEqual(actions.map((a) => a.slice(0, 2)), [['dddd0004', 'start'], ['dddd0005', 'start']]);
   const log = fs.readFileSync(path.join(dataDir, 'audit.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.group);

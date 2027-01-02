@@ -1,5 +1,5 @@
 // The Alerts card in Settings: messages to a phone or a webhook when something goes wrong.
-import { $, $$, esc, api, act } from '/common.js';
+import { $, $$, esc, api, act, saveAfter } from '/common.js';
 
 const EVENTS = [
   ['crash', 'A VM crashes'],
@@ -101,7 +101,9 @@ export function bindAlerts(root) {
   field('al-on').onchange = sync;
   field('al-kind').onchange = sync;
   field('al-quiet').onchange = sync;
-  api('GET', '/api/alerts').then(show).catch((e) => { $('#al-last', form).textContent = e.message; });
+  const loaded = api('GET', '/api/alerts').then(show);
+  saveAfter(loaded, $('button.primary', form));
+  loaded.catch((e) => { $('#al-last', form).textContent = e.message; });
   form.onsubmit = async (e) => {
     e.preventDefault();
     const on = field('al-on').checked;
