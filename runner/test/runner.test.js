@@ -2,7 +2,10 @@ import './scratch-data.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { buildArgs, monitorsOf } from '../src/qemu.js';
+import { placesOf, keepPlaces, lastPlaces, notePlaces } from '../src/cardplace.js';
 import { macFor, parseArpDarwin, qemuNetwork } from '../src/network.js';
 import { args, p } from './qemu-args.js';
 
@@ -500,4 +503,46 @@ test('a VM that can\'t be saved: says what is in the way and what to do', async 
   assert.match(blocked('3/usb-net'), /another network card/);
   assert.match(blocked('15/usb-audio'), /start it once/);
   assert.equal(whyNotSaved('no space left'), 'no space left');
+});
+
+test('a disk or sound added to a VM leaves its network cards where they were', () => {
+  // an installed Linux has its network settings for enp0s4, and would find enp0s5 instead
+  const ctx = { p, accel: 'hvf', fwCode: '/fw/code.fd', tpm: false, vdagent: true };
+  const build = (spec) => buildArgs({ id: 'abcd1234', name: 'vm', cpus: 2, memoryMB: 2048, audio: 'off', ...spec }, ctx);
+  const card = (args, n = 0) => args.find((x) => x.includes(`,netdev=net${n},`));
+  const disks = [{ id: 'd1' }, { id: 'd2' }];
+  for (const base of [{ os: 'linux', arch: 'aarch64' }, { os: 'linux', arch: 'x86_64' }, { os: 'windows', arch: 'x86_64' }, { os: 'windows', arch: 'aarch64' }]) {
+    const nics = [{ mode: 'nat' }];
+    const before = build({ ...base, nics });
+    const were = placesOf(before);
+    assert.equal(were.net1, were.net0 + 1);
+    for (const more of [{ disks }, { audio: 'hda' }, { disks, audio: 'hda' }]) {
+      const natural = build({ ...base, nics, ...more });
+      assert.notDeepEqual(placesOf(natural), were, 'QEMU would move them');
+      const args = keepPlaces(natural, were);
+      assert.deepEqual(placesOf(args), were);
+      assert.ok(card(args).endsWith(`,addr=0x${were.net0.toString(16)}`), card(args));
+      assert.equal(args.length, natural.length, 'nothing is lost or doubled');
+      assert.deepEqual(args.map((x) => x.replace(/,addr=0x[\da-f]+$/, '')).sort(), natural.map((x) => x.replace(/,addr=0x[\da-f]+$/, '')).sort());
+      assert.deepEqual(placesOf(keepPlaces(before, placesOf(args))), were, 'and back again');
+    }
+    assert.equal(keepPlaces(before, were), before, 'nothing changes for a VM whose cards stay');
+    assert.equal(keepPlaces(before, null), before, 'or for a new one');
+  }
+  // the card's old place is taken by a shared folder's fixed one: QEMU chooses, as before
+  const shared = build({ os: 'linux', arch: 'aarch64', shares: [{ tag: 'docs', path: '/Users/Shared' }] });
+  assert.equal(keepPlaces(shared, { net0: 0x17 }), shared);
+  // a board of Windows 7 and older has its disk controller in slot 1
+  assert.deepEqual(placesOf(build({ os: 'windows', arch: 'x86_64', winVersion: '9x', firmware: 'bios' })), { net0: 3 });
+});
+
+test('the places of the network cards are read from the last start of an older StackMini', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-places-'));
+  try {
+    assert.equal(lastPlaces(dir), null, 'never started');
+    fs.writeFileSync(path.join(dir, 'last-command.txt'), 'qemu-system-aarch64 -name "my vm" -machine virt -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device virtio-gpu-pci -device virtio-blk-pci,drive=hd0 -device virtio-net-pci,netdev=net0,mac=52:54:00:00:00:01\n');
+    assert.deepEqual(lastPlaces(dir), { net0: 4 });
+    notePlaces(dir, { net0: 6 });
+    assert.deepEqual(lastPlaces(dir), { net0: 6 });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

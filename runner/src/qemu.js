@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
 import { persistentUsbArgs, unplugLiveUsb, plugLiveUsb } from './usb.js';
 import { untilLoaded } from './manymonitors.js';
+import { placesOf, keepPlaces, lastPlaces, notePlaces } from './cardplace.js';
 import { machineInState, withMachine, hardwareOf, hardwareChanged, madeByOther } from './samemachine.js';
 import { identity } from './disguise.js';
 import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub } from './network.js';
@@ -391,7 +392,7 @@ async function tpmFor(spec, p, { bin, accel, password, had }) {
  * What this start gave the VM, kept beside it: a suspended state or a live snapshot only loads
  * into the same hardware. plainArgs: args without the front ports and what only this start needs.
  */
-function startRecord(spec, { args, plainArgs, bin, tpm, drivers, ghostShares }) {
+function startRecord(spec, { args, plainArgs, bin, tpm, drivers, ghostShares, places }) {
   return {
     argsHash: argsHash(plainArgs),
     baseHash: baseArgsHash(plainArgs),
@@ -400,6 +401,7 @@ function startRecord(spec, { args, plainArgs, bin, tpm, drivers, ghostShares }) 
     usb: spec.usb || [],
     drivers,
     hardware: hardwareOf(args),
+    places,
     firmware: firmwareOf(spec),
     shares: [...shareSlots(spec.shares).map(({ sh, slot }) => ({ tag: sh.tag, slot })), ...ghostShares],
     tpm,
@@ -494,7 +496,9 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   const ghostShares = spec.isolated ? [] : removedShares(spec.id);
   const emptyShare = path.join(p.dir, 'removed-share');
   if (ghostShares.length) fs.mkdirSync(emptyShare, { recursive: true, mode: 0o500 });
-  const argsWith = (vdagent) => buildArgs(spec, { p, accel, geometry, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent, platform: process.platform, keyFile: encrypted ? keyFile : null });
+  // a saved memory needs its cards where they were when it was saved; a file check's VM looks like another one
+  const places = spec.disguise ? null : had ? had.places : lastPlaces(p.dir);
+  const argsWith = (vdagent) => keepPlaces(buildArgs(spec, { p, accel, geometry, ghostShares, emptyShare, fwCode, tpm, tpmDevice, driversIso: drivers.file || null, net: netw, extraNets, vdagent, platform: process.platform, keyFile: encrypted ? keyFile : null }), places);
   let args = argsWith(vdagentSupported(bin));
   if (spec.isolated) isolation.checkArgs(args);
   isolation.mark(p.dir, !!spec.isolated);
@@ -520,7 +524,8 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   if (block.warning && !warning) warning = block.warning;
   const cmd = [...(netw.wrap || []), ...block.wrap, bin, ...launchArgs];
   const plainArgs = withoutFronts(args, fronts).filter((x, i) => !(x === '-incoming' || args[i - 1] === '-incoming' || x === '-S'));
-  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify(startRecord(spec, { args, plainArgs, bin, tpm: tpm && (tpmDevice || true), drivers: !!drivers.file, ghostShares })));
+  fs.writeFileSync(p.stateInfo + '.next', JSON.stringify(startRecord(spec, { args, plainArgs, bin, tpm: tpm && (tpmDevice || true), drivers: !!drivers.file, ghostShares, places })));
+  notePlaces(p.dir, placesOf(args));
   fs.writeFileSync(path.join(p.dir, 'last-command.txt'), cmd.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(' ') + '\n');
   fs.writeFileSync(p.net, JSON.stringify({ mode: ['bridged', 'internal', 'none'].includes(spec.network?.mode) ? spec.network.mode : 'nat', iface: spec.network?.iface || null, rdp: rdpPort(spec), ...(fronts.length ? { fronts } : {}) }));
   forgetIp(spec.id);

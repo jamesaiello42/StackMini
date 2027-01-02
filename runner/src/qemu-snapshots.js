@@ -23,12 +23,12 @@ import { copyWhole, writeWhole } from './durable.js';
 // snapshot, like VirtualBox and VMware), it also holds the VM's memory and device state, and
 // restoring it puts the VM back exactly where it was, running.
 const SNAP_RE = /^[\w.\-]{1,40}$/;
-/** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers, tpm, shares, hardware, firmware } (samemachine.js). */
+/** What a live snapshot's memory needs to load again, and may change meanwhile: { machine, usb, drivers, tpm, shares, hardware, places, firmware } (samemachine.js). */
 const hadFile = (p, name) => path.join(p.snapDir, `${name}.had.json`);
 /** The same of the VM as it runs. All but machine are missing when an older StackMini started it. */
 async function hasNow(s, p) {
-  const { usb, drivers, tpm, shares, hardware, firmware } = readJsonFile(`${p.stateInfo}.next`) || {};
-  return { machine: await runningMachine(s), usb, drivers, tpm, shares, hardware, firmware };
+  const { usb, drivers, tpm, shares, hardware, places, firmware } = readJsonFile(`${p.stateInfo}.next`) || {};
+  return { machine: await runningMachine(s), usb, drivers, tpm, shares, hardware, places, firmware };
 }
 
 export async function listSnapshots(id) {

@@ -9,6 +9,7 @@ import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js'
 import { saveUnattend, legacyWindows } from './windrivers.js';
 import { hardwareSetupPatch, diskGeometry, isWindows95 } from './win9x.js';
 import { withVm } from './vmlock.js';
+import { lastPlaces, notePlaces } from './cardplace.js';
 import { checkImage, checkIsImage } from './imagecheck.js';
 import { onDisk } from './durable.js';
 import { convert, roomCheck } from './imgconvert.js';
@@ -265,6 +266,7 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
     for (const f of ['efi-firmware.txt', ...PARKED_VARS]) {
       if (fs.existsSync(path.join(src.dir, f))) fs.copyFileSync(path.join(src.dir, f), path.join(dst.dir, f));
     }
+    notePlaces(dst.dir, lastPlaces(src.dir));
     const padded = path.join(src.dir, 'efi-code.fd');
     if (fs.existsSync(padded)) fs.copyFileSync(padded, path.join(dst.dir, 'efi-code.fd'));
     // a new cloud-init instance-id: the clone makes new SSH host keys and gets its own host name

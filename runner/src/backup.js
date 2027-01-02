@@ -20,7 +20,7 @@ import { buildCopySeed } from './cloudinit.js';
 import { macFor } from './network.js';
 
 /** What a backup holds of a VM next to its disks and its TPM. */
-const SETTINGS_FILES = ['efi-vars.fd', ...PARKED_VARS, 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json'];
+const SETTINGS_FILES = ['efi-vars.fd', ...PARKED_VARS, 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json', 'card-places.json'];
 
 const jobs = new Map(); // jobId -> job
 const activeByVm = new Map(); // vmId -> jobId

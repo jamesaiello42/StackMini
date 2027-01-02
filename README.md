@@ -351,7 +351,7 @@ sensor:
     unit_of_measurement: "%"
 ```
 
-**Discs and extra disks** (QEMU VMs): use the VM page's **Drives & disks** card.
+**Discs and extra disks** (QEMU VMs): use the VM page's **Drives & disks** card. An added disk, or sound switched on, leaves the VM's network cards in their places, so an installed Linux or Windows keeps its network settings.
 - Every QEMU VM has two CD drives. Discs change immediately on a running VM and are remembered for the next start. VMs started before 3.7.0 need one restart before discs can change while running.
 - Extra disks are added and removed while the VM is shut down, and use the same controller as the boot disk (`/dev/vdb`… or `nvme1n1`… in Linux). They're new and unformatted: partition and format them in the guest. **Remove** deletes the disk's contents permanently.
 
