@@ -189,6 +189,13 @@ test('a memory that did not load is tried again for a VM with several monitors, 
   await new Promise((r) => gone.on('exit', r));
   fs.writeFileSync(p.pid, String(gone.pid));
   await assert.rejects(finishResume(p, 'resume03'), (e) => e.notLoaded === true && /QEMU stopped while loading/.test(e.message));
+
+  // turned off by hand while it loads: that isn't a reason to start it again
+  const qemu = spawn('sleep', ['60']);
+  fs.writeFileSync(p.pid, String(qemu.pid));
+  const loading = finishResume(p, 'resume03').catch((e) => e);
+  await stop('resume03', { force: true });
+  assert.equal((await loading).notLoaded, false);
 });
 
 test('Windows 95 that goes on at its own screen gets its full speed, and a start waits for the small screens', async () => {

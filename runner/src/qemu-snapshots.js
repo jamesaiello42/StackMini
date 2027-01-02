@@ -7,7 +7,7 @@ import { QmpSession } from './qmp.js';
 import { paths, allDisks, status, requireStopped, err409 } from './qemu-paths.js';
 import { diskSnapshots } from './qemu-disks.js';
 import { freeBytes } from './storage.js';
-import { start, stop, pausedAt, monitorsOf } from './qemu.js';
+import { start, stop, pausedAt, monitorsOf, wasTurnedOff } from './qemu.js';
 import { untilLoaded } from './manymonitors.js';
 import { restoreCable } from './qemu-live.js';
 import { endAtRestart } from './freshrestart.js';
@@ -158,13 +158,15 @@ export async function restoreSnapshot(id, name, { spec = null, disksOnly = false
       const startAndLoad = (withSpec) => untilLoaded(withSpec, async () => {
         restoreVars(p, name);
         const started = await start(withSpec, { paused: true, like }).catch((e) => { putBack(); throw e; });
+        const { pid } = status(id);
         try {
           await loadLive(id, name);
         } catch (e) {
+          const byHand = wasTurnedOff(pid);
           const { said, back } = await turnOffAndPutBack(id, e);
           putBack();
           const other = madeByOther(like?.machine);
-          const again = !!e.undo && back;
+          const again = !!e.undo && back && !byHand;
           throw Object.assign(err409(`Couldn't load the snapshot's memory (${whyNotSaved(e.message)}). ${other || 'Its hardware may have changed since.'} ${said}`), { again, notLoaded: again && !other });
         }
         return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };
@@ -193,9 +195,10 @@ export async function restoreSnapshot(id, name, { spec = null, disksOnly = false
   } catch (e) {
     const failed = `Couldn't restore the snapshot: ${whyNotSaved(e.message)}.`;
     if (!e.undo) throw err409(`${failed} The VM goes on as it was.`);
+    const byHand = wasTurnedOff(st.pid);
     const { said, back } = await turnOffAndPutBack(id, e);
     fs.rmSync(p.paused, { force: true });
-    if (back && spec && monitorsOf(spec) > 1) return await restoreSnapshot(id, name, { spec }); // it may load into a new QEMU
+    if (back && !byHand && spec && monitorsOf(spec) > 1) return await restoreSnapshot(id, name, { spec }); // it may load into a new QEMU
     throw err409(`${failed} Its hardware may have changed since. The VM had to be turned off. ${said}`);
   } finally {
     fs.rmSync(goingBack(p), { force: true });

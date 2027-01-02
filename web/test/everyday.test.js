@@ -180,6 +180,38 @@ test('settings saved while a machine is being started: not its hardware, or it c
   assert.equal((await save({ memoryMB: 2048 })).status, 200);
 });
 
+test('a machine is not started while it gets or loses a disk: it would not have it, and could not go on after a suspend', async () => {
+  const vm = await make();
+  const handlers = runner.listeners('request');
+  const holding = async (what, ask) => {
+    runner.removeAllListeners('request');
+    let go;
+    const held = new Promise((asked) => {
+      runner.on('request', (req, res) => {
+        const pass = () => handlers.forEach((h) => h(req, res));
+        if (!req.url.startsWith(`/api/vms/${vm.id}/disks`)) return pass();
+        go = pass;
+        return asked();
+      });
+    });
+    try {
+      const change = ask();
+      await held;
+      const r = await api('POST', `/api/vms/${vm.id}/start`);
+      assert.deepEqual([r.status, (await r.json()).error], [409, `This VM is busy: it's ${what}. Try again when that has finished.`]);
+      go();
+      assert.equal((await change).status, 200);
+    } finally {
+      runner.removeAllListeners('request');
+      for (const h of handlers) runner.on('request', h);
+    }
+  };
+  await holding('getting another disk', () => api('POST', `/api/vms/${vm.id}/disks`, { sizeGB: 1 }));
+  await holding('losing a disk', () => api('DELETE', `/api/vms/${vm.id}/disks/d1`));
+  assert.equal((await api('POST', `/api/vms/${vm.id}/start`)).status, 200);
+  await api('POST', `/api/vms/${vm.id}/stop`, { force: true });
+});
+
 test("a suspended bridged VM can move to the Mac's other network connection", async () => {
   const vm = await (await api('POST', '/api/vms', { name: 'other-net', os: 'linux', diskGB: 4, network: { mode: 'bridged', iface: 'en0' } })).json();
   await api('POST', `/api/vms/${vm.id}/start`);

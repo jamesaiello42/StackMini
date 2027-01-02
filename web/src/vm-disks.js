@@ -1,6 +1,6 @@
 // A VM's disks: snapshots, extra disks, moving and compacting.
 import express from 'express';
-import { LONG, OLD_WINDOWS, db, saveDb, vmOf, runner, specFor, wrap, bad, audit, qemuVmFor, rememberSizes, startWith } from './core.js';
+import { LONG, OLD_WINDOWS, db, saveDb, vmOf, runner, specFor, wrap, bad, audit, qemuVmFor, rememberSizes, startWith, changeDisks } from './core.js';
 import { ISO_RE, cleanLocation, DISK_RE } from './names.js';
 import { refreshLibrary, inLibrary } from './library.js';
 import { withStatus } from './provision.js';
@@ -88,17 +88,19 @@ vmDisksRoutes.post('/api/vms/:id/disks', wrap(async (req, res) => {
     if (!inLibrary(b.source)) throw bad(`Image not found: ${b.source}`, 404);
     source = `isos/${b.source}`;
   }
-  let diskId;
-  let r;
-  while (!r) {
-    diskId = free.shift();
-    r = await runner('POST', `/api/vms/${vm.id}/disks`, { diskId, sizeGB, source }, LONG).catch((e) => {
-      // a disk that was being added while StackMini stopped left its file: take the next place
-      if (!free.length || !/^That disk already exists/.test(e.message)) throw e;
-    });
-  }
-  vm.disks = [...(vm.disks || []), { id: diskId, sizeGB: r.sizeGB || sizeGB, ...(b.source ? { source: b.source } : {}), addedAt: new Date().toISOString() }];
-  saveDb();
+  await changeDisks(vm, 'getting another disk', async () => {
+    let diskId;
+    let r;
+    while (!r) {
+      diskId = free.shift();
+      r = await runner('POST', `/api/vms/${vm.id}/disks`, { diskId, sizeGB, source }, LONG).catch((e) => {
+        // a disk that was being added while StackMini stopped left its file: take the next place
+        if (!free.length || !/^That disk already exists/.test(e.message)) throw e;
+      });
+    }
+    vm.disks = [...(vm.disks || []), { id: diskId, sizeGB: r.sizeGB || sizeGB, ...(b.source ? { source: b.source } : {}), addedAt: new Date().toISOString() }];
+    saveDb();
+  });
   res.json(await withStatus(vm));
 }));
 
@@ -120,10 +122,12 @@ vmDisksRoutes.delete('/api/vms/:id/disks/:diskId', wrap(async (req, res) => {
   if (!(vm.disks || []).some((x) => x.id === req.params.diskId)) throw bad('No such disk', 404);
   if (db.vms.some((v) => v.baseTemplate === vm.id)) throw bad('Linked VMs depend on this VM\'s disks', 409);
   refuseIfProtected(vm, 'separated from its disk');
-  await runner('DELETE', `/api/vms/${vm.id}/disks/${req.params.diskId}`);
-  audit(req, 'disk-delete', vm, { disk: req.params.diskId });
-  vm.disks = vm.disks.filter((x) => x.id !== req.params.diskId);
-  saveDb();
+  await changeDisks(vm, 'losing a disk', async () => {
+    await runner('DELETE', `/api/vms/${vm.id}/disks/${req.params.diskId}`);
+    audit(req, 'disk-delete', vm, { disk: req.params.diskId });
+    vm.disks = vm.disks.filter((x) => x.id !== req.params.diskId);
+    saveDb();
+  });
   res.json(await withStatus(vm));
 }));
 

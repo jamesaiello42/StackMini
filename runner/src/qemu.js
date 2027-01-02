@@ -557,10 +557,15 @@ async function launch(spec, { paused = false, shareChange = false, like = null }
   return { ok: true, accel, tpm, ...(resuming ? { resumed: true } : {}), ...(warning ? { warning } : {}) };
 }
 
+const turnedOff = new Set(); // pids of QEMUs that stop() ended by force
+/** Did somebody turn this QEMU off? Then it didn't fail, and it isn't started again. */
+export const wasTurnedOff = (pid) => turnedOff.has(pid);
+
 export async function stop(id, { force = false } = {}) {
   const p = paths(id);
   const st = status(id);
   if (!st.running) return { ok: true, already: true };
+  if (force) turnedOff.add(st.pid);
   cpulimit.release(id); // a VM held in SIGSTOP can't shut down
   if (force) {
     try { await qmp(p.qmp, 'quit'); } catch {}
@@ -665,7 +670,8 @@ export async function suspend(id) {
 export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
   const other = madeByOther(machineInState(p.state));
   const kept = `${other ? ` ${other}` : ''} It's kept, so nothing is lost.${other ? ' If it never loads, discard it to start the VM fresh.' : ''}`;
-  const refused = (why) => Object.assign(new Error(`${why}${kept}`), { notLoaded: !other });
+  const pid = readPid(p.pid);
+  const refused = (why) => Object.assign(new Error(`${why}${kept}`), { notLoaded: !other && !wasTurnedOff(pid) });
   const until = Date.now() + timeoutMs; // a lot of memory on a slow drive takes minutes
   for (let i = 0; ; i++) {
     const st = await qmp(p.qmp, 'query-status').catch(() => null);
@@ -688,8 +694,9 @@ export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
     const m = await qmp(p.qmp, 'query-migrate').catch(() => null);
     const why = m?.status === 'failed' ? `Couldn't load the saved state: ${m['error-desc'] || 'failed'}.` : Date.now() > until ? "The saved state didn't load in time." : null;
     if (why) {
+      const e = refused(why);
       await stop(id, { force: true }).catch(() => {});
-      throw refused(why);
+      throw e;
     }
     await sleep(100);
   }
