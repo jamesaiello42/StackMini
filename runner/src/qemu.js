@@ -8,7 +8,7 @@ import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readP
 import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
 import { persistentUsbArgs, unplugLiveUsb, plugLiveUsb } from './usb.js';
-import { machineInState, withMachine, hardwareOf, hardwareChanged } from './samemachine.js';
+import { machineInState, withMachine, hardwareOf, hardwareChanged, madeByOther } from './samemachine.js';
 import { identity } from './disguise.js';
 import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub } from './network.js';
 import { hostBlock } from './hostblock.js';
@@ -664,6 +664,8 @@ export async function suspend(id) {
  * ended before the file is kept for another try.
  */
 export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
+  const other = madeByOther(machineInState(p.state));
+  const kept = `${other ? ` ${other}` : ''} It's kept, so nothing is lost.${other ? ' If it never loads, discard it to start the VM fresh.' : ''}`;
   const until = Date.now() + timeoutMs; // a lot of memory on a slow drive takes minutes
   for (let i = 0; ; i++) {
     const st = await qmp(p.qmp, 'query-status').catch(() => null);
@@ -682,12 +684,12 @@ export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
       return;
     }
     // QEMU quit while loading (it rejected the state): keep the saved state for another try
-    if (!st && i > 20 && !pidAlive(readPid(p.pid))) throw new Error("QEMU stopped while loading the saved state. It's kept, so nothing is lost.");
+    if (!st && i > 20 && !pidAlive(readPid(p.pid))) throw new Error(`QEMU stopped while loading the saved state.${kept}`);
     const m = await qmp(p.qmp, 'query-migrate').catch(() => null);
     const why = m?.status === 'failed' ? `Couldn't load the saved state: ${m['error-desc'] || 'failed'}.` : Date.now() > until ? "The saved state didn't load in time." : null;
     if (why) {
       await stop(id, { force: true }).catch(() => {});
-      throw new Error(`${why} It's kept, so nothing is lost.`);
+      throw new Error(`${why}${kept}`);
     }
     await sleep(100);
   }

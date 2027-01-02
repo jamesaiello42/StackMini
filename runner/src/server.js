@@ -204,7 +204,7 @@ const routes = [
     const body = await readJson(req);
     if (body.spec && body.spec.id !== m[1]) throw httpError(400, 'spec.id must match');
     const engine = engineOf(url.searchParams.get('engine'));
-    const r = await engine.restoreSnapshot(m[1], m[2], { spec: body.spec || null });
+    const r = await engine.restoreSnapshot(m[1], m[2], { spec: body.spec || null, disksOnly: body.disksOnly === true });
     if (r.live) wentOn(m[1], Date.parse((await engine.listSnapshots(m[1]).catch(() => [])).find((x) => x.name === m[2])?.created));
     // a disk also gets back the size it had then
     return engine === engines.qemu ? { ...r, sizes: await qemu.diskSizes(m[1]).catch(() => null) } : r;

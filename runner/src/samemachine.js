@@ -2,6 +2,8 @@
 // machines a new version as well ("virt" is virt-10.1 in one and virt-10.2 in the next), but still
 // knows the old ones. So a memory saved before QEMU was updated is loaded with the exact one it names.
 import fs from 'node:fs';
+import { which } from './util.js';
+import { BIN, qemuVersion } from './qemu-features.js';
 
 const NAME_RE = /^[\w.-]{1,64}$/;
 
@@ -21,6 +23,17 @@ export function machineInState(file) {
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }
+}
+
+/**
+ * For when a saved memory didn't load: the other QEMU that made it, or ''. Most load in a newer one, but
+ * not all: an ARM processor above all has parts that only one of the two knows.
+ */
+export function madeByOther(machine) {
+  const bin = which(BIN[/^virt/.test(machine || '') ? 'aarch64' : 'x86_64']);
+  const made = /-(\d+\.\d+)$/.exec(machine || '')?.[1];
+  const now = bin && qemuVersion(bin);
+  return made && now && made !== now ? `QEMU ${made} made it, and this is QEMU ${now}.` : '';
 }
 
 /** The machine of a running VM, by the same name. Null when QEMU doesn't say. */

@@ -59,6 +59,8 @@ const groupCalls = [];
 let drivers = false; // is virtio-win.iso in the library?
 const snaps = [{ name: `before-${'x'.repeat(33)}`, created: '2026-03-01T10:00:00.000Z', live: true, memoryBytes: GB }];
 let containersOut = null; // what the command that looks at the containers prints
+const offSnaps = []; // of a VM that is off
+const restores = []; // of that one: only its disks?
 let serialLog = 'login: first line';
 let lastCommand = '';
 let updateScript = false; // the last command looked for updates
@@ -80,6 +82,11 @@ function runnerAnswer(url, method, body) {
   const vm = VMS.find((v) => v[0] === id);
   if (url.pathname.endsWith('/status') && vm) return vm[2];
   if (url.pathname === '/api/vms/aaaa0001/snapshots') return snaps;
+  if (url.pathname === '/api/vms/aaaa0005/snapshots' && offSnaps.length) return offSnaps;
+  if (url.pathname === '/api/vms/aaaa0005/snapshots/awake/restore') {
+    restores.push(body?.disksOnly === true);
+    return body?.disksOnly ? { ok: true, live: false } : { status: 409, error: "The VM's memory in this snapshot can't be loaded. QEMU 10.2 made it, and this is QEMU 11.0." };
+  }
   if (url.pathname.endsWith('/log') && vm) return { serial: serialLog, command: 'qemu-system-aarch64 -name x' };
   if (/\/(snapshots|usb)$/.test(url.pathname)) return [];
   if (url.pathname === '/api/info') return { hostname: 'test-mac', hostArch: 'aarch64', platform: 'darwin', cpus: 10, memoryMB: 65536, freeMemoryMB: 20000, dataDir,
@@ -725,6 +732,20 @@ check('a machine\'s page: a backup that fails at once is told, and a snapshot ge
     await page.until('the snapshots', (n) => [...document.querySelectorAll('[data-dsnap]')].some((b) => b.dataset.dsnap === n), today);
     assert.equal(await name(), `${today}-2`);
   } finally { snaps.pop(); }
+  assert.deepEqual(page.problems, []);
+});
+
+check("a live snapshot whose memory doesn't load any more: its disks can still be put back", async () => {
+  offSnaps.push({ name: 'awake', created: '2026-03-01T10:00:00.000Z', live: true, memoryBytes: GB });
+  try {
+    await open('#/', 'Machines');
+    await open('#/vm/aaaa0005', 'Stopped');
+    page.answer('awake');
+    page.answer('Put back only the disks');
+    await page.click('[data-restore="awake"]');
+    await page.until('the result', () => /Snapshot restored/.test(document.body.textContent));
+    assert.deepEqual(restores, [false, true]);
+  } finally { offSnaps.pop(); }
   assert.deepEqual(page.problems, []);
 });
 

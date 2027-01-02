@@ -50,7 +50,7 @@ vmDisksRoutes.post('/api/vms/:id/snapshots/:name/restore', wrap(async (req, res)
   refuseIfTemplate(vm);
   refuseIfProtected(vm, 'put back to a snapshot');
   // a live snapshot of a shut-down VM is restored by starting the VM from it
-  const body = vm.engine === 'qemu' ? { spec: specFor(vm) } : {};
+  const body = vm.engine === 'qemu' ? { spec: specFor(vm), ...(req.body?.disksOnly === true ? { disksOnly: true } : {}) } : {};
   const r = await startWith(vm, { path: `/snapshots/${encodeURIComponent(req.params.name)}/restore?engine=${vm.engine}`, body, timeout: LONG, what: 'going back to a snapshot' });
   audit(req, 'snapshot-restore', vm, { snapshot: req.params.name });
   // a disk that was made bigger after the snapshot has its old size again

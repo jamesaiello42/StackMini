@@ -12,7 +12,7 @@ import { restoreCable } from './qemu-live.js';
 import { endAtRestart } from './freshrestart.js';
 import { unplugSound, plugSound } from './usbsound.js';
 import { unplugLiveUsb, plugLiveUsb } from './usb.js';
-import { runningMachine, hardwareChanged } from './samemachine.js';
+import { runningMachine, hardwareChanged, madeByOther } from './samemachine.js';
 import { firmwareOf, putVars, varsKind } from './qemu-firmware.js';
 import { whyNotSaved } from './save-errors.js';
 import { copyWhole, writeWhole } from './durable.js';
@@ -137,7 +137,7 @@ export async function createSnapshot(id, name) {
  * Go back to a snapshot. A live snapshot is loaded into the running VM, or, with the VM shut
  * down, the VM is started (with the spec) and the snapshot loaded before it runs.
  */
-export async function restoreSnapshot(id, name, { spec = null } = {}) {
+export async function restoreSnapshot(id, name, { spec = null, disksOnly = false } = {}) {
   if (!SNAP_RE.test(name || '')) throw new Error('bad snapshot name');
   const p = paths(id);
   const snap = (await listSnapshots(id)).find((x) => x.name === name);
@@ -145,8 +145,9 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
   const st = status(id);
   if (st.suspended) throw err409('The VM is suspended. Start it and shut it down (or discard its saved state) before you restore a snapshot');
   if (st.running && !snap.live) throw err409('This snapshot was taken while the VM was shut down. Shut the VM down to restore it.');
+  if (st.running && disksOnly) throw err409('Shut the VM down to put back only its disks.');
   if (!st.running) {
-    if (snap.live && spec) {
+    if (snap.live && spec && !disksOnly) {
       const like = readJsonFile(hadFile(p, name));
       const why = otherFirmware(like?.firmware, firmwareOf(spec));
       if (why) throw err409(`${why}, so it can't be loaded. Change that back in the VM's settings, then restore the snapshot.`);
@@ -161,7 +162,7 @@ export async function restoreSnapshot(id, name, { spec = null } = {}) {
         } catch (e) {
           const { said, back } = await turnOffAndPutBack(id, e);
           putBack();
-          throw Object.assign(err409(`Couldn't load the snapshot's memory (${whyNotSaved(e.message)}). Its hardware may have changed since. ${said}`), { again: !!e.undo && back });
+          throw Object.assign(err409(`Couldn't load the snapshot's memory (${whyNotSaved(e.message)}). ${madeByOther(like?.machine) || 'Its hardware may have changed since.'} ${said}`), { again: !!e.undo && back });
         }
         return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };
       };

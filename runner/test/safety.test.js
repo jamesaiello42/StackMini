@@ -144,6 +144,27 @@ test('resume: the saved memory is gone before the guest runs, however long loadi
   assert.deepEqual(asked.at(-1), ['cont', false], 'the file went before the guest was let go');
 });
 
+test('resume: a saved memory that another version of QEMU made, and this one refuses, says so and stays', async (t) => {
+  tools(t, { 'qemu-system-aarch64': 'echo "QEMU emulator version 11.0.3"' });
+  const { p } = await fakeQemu('resume02', { 'query-status': { status: 'inmigrate' }, 'query-migrate': { status: 'failed', 'error-desc': 'bad register' }, quit: () => { qemu.kill(); return {}; } });
+  let qemu; // it is stopped after each try
+  const saved = (machine) => {
+    const b = Buffer.alloc(200);
+    b.write('QEVM', 0, 'latin1');
+    b[8] = 7;
+    b.writeUInt32BE(machine.length, 9);
+    b.write(machine, 13, 'latin1');
+    fs.writeFileSync(p.state, b);
+    qemu = spawn('sleep', ['60']);
+    fs.writeFileSync(p.pid, String(qemu.pid));
+  };
+  saved('virt-10.2');
+  await assert.rejects(finishResume(p, 'resume02'), /bad register\. QEMU 10\.2 made it, and this is QEMU 11\.0\. It's kept, so nothing is lost\. If it never loads, discard it/);
+  saved('virt-11.0');
+  await assert.rejects(finishResume(p, 'resume02'), /bad register\. It's kept, so nothing is lost\.$/);
+  assert.equal(fs.existsSync(p.state), true);
+});
+
 test('Windows 95 that goes on at its own screen gets its full speed, and a start waits for the small screens', async () => {
   const { startSlow } = await import('../src/slowstart.js');
   const said = {};
@@ -1174,6 +1195,11 @@ test('a snapshot brings back the boot settings of its own firmware when Secure B
   assert.equal(at(), 'with', 'never the ones of the other firmware');
   ensureVars(p, fw, 'standard');
   assert.equal(at(), 'without, then', "the snapshot's, once it's off again");
+  // the memory of a live one may never load again (QEMU was updated): its disks still come back, without a start
+  const asked = path.join(p.dir, 'asked');
+  tools(t, { 'qemu-img': `echo "$*" >> '${asked}'; case "$*" in info*) echo '{"snapshots": [{"name": "before", "date-sec": 1, "vm-state-size": 5}]}';; esac` });
+  assert.deepEqual(await restoreSnapshot('snapvars', 'before', { spec: { id: 'snapvars' }, disksOnly: true }), { ok: true, live: false });
+  assert.match(fs.readFileSync(asked, 'utf8'), /^snapshot -a before .*disk\.qcow2/m);
   await deleteSnapshot('snapvars', 'before');
   assert.deepEqual(fs.readdirSync(p.snapDir), []);
 });
