@@ -50,7 +50,9 @@ export async function publicAddress(host, port, lookup = (h) => dns.lookup(h, { 
   if (!/^[A-Za-z0-9._:-]{1,253}$/.test(name)) throw refuse('not a valid address');
   if (!PORTS.includes(port)) throw refuse(`port ${port} is closed for sandbox runs (only ${PORTS.join(' and ')} are open)`);
   const found = net.isIP(name) ? [{ address: name }] : await lookup(name).catch(() => { throw err(502, 'name not found'); });
-  const ok = found.find((a) => isPublic(a.address));
+  // one address is tried: IPv4 first, because a Mac can have IPv6 addresses without a way out over it
+  const open = found.filter((a) => isPublic(a.address));
+  const ok = open.find((a) => net.isIPv4(a.address)) || open[0];
   if (!ok) throw refuse('it is on this Mac or a private network');
   return ok.address;
 }

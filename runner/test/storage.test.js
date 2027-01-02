@@ -39,7 +39,7 @@ test('restoring a backup brings back every file, leaves the backup alone and cle
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-rs-'));
   const set = path.join(root, 'web-ab12', '2026-01-01T00-00-00');
   fs.mkdirSync(path.join(set, 'tpm'), { recursive: true });
-  const files = ['disk.qcow2', 'disk-d1.qcow2', 'efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json', 'tpm/tpm2-00.permall'];
+  const files = ['disk.qcow2', 'disk-d1.qcow2', 'efi-vars.fd', 'efi-vars.standard.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json', 'tpm/tpm2-00.permall'];
   // the disks start like a qcow2 image that names no other file
   const contents = (f) => `${/^disk/.test(f) ? `QFI\u00fb\0\0\0\u0003${'\0'.repeat(72)}` : ''}contents of ${f}`;
   for (const f of files) fs.writeFileSync(path.join(set, f), contents(f), 'latin1');

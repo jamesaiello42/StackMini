@@ -189,6 +189,12 @@ test('macOS (Tart): a bigger disk in Settings makes the disk bigger at the next 
   assert.deepEqual(await asked(120), ['set vmm-tartgrow1 --disk-size 120']);
   assert.deepEqual(await asked(80), []);
   assert.deepEqual(await asked(40), []);
+  // one from a cloud image was made in GB of 1024³: 20 to 21 is more than 21 of Tart's GB already
+  fs.truncateSync(disk, 20 * 1024 ** 3);
+  for (const [gb, now] of [[21, 21], [20, 21]]) {
+    await assert.rejects(tart.start({ id: 'tartgrow1', os: 'linux', cpus: 2, memoryMB: 2048, diskGB: gb }), /tart run exited/);
+    assert.equal(fs.statSync(disk).size, now * 1024 ** 3);
+  }
 });
 
 test("macOS (Tart): a tart that can't run is an error of that start, not the end of the runner", async (t) => {

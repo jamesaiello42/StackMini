@@ -81,6 +81,8 @@ export function findFirmware(arch, bin) {
   return null;
 }
 
+/** The UEFI variables that are kept aside while Secure Boot is the other way. */
+export const PARKED_VARS = ['efi-vars.standard.fd', 'efi-vars.secure.fd'];
 const fwKindFile = (p) => path.join(p.dir, 'efi-firmware.txt');
 /** Which firmware the VM's UEFI variables belong to: 'secure' or 'standard'. */
 export function varsKind(p) {

@@ -11,6 +11,7 @@ import { withVm } from './vmlock.js';
 import { checkImage, checkIsImage } from './imagecheck.js';
 import { onDisk } from './durable.js';
 import { convert, roomCheck } from './imgconvert.js';
+import { PARKED_VARS } from './qemu-firmware.js';
 import { paths, DISK_ID_RE, extraDiskFile, allDisks, requireStopped, err409 } from './qemu-paths.js';
 
 /**
@@ -260,7 +261,7 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
     if (fs.existsSync(src.vars)) fs.copyFileSync(src.vars, dst.vars);
     // without the keys in it, Windows asks for the BitLocker recovery key and forgets the PIN
     if (fs.existsSync(src.tpmDir)) fs.cpSync(src.tpmDir, dst.tpmDir, { recursive: true, filter: (f) => !/\.(sock|pid|lock)$/.test(f) });
-    for (const f of ['efi-firmware.txt', 'efi-vars.standard.fd', 'efi-vars.secure.fd']) {
+    for (const f of ['efi-firmware.txt', ...PARKED_VARS]) {
       if (fs.existsSync(path.join(src.dir, f))) fs.copyFileSync(path.join(src.dir, f), path.join(dst.dir, f));
     }
     const padded = path.join(src.dir, 'efi-code.fd');

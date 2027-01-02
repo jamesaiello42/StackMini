@@ -232,3 +232,28 @@ test('metrics: Prometheus text and JSON, only when signed in', async () => {
   assert.equal((await api('GET', '/api/metrics?format=xml')).status, 400);
   assert.equal((await api('GET', '/api/metrics', undefined, {})).status, 401);
 });
+
+test('battery: a web app that restarts in the middle puts the rest away too', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-watch2-'));
+  const file = path.join(dir, 'vms.json');
+  const at = '2026-01-01T00:00:00.000Z';
+  const vm = (id) => ({ id, name: id, os: 'linux', engine: 'qemu', arch: 'aarch64', cpus: 2, memoryMB: 2048, diskGB: 20, portForwards: [], createdAt: at, lastAction: { action: 'suspend', at } });
+  fs.writeFileSync(file, JSON.stringify({ vms: ['aaaa0003', 'aaaa0001', 'aaaa0004'].map(vm), settings: { batteryAway: [{ id: 'aaaa0003', at, how: 'suspend' }], batteryLeft: ['aaaa0001'],
+    battery: { on: true, minutes: 60, percent: 30, resume: true } } }));
+  Object.assign(on, { aaaa0001: true, aaaa0003: false, aaaa0004: true });
+  cantSuspendNow = false;
+  const before = power.source;
+  power.source = 'ups';
+  const second = spawn(process.execPath, ['src/server.js'], { cwd: ROOT, stdio: 'ignore',
+    env: { ...process.env, PORT: String(await freePort()), DATA_DIR: dir, RUNNER_URL: `http://127.0.0.1:${runner.address().port}`, RUNNER_TOKEN: crypto.randomUUID(), ADMIN_PASSWORD: 'secret', BATTERY_BACK_MS: '300', BATTERY_TICK_MS: '100' } });
+  try {
+    const saved = () => JSON.parse(fs.readFileSync(file, 'utf8')).settings;
+    for (let i = 0; i < 100 && saved().batteryAway.length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual([saved().batteryAway.map((x) => x.id), saved().batteryLeft], [['aaaa0003', 'aaaa0001'], []]);
+    assert.deepEqual([on.aaaa0001, on.aaaa0004], [false, true], 'one that was started again since is left alone');
+  } finally {
+    second.kill();
+    power.source = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

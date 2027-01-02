@@ -15,6 +15,10 @@ import * as crypt from './crypt.js';
 import { flushDisks } from './guestagent.js';
 import { withVm } from './vmlock.js';
 import { checkBackupDisk } from './imagecheck.js';
+import { PARKED_VARS } from './qemu-firmware.js';
+
+/** What a backup holds of a VM next to its disks and its TPM. */
+const SETTINGS_FILES = ['efi-vars.fd', ...PARKED_VARS, 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json'];
 
 const jobs = new Map(); // jobId -> job
 const activeByVm = new Map(); // vmId -> jobId
@@ -225,7 +229,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
         }
       }
       // before compressing, which takes long: the VM may be shut down and encrypted by then, and that isn't how its disks were copied
-      for (const f of ['efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json']) {
+      for (const f of SETTINGS_FILES) {
         if (fs.existsSync(path.join(src, f))) fs.copyFileSync(path.join(src, f), path.join(partial, f));
       }
       if (fs.existsSync(p.tpmDir)) fs.cpSync(p.tpmDir, path.join(partial, 'tpm'), { recursive: true, filter: (f) => !/\.(sock|pid)$/.test(f) });
@@ -358,7 +362,7 @@ export async function restoreBackup(dest, rel, spec) {
       }
     }
     if (!fs.existsSync(path.join(dir, 'disk.qcow2'))) throw new Error('This backup has no disk.qcow2');
-    for (const f of ['efi-vars.fd', 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json']) {
+    for (const f of SETTINGS_FILES) {
       if (fs.existsSync(path.join(set, f))) fs.copyFileSync(path.join(set, f), path.join(dir, f));
     }
     if (fs.existsSync(path.join(set, 'tpm'))) fs.cpSync(path.join(set, 'tpm'), path.join(dir, 'tpm'), { recursive: true });

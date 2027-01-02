@@ -277,11 +277,14 @@ async function applySettings(spec) {
   await growDisk(spec);
 }
 
-/** A bigger disk chosen in Settings, or for a copy. Tart's GB are 1000³ bytes, and it refuses to make a disk smaller. */
+/** A bigger disk chosen in Settings, or for a copy. For macOS, Tart's GB are 1000³ bytes, and it refuses to make a disk smaller. */
 async function growDisk(spec) {
   const gb = parseInt(spec.diskGB, 10) || 0;
+  const file = path.join(tartVmDir(vmName(spec.id)), 'disk.img');
   let size;
-  try { ({ size } = fs.statSync(path.join(tartVmDir(vmName(spec.id)), 'disk.img'))); } catch { return; } // another kind of disk
+  try { ({ size } = fs.statSync(file)); } catch { return; } // another kind of disk
+  // createLinux made this one, in GB of 1024³ like the other Linux VMs: its disk is a plain file, so making it longer is enough
+  if (isLinux(spec)) { if (size < gb * 1024 ** 3) fs.truncateSync(file, gb * 1024 ** 3); return; }
   if (size < gb * 1000 ** 3) await run(which('tart'), ['set', vmName(spec.id), '--disk-size', String(gb)]);
 }
 

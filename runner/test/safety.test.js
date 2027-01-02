@@ -402,6 +402,7 @@ test("backups: the VM's settings files match its disks, old ones go after a rena
   fs.mkdirSync(vmDir(id), { recursive: true });
   fs.writeFileSync(path.join(vmDir(id), 'disk.qcow2'), 'disk');
   fs.writeFileSync(path.join(vmDir(id), 'efi-vars.fd'), 'as copied');
+  fs.writeFileSync(path.join(vmDir(id), 'efi-vars.secure.fd'), 'for Secure Boot');
   cleanups.push(() => { for (const d of [vmDir(id), dest]) fs.rmSync(d, { recursive: true, force: true }); });
   // while it compresses, the VM changes
   tools(t, { 'qemu-img': `for last; do :; done
@@ -419,6 +420,7 @@ echo copy > "$last"` });
   assert.equal(job.error, undefined);
   const set = path.join(dest, job.result.path);
   assert.equal(fs.readFileSync(path.join(set, 'efi-vars.fd'), 'utf8'), 'as copied');
+  assert.equal(fs.readFileSync(path.join(set, 'efi-vars.secure.fd'), 'utf8'), 'for Secure Boot', 'the ones kept aside too');
   assert.equal(fs.existsSync(path.join(set, 'encryption.json')), false, 'its disk was copied before it was encrypted');
   assert.deepEqual(fs.readdirSync(path.join(dest, `before-${id}`)), ['2026-01-03T00-00-00']);
   assert.equal(fs.readdirSync(path.join(dest, 'before-another1')).length, 1, 'of another VM');

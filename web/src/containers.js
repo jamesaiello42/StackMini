@@ -29,17 +29,29 @@ function text(input, what, max = MAX_FILE) {
   return out && !out.endsWith('\n') ? `${out}\n` : out;
 }
 
+const MAX_RANGE = 20; // a container can't have more ports opened than that anyway
+/** The ports a Dockerfile EXPOSEs, as it writes them (80, 53/udp). A range becomes its ports. */
+function exposed(dockerfile) {
+  const lines = dockerfile.replace(/\\[ \t]*\n/g, ' ');
+  return [...lines.matchAll(/^\s*EXPOSE\s+(.+)$/gim)].flatMap((m) => m[1].trim().split(/\s+/)).flatMap((p) => {
+    const m = /^(\d+)(?:-(\d+))?(\/(?:tcp|udp))?$/i.exec(p);
+    if (!m) return [];
+    const [from, to] = [Number(m[1]), Number(m[2] || m[1])];
+    return Array.from({ length: Math.min(Math.max(to - from + 1, 0), MAX_RANGE) }, (_, i) => `${from + i}${m[3] || ''}`);
+  });
+}
+
 /** The Compose file around a Dockerfile: its ports are the ones given, or those it says it EXPOSEs. */
 function composeFor(name, dockerfile, port) {
   const given = String(port ?? '').trim();
-  const found = given ? given.split(/[\s,]+/) : [...dockerfile.matchAll(/^\s*EXPOSE\s+(.+)$/gim)].flatMap((m) => m[1].trim().split(/\s+/)).filter((p) => /^\d+(\/(tcp|udp))?$/i.test(p));
+  const found = given ? given.split(/[\s,]+/) : exposed(dockerfile);
   const ports = [...new Set(found)].map((p) => {
     const m = /^(\d{1,5})(?::(\d{1,5}))?(\/(?:tcp|udp))?$/i.exec(p);
     const [outside, inside] = m ? [Number(m[1]), Number(m[2] || m[1])] : [];
     if (![outside, inside].every((n) => n > 0 && n < 65536)) throw bad('Ports look like 8080, or 8080:80 when the program listens on another one');
     return `      - "${outside}:${inside}${(m[3] || '').toLowerCase()}"\n`;
   });
-  return `services:\n  ${name}:\n    build: .\n${ports.length ? `    ports:\n${ports.join('')}` : ''}    restart: unless-stopped\n`;
+  return `services:\n  "${name}":\n    build: .\n${ports.length ? `    ports:\n${ports.join('')}` : ''}    restart: unless-stopped\n`;
 }
 
 function cleanRequest(b, vm) {

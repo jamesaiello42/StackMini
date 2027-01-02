@@ -1367,6 +1367,7 @@ check('phone: updates of a Linux machine, suspending when idle, the start order,
   await page.run(() => { const s = document.querySelector('#idle-hours'); s.value = '2'; s.dispatchEvent(new Event('change')); });
   for (let i = 0; i < 50 && !saved('idle'); i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(saved('idle').hours, 2);
+  assert.equal(await page.run(() => document.querySelector('#settings [name=startWait]').disabled), true, 'a wait needs a place in the order');
   await page.fill('#settings [name=startOrder]', '1');
   await page.fill('#settings [name=startWait]', '30');
   await page.click('#settings button[type=submit]');

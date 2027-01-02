@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { gzipSync } from 'node:zlib';
+import { gzipSync, gunzipSync } from 'node:zlib';
 
 process.env.CONTAINERS_POLL_MS = '20';
 const { api, bodies, busyPorts, calls, dataDir, running, runner, waitFor, BASE } = await import('./web-app.js');
@@ -138,8 +138,12 @@ test('a Dockerfile, a failure, and an older runner say what is going on', async 
   const url = `/api/vms/${id}/containers`;
   running.add(id);
   machine.code = '1';
-  await api('POST', url, { name: 'web', kind: 'dockerfile', dockerfile: 'FROM nginx\nEXPOSE 80 443/tcp\n' });
+  await api('POST', url, { name: 'web', kind: 'dockerfile', dockerfile: 'FROM nginx\nEXPOSE 80 443/tcp \\\n  9000-9002/udp\n' });
   assert.ok(await finished(id));
+  const packed = [...machine.ran.join('\n').matchAll(/printf %s '([^']+)' >> \S+\/web\/new\/compose\.yaml\.b64/g)].map((m) => m[1]).join('');
+  const file = gunzipSync(Buffer.from(packed, 'base64')).toString();
+  assert.deepEqual(file.match(/"\d+:.*(?=")/g), ['"80:80', '"443:443/tcp', '"9000:9000/udp', '"9001:9001/udp', '"9002:9002/udp'], 'also a range, and a line that goes on');
+  assert.match(file, /^services:\n {2}"web":\n/, 'a name like 123 stays text');
   let now = await json(await api('GET', url));
   assert.match(now.containers[0].error, /The log says why/);
   assert.equal(now.job.log, 'the log');

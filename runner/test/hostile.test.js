@@ -167,9 +167,10 @@ test('sandbox run with internet: only the public web, never the Mac, the home ne
   for (const a of ['93.184.215.14', '1.1.1.1', '2606:4700::1111']) assert.equal(isPublic(a, home), true, a);
 
   // a name is judged by the address it leads to, and that address is what gets used
-  const names = { 'inside.example': [{ address: '192.168.1.1' }], 'both.example': [{ address: '127.0.0.1' }, { address: '1.1.1.1' }] };
+  const names = { 'inside.example': [{ address: '192.168.1.1' }], 'both.example': [{ address: '127.0.0.1' }, { address: '1.1.1.1' }], 'six.example': [{ address: '2606:4700::1111' }, { address: '1.1.1.1' }] };
   const lookup = async (h) => names[h] || Promise.reject(new Error('ENOTFOUND'));
   assert.equal(await publicAddress('both.example', 443, lookup), '1.1.1.1');
+  assert.equal(await publicAddress('six.example', 443, lookup), '1.1.1.1', 'the Mac may have no way out over IPv6');
   for (const [h, p] of [['inside.example', 443], ['1.1.1.1', 22], ['1.1.1.1', 25], ['[::1]', 80], ['0x7f000001', 80], ['a b', 80]]) await assert.rejects(publicAddress(h, p, lookup), undefined, `${h}:${p}`);
 
   // through the socket, as the VM's programs use it
