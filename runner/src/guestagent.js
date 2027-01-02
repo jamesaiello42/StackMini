@@ -211,7 +211,7 @@ export async function flushDisks(sock, { timeoutMs = 30000 } = {}) {
   try {
     return await withAgent(sock, async (a) => {
       if (isWindows(await a.cmd('guest-get-osinfo'))) return false;
-      return (await exec(a, '/bin/sync', [], { timeoutMs })).code === 0;
+      return (await sh(a, 'sync', [], { timeoutMs })).code === 0;
     });
   } catch {
     return false;

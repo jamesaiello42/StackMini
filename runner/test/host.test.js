@@ -112,14 +112,16 @@ test('RAM on a card: asked from the guest in the background, null without an age
   // a stand-in for qemu-ga on a unix socket
   const agentFor = async (os, name) => {
     const seen = [];
+    let program;
     const answer = ({ execute, arguments: a }) => {
       seen.push(execute);
       if (execute === 'guest-sync') return a.id;
       if (execute === 'guest-get-osinfo') return os === 'windows' ? { id: 'mswindows' } : { id: 'ubuntu' };
       if (execute === 'guest-file-open') return 7;
       if (execute === 'guest-file-read') return { count: meminfo.length, 'buf-b64': Buffer.from(meminfo).toString('base64'), eof: true };
-      if (execute === 'guest-exec') return { pid: 9 };
-      if (execute === 'guest-exec-status') return { exited: true, exitcode: 0, 'out-data': Buffer.from('16700000 10556000\r\n').toString('base64') };
+      if (execute === 'guest-exec') { program = a.path; return { pid: 9 }; }
+      // some Linux systems (NixOS) have only sh in /bin
+      if (execute === 'guest-exec-status') return { exited: true, exitcode: os === 'linux' && program !== '/bin/sh' ? 127 : 0, 'out-data': Buffer.from('16700000 10556000\r\n').toString('base64') };
       return {};
     };
     const sock = path_.join(os_.tmpdir(), `vmm-${process.pid}-${name}.sock`);
