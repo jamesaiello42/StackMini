@@ -66,10 +66,20 @@ function screenProps(spec) {
 }
 
 const NIC_MODELS = ['virtio-net-pci', 'e1000e', 'e1000', 'rtl8139', 'pcnet', 'usb-net'];
-/** Netdevs for the extra network cards (net1…net3). */
+/**
+ * Netdevs for the extra network cards (net1…net3). Every NAT card after the first has a network of its own
+ * (10.0.3.x, 10.0.4.x…): with the same address on two cards, a system answers a forwarded port through the wrong one.
+ */
 export function extraNetworks(spec) {
-  return (spec.nics || []).slice(0, 3).map((n, i) => netdevFor(n, `net${i + 1}`, '', spec.id));
+  const isNat = (n) => (n?.mode || 'nat') === 'nat';
+  let nats = isNat(spec.network) ? 1 : 0;
+  return (spec.nics || []).slice(0, 3).map((n, i) => {
+    const own = isNat(n) && nats++ ? `,net=10.0.${nats + 1}.0/24,ipv6-net=fec0:0:0:${nats + 1}::/64` : '';
+    return netdevFor(n, `net${i + 1}`, own, spec.id);
+  });
 }
+/** What these arguments were before NAT cards had networks of their own: a system that was suspended then goes on with that. */
+const withoutOwnNats = (args) => args.map((x, i) => (args[i - 1] === '-netdev' ? x.replace(/^(user,id=net[1-3]),net=[^,]+,ipv6-net=[^,]+/, '$1') : x));
 
 const SHARE_SLOT0 = 0x17; // PCI slots 0x17-0x1e: free on both q35 (ICH9 is at 0x1f) and virt
 export const MAX_SHARES = 8;
@@ -432,7 +442,7 @@ function argsLikeSaved(spec, { args, argsWith, saved, fronts, bin, shareChange }
   // ARM VMs suspended before StackMini gave them the shared clipboard go on without it until their next real start
   if (saved && !fitsSaved(args)) {
     const without = argsWith(false);
-    if (fitsSaved(without)) args = without;
+    args = [without, withoutOwnNats(args), withoutOwnNats(without)].find(fitsSaved) || args;
   }
   if (!saved || !fitsSaved(args) || saved.bin !== path.basename(bin)) {
     throw err409("This VM's settings changed since it was suspended, so its saved state can't be loaded. Discard the saved state to start it fresh.");

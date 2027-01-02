@@ -188,6 +188,15 @@ test('extra network cards: own netdev, MAC and model each; no -nic none when the
   assert.ok(args({ os: 'linux', arch: 'aarch64', network: { mode: 'none' } }).includes('-nic none'));
 });
 
+test('a second NAT card has a network of its own, so both never get the same address', async () => {
+  const { extraNetworks } = await import('../src/qemu.js');
+  const nets = (spec) => extraNetworks({ id: 'x', ...spec }).map((n) => n.netdev.replace(/^dgram.*/, 'dgram'));
+  assert.deepEqual(nets({ nics: [{ mode: 'nat' }, { mode: 'internal' }, { mode: 'nat' }] }),
+    ['user,id=net1,net=10.0.3.0/24,ipv6-net=fec0:0:0:3::/64', 'dgram', 'user,id=net3,net=10.0.4.0/24,ipv6-net=fec0:0:0:4::/64']);
+  // the first NAT card stays 10.0.2.x, also when it isn't the first card: the Mac is at 10.0.2.2
+  assert.deepEqual(nets({ network: { mode: 'internal' }, nics: [{ mode: 'nat' }, {}] }), ['user,id=net1', 'user,id=net2,net=10.0.3.0/24,ipv6-net=fec0:0:0:3::/64']);
+});
+
 test('several monitors: one VirtIO GPU with N outputs and a VNC server for each extra one', () => {
   const a = args({ os: 'linux', arch: 'aarch64', monitors: 3 });
   assert.match(a, /virtio-gpu-pci,id=video0,max_outputs=3/);

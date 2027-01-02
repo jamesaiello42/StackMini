@@ -1094,6 +1094,35 @@ test('what QEMU can do: asked again after an update at the same path, and after 
   assert.equal(deviceSupported(bin, 'tpm-crb-device'), true);
 });
 
+test('a VM suspended when two NAT cards still had the same network goes on with that', async (t) => {
+  const { start, suspend } = await import('../src/qemu.js');
+  const p = paths('twonats1');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-nats-'));
+  const fake = controlLineQemu(dir);
+  t.after(() => {
+    try { process.kill(Number(fs.readFileSync(p.pid, 'utf8')), 'SIGKILL'); } catch {}
+    for (const d of [p.dir, dir]) fs.rmSync(d, { recursive: true, force: true });
+  });
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.disk, '');
+  tools(t, { 'qemu-system-x86_64': quietQemu(fake, p), 'qemu-img': `echo '{"virtual-size": 1073741824, "actual-size": 1, "format": "qcow2"}'` });
+  const spec = { id: 'twonats1', name: 'vm', os: 'linux', arch: 'x86_64', firmware: 'bios', cpus: 1, memoryMB: 512, diskGB: 1, nics: [{ mode: 'nat' }] };
+  const command = () => fs.readFileSync(path.join(p.dir, 'last-command.txt'), 'utf8');
+  const own = /,net=10\.0\.3\.0\/24,ipv6-net=fec0:0:0:3::\/64/;
+
+  await start(spec);
+  assert.match(command(), own);
+  await suspend('twonats1');
+  const before = command().trim().replace(own, '').split(' ').slice(1);
+  fs.writeFileSync(p.stateInfo, JSON.stringify({ ...JSON.parse(fs.readFileSync(p.stateInfo, 'utf8')), argsHash: argsHash(before), baseHash: undefined, loose: undefined, nameless: undefined }));
+  assert.equal((await start(spec)).resumed, true);
+  assert.match(command(), /user,id=net1 /);
+  await stop('twonats1', { force: true });
+  await start(spec);
+  assert.match(command(), own, 'and has its own after a real start');
+  await stop('twonats1', { force: true });
+});
+
 test('a suspended VM goes on after a rename, other discs, other USB devices and a new QEMU', async (t) => {
   const { start, suspend } = await import('../src/qemu.js');
   const p = paths('goeson01');

@@ -269,7 +269,21 @@ Start-Service qemu-ga
 - Snapshots (taken while shut down), backups, full clones, extra disks, resizing and compacting all work while it's unlocked, and backups and clones stay encrypted with the same password. Exported `.ova` files are **not** encrypted.
 - Encrypted VMs can't be suspended, take live snapshots, be templates, or have linked clones, because the memory or the template's disk would be readable without the password. **Change password…** and **Remove encryption…** are on the same card. The UEFI variables (boot entries) aren't encrypted. macOS VMs can't be encrypted this way; use FileVault inside them.
 
-**More than one network card:** under **Advanced hardware → + Add network card** (up to 3 more, so 4 in all). Each card has its own mode (NAT, Bridged or Internal network), model and MAC address. On a Mac, only one card per VM can be bridged.
+**More than one network card:** under **Advanced hardware → + Add network card** (up to 3 more, so 4 in all). Each card has its own mode (NAT, Bridged or Internal network), model and MAC address. On a Mac, only one card per VM can be bridged. With two NAT cards, the first is on 10.0.2.x, where the Mac is 10.0.2.2, and the second on 10.0.3.x.
+
+Windows and desktop Linux set up an added card by themselves. Ubuntu from Quick create only uses its first one until you tell it about the others. `ip -br link` shows the new card's name, for example `enp0s7`; put it in a file and apply that:
+
+```bash
+sudo tee /etc/netplan/60-more-cards.yaml > /dev/null <<'END'
+network:
+  version: 2
+  ethernets:
+    enp0s7:
+      dhcp4: true      # an internal network has no DHCP: write addresses: [10.10.0.1/24] instead
+      optional: true
+END
+sudo chmod 600 /etc/netplan/60-more-cards.yaml && sudo netplan apply
+```
 
 **Screen size:** the console's size menu (⋯ bar) can make the VM follow the window (**VM follows the window**, or the **sharp (HiDPI)** version that uses your screen's real pixels), keep a fixed size (1280 × 800 to 2560 × 1440), or keep the VM's own size. This works for QEMU VMs with the VirtIO GPU display, which Linux VMs use; a Linux text console can't grow past the size it booted with. Quick Create VMs start with **Keep the VM's size**, because a Linux text console keeps its number of lines, so a smaller screen would hide the last ones; pick another size any time and the browser remembers it. **Screen size at start** (VM settings, VM shut down) sets the size a VM boots with, and for macOS VMs it has a **Retina** option. Windows on ARM keeps its default display (ramfb), whose size is set in the VM firmware: turn on **Boot menu at start**, press Esc as the VM starts, then **Device Manager › OVMF Platform Configuration › Change Preferred Resolution** (up to 1024 × 768). Windows 11 on ARM (build 26300) didn't boot past the firmware screen with the VirtIO GPU display, so don't switch a Windows VM to it.
 
