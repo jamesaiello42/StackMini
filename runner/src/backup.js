@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { which, run, vmDir, sleep, err } from './util.js';
+import { which, run, vmDir, sleep, err, readJsonFile } from './util.js';
 import { createVmDir, removeVmDir, freeBytes } from './storage.js';
 import { onDisk } from './durable.js';
 import { convert, roomCheck } from './imgconvert.js';
@@ -16,6 +16,8 @@ import { flushDisks } from './guestagent.js';
 import { withVm } from './vmlock.js';
 import { checkBackupDisk } from './imagecheck.js';
 import { PARKED_VARS } from './qemu-firmware.js';
+import { buildCopySeed } from './cloudinit.js';
+import { macFor } from './network.js';
 
 /** What a backup holds of a VM next to its disks and its TPM. */
 const SETTINGS_FILES = ['efi-vars.fd', ...PARKED_VARS, 'efi-code.fd', 'efi-firmware.txt', 'cidata.iso', 'encryption.json'];
@@ -200,6 +202,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
     fs.mkdirSync(partial, { recursive: true });
     const src = vmDir(id);
     let live = false;
+    const started = fs.existsSync(path.join(src, 'last-command.txt')); // once at least
     if (spec.engine === 'tart') {
       if (tart.status(id).running) throw new Error('Shut the VM down before you back it up: macOS and Rosetta VMs can only be backed up while they are off');
       job.phase = 'exporting';
@@ -241,7 +244,7 @@ export function startBackup(spec, { dest, keep = 7, compress = true }) {
         }
       }
     }
-    const manifest = { vm: spec, backup: { createdAt: new Date().toISOString(), live, compressed: compress, engine: spec.engine || 'qemu' } };
+    const manifest = { vm: spec, backup: { createdAt: new Date().toISOString(), live, compressed: compress, engine: spec.engine || 'qemu', started } };
     manifest.backup.sizeBytes = dirSize(partial);
     fs.writeFileSync(path.join(partial, 'vm.json'), JSON.stringify(manifest, null, 2));
     await onDisk(partial); // older backups are deleted below
@@ -336,6 +339,12 @@ function refuseLinks(dir) {
   }
 }
 
+/** Had the VM run before this backup? An older StackMini didn't note it, and then this is false when nothing shows it. */
+function hasRun(set) {
+  const { vm, backup } = readJsonFile(path.join(set, 'vm.json')) || {};
+  return !!(backup?.started ?? (backup?.live || vm?.lastAction));
+}
+
 /** Restore a backup as a NEW VM (spec.id is the new id); the original VM is never touched. */
 export async function restoreBackup(dest, rel, spec) {
   const set = resolveSet(dest, rel);
@@ -365,6 +374,7 @@ export async function restoreBackup(dest, rel, spec) {
     for (const f of SETTINGS_FILES) {
       if (fs.existsSync(path.join(set, f))) fs.copyFileSync(path.join(set, f), path.join(dir, f));
     }
+    if (spec.cloudInit && hasRun(set)) fs.writeFileSync(path.join(dir, 'cidata.iso'), buildCopySeed(spec.id, macFor(spec.id)));
     if (fs.existsSync(path.join(set, 'tpm'))) fs.cpSync(path.join(set, 'tpm'), path.join(dir, 'tpm'), { recursive: true });
   } catch (e) {
     removeVmDir(spec.id);

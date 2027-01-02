@@ -3,7 +3,8 @@ import * as crypt from './crypt.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { which, run, dataPath, err } from './util.js';
-import { buildSeed } from './cloudinit.js';
+import { buildSeed, buildCopySeed } from './cloudinit.js';
+import { macFor } from './network.js';
 import { ensureVmDir, createVmDir, removeVmDir, vmLocation } from './storage.js';
 import { saveUnattend, legacyWindows } from './windrivers.js';
 import { hardwareSetupPatch, diskGeometry, isWindows95 } from './win9x.js';
@@ -70,7 +71,7 @@ export async function prepare(spec, { regenerateSeed = false } = {}) {
   });
   saveUnattend(spec, p.dir);
   if (spec.cloudInit && (regenerateSeed || !fs.existsSync(p.seed))) {
-    fs.writeFileSync(p.seed, buildSeed(spec.cloudInit, { id: spec.id, hostname: spec.name, shares: spec.shares }));
+    fs.writeFileSync(p.seed, buildSeed(spec.cloudInit, { id: spec.id, hostname: spec.name, shares: spec.shares, copyMac: regenerateSeed ? macFor(spec.id) : null }));
   }
   return { ok: true };
 }
@@ -266,8 +267,9 @@ async function cloneFrom(id, spec, { linked = false } = {}) {
     }
     const padded = path.join(src.dir, 'efi-code.fd');
     if (fs.existsSync(padded)) fs.copyFileSync(padded, path.join(dst.dir, 'efi-code.fd'));
-    // new cloud-init instance-id => the clone regenerates SSH host keys, machine-id, hostname
+    // a new cloud-init instance-id: the clone makes new SSH host keys and gets its own host name
     await prepare(spec, { regenerateSeed: true });
+    if (!spec.cloudInit && fs.existsSync(src.seed)) fs.writeFileSync(dst.seed, buildCopySeed(spec.id, macFor(spec.id))); // the source was imported
   } catch (e) {
     removeVmDir(spec.id);
     throw e;

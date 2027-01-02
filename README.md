@@ -438,7 +438,7 @@ sensor:
 - Set the backup folder under **Settings, Backups & API**. Use an external drive (`/Volumes/Backup/VMs`) or a mounted network share. The default is `~/VMManager/backups`, on the same disk, which won't protect you if that disk dies. There a backup stops when less than 2 GB is left, because a full drive freezes your VMs. Clones, exports and imports do the same.
 - On a VM's page, choose **daily** or **weekly**, the time, and how many backups to keep, or click **Back up now**. A backup missed because the Mac was off or asleep is made as soon as StackMini runs again.
 - Running QEMU VMs are copied live (QEMU `blockdev-backup`), so you get a point-in-time copy of all its disks without stopping the VM. The copy is like the disk after a power cut. On Linux with the guest agent, StackMini first has the VM write its unsaved files to disk, so files saved just before the backup are in it. Stopped VMs and macOS guests are copied offline (`tart export`), so shut a macOS VM down before its backup runs (otherwise that backup fails with a clear message).
-- Each backup is a self-contained folder (disk, UEFI vars, TPM state, `vm.json`). **Restore as new VM** never overwrites the original.
+- Each backup is a self-contained folder (disk, UEFI vars, TPM state, `vm.json`). **Restore as new VM** never overwrites the original. The new VM has its own network address. One made from a cloud image (Quick create) finds its network again at its first start, and keeps its name, users and SSH host keys.
 - Schedules use the time zone in `.env` (`TZ`), which `setup.sh` fills in from your Mac.
 
 **Templates**

@@ -51,6 +51,15 @@ test('restoring a backup brings back every file, leaves the backup alone and cle
       assert.equal(fs.readFileSync(path.join(vmDir(id), f), 'latin1'), contents(f), f);
       assert.equal(fs.readFileSync(path.join(set, f), 'latin1'), contents(f), `${f} in the backup`);
     }
+    // a cloud image's VM that had run has to look for its network card again, and one that never ran still needs its first start
+    for (const [vm, backup, kept] of [[{}, { started: true }, false], [{}, { started: false }, true], [{}, { live: true }, false], [{ lastAction: { action: 'stop' } }, {}, false], [{}, {}, true]]) {
+      fs.writeFileSync(path.join(set, 'vm.json'), JSON.stringify({ vm, backup }));
+      await restoreBackup(root, 'web-ab12/2026-01-01T00-00-00', { id: 'rest0003', name: 'web', cloudInit: { username: 'dev' } });
+      const seed = fs.readFileSync(path.join(vmDir('rest0003'), 'cidata.iso'), 'latin1');
+      assert.equal(seed === contents('cidata.iso'), kept, JSON.stringify({ vm, backup }));
+      if (!kept) assert.match(seed, /instance-id: vmm-rest0003-/);
+      fs.rmSync(vmDir('rest0003'), { recursive: true });
+    }
     // never over a VM that exists
     fs.writeFileSync(path.join(vmDir(id), 'disk.qcow2'), 'newer work');
     await assert.rejects(restoreBackup(root, 'web-ab12/2026-01-01T00-00-00', { id, name: 'web' }), /target exists/);
@@ -90,6 +99,9 @@ test('OVF: export descriptor reads back; VirtualBox and VMware descriptors parse
     name: 'Dev <box> & co', os: 'windows', arch: 'aarch64', firmware: 'uefi', tpm: true, cpus: 4, memoryMB: 8192, notes: 'hi',
     disks: [['a-disk1.vmdk', 64 * 1024 ** 3], ['a-disk2.vmdk', 8 * 1024 ** 3]],
   });
+  // a cloud image's VM says so, because the copy has to look for its network card again
+  const linux = (cloudInit) => parseOvf(buildOvf({ name: 'web', os: 'linux', arch: 'x86_64', cpus: 1, memoryMB: 512, cloudInit }, [])).cloudInit;
+  assert.deepEqual([linux({ username: 'dev' }), linux(null)], [true, undefined]);
   // shaped like VirtualBox 7's File → Export Appliance
   const vbox = `<?xml version="1.0"?><Envelope ovf:version="1.0" xmlns="http://schemas.dmtf.org/ovf/envelope/1" xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1" xmlns:rasd="x" xmlns:vbox="http://www.virtualbox.org/ovf/machine">
   <References><File ovf:id="file1" ovf:href="Ubuntu-disk001.vmdk"/></References>
