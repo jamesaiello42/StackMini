@@ -259,7 +259,7 @@ export async function quickCreateModal() {
         <div class="os-badge os-linux">${esc(c.name[0])}</div>${esc(c.name)}</div>`).join('')}</div>
       <div class="grid2">
         <label>Name<input name="name" placeholder="dev-box" maxlength="64"></label>
-        <label>Username<input name="username" value="${esc(savedUser)}" autocomplete="off"></label>
+        <label>Username<input name="username" value="${esc(savedUser)}" autocomplete="off" autocapitalize="none"></label>
       </div>
       <label>SSH public keys (one per line)
         <textarea name="sshKeys" rows="3" placeholder="ssh-ed25519 AAAA… you@laptop">${esc(savedKeys)}</textarea></label>
@@ -278,7 +278,7 @@ export async function quickCreateModal() {
         ${networkFields({ os: 'linux', network: { mode: 'nat' } })}
         <div class="grid2">
           <label class="ssh-port-field">SSH port on host<input type="number" name="sshPort" placeholder="auto (2222+)"></label>
-          <label>Extra packages<input name="packages" placeholder="git docker.io htop"></label>
+          <label>Extra packages<input name="packages" autocapitalize="none" placeholder="git docker.io htop"></label>
         </div>
         <label class="check"><input type="checkbox" name="autostart"> Start automatically when the Mac boots</label>
         ${locationField()}
@@ -339,7 +339,7 @@ export function deployModal(tpl) {
       </div>
       ${networkFields(tpl)}
       ${ci ? `<div class="info">This template uses cloud-init, so each deployed VM gets its own hostname, machine ID and SSH host keys. You can change the login below.</div>
-        <div class="grid2"><label>Username<input name="username" value="${esc(ci.username || 'dev')}"></label>
+        <div class="grid2"><label>Username<input name="username" value="${esc(ci.username || 'dev')}" autocomplete="off" autocapitalize="none"></label>
         <label>Password (optional)<input name="password" type="password" autocomplete="new-password" placeholder="keep template's"></label></div>
         <label>SSH public keys<textarea name="sshKeys" rows="3">${esc((ci.sshKeys || []).join('\n'))}</textarea></label>
         <div class="gh-import"><input name="ghUser" placeholder="GitHub username"><button type="button" class="btn small" id="gh-import">Import keys from GitHub</button><span class="hint" id="gh-msg"></span></div>`

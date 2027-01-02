@@ -128,7 +128,7 @@ export function validateVm(input, existing = {}) {
   if (input.autoSnap !== undefined) vm.autoSnap = cleanAutoSnap(input.autoSnap);
   str('sourceImage', ISO_RE);
   if (vm.sourceImage && !DISK_RE.test(vm.sourceImage)) throw bad('Disk images must be .qcow2, .img, .vmdk, .vdi, .vhdx or .raw');
-  if (input.cloudInit !== undefined) vm.cloudInit = input.cloudInit ? validateCloudInit(input.cloudInit) : null;
+  if (input.cloudInit !== undefined) vm.cloudInit = input.cloudInit ? validateCloudInit(input.cloudInit, existing.cloudInit?.username) : null;
   if (input.bootFromCd !== undefined) vm.bootFromCd = !!input.bootFromCd;
   if (input.notes !== undefined) vm.notes = String(input.notes ?? '').slice(0, 10000);
   if (input.tags !== undefined) vm.tags = cleanTags(input.tags);
@@ -358,9 +358,16 @@ function checkIsolated(vm) {
   if (loose.length) throw bad(`An isolated VM can't have ${loose.join(', ')}`);
 }
 
-function validateCloudInit(ci) {
+// Users that Linux has before yours is made: yours would be that one, and nobody can log in as it
+const LINUX_USERS = ['root', 'daemon', 'bin', 'sys', 'sync', 'games', 'man', 'lp', 'mail', 'news', 'uucp', 'proxy', 'www-data', 'backup', 'list', 'irc', '_apt', 'nobody',
+  'adm', 'operator', 'halt', 'shutdown', 'ftp', 'sshd', 'syslog', 'messagebus', 'dbus', 'polkitd', 'landscape', 'pollinate', 'uuidd', 'tcpdump', 'tss', 'dhcpcd', 'chrony', '_chrony', 'rpc',
+  'systemd-network', 'systemd-resolve', 'systemd-timesync', 'fwupd-refresh'];
+
+/** had: the user the VM was made with, whose name stays as it is. */
+function validateCloudInit(ci, had) {
   const username = String(ci.username || 'dev').trim();
-  if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(username) || ['root', 'daemon', 'bin', 'sys'].includes(username)) throw bad('Username: lowercase letters, digits, _ or -');
+  if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(username)) throw bad('Username: lowercase letters, digits, _ or -');
+  if (username !== had && LINUX_USERS.includes(username)) throw bad(`Linux keeps the username "${username}" for itself; choose another`);
   const sshKeys = (Array.isArray(ci.sshKeys) ? ci.sshKeys : String(ci.sshKeys || '').split('\n'))
     .map((k) => String(k).trim()).filter(Boolean);
   for (const k of sshKeys) if (!/^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-\S+|sk-\S+) [A-Za-z0-9+/=]+( .*)?$/.test(k)) throw bad(`That doesn't look like an SSH public key: ${k.slice(0, 40)}…`);

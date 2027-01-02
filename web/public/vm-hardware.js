@@ -23,7 +23,7 @@ export function networkFields(vm) {
         <option value="none" ${mode === 'none' ? 'selected' : ''}>Not connected (no network card)</option>`}
       </select></label>
       <label class="net-iface">LAN interface<select name="netIface">${ifaceOptions(ifaces, vm.network, 'none')}</select></label>
-      <label class="net-name" title="VMs with the same internal network name can reach each other, and nothing else">Internal network name<input name="netName" value="${esc(vm.network?.name || 'intnet')}" maxlength="32" autocomplete="off"></label>
+      <label class="net-name" title="VMs with the same internal network name can reach each other, and nothing else">Internal network name<input name="netName" autocapitalize="none" value="${esc(vm.network?.name || 'intnet')}" maxlength="32" autocomplete="off"></label>
     </div>
     <div class="hint net-name">Like VirtualBox's internal network: no internet and no DHCP. Give each VM a fixed address, e.g. 10.10.0.1/24 and 10.10.0.2/24.</div>
     ${!avail ? `<div class="hint">Bridged networking isn't set up on this host yet: ${esc(br.hint || 'not available')}.</div>` : ''}`;
@@ -159,7 +159,7 @@ export function setupNics(root, list) {
     row.className = 'nic-row';
     row.innerHTML = `<select data-nic="mode">${opt(['nat', 'NAT'], ['bridged', 'Bridged'], ['internal', 'Internal network'], n.mode)}</select>
       <select data-nic="iface" title="LAN interface">${ifaceOptions(ifaces, n, 'no bridge set up')}</select>
-      <input data-nic="name" placeholder="network name" value="${esc(n.name || 'intnet')}" maxlength="32">
+      <input data-nic="name" autocapitalize="none" placeholder="network name" value="${esc(n.name || 'intnet')}" maxlength="32">
       <select data-nic="model" title="Card model">${opt(['', 'Same as card 1'], ['virtio-net-pci', 'VirtIO'], ['e1000e', 'Intel e1000e'], ['e1000', 'Intel e1000'], ['rtl8139', 'Realtek 8139'], ['pcnet', 'AMD PCnet'], ['usb-net', 'USB network'], n.model || '')}</select>
       <button type="button" class="btn small ghost">✕</button>`;
     const sync = () => {

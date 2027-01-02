@@ -45,3 +45,14 @@ test('a record out of a backup is checked like a request', async () => {
     assert.throws(() => validateSaved({ ...vm, ...change }), { status: 400 }, JSON.stringify(change));
   }
 });
+
+test('a username that Linux has already is refused, but a VM that was made with it can still be copied and restored', async () => {
+  const { validateVm, validateSaved } = await import('../src/vm-fields.js');
+  const made = (username, existing) => validateVm({ name: 'srv', cloudInit: { username, password: 'x' } }, existing);
+  for (const name of ['root', 'backup', 'www-data', 'mail']) assert.throws(() => made(name), { status: 400, message: `Linux keeps the username "${name}" for itself; choose another` });
+  assert.equal(made('admin').cloudInit.username, 'admin');
+  const old = { id: 'aaaa0003', name: 'old', engine: 'qemu', os: 'linux', cloudInit: { username: 'backup', sshKeys: ['ssh-ed25519 AAAA'] } };
+  assert.equal(made('backup', old).cloudInit.username, 'backup');
+  assert.equal(validateSaved(structuredClone(old)).cloudInit.username, 'backup');
+  assert.throws(() => made('mail', old), { status: 400 });
+});

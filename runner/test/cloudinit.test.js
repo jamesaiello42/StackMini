@@ -30,6 +30,12 @@ test('cloud-config quotes user input safely', () => {
   assert.equal(buildUserData({ customUserData: '#cloud-config\nfoo: 1\n' }, 'h'), '#cloud-config\nfoo: 1\n');
 });
 
+test('a user named like one of Linux\'s groups gets that group: making a new one fails, and then nobody can log in', () => {
+  const ud = (username) => buildUserData({ username, sshKeys: ['ssh-ed25519 AAAA'] }, 'h');
+  assert.match(ud('admin'), /- name: "admin"\n(    .*\n)*    groups: \["admin"\]\n    primary_group: "admin"\n/);
+  assert.doesNotMatch(ud('dev'), /group/, 'another user gets a group of their own, as always');
+});
+
 test('Rosetta seed: mounts the rosetta share, registers x86_64 ELF, DHCP by MAC', () => {
   const ud = buildUserData({ username: 'dev', packages: ['qemu-guest-agent'] }, 'h', [], { rosetta: true });
   assert.match(ud, /path: "\/etc\/systemd\/system\/media-rosetta\.mount"/);

@@ -55,6 +55,29 @@ test('behaviour report: on Linux, every place that cron, systemd, the desktop an
   assert.deepEqual(snap.autoruns.filter((x) => x.startsWith(dir)).map((x) => x.split(' ')[0].slice(dir.length + 1)).sort(), [...files].sort());
 });
 
+test('behaviour report: a look at a slow Linux VM starts few programs, and still tells each process right', async (t) => {
+  if (process.platform !== 'linux') return t.skip('Linux only');
+  const b = await import('../src/behaviour.js');
+  const { execFileSync, spawn } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-look-'));
+  const odd = spawn('sleep', ['60'], { stdio: 'ignore', argv0: 'od"d\\ na\nme' });
+  const long = spawn('sleep', ['60'], { stdio: 'ignore', argv0: 'x'.repeat(600) });
+  t.after(() => { odd.kill(); long.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
+  // the same commands, each writing down that it was started
+  for (const tool of ['cat', 'readlink', 'awk', 'tr', 'cut', 'sed', 'sha256sum', 'date']) {
+    const real = execFileSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim();
+    fs.writeFileSync(path.join(dir, tool), `#!/bin/sh\necho ${tool} >> ${dir}/started\nexec ${real} "$@"\n`, { mode: 0o755 });
+  }
+  const r = JSON.parse(execFileSync('/bin/sh', ['-c', b.LINUX_SNAPSHOT, 'sh'], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } }));
+  const of = (child) => r.processes.find((p) => p.pid === child.pid);
+  assert.deepEqual({ ...of(odd), path: '' }, { pid: odd.pid, name: 'sleep', path: '', parent: process.pid, cmd: 'od"d\\ name 60 ' });
+  assert.ok(of(odd).path.startsWith('/'));
+  assert.equal(of(long).cmd.length, 400);
+  const started = fs.readFileSync(path.join(dir, 'started'), 'utf8').trim().split('\n').length;
+  const most = 5 * r.processes.length + 10;
+  assert.ok(started <= most, `${started} programs for ${r.processes.length} processes`);
+});
+
 test('behaviour report: connections are also seen on Alpine, which has no ss', async (t) => {
   const b = await import('../src/behaviour.js');
   const { execFileSync } = await import('node:child_process');

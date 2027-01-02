@@ -120,6 +120,11 @@ export function makeIso(files, label = 'cidata', date = new Date()) {
 
 const q = (s) => JSON.stringify(String(s)); // JSON strings are valid YAML scalars
 
+// Groups that Linux has before the user is made. A user of that name gets the group that is there: the system
+// wants to make one, which fails, and then there is no user to log in as. "admin" is one in Ubuntu.
+const LINUX_GROUPS = ['admin', 'audio', 'cdrom', 'clock', 'crontab', 'dialout', 'dip', 'disk', 'docker', 'fax', 'floppy', 'input', 'kmem', 'kvm', 'lock', 'lxd',
+  'netdev', 'nogroup', 'plugdev', 'rdma', 'render', 'sasl', 'sgx', 'shadow', 'src', 'staff', 'sudo', 'tape', 'tty', 'users', 'utmp', 'video', 'voice', 'wheel'];
+
 /** Generate cloud-config for a simple "user + ssh keys" VM. */
 export function buildUserData(ci, hostname, shares = [], { rosetta = false } = {}) {
   if (ci.customUserData && ci.customUserData.trim()) return ci.customUserData;
@@ -129,6 +134,8 @@ export function buildUserData(ci, hostname, shares = [], { rosetta = false } = {
     '    sudo: "ALL=(ALL) NOPASSWD:ALL"',
     '    shell: /bin/bash',
     `    lock_passwd: ${ci.passwordHash || ci.password ? 'false' : 'true'}`];
+  // "groups" as well: cloud-init makes the ones that aren't there yet, but not the primary one alone
+  if (LINUX_GROUPS.includes(ci.username)) lines.push(`    groups: [${q(ci.username)}]`, `    primary_group: ${q(ci.username)}`);
   // the web app sends a SHA-512 crypt hash; a plain password only comes from older callers
   if (ci.passwordHash) lines.push(`    passwd: ${q(ci.passwordHash)}`);
   else if (ci.password) lines.push(`    plain_text_passwd: ${q(ci.password)}`);
