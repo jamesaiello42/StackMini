@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Share links are short enough to type.** A new link also shows a short address, such as `192.168.1.20:8080/s/k7mp-4xqd`, to type on another device. Links made before the update keep working as they are.
 - **Typing goes to the VM right after the screenshot or Record button.** The button kept the keyboard focus, so keys went to it until the screen was clicked. The VM's screen now takes the keyboard back after each button.
 - **Shared clipboard for ARM machines:** it was missing from all of them, because StackMini asked QEMU for it in a way that QEMU for ARM doesn't answer. Restart the runner after updating, then shut a machine that is on down and start it once. A machine that is suspended now still resumes, and gets the clipboard at its next real start. Live snapshots from before load without it too: shut the machine down first, because one that is on with the clipboard can't go back to them.
 - **Extra monitors show a picture.** Their windows stayed black ("Display output is not active"), because the machine only turns a monitor on when its window says how big it is.

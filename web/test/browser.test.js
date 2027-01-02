@@ -274,6 +274,23 @@ check('every page opens without script errors and fits the screen, on a phone an
   assert.deepEqual(page.problems, []);
 });
 
+check('a new share link shows a short address to type, which fits on a phone', async () => {
+  for (const width of [390, 1100]) {
+    await page.size(width, 844, width < 700);
+    await open('#/', 'Machines');
+    await open('#/vm/aaaa0001', 'Small Linux');
+    await page.until('the Share button', () => !!document.querySelector('#share-new'));
+    await page.click('#share-new');
+    await page.click('#share-go');
+    await page.until('the short address', () => !!document.querySelector('#share-typed'));
+    const [text, right] = await page.run(() => { const e = document.querySelector('#share-typed'); return [e.textContent, e.getBoundingClientRect().right]; });
+    assert.match(text, new RegExp(`^127\\.0\\.0\\.1:${PORT}/s/\\w{4}-\\w{4}$`));
+    assert.ok(right <= width, 'inside the window');
+    await page.run(async () => { document.querySelector('[data-close]').click(); await fetch('/api/shares/revoke-all', { method: 'POST', headers: { 'content-type': 'application/json', 'x-vmm': '1' }, body: '{"vmId":"aaaa0001"}' }); });
+  }
+  assert.deepEqual(page.problems, []);
+});
+
 check('long names without spaces don\'t make Settings or a machine\'s page wider than the window', async () => {
   const name = 'W'.repeat(60);
   longNames = name;

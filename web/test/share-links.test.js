@@ -191,6 +191,53 @@ test('share links: QR codes pick the smallest version and refuse text that is to
   assert.match(qrSvg('hi'), /^<svg [^>]*viewBox="0 0 29 29"/);
 });
 
+test('share links: a short address opens the link, and is good for nothing else', async () => {
+  const vm = await (await api('POST', '/api/vms', { name: 'short-link', os: 'linux', diskGB: 4 })).json();
+  const made = await (await api('POST', `/api/vms/${vm.id}/shares`, { minutes: 30, maxOpens: 2 })).json();
+  assert.match(made.shortPath, /^\/s\/[2-9a-hjkmnp-z]{4}-[2-9a-hjkmnp-z]{4}$/);
+  const code = made.shortPath.slice(3);
+  const open = (p, cookie = '') => fetch(BASE + p, { redirect: 'manual', headers: { cookie } });
+
+  let r = await open(made.shortPath);
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  const first = r.headers.get('location');
+  assert.match(first, /^\/share\/[\w-]{43}$/);
+  assert.notEqual(first, made.path, 'the link\'s own token is not kept, so this is another one');
+  r = await open(first);
+  assert.equal(r.status, 200);
+  const cookie = r.headers.get('set-cookie').split(';')[0];
+  assert.equal((await (await open(`/api${first}`, cookie)).json()).name, 'short-link');
+
+  // typed in capitals and without the dash, by the same browser: no second open
+  r = await open(`/s/${code.replace('-', '').toUpperCase()}`, cookie);
+  assert.equal((await open(r.headers.get('location'), cookie)).status, 200);
+  assert.equal((await open(made.path, cookie)).status, 200, 'the long link still works');
+  const listed = async () => (await (await api('GET', `/api/shares?vm=${vm.id}`)).json())[0];
+  assert.equal((await listed()).opens, 1);
+  for (const k of ['hash', 'codeHash', 'typed', 'visits']) assert.equal((await listed())[k], undefined, `${k} stays on the server`);
+  const saved = fs.readFileSync(path.join(dataDir, 'shares.json'), 'utf8');
+  for (const secret of [code, code.replace('-', ''), first.split('/').pop()]) assert.ok(!saved.includes(secret), 'only hashes are kept');
+
+  // the code is no token
+  for (const c of [code, code.replace('-', '')]) {
+    assert.equal((await open(`/share/${c}`, cookie)).status, 404);
+    assert.equal((await open(`/api/share/${c}`, cookie)).status, 404);
+  }
+  // the same limits as the link
+  assert.equal((await open((await open(made.shortPath)).headers.get('location'))).status, 200, 'second browser');
+  assert.equal((await open(made.shortPath)).status, 410, 'no opens left');
+  assert.equal((await api('DELETE', `/api/shares/${made.id}`)).status, 200);
+  assert.equal((await open(made.shortPath, cookie)).status, 410, 'turned off');
+  assert.equal((await open(first, cookie)).status, 410, 'and so is what it opened');
+
+  // guessing stops soon, also with the right code
+  assert.equal((await open('/s/2222-2222')).status, 404);
+  for (let i = 0; i < 20; i++) r = await open('/s/nonsense');
+  assert.equal(r.status, 429);
+  assert.equal((await open(made.shortPath, cookie)).status, 429);
+});
+
 test('share links: a failed guest request does not write the token to the log', async () => {
   const lines = WEB_SOURCE.split('\n').filter((l) => l.includes('console.error(req.method'));
   assert.ok(lines.length, 'request errors are logged somewhere');

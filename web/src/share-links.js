@@ -23,6 +23,9 @@ export const shareOwnerRoutes = express.Router();
 export const shares = new ShareStore(path.join(DATA_DIR, 'shares.json'));
 const shareLimiter = new RateLimiter({ limit: 120, windowMs: 60_000 });
 export const shareSockets = new Map(); // share id -> Set of console WebSockets
+// Short codes can be guessed, so few can be tried: per address, and by everyone together.
+const codeLimiter = new RateLimiter({ limit: 20, windowMs: 60_000 });
+const allCodesLimiter = new RateLimiter({ limit: 100, windowMs: 60_000 });
 const visitCookie = (s) => `vmm_share_${s.id}`;
 
 /** The share a guest request belongs to, checked again on every call; or { status, error }. */
@@ -44,6 +47,21 @@ export const shareRoute = (fn) => wrap(async (req, res) => {
   return fn(req, res, r.vm, r.share);
 });
 const sharePage = (status, text) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StackMini</title><link rel="stylesheet" href="/styles.css"><body class="share-msg"><main><h1>StackMini</h1><p>${String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</p></main></body>`;
+
+// the short address, to type in a browser: goes on to the link itself
+shareGuestRoutes.get('/s/:code', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('Referrer-Policy', 'no-referrer');
+  const page = (status, text) => res.status(status).type('html').send(sharePage(status, text));
+  if (!codeLimiter.allow(clientIp(req)) || !allCodesLimiter.allow('all')) return page(429, 'Too many links tried. Wait a minute and try again.');
+  const share = await shares.findCode(req.params.code);
+  if (!share) return page(404, 'There is no link with this code. Check what you typed and try again.');
+  const why = shares.problem(share);
+  if (why) return page(410, why);
+  const visited = shares.hasVisit(share, parseCookies(req.headers.cookie)[visitCookie(share)]);
+  if (!visited && share.maxOpens != null && share.opens >= share.maxOpens) return page(410, 'This link has been used as many times as allowed.');
+  res.redirect(302, `/share/${shares.addToken(share)}`);
+}));
 
 shareGuestRoutes.get('/share/:token', (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -171,7 +189,7 @@ shareOwnerRoutes.post('/api/vms/:id/shares', wrap(async (req, res) => {
   let made;
   try { made = shares.create(vm.id, req.body || {}); } catch (e) { throw bad(e.message); }
   audit(req, 'share-create', vm, { shareId: made.share.id, perm: made.share.perm, label: made.share.label, expiresAt: made.share.expiresAt, maxOpens: made.share.maxOpens });
-  res.json({ ...made.share, path: `/share/${made.token}` });
+  res.json({ ...made.share, path: `/share/${made.token}`, shortPath: `/s/${made.code}` });
 }));
 shareOwnerRoutes.delete('/api/shares/:sid', wrap(async (req, res) => {
   const s = shares.revoke(req.params.sid);

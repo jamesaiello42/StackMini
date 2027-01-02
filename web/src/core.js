@@ -243,7 +243,7 @@ export function sameOrigin(req) {
 export const actionOf = (...names) => (req, _res, next) => (names.includes(req.params.action) ? next() : next('route'));
 
 export const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
-  console.error(req.method, req.path.replace(/\/share\/[\w-]+/, '/share/…'), e.message, ...(e.why ? [`(${e.why})`] : [])); // never log a share token
+  console.error(req.method, req.path.replace(/\/share\/[\w-]+/, '/share/…').replace(/^\/s\/.+/, '/s/…'), e.message, ...(e.why ? [`(${e.why})`] : [])); // never log a share token or code
   res.status(e.status || 500).json({ error: e.message });
 });
 export function bad(msg, status = 400) {
