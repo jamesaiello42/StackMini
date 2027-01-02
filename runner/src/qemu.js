@@ -8,6 +8,7 @@ import { DATA_DIR, which, run, dataPath, vmsDir, pidAlive, vmProcessAlive, readP
 import crypto from 'node:crypto';
 import { qmp, QmpSession } from './qmp.js';
 import { persistentUsbArgs, unplugLiveUsb, plugLiveUsb } from './usb.js';
+import { untilLoaded } from './manymonitors.js';
 import { machineInState, withMachine, hardwareOf, hardwareChanged, madeByOther } from './samemachine.js';
 import { identity } from './disguise.js';
 import { macFor, qemuNetwork, netdevFor, forgetIp, internalHub } from './network.js';
@@ -330,14 +331,12 @@ export function buildArgs(spec, ctx) {
   return a;
 }
 
-export async function start(spec, opts) {
-  try {
-    return await launch(spec, opts);
-  } catch (e) {
+export function start(spec, opts) {
+  return untilLoaded(spec, () => launch(spec, opts).catch(async (e) => {
     // without a QEMU, the TPM started for it would go on for good
     if (!status(spec.id).running) await stopTpm(paths(spec.id));
     throw e;
-  }
+  }));
 }
 
 /** Installing from a disc made for the other kind of CPU ends in the UEFI shell: say so. */
@@ -666,6 +665,7 @@ export async function suspend(id) {
 export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
   const other = madeByOther(machineInState(p.state));
   const kept = `${other ? ` ${other}` : ''} It's kept, so nothing is lost.${other ? ' If it never loads, discard it to start the VM fresh.' : ''}`;
+  const refused = (why) => Object.assign(new Error(`${why}${kept}`), { notLoaded: !other });
   const until = Date.now() + timeoutMs; // a lot of memory on a slow drive takes minutes
   for (let i = 0; ; i++) {
     const st = await qmp(p.qmp, 'query-status').catch(() => null);
@@ -684,12 +684,12 @@ export async function finishResume(p, id, { timeoutMs = 30 * 60e3 } = {}) {
       return;
     }
     // QEMU quit while loading (it rejected the state): keep the saved state for another try
-    if (!st && i > 20 && !pidAlive(readPid(p.pid))) throw new Error(`QEMU stopped while loading the saved state.${kept}`);
+    if (!st && i > 5 && !pidAlive(readPid(p.pid))) throw refused('QEMU stopped while loading the saved state.');
     const m = await qmp(p.qmp, 'query-migrate').catch(() => null);
     const why = m?.status === 'failed' ? `Couldn't load the saved state: ${m['error-desc'] || 'failed'}.` : Date.now() > until ? "The saved state didn't load in time." : null;
     if (why) {
       await stop(id, { force: true }).catch(() => {});
-      throw new Error(`${why}${kept}`);
+      throw refused(why);
     }
     await sleep(100);
   }

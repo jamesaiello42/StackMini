@@ -165,6 +165,32 @@ test('resume: a saved memory that another version of QEMU made, and this one ref
   assert.equal(fs.existsSync(p.state), true);
 });
 
+test('a memory that did not load is tried again for a VM with several monitors, where QEMU only sometimes loads it', async (t) => {
+  const { untilLoaded } = await import('../src/manymonitors.js');
+  const notLoaded = () => Object.assign(new Error('not loaded'), { notLoaded: true });
+  const tries = async (spec, fails, opts, e = notLoaded) => {
+    let n = 0;
+    const load = async () => { if (++n <= fails) throw e(); return 'on'; };
+    return [await untilLoaded(spec, load, opts).catch((x) => x.message), n];
+  };
+  const two = { os: 'linux', monitors: 2 };
+  assert.deepEqual(await tries(two, 3), ['on', 4]);
+  assert.deepEqual(await tries(two, 99, { tries: 5 }), ['not loaded', 5], 'not forever');
+  assert.deepEqual(await tries(two, 99, { forMs: -1 }), ['not loaded', 1], 'nor for long');
+  assert.deepEqual(await tries(two, 1, {}, () => new Error('ISO not found')), ['ISO not found', 1], 'only what another try can help');
+  assert.deepEqual(await tries({ os: 'linux', monitors: 1 }, 1), ['not loaded', 1]);
+
+  // a start that loads a suspended VM says which kind of failure it was
+  tools(t, { 'qemu-system-aarch64': 'echo "QEMU emulator version 11.0.3"' });
+  const p = paths('resume03');
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.state, 'x');
+  const gone = spawn('true');
+  await new Promise((r) => gone.on('exit', r));
+  fs.writeFileSync(p.pid, String(gone.pid));
+  await assert.rejects(finishResume(p, 'resume03'), (e) => e.notLoaded === true && /QEMU stopped while loading/.test(e.message));
+});
+
 test('Windows 95 that goes on at its own screen gets its full speed, and a start waits for the small screens', async () => {
   const { startSlow } = await import('../src/slowstart.js');
   const said = {};

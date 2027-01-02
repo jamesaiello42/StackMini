@@ -7,7 +7,8 @@ import { QmpSession } from './qmp.js';
 import { paths, allDisks, status, requireStopped, err409 } from './qemu-paths.js';
 import { diskSnapshots } from './qemu-disks.js';
 import { freeBytes } from './storage.js';
-import { start, stop, pausedAt } from './qemu.js';
+import { start, stop, pausedAt, monitorsOf } from './qemu.js';
+import { untilLoaded } from './manymonitors.js';
 import { restoreCable } from './qemu-live.js';
 import { endAtRestart } from './freshrestart.js';
 import { unplugSound, plugSound } from './usbsound.js';
@@ -154,22 +155,23 @@ export async function restoreSnapshot(id, name, { spec = null, disksOnly = false
       const before = fs.existsSync(p.vars) ? { bytes: fs.readFileSync(p.vars), kind: varsKind(p) } : null;
       const putBack = () => { if (before) putVars(p, before.bytes, before.kind); };
       writeWhole(goingBack(p), JSON.stringify({ off: true })); // for settleRestore
-      restoreVars(p, name);
-      const startAndLoad = async (withSpec) => {
+      const startAndLoad = (withSpec) => untilLoaded(withSpec, async () => {
+        restoreVars(p, name);
         const started = await start(withSpec, { paused: true, like }).catch((e) => { putBack(); throw e; });
         try {
           await loadLive(id, name);
         } catch (e) {
           const { said, back } = await turnOffAndPutBack(id, e);
           putBack();
-          throw Object.assign(err409(`Couldn't load the snapshot's memory (${whyNotSaved(e.message)}). ${madeByOther(like?.machine) || 'Its hardware may have changed since.'} ${said}`), { again: !!e.undo && back });
+          const other = madeByOther(like?.machine);
+          const again = !!e.undo && back;
+          throw Object.assign(err409(`Couldn't load the snapshot's memory (${whyNotSaved(e.message)}). ${other || 'Its hardware may have changed since.'} ${said}`), { again, notLoaded: again && !other });
         }
         return { ok: true, live: true, started: true, ...(started.warning ? { warning: started.warning } : {}) };
-      };
+      });
       return await startAndLoad(spec).catch((e) => {
         // ARM VMs had no shared clipboard for a while, and a snapshot from then only loads without it
         if (!e.again || spec.clipboard === false) throw e;
-        restoreVars(p, name);
         return startAndLoad({ ...spec, clipboard: false }).catch(() => { throw e; });
       }).finally(() => fs.rmSync(goingBack(p), { force: true }));
     }
@@ -191,8 +193,9 @@ export async function restoreSnapshot(id, name, { spec = null, disksOnly = false
   } catch (e) {
     const failed = `Couldn't restore the snapshot: ${whyNotSaved(e.message)}.`;
     if (!e.undo) throw err409(`${failed} The VM goes on as it was.`);
-    const { said } = await turnOffAndPutBack(id, e);
+    const { said, back } = await turnOffAndPutBack(id, e);
     fs.rmSync(p.paused, { force: true });
+    if (back && spec && monitorsOf(spec) > 1) return await restoreSnapshot(id, name, { spec }); // it may load into a new QEMU
     throw err409(`${failed} Its hardware may have changed since. The VM had to be turned off. ${said}`);
   } finally {
     fs.rmSync(goingBack(p), { force: true });
