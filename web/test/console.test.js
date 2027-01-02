@@ -209,3 +209,34 @@ test('USB: two equal devices are told apart, also when one is attached at every 
   // the only one of its kind may have moved to another port since
   assert.equal(attachedAs(at(9), [at(9)], [live(second)]).id, second);
 });
+
+test("shared clipboard: a VM gets the text as its system writes it, without noVNC's zero byte at the end", async () => {
+  const { plainClipboard } = await import('../public/console-clipboard.js');
+  const { default: Deflator } = await import('../node_modules/@novnc/novnc/core/deflator.js');
+  const { inflateSync, constants } = await import('node:zlib');
+  const sent = [];
+  const RFB = { messages: {
+    _buildExtendedClipboardFlags: ([action], [format]) => new Uint8Array([action >>> 24, 0, 0, format]),
+    clientCutText: (sock, data, extended) => sent.push([sock, data, extended]),
+  } };
+  let windows = false;
+  plainClipboard(RFB, Deflator, () => windows);
+  const got = (text) => {
+    RFB.messages.extendedClipboardProvide('the socket', [1], [text]);
+    const [sock, data, extended] = sent.pop();
+    assert.deepEqual([sock, extended, [...data.slice(0, 4)]], ['the socket', true, [0x10, 0, 0, 1]]);
+    const body = inflateSync(data.slice(4), { finishFlush: constants.Z_SYNC_FLUSH });
+    assert.equal(body.readUInt32BE(0), body.length - 4);
+    return body.toString('utf8', 4);
+  };
+  assert.equal(got('hello'), 'hello');
+  assert.equal(got('a\r\nb\rc\n\tGrüße 日本 😀'), 'a\nb\nc\n\tGrüße 日本 😀');
+  assert.equal(got('x'.repeat(300_000)).length, 300_000);
+  windows = true;
+  assert.equal(got('a\r\nb\rc\n'), 'a\r\nb\r\nc\r\n');
+  // noVNC still has the parts that are replaced and used
+  const rfb = await (await api('GET', '/vendor/novnc/core/rfb.js')).text();
+  assert.match(rfb, /RFB\.messages\.extendedClipboardProvide\(this\._sock, \[extendedClipboardFormatText\], \[this\._clipboardText\]\)/);
+  for (const part of [/\n    _buildExtendedClipboardFlags\(actions, formats\)/, /\n    clientCutText\(sock, data, extended = false\)/, /extendedClipboardActionProvide = 1 << 28/]) assert.match(rfb, part);
+  assert.match(await (await api('GET', '/console.html')).text(), /plainClipboard\(RFB, Deflator, \(\) => lastInfo\?\.os === 'windows'\)/);
+});

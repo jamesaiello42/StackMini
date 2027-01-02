@@ -83,6 +83,7 @@
   <aside id="check-panel" class="hidden" aria-label="What the file does"></aside>
   <script type="module">
     import RFB from '/vendor/novnc/core/rfb.js';
+    import Deflator from '/vendor/novnc/core/deflator.js';
     import { initConsoleTools } from '/console-tools.js';
     import { initTouch } from '/console-touch.js';
     import { initSound } from '/console-sound.js';
@@ -90,6 +91,7 @@
     import { wordChange } from '/rdp-phone-util.js';
     import { initResize } from '/console-resize.js';
     import { appleColors } from '/console-colors.js';
+    import { plainClipboard } from '/console-clipboard.js';
     import { initCheck } from '/console-check.js';
 
     // The same page is a share link's page (/share/<token>): one machine, no login, only what the
@@ -188,6 +190,7 @@
       }
     }
 
+    plainClipboard(RFB, Deflator, () => lastInfo?.os === 'windows');
     let turn = 0; // the last connect() goes on, so that two at once don't both open the screen
     async function connect() {
       const mine = ++turn;

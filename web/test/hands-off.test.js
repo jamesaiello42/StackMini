@@ -44,6 +44,7 @@ const scripts = []; // what was run in cccc0001
 let waiting = 3; // its updates
 let polls = 0;
 let checkCode = 0;
+let started = {}; // what the runner adds when it starts one
 let agentRestarts = false; // right after an installation started
 let runner, web, dataDir, cookie, token;
 
@@ -70,7 +71,7 @@ before(async () => {
       let out = { ok: true };
       if (req.method !== 'GET' && id) calls.push([id, what, Date.now(), body && JSON.parse(body)]);
       if (what === 'status') out = VMS[id][1];
-      if (what === 'start') VMS[id][1].running = true;
+      if (what === 'start') { VMS[id][1].running = true; out = { ok: true, ...started }; }
       if (what === 'stop') setTimeout(() => { VMS[id][1].running = false; }, 1500);
       if (what === 'suspend' && id === 'aaaa0005') { status = 500; out = { error: 'the drive is full' }; }
       if (what === 'snapshots' && req.method === 'GET') out = id === 'cccc0001' ? [{ name: 'a', memoryBytes: 500 }, { name: 'b', memoryBytes: 0 }] : [];
@@ -212,6 +213,15 @@ test('Linux updates: counted, a snapshot first, installed, and counted again', a
   const failed = await until('the failure', async () => { const u = await get('/api/vms/cccc0004/updates'); return u.job?.state === 'failed' && u; });
   assert.match(failed.job.error, /live snapshot/);
   assert.ok(!did('cccc0004').includes('exec'), 'without its snapshot nothing is installed');
+  // the restart that the updates asked for: done by a start or a reset, but not by going on after a suspend
+  for (const [action, says, left] of [['start', { resumed: true }, true], ['start', { already: true }, true], ['start', {}, false], ['reset', {}, false]]) {
+    await api('POST', `${url}/check`, {});
+    assert.equal((await done()).updates.reboot, true);
+    started = says;
+    assert.equal((await api('POST', `/api/vms/cccc0001/${action}`, {})).status, 200);
+    assert.equal((await get(url)).updates.reboot, left, `${action} ${JSON.stringify(says)}`);
+  }
+  started = {};
   checkCode = 3;
   await api('POST', `${url}/check`, {});
   assert.match((await done()).job.error, /Could not get lock/);

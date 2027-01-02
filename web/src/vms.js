@@ -322,7 +322,13 @@ export async function startVm(vm) {
   }
   delete vm.startError;
   vm.lastAction = { action: 'start', at: new Date().toISOString() };
+  if (!started?.already && !started?.resumed) restarted(vm);
   return { warning: [newPort, fetchingDrivers ? VIRTIO_WAIT : started?.warning].filter(Boolean).join(' ') || null };
+}
+
+/** Its system started anew, so the restart that its updates asked for is done. */
+function restarted(vm) {
+  if (vm.updates?.reboot) vm.updates = { ...vm.updates, reboot: false };
 }
 
 vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'), wrap(async (req, res) => {
@@ -337,6 +343,7 @@ vmsRoutes.post('/api/vms/:id/:action', actionOf('start', 'stop', 'kill', 'reset'
     if (stopped?.note) res.locals.stopInfo = { note: stopped.note };
   } else {
     await runner('POST', `/api/vms/${vm.id}/reset?engine=${vm.engine}`, {});
+    restarted(vm);
   }
   vm.lastAction = { action: a, at: new Date().toISOString() };
   saveDb();
