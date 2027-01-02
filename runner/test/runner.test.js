@@ -2,6 +2,7 @@ import './scratch-data.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { buildArgs, monitorsOf } from '../src/qemu.js';
@@ -460,6 +461,22 @@ test('mounting a shared folder in a VM: at every boot, and again when Read-only 
   is(mount('rw'), 'rw');
 });
 
+test('a file copied into a Linux VM belongs to its user and group, and nobody else can change it', async () => {
+  const { OWN_SCRIPT } = await import('../src/guestagent.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-own-'));
+  try {
+    for (const [name, does] of [['chown', `echo "$@" >> '${dir}/log'`], ['id', '[ "$*" = "-g dev" ] && echo 1234']]) fs.writeFileSync(`${dir}/${name}`, `#!/bin/sh\n${does}\n`, { mode: 0o755 });
+    const file = `${dir}/it's $(here).txt`;
+    fs.writeFileSync(file, 'x');
+    for (const user of ['dev', '']) {
+      fs.chmodSync(file, 0o666); // as the guest agent makes them
+      execFileSync('/bin/sh', ['-c', OWN_SCRIPT, 'sh', file, user], { env: { PATH: `${dir}:${process.env.PATH}` } });
+      assert.equal(fs.statSync(file).mode & 0o777, 0o644);
+    }
+    assert.equal(fs.readFileSync(`${dir}/log`, 'utf8'), `dev:1234 ${file}\n`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a file copied into a VM: half of one never stays there', async () => {
   const { writeFile } = await import('../src/guestagent.js');
   const agent = (fails = {}) => {
@@ -475,7 +492,7 @@ test('a file copied into a VM: half of one never stays there', async () => {
   const linux = { os: 'linux', canExec: true };
   const ok = agent();
   assert.deepEqual(await writeFile(ok, linux, '/home/dev', 'a.txt', [Buffer.from('hello')]), { path: '/home/dev/a.txt', bytes: 5 });
-  assert.deepEqual(ok.said, ['open', 'open', 'write', 'close']);
+  assert.deepEqual(ok.said, ['open', 'open', 'write', 'close', '', 'guest-exec-status'], 'no user is known: it gets its rights only');
   // the last bytes are only written when the file is closed
   const full = agent({ 'guest-file-close': 'No space left on device' });
   await assert.rejects(writeFile(full, linux, '/home/dev', 'a.txt', [Buffer.from('hello')]), /written to the end.*No space left/);

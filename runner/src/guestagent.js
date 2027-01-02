@@ -344,6 +344,9 @@ try { Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop | Select-Object -Fi
   return { dir, sep: win ? '\\' : '/', entries };
 }
 
+// the group by its number: in "user:", Ubuntu 26.04's own chown leaves the group as it was
+export const OWN_SCRIPT = 'chmod 644 "$1"; [ -z "$2" ] || chown "$2:$(id -g "$2")" "$1"';
+
 /** Copy a stream of bytes into a new file in the guest. Never overwrites: picks "name (1).ext" etc. */
 export async function writeFile(a, info, dir, name, stream) {
   const win = info.os === 'windows';
@@ -399,8 +402,8 @@ export async function writeFile(a, info, dir, name, stream) {
     }
     throw e;
   }
-  // Linux: the agent runs as root; hand the file to the user
-  if (!win && info.user && info.canExec) await sh(a, 'chown -- "$1": "$2"', [info.user, target]).catch(() => {});
+  // Linux: the agent runs as root and lets everyone write to a file it makes; hand it to the user alone
+  if (!win && info.canExec) await sh(a, OWN_SCRIPT, [target, info.user || '']).catch(() => {});
   return { path: target, bytes };
 }
 
@@ -446,7 +449,7 @@ if [ -z "$target" ]; then
   [ -n "$boot" ] || printf '%s %s 9p %s,nofail 0 0\\n' "$1" "$(printf '%s' "$target" | sed 's/ /\\\\040/g')" "$3" >> /etc/fstab
 fi
 # with mapped-xattr, ownership lives in the guest: let the user write to the share's top folder
-if [ -n "$4" ] && [ "$5" != ro ]; then chown "$4": "$target" 2>/dev/null || true; fi
+if [ -n "$4" ] && [ "$5" != ro ]; then chown "$4:$(id -g "$4")" "$target" 2>/dev/null || true; fi
 printf '%s' "$target"`;
 
 /** Linux guests: mount a 9p shared folder now and at every boot. */
