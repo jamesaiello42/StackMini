@@ -33,7 +33,7 @@ test('what is sent: short commands that are valid shell, and the files arrive wh
     assert.equal(fs.readFileSync(`${dir}/run/jellyfin/new/compose.yaml`, 'utf8'), COMPOSE + big);
     assert.equal(fs.readFileSync(`${dir}/run/jellyfin/new/.env`, 'utf8'), 'A=1\n');
     assert.equal(fs.statSync(`${dir}/run/jellyfin/new/.env`).mode & 0o777, 0o600, 'only root reads the passwords');
-    assert.match(fs.readFileSync(`${dir}/started`, 'utf8'), /run\.sh jellyfin$/m);
+    assert.match(fs.readFileSync(`${dir}/started`, 'utf8'), /^(?=.*--property=RefuseManualStop=yes ).*run\.sh jellyfin$/m);
     assert.ok(!fs.existsSync(`${dir}/harm`));
     execFileSync('bash', ['-n', `${dir}/run/jellyfin/run.sh`]);
     for (const c of [look(['a', 'b']), removal('a', true), removal('a', false)]) assert.equal(spawnSync('/bin/sh', ['-n', '-c', c]).status, 0);

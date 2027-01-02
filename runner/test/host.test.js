@@ -277,6 +277,38 @@ test("a command for a VM: run by the guest's shell as typed, and only its end ke
   assert.ok(guestCommand('windows', 'é'.repeat(4000)).arg.join(' ').length < 32000);
 });
 
+test('a command that restarts the guest agent, as an update can, goes on, and its result is still found', async () => {
+  const { spawnSync, spawn } = await import('node:child_process');
+  const { startCommand, commandResult } = await import('../src/guestrun.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmm-apart-'));
+  // systemd's part: a scope is its own process group here, and is active while that is there
+  fs.writeFileSync(`${dir}/systemd-run`, `#!/bin/sh\nwhile [ "\${1#--}" != "$1" ]; do [ "\${1#--unit=}" = "$1" ] || echo $$ > "${dir}/\${1#--unit=}.scope"; shift; done\nexec "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(`${dir}/systemctl`, `#!/bin/sh\nps -o stat= -p "$(cat "${dir}/$3" 2>/dev/null)" 2>/dev/null | grep -qv Z\n`, { mode: 0o755 });
+  const here = (arg) => arg.map((x, i) => (i === 1 ? x.replaceAll('/run/systemd/system', dir).replaceAll('/run/stackmini-run-', `${dir}/run-`) : x));
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
+  const agent = { gone: false, async cmd(name, { path: file, arg, pid }) {
+    if (name === 'guest-exec' && !this.gone && !this.first) { this.first = spawn(file, here(arg), { env, stdio: ['ignore', 'pipe', 'pipe'] }); return { pid: 7 }; }
+    if (name === 'guest-exec') { this.r = spawnSync(file, here(arg), { env }); return { pid: 9 }; }
+    if (pid === 9) return { exited: true, exitcode: this.r.status, 'out-data': this.r.stdout.toString('base64') };
+    throw Object.assign(new Error('guest agent: PID 7 does not exist'), { status: 500 });
+  } };
+  try {
+    const { pid, apart } = await startCommand(agent, { os: 'linux' }, `echo begun; while [ ! -e ${dir}/go ]; do sleep 0.05; done; echo 'done: 1 upgraded'; exit 3`, { apart: true });
+    for (let i = 0; i < 100 && !fs.existsSync(`${dir}/run-${apart}/out`); i++) await new Promise((r) => setTimeout(r, 50));
+    agent.first.kill('SIGKILL'); // the agent ends with the shell that waits
+    agent.gone = true;
+    assert.deepEqual(await commandResult(agent, pid, apart), { done: false });
+    fs.writeFileSync(`${dir}/go`, '');
+    let r;
+    for (let i = 0; i < 100 && !r?.done; i++) { r = await commandResult(agent, pid, apart); await new Promise((ok) => setTimeout(ok, 50)); }
+    assert.deepEqual(r, { done: true, code: 3, output: 'begun\ndone: 1 upgraded', truncated: false });
+    assert.ok(!fs.existsSync(`${dir}/run-${apart}`), 'nothing of it stays in the VM');
+    await assert.rejects(commandResult(agent, pid, apart), { status: 404 }); // and after a restart of the VM
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('space and traffic inside a VM: only real drives and its own network cards', async () => {
   const { parseSpace, parseTraffic, rateOf, guestWatch } = await import('../src/guestwatch.js');
   const GB = 1024 ** 3;

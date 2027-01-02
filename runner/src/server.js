@@ -371,10 +371,10 @@ const routes = [
   }],
   // ---- a command the owner runs in one or more VMs (guestrun.js) ----
   ['POST', /^\/api\/vms\/([a-z0-9]+)\/exec$/, async (m, req) => {
-    const { command } = await readJson(req);
-    return agentDo(m[1], (a, info) => startCommand(a, info, command));
+    const { command, apart } = await readJson(req);
+    return agentDo(m[1], (a, info) => startCommand(a, info, command, { apart: apart === true }));
   }],
-  ['GET', /^\/api\/vms\/([a-z0-9]+)\/exec\/(\d{1,10})$/, (m) => agentDo(m[1], (a) => commandResult(a, Number(m[2])))],
+  ['GET', /^\/api\/vms\/([a-z0-9]+)\/exec\/(\d{1,10})(?:\/([0-9a-f]{16}))?$/, (m) => agentDo(m[1], (a) => commandResult(a, Number(m[2]), m[3]))],
   // ---- Remote Desktop for Windows VMs (forward on the Mac's loopback; see RDP-PLAN.md) ----
   ['GET', /^\/api\/vms\/([a-z0-9]+)\/rdp$/, async (m) => {
     const running = qemu.status(m[1]).running;

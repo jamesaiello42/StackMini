@@ -393,6 +393,7 @@ sensor:
 **Run a command on several machines:** click **Run a command…** on the Machines page.
 
 - It runs through the guest agent with full rights: as root in `sh` on Linux, as SYSTEM in PowerShell on Windows. It can't answer questions, so use options such as `apt-get -y`.
+- On Linux with systemd it runs apart from the guest agent, so a command that updates the agent, such as `apt-get -y upgrade`, isn't cut off.
 - StackMini waits up to 10 minutes and runs it on 4 machines at a time. It keeps the last 5 results in memory, with the last 64 KB of output each.
 - The audit log says when a command ran on which machine, not the command itself, because it can hold a password.
 - Isolated machines, templates and macOS machines are refused, and so are API tokens. Fedora and RHEL switch commands off in their guest agent.

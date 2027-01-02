@@ -329,6 +329,12 @@ export async function refuseIfLocked(vm) {
   if (st.encryption?.locked) throw bad('This VM is encrypted and locked. Unlock it with its password first.', 423);
 }
 
+/** Says at once why it can't be backed up now, and not only once its turn in the queue has come. */
+export async function refuseBackup(vm) {
+  await refuseIfLocked(vm);
+  if (vm.engine === 'tart' && (await statusOf(vm)).running) throw bad('Shut the VM down before you back it up: macOS and Rosetta VMs can only be backed up while they are off', 409);
+}
+
 // raw streaming upload: PUT /api/isos/upload?name=foo.iso  (body = file bytes)
 // ---------- guest integration: files in and out of a running VM, shared folders ----------
 export function qemuVm(req) {

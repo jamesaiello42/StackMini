@@ -223,6 +223,13 @@ test("macOS (Tart): a tart that can't run is an error of that start, not the end
   await assert.rejects(tart.start({ id: 'tartgone1', os: 'macos', cpus: 4, memoryMB: 8192 }), /tart could not be started: .*ENOENT/);
 });
 
+test('a third macOS VM: says what to do, not what Tart printed', async () => {
+  const { startFailure } = await import('../src/tart.js');
+  const e = startFailure('vnc://x\nThe number of VMs exceeds the system limit (other running VMs: vmm-aaaa0001, vmm-aaaa0002)');
+  assert.deepEqual([e.status, e.message.includes('Shut one of them down')], [409, true]);
+  assert.match(startFailure('no such image').message, /^tart run exited: no such image$/);
+});
+
 test('bridged macOS VM: with the ARP table hidden, its address from the agent in the VM', async (t) => {
   const { findIp } = await import('../src/tart.js');
   const bin = fs.mkdtempSync('/tmp/vmm-tart-');

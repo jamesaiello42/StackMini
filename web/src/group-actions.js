@@ -2,7 +2,7 @@
 // goes on when a phone locks or the page is closed. Nothing is ever forced off.
 import express from 'express';
 import crypto from 'node:crypto';
-import { LONG, findVm, saveDb, runner, wrap, bad, audit, ensureBackupDir, refuseIfLocked, SUSPEND_MS, statusOf, sleep } from './core.js';
+import { LONG, findVm, saveDb, runner, wrap, bad, audit, ensureBackupDir, refuseBackup, SUSPEND_MS, statusOf, sleep } from './core.js';
 import { stamp } from './schedule.js';
 import { startVm } from './vms.js';
 import { queueBackup } from './backups.js';
@@ -23,7 +23,7 @@ export async function runOne(action, vm, { snapshot } = {}) {
   if (vm.template) throw bad("It's a template");
   if (action === 'backup') {
     await ensureBackupDir();
-    await refuseIfLocked(vm);
+    await refuseBackup(vm);
     queueBackup(vm, 'manual');
     return null;
   }

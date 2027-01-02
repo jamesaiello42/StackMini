@@ -29,11 +29,12 @@ before(async () => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      const [, id, pid] = req.url.match(/^\/api\/vms\/(\w+)\/exec(?:\/(\d+))?$/) || [];
+      const [, id, pid, name] = req.url.match(/^\/api\/vms\/(\w+)\/exec(?:\/(\d+)(?:\/(\w+))?)?$/) || [];
       let status = 200, out = { running: true };
-      if (id && !pid) { started.push([id, JSON.parse(body).command]); out = { pid: 5 }; }
+      if (id && !pid) { started.push([id, JSON.parse(body).command]); out = { pid: 5, ...(JSON.parse(body).apart ? { apart: 'ab12' } : {}) }; }
       if (id === 'cccc0003') { status = 503; out = { error: 'The guest agent is not answering' }; }
       if (id && pid) out = id === 'cccc0001' && ++polls < 3 ? { done: false } : { done: true, code: id === 'cccc0002' ? 100 : 0, output: `from ${id}`, truncated: false };
+      if (id && pid && name !== 'ab12') status = 404; // asked for without the name that it got
       if (id === 'cccc0007' && pid && slow) out = { done: false };
       const [, on, what] = req.url.match(/^\/api\/vms\/(dddd\w+)\/(\w+)/) || [];
       if (what === 'status') out = STATUS[on];
@@ -160,6 +161,8 @@ test('a group: each VM as it is now, one after another, and never forced off', a
   assert.deepEqual(log.map((l) => [l.action, l.vmId]), [['stop', 'dddd0001'], ['start', 'dddd0004']], 'only what was done, also with a warning');
   await api('PUT', '/api/settings', { backupDir: '/Volumes/Backup' });
   assert.match((await group('backup'))[4][1] || '', /locked/, 'a locked machine is not called done');
+  const mac = await api('POST', '/api/vms/cccc0006/backup', {});
+  assert.deepEqual([mac.status, /Shut the VM down before/.test((await mac.json()).error)], [409, true], 'a macOS VM that is on: said at once, not once its turn comes');
   for (const body of [{ action: 'kill', ids }, { action: 'stop', ids: [] }, { action: 'stop', ids: [5] }, {}]) assert.equal((await api('POST', '/api/groups', body)).status, 400);
   assert.equal((await api('POST', '/api/groups', { action: 'stop', ids: ['nope'] })).status, 404);
   assert.equal((await api('POST', '/api/groups', { action: 'stop', ids }, {})).status, 401);

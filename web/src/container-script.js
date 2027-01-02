@@ -2,6 +2,7 @@
 // Everything goes through the guest agent, whose commands are short, so files are sent in pieces.
 import { gzipSync } from 'node:zlib';
 import { APPS_DIR, STATE_DIR } from './app-setup.js';
+import { NO_RESTART } from './updates-script.js';
 
 const WORK = '/run/stackmini-containers'; // cleared by a restart, and only root can read it
 const LONGEST = 3900; // characters in one command (runner/src/guestrun.js takes 4000)
@@ -93,7 +94,7 @@ export function deployCommands(name, files) {
     for (let i = 0; i < packed.length; i += 3000) lines.push(`printf %s '${packed.slice(i, i + 3000)}' >> ${work}/${f}.b64 || exit 1`);
   }
   for (const [f] of all) lines.push(`base64 -d < ${work}/${f}.b64 | gzip -d > ${work}/${f} && rm ${work}/${f}.b64 || exit 1`);
-  lines.push(`: > ${work}/log`, `systemd-run --quiet --collect --unit=stackmini-container-${name} --setenv=PATH="$PATH" "$(command -v bash)" ${work}/run.sh ${name}`);
+  lines.push(`: > ${work}/log`, `systemd-run --quiet --collect ${NO_RESTART} --unit=stackmini-container-${name} --setenv=PATH="$PATH" "$(command -v bash)" ${work}/run.sh ${name}`);
   const commands = [];
   for (const line of lines) {
     const last = commands.at(-1);

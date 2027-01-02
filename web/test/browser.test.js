@@ -914,11 +914,11 @@ check('console: a StackMini that restarts is tried again, two connects open one 
       const until = async (fn) => { for (let i = 0; i < 100 && !fn(); i++) await wait(100); return !!fn(); };
       const sent = [];
       RFB.prototype.sendKey = (keysym, code, down) => { sent.push(`${down ? '+' : '-'}${code}`); };
-      window.WebSocket = class { constructor() { Object.assign(this, { readyState: 0, protocol: '', binaryType: '', onopen: null, onmessage: null, onerror: null, onclose: null }); } send() {} close() {} };
+      window.WebSocket = class { constructor() { Object.assign(this, { readyState: 0, protocol: '', binaryType: '', onopen: null, onmessage: null, onerror: null, onclose: null }); } send() {} close() { setTimeout(() => this.onclose?.({ code: 1000, reason: '' })); } };
       const real = window.fetch;
-      let away = true;
+      let away = true, system = 'linux';
       window.fetch = (url, o) => (!/\/console$/.test(url) ? real(url, o) : away ? Promise.reject(new TypeError('Failed to fetch'))
-        : wait(100).then(() => new Response('{"ready":true,"name":"x"}', { headers: { 'content-type': 'application/json' } })));
+        : wait(100).then(() => new Response(JSON.stringify({ ready: true, name: 'x', os: system }), { headers: { 'content-type': 'application/json' } })));
       document.querySelector('#reconnect').click();
       const said = await until(() => /doesn't answer/.test(document.querySelector('#overlay').textContent));
       away = false;
@@ -941,10 +941,17 @@ check('console: a StackMini that restarts is tried again, two connects open one 
         word: await typed(() => { input('insertCompositionText', 'h'); input('insertCompositionText', 'hi'); input('insertCompositionText', 'ho');
           input('deleteCompositionText', null); input('insertFromComposition', 'ho'); }), // Safari ends a word this way
       };
+      const winL = () => { document.querySelector('#keys [data-mod=win]').click(); input('insertText', 'l'); };
+      out.win = await typed(winL);
+      system = 'macos';
+      document.querySelector('#reconnect').click();
+      await wait(600);
+      out.command = await typed(winL);
       window.fetch = real;
       return out;
     });
     assert.deepEqual(got, {
+      win: '+MetaLeft +KeyL -KeyL -MetaLeft', command: '+AltLeft +KeyL -KeyL -AltLeft', // macOS takes Alt for its ⌘
       said: true, back: true, screens: 1,
       text: '+ShiftLeft +KeyA -KeyA -ShiftLeft +ShiftLeft +Semicolon -Semicolon -ShiftLeft',
       ctrl: '+ControlLeft +KeyC -KeyC -ControlLeft +KeyD -KeyD',

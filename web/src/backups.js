@@ -2,7 +2,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { backupDue } from './schedule.js';
-import { db, saveDb, findVm, vmOf, runner, refuseIfLocked, isBusy, wrap, bad, audit, deviceLoginOn, ensureBackupDir } from './core.js';
+import { db, saveDb, findVm, vmOf, runner, refuseBackup, isBusy, wrap, bad, audit, deviceLoginOn, ensureBackupDir } from './core.js';
 import { alertOwner } from './alerts.js';
 import { NAME_RE, NAME_MSG, cleanLocation } from './names.js';
 import { takenPorts, freePort, validateSaved } from './vm-fields.js';
@@ -90,7 +90,7 @@ setInterval(() => {
 backupsRoutes.post('/api/vms/:id/backup', wrap(async (req, res) => {
   const vm = vmOf(req);
   if (vm.pending) throw bad('This VM is still being set up', 409);
-  await refuseIfLocked(vm);
+  await refuseBackup(vm);
   await ensureBackupDir();
   queueBackup(vm, 'manual');
   res.json({ ok: true, queued: backupQueue.length + (backupRunning ? 1 : 0) });

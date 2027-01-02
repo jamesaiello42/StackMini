@@ -22,6 +22,12 @@ else exit 4; fi
 exit 0`;
 
 /**
+ * For systemd-run: after an update of a library, Ubuntu (needrestart) restarts every service that used the
+ * old one. That was the service installing the updates too, which was ended and began again.
+ */
+export const NO_RESTART = '--property=RefuseManualStop=yes';
+
+/**
  * Starts the installation and returns at once. It runs apart from the guest agent: an update can
  * restart the agent, which would otherwise end the installation halfway.
  */
@@ -38,7 +44,7 @@ else dnf -y upgrade; fi > ${DIR}/log 2>&1 < /dev/null
 echo $? > ${DIR}/code.new; mv ${DIR}/code.new ${DIR}/code
 END
 : > log
-if command -v systemd-run >/dev/null && [ -d /run/systemd/system ]; then systemd-run --quiet --collect --unit=stackmini-updates /bin/sh ${DIR}/run.sh
+if command -v systemd-run >/dev/null && [ -d /run/systemd/system ]; then systemd-run --quiet --collect ${NO_RESTART} --unit=stackmini-updates /bin/sh ${DIR}/run.sh
 else setsid /bin/sh ${DIR}/run.sh > /dev/null 2>&1 < /dev/null & fi`;
 
 /** First line: the exit code, "running", or "gone" after a restart. Then the end of the log. */

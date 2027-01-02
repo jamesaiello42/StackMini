@@ -288,6 +288,11 @@ async function growDisk(spec) {
   if (size < gb * 1000 ** 3) await run(which('tart'), ['set', vmName(spec.id), '--disk-size', String(gb)]);
 }
 
+/** Why `tart run` ended at once. Apple's license and macOS itself allow two macOS VMs at a time. */
+export const startFailure = (log) => (/number of VMs exceeds the system limit/i.test(log)
+  ? err(409, 'Two macOS VMs are on already, and Apple allows no more at the same time. Shut one of them down, then start this one.')
+  : new Error(`tart run exited: ${log}`));
+
 export async function start(spec) {
   const p = paths(spec.id);
   const { install, running } = status(spec.id);
@@ -344,7 +349,7 @@ export async function start(spec) {
   // wait for the VNC endpoint to appear in the log
   for (let i = 0; i < 100; i++) {
     if (vncInfo(spec.id)) break;
-    if (!pidAlive(child.pid)) throw new Error('tart run exited: ' + tailFile(p.runLog, 2000));
+    if (!pidAlive(child.pid)) throw startFailure(tailFile(p.runLog, 2000));
     await sleep(200);
   }
   // Virtualization.framework's VNC server only starts copying the screen when its first viewer
@@ -395,7 +400,8 @@ export function status(id) {
   };
 }
 
-const MAC_ASKS = 'macOS is asking whether to shut down. Open its console and click Shut Down.';
+// at its sign-in page and in its first setup it ignores the request, and nothing tells that apart from here
+const MAC_ASKS = "macOS is asking whether to shut down. Open its console and click Shut Down. It only asks when someone is signed in: on its sign-in page, use the power button there.";
 
 export async function stop(id, { force = false } = {}) {
   const st = status(id);

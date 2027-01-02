@@ -20,16 +20,16 @@ export function vmForRun(id) {
   return vm;
 }
 
-/** Runs a command in one VM and waits for it: { code, output, truncated }. */
-export async function runInVm(id, command) {
+/** Runs a command in one VM and waits for it: { code, output, truncated }. apart: it outlives a restart of the guest agent. */
+export async function runInVm(id, command, { apart = false } = {}) {
   const deadline = Date.now() + WAIT_MS;
-  const { pid } = await runner('POST', `/api/vms/${id}/exec`, { command }, 30000);
+  const { pid, apart: name } = await runner('POST', `/api/vms/${id}/exec`, { command, ...(apart ? { apart } : {}) }, 30000);
   let missed = 0;
   for (let wait = 300; ; wait = Math.min(3000, wait * 1.5)) {
     await sleep(wait);
     let res;
     try {
-      res = await runner('GET', `/api/vms/${id}/exec/${pid}`, null, 30000);
+      res = await runner('GET', `/api/vms/${id}/exec/${pid}${name ? `/${name}` : ''}`, null, 30000);
       missed = 0;
     } catch (e) {
       // a busy agent can miss a turn; a VM that was restarted by the command never answers for it
@@ -44,7 +44,7 @@ export async function runInVm(id, command) {
 async function runOne(r, command) {
   r.state = 'running';
   try {
-    const { output, ...rest } = await runInVm(r.id, command);
+    const { output, ...rest } = await runInVm(r.id, command, { apart: true });
     Object.assign(r, { state: 'done', ...rest, output: asShown(output || '') });
   } catch (e) {
     Object.assign(r, { state: 'failed', error: e.message });

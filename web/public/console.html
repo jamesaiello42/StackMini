@@ -385,6 +385,8 @@
       ctrl: [0xffe3, 'ControlLeft'], alt: [0xffe9, 'AltLeft'], win: [0xffeb, 'MetaLeft'],
     };
     for (let i = 1; i <= 12; i++) KEYSYM[`f${i}`] = [0xffbd + i, `F${i}`];
+    // a macOS VM takes Alt for its ⌘ key, as macOS's own screen sharing does
+    const keyOf = (name) => KEYSYM[name === 'win' && lastInfo?.os === 'macos' ? 'alt' : name];
     const kbd = $('#kbd-input');
     const SENTINEL = '__'; // keeps something to delete, so Backspace on an "empty" field still fires
     const mods = new Set(); // Ctrl / Alt / Win latched for the next key
@@ -394,12 +396,12 @@
     }
     let sending = Promise.resolve(); // one key after another: a whole word can come in at once
     function press(events) {
-      const held = [...mods].map((m) => KEYSYM[m]);
+      const held = [...mods].map(keyOf);
       for (const m of [...mods]) setMod(m, false);
       const all = [...held.map((k) => [...k, true]), ...events, ...held.map((k) => [...k, false])];
       sending = sending.then(() => rfb && sendKeys(rfb, all, { slow: !!lastInfo?.emulated })).catch(() => {});
     }
-    const pressKey = (name) => press([[...KEYSYM[name], true], [...KEYSYM[name], false]]);
+    const pressKey = (name) => press([[...keyOf(name), true], [...keyOf(name), false]]);
     // with the physical key and its Shift: from the character alone, QEMU types ; for : and turns Caps Lock on for A
     const type = (text) => { for (const ch of text) press(keyEvents(ch)); };
     let word = ''; // what a predictive keyboard has typed of the current word
