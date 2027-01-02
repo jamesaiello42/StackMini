@@ -193,6 +193,12 @@ export async function restoreSnapshot(id, name, { spec = null, disksOnly = false
   // running: load memory and disks in place (the firmware's variables come back with memory)
   const why = await otherHardware(p, name);
   if (why) throw err409(`${why}, so it can't be loaded while the VM is on. Shut the VM down, then restore the snapshot.`);
+  if (spec && hasNvme(p)) { // it goes back to a new QEMU, as when the VM is off
+    await stop(id, { force: true });
+    for (let i = 0; i < 100 && status(id).running; i++) await sleep(100);
+    fs.rmSync(p.paused, { force: true });
+    return await restoreSnapshot(id, name, { spec });
+  }
   try {
     await loadLive(id, name);
   } catch (e) {
@@ -209,6 +215,11 @@ export async function restoreSnapshot(id, name, { spec = null, disksOnly = false
   }
   fs.rmSync(p.paused, { force: true });
   return { ok: true, live: true };
+}
+
+/** QEMU (11.1.4 at least) crashes when it loads a memory into a running VM with an NVMe disk, which Windows VMs have. */
+function hasNvme(p) {
+  try { return /(^|\s)nvme,drive=/.test(fs.readFileSync(path.join(p.dir, 'last-command.txt'), 'utf8')); } catch { return false; }
 }
 
 /** Which firmware a snapshot's UEFI variables are for ('secure' or 'standard'). Not noted by an older StackMini. */

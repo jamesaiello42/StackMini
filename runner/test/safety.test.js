@@ -318,7 +318,7 @@ test("a live snapshot that can't be loaded: the disks go back to how they were, 
   process.env.PATH = `${bin}${path.delimiter}${before}`;
   t.after(() => { process.env.PATH = before; fs.rmSync(bin, { recursive: true, force: true }); });
 
-  const go = async (id, error, { forced = false } = {}) => {
+  const go = async (id, error, { forced = false, args = '', spec = null } = {}) => {
     keep('live');
     fs.writeFileSync(log, '');
     const vm = spawn('sleep', ['60'], { stdio: 'ignore' });
@@ -334,10 +334,11 @@ test("a live snapshot that can't be loaded: the disks go back to how they were, 
     });
     fs.writeFileSync(p.disk, '');
     fs.writeFileSync(p.pid, String(vm.pid));
+    fs.writeFileSync(path.join(p.dir, 'last-command.txt'), args);
     // the ids of the jobs and the name of the kept disks are made from the time
     const now = mock.method(Date, 'now', () => 1);
     try {
-      const r = await restoreSnapshot(id, 'live').catch((e) => e);
+      const r = await restoreSnapshot(id, 'live', { spec }).catch((e) => e);
       return { r, asked: asked.map((x) => x[0]).filter((x) => !x.startsWith('query')), did: fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean), on: status(id).running };
     } finally { now.mock.restore(); }
   };
@@ -361,6 +362,11 @@ test("a live snapshot that can't be loaded: the disks go back to how they were, 
   assert.deepEqual(good.r, { ok: true, live: true });
   assert.deepEqual(good.asked, ['transaction', 'qom-list', 'snapshot-load', 'job-dismiss', 'snapshot-delete', 'job-dismiss', 'human-monitor-command']); // qom-list asks for USB devices attached since, the last one looks at the network cable
   assert.deepEqual([good.did, good.on], [[], true]);
+
+  // with an NVMe disk QEMU would crash: it's turned off first, and loads it in a new one (here there is none that fits)
+  const nvme = await go('snapload5', null, { args: 'qemu -device nvme,drive=hd0,serial=x', spec: { id: 'snapload5', arch: 'none' } });
+  assert.ok(nvme.r instanceof Error);
+  assert.deepEqual([nvme.asked, nvme.on], [['quit'], false]);
 });
 
 test("a VM that has just become a template isn't encrypted: its linked VMs couldn't open their disks", async () => {
